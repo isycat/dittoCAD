@@ -16,7 +16,7 @@ import dittocad.model.evaluation.withHeldBlendsOff
 
 /**
  * A delete of the features [features] and the elements [holders], asked of part [from], that waits to be told what to
- * do with [dependents], the features that build on what it deletes (owner report 652: a delete must never leave broken
+ * do with [dependents], the features that build on what it deletes (regression case 652: a delete must never leave broken
  * features behind unsaid). Moot once the part changes.
  */
 class DeleteOffer(

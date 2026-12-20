@@ -15,7 +15,7 @@ import kotlin.test.assertTrue
 /**
  * Where an arc passes through a thin cylinder just before it ends, or just after it starts, both crossings are found:
  * the arc's distance from the cylinder turns between its last two samples, with no sample beyond to show the turn, as
- * a pocket 0.4 mm wide dragged to 0.4 mm from the end of an 8 mm arc of the owner's door part was not cut (large-part
+ * a pocket 0.4 mm wide dragged to 0.4 mm from the end of an 8 mm arc of the reference door-stop part was not cut (large-part
  * edits, 2026-11-17).
  */
 class EndSpanContactTest {

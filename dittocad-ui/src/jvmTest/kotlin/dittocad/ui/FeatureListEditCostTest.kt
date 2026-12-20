@@ -11,7 +11,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * The owner's priority #1, the feature list's own speed: on a native part of 30 elements (ten plates, each with a hole
+ * The reference priority #1, the feature list's own speed: on a native part of 30 elements (ten plates, each with a hole
  * and a pocket cut in it), each everyday edit computes and meshes what it changes and what follows from it alone, and
  * every other volume keeps its mesh. Counted, not timed.
  */

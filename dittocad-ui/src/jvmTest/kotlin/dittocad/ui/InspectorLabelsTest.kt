@@ -35,7 +35,7 @@ class InspectorLabelsTest {
         waitForIdle()
         onNodeWithText(elementCaption(session.part.name)).assertExists()
         onAllNodesWithText("In the part").assertCountEquals(0)
-        // Edit and Delete are icons named in their tooltips (owner report 696).
+        // Edit and Delete are icons named in their tooltips (regression case 696).
         onNodeWithTag(EDIT_TITLE).assertExists()
         onNodeWithTag(DELETE_TITLE).assertExists()
         onNodeWithText(COMBINE_CHILDREN).assertExists()
@@ -71,7 +71,7 @@ class InspectorLabelsTest {
         setContent { DittoScreen(workspace) }
         waitForIdle()
         onNodeWithText(elementCaption(session.part.name)).assertExists()
-        // An icon with a tooltip, never a sentence (owner report 621).
+        // An icon with a tooltip, never a sentence (regression case 621).
         onNodeWithText(instanceCaption(boss.name)).assertDoesNotExist()
         onNode(hasTestTag(INHERITED_MARK) and hasContentDescription(instanceCaption(boss.name))).assertExists()
         onNodeWithTag(EDIT_TITLE).assertExists()

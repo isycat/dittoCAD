@@ -42,7 +42,7 @@ internal class HighlightedFaces {
 
     /**
      * [faces], one of the lists [of] found, as a set, with the bodies they are on: worked out once a list, never again as
-     * each frame of a turning view asks what a size would be drawn over (owner report 628).
+     * each frame of a turning view asks what a size would be drawn over (regression case 628).
      */
     fun setsOf(faces: List<FaceKey>): Pair<Set<FaceKey>, Set<String>> {
         sets.firstOrNull { it.first === faces }?.let { return it.second to it.third }

@@ -14,7 +14,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * The owner's composite (2026-11-20): a plate, a block beside it and a second block, grouped with Combine children on,
+ * The reference composite (2026-11-20): a plate, a block beside it and a second block, grouped with Combine children on,
  * a plate apart from them, and a hole cut through where the plate and the block meet, made after them. Every face of the one solid drags; the
  * hole's wall is the hole's to size, locked or not; grouping leaves the hole cutting the one solid with nothing said
  * against it.

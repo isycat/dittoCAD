@@ -9,7 +9,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 
 /**
- * The click that gives a field the keyboard selects all it holds (owner report 212): the caret that click puts down,
+ * The click that gives a field the keyboard selects all it holds (regression case 212): the caret that click puts down,
  * while it is held and as it is let go, gives way to the whole value. A drag from it selects as it drags; a key, another
  * press or a change to the text is the user's own. Only what the user does decides it, never how long it took, so a
  * slow click or a late frame selects the whole value all the same.

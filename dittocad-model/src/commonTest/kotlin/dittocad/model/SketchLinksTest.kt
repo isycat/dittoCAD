@@ -44,7 +44,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * The owner's reports 220, 221 and 223: what is made from a sketch follows it, sketches lie within sketches and move with
+ * The reference reports 220, 221 and 223: what is made from a sketch follows it, sketches lie within sketches and move with
  * them, and every link to other geometry can be cut, freezing what it read, and put back.
  */
 class SketchLinksTest {

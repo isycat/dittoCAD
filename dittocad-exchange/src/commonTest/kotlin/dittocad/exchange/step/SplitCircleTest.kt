@@ -16,7 +16,7 @@ private const val EXACT = 1e-9
 /**
  * A rim the file writes as two half circles, each on a circle of its own, the second turned the other way, as the RC
  * buggy file writes the heads of its M3 screws (12 such rims in it, one in Wabeco): read as two arcs, the circle showed
- * as two (owner report 500). It is read as the one circle, a closed edge, and the solid is as whole and as large.
+ * as two (regression case 500). It is read as the one circle, a closed edge, and the solid is as whole and as large.
  */
 class SplitCircleTest {
     private val file = """ISO-10303-21;

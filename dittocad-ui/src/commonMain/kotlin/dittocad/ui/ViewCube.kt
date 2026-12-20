@@ -213,7 +213,7 @@ internal fun lookFrom(camera: Camera, view: CubeView): CubeView =
 /**
  * The curved arrows by the cube's top right, each an arc round the cube between two angles, in degrees anticlockwise
  * from the right, with its head at [to]; the view turns the way it points, [onScreen] anticlockwise or not, and the
- * model on the screen the other way, as the cube does (owner report 159).
+ * model on the screen the other way, as the cube does (regression case 159).
  */
 enum class CubeSpin(val from: Float, val to: Float, val onScreen: Int) {
     ANTICLOCKWISE(SPIN_MIDDLE + SPIN_GAP, SPIN_MIDDLE + SPIN_GAP + SPIN_SWEEP, 1),

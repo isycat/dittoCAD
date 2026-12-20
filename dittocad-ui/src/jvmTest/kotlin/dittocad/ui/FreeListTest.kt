@@ -23,7 +23,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * "N free" opens the list of what can still move (owner report 200): each named as the Elements panel names it, lit in
+ * "N free" opens the list of what can still move (regression case 200): each named as the Elements panel names it, lit in
  * the drawing while the pointer is on it, picked by a click, added with Shift; nothing is picked by opening it.
  */
 @OptIn(ExperimentalTestApi::class)

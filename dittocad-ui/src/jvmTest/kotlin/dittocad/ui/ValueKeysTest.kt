@@ -30,7 +30,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** Every kind of value field keeps one rule (owner report 240): Enter takes what is typed, Escape puts the value back. */
+/** Every kind of value field keeps one rule (regression case 240): Enter takes what is typed, Escape puts the value back. */
 @OptIn(ExperimentalTestApi::class)
 class ValueKeysTest {
     private val sample = Session(SampleModel.document().unlocking("thickness", "hole"), SampleModel.TITLE)
@@ -69,13 +69,13 @@ class ValueKeysTest {
         field.press(Key.Enter)
         waitForIdle()
         assertEquals("25 mm", sample.part.parameters.single { it.name == "thickness" }.expression)
-        // The keyboard goes back to the viewport: no field is left holding keys (owner, 2026-12-02).
+        // The keyboard goes back to the viewport: no field is left holding keys.
         field.assertIsNotFocused()
     }
 
     /**
      * A value set from elsewhere while its box has the keyboard, as a fix's size found is, is shown whole, unit and all:
-     * the box held at the width of the value before cut "1.466 mm" to "1.46" (owner, 2026-12-02).
+     * the box held at the width of the value before cut "1.466 mm" to "1.46".
      */
     @Test
     fun aLongerValueSetFromElsewhereIsShownWhole() = uiTest {

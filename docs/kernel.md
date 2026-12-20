@@ -651,7 +651,7 @@ Every test is headless common code. It runs on the JVM and again on Wasm (`:ditt
   check and by comparing the volume with a value computed independently.
 - **Real files.** `dittocad-exchange`'s tests read the NIST PMI test files (`NistFileTest`, `NistCornerBlendTest`) and
   others with STEP features the reader must handle. Audits run by hand read the whole NIST set, another app's test files
-  and the owner's files; what they find becomes regression tests.
+  and the reference STEP files; what they find becomes regression tests.
 - **Comparison with other kernels.** `tools/bench-install/run.ps1` runs the same operations on the same solids in
   dittoCAD, another kernel (another app's kernel). It reports whether each operation succeeded and
   whether the results' volumes agree. It is run only by hand.
@@ -659,7 +659,7 @@ Every test is headless common code. It runs on the JVM and again on Wasm (`:ditt
 ### The comparison run of 2026-11-16
 
 The latest full run (dittoCAD d7462720) did 163 operations on 7 solids from six STEP files (NIST CTC-01, CTC-02 and
-CTC-04, a plate with 100 holes, a grooved shaft, and two solids from the owner's Wabeco file), on the whole Wabeco
+CTC-04, a plate with 100 holes, a grooved shaft, and two solids from the reference Wabeco assembly), on the whole Wabeco
 file and on a box. The
 operations were loading, meshing, fillets, chamfers, Booleans with a box, a cylinder and a moved copy of the solid
 itself, and face moves.

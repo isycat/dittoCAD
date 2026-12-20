@@ -17,7 +17,7 @@ import kotlin.test.assertEquals
 /**
  * A slot's wall rounded into its floor, and a round hole sunk through the floor whose wall just touches the slot's wall:
  * at the corner where the round meets the wall, the hole's wall touches both, and the round lies in two pieces either
- * side of it (a pocket's corner in the owner's Wabeco file, drafted there). Moved off the wall, the hole's wall crosses
+ * side of it (a pocket's corner in the reference Wabeco assembly, drafted there). Moved off the wall, the hole's wall crosses
  * the round below the corner and the pieces join: the corner splits along a seam across the round. Each move comes out
  * as the body built with the hole that much smaller.
  */

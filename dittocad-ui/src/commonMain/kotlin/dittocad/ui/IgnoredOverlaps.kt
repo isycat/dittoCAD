@@ -7,7 +7,7 @@ import dittocad.model.evaluation.Collision
 
 /**
  * Whether [part]'s overlaps with other parts are ignored: its own setting, or its source's where it is an instance, or
- * that of an assembly it is in, at any depth (owner report 624).
+ * that of an assembly it is in, at any depth (regression case 624).
  */
 internal fun Session.ignoresOverlaps(part: PartId): Boolean = document.partsById[part]?.let { shown ->
     val own = shown.link?.source?.let { source -> document.partsById[source] }?.ignoreOverlaps ?: shown.ignoreOverlaps

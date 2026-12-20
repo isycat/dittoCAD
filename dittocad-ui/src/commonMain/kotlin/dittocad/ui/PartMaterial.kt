@@ -73,7 +73,7 @@ internal fun PartMaterialRow(session: Session, part: PartId) {
 }
 
 /**
- * The command that opens the material of the part picked whole, in the inspector (owner report 574), listed under
+ * The command that opens the material of the part picked whole, in the inspector (regression case 574), listed under
  * [category]: in the selection's actions and the palette.
  */
 internal fun partMaterialCommand(category: String) = Command(

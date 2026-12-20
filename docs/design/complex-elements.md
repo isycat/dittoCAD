@@ -3,20 +3,20 @@
 An assessment, not a build. A complex element is a higher-level extension of a composite element: a Hole, a Gear.
 It is listed as that type in the elements panel, has that type's inspector, and holds ordinary elements that its sizes
 keep in step. It can be turned into a plain composite element, after which its children are edited by hand. Its kind,
-Hole or Gear, is a complex element type (the owner's terms, 2026-11-25).
+Hole or Gear, is a complex element type (the reference terms, 2026-11-25).
 
 Decided by the owner (2026-11-25): a complex element may store its type and its sizes. The plain composite element
 stays as simple as it is and gains nothing. The complex element is a layer above it.
 
 What the owner has decided and what is still open is listed under
-[What needs the owner's approval](#what-needs-the-owners-approval).
+[What needs the reference approval](#what-needs-the-owners-approval).
 
 ## Summary
 
 - A complex element is a plain composite element, unchanged, with its complex element type stored beside it: its type and
   that type's sizes. Its children are ordinary rows of the existing 16 kinds. No feature kind is added.
 - The composite element's own stored fields, pinned by `ObjectModelTest`, do not change. Storing a type and sizes on
-  a complex element is approved; each complex element type (Hole, Gear, and any later one) still needs the owner's approval.
+  a complex element is approved; each complex element type (Hole, Gear, and any later one) still needs the reference approval.
 - A full chamfer on a cylinder works in the kernel today, on a solid post and on the floor of a blind hole, to exact
   volume. It gives a 90° point only: a chamfer stores one distance today. Drill points are 118° or 135°, which need a
   chamfer of two distances.
@@ -333,7 +333,7 @@ change does (rows rebuilt, cuts made), never the time.
 None has a hole or a gear that is edited by its own sizes, can be opened to see the ordinary features it is made of,
 and can be released into them without loss.
 
-## What needs the owner's approval
+## What needs the reference approval
 
 Decided, 2026-11-25:
 

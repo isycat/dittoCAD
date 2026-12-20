@@ -165,7 +165,7 @@ private fun openSketchSizes(
 /**
  * The angle the open move tool turns by about the line picked, while it waits for one typed: written past its ring,
  * where it opens for typing as any size does, and turning what moves by that much from where it stood as the box opened,
- * however many values are taken live on the way (owner report 609).
+ * however many values are taken live on the way (regression case 609).
  */
 private fun typedTurn(session: Session): ByView<Pair<List<DrivenSize>, (DrivenSize, String) -> Unit>>? {
     if (session.view.editingSize != HandleName.TURN_ABOUT_LINE || session.view.tool?.about == null) return null
@@ -328,7 +328,7 @@ private fun notesFound(session: Session, own: FaceSizesFound): Notes = when (val
     // A part picked whole, the document looked at whole, says how it can still move, over its middle.
     is Selection.Part -> (session.freedomShown(picked.id) + session.partDragSnapShown()).let { Notes { _, _ -> it } }
     // Two parts picked whole show the least clearance between them. A collision is a warning, its overlap drawn, never
-    // written on the model (owner report 573).
+    // written on the model (regression case 573).
     is Selection.Rows -> session.partClearanceShown().let { Notes { _, _ -> it } }
     Selection.Empty -> Notes { _, _ -> emptyList() }
     // How much space volumes picked take up is read in the inspector, never written on the model.
@@ -393,5 +393,5 @@ private fun mainOfSeveral(session: Session, faces: List<FaceKey>): ByView<List<A
     return ByView { view -> main(view.over, view.camera.up).take(room) }.steady().once()
 }
 
-// At most this many sizes stand on several picked faces at once (owner report 372).
+// At most this many sizes stand on several picked faces at once (regression case 372).
 private const val MOST_SIZES = 4

@@ -19,7 +19,7 @@ import kotlin.test.assertTrue
 
 /**
  * Delete on one face a fillet or chamfer made takes that edge out of it, the rest kept; the last taken, the blend goes
- * as a deleted feature does. Each one undo step (owner report 364).
+ * as a deleted feature does. Each one undo step (regression case 364).
  */
 class BlendFaceDeleteTest {
     private val session = Session(

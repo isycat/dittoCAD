@@ -34,7 +34,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** The script editor (owner report 137): coloured by the code theme, its code from the top, suggestions at the caret. */
+/** The script editor (regression case 137): coloured by the code theme, its code from the top, suggestions at the caret. */
 @OptIn(ExperimentalTestApi::class)
 class ScriptEditorTest {
     private val scripts = KotlinScripts()
@@ -82,7 +82,7 @@ class ScriptEditorTest {
         assertEquals(value.text.length, value.selection.start)
     }
 
-    /** Owner report 605: a script that cuts with no volume says so at its line, and Alt+Enter makes the fix offered. */
+    /** Regression case 605: a script that cuts with no volume says so at its line, and Alt+Enter makes the fix offered. */
     @Test
     fun aProblemIsMarkedAtItsLineAndAltEnterMakesItsFix() = uiTest {
         val source = "val pin = cylinder(5.mm, 30.mm).move(10.mm, 10.mm, -5.mm)\n"

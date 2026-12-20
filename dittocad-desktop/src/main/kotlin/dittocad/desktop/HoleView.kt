@@ -15,7 +15,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 
 /**
- * Where the owner saw the black dots (2026-11-16): a hole's rim, looked into from the front at [HOLE_PITCH_DEGREES]
+ * Where black-dot rendering artifacts occurred (2026-11-16): a hole's rim, looked into from the front at [HOLE_PITCH_DEGREES]
  * above the face it is cut in, that face picked. The flat face facing up that a hole's wall meets at its top, and the
  * camera on it; null where the model has no such hole.
  */

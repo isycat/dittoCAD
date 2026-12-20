@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The edit-and-measure loop of kernel work, in a cloud container, never on the owner's PC: a kernel change compiled
+# The edit-and-measure loop of kernel work, in a cloud container, never on a desktop PC: a kernel change compiled
 # incrementally and a sample of the face-move corpora's cases made with it, in seconds rather than minutes.
 #
 #   tools/kernel-loop.sh start <folder of corpus yamls> <folder of STEP files> [heap]

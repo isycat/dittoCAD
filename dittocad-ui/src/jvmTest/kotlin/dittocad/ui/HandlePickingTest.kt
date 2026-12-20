@@ -112,7 +112,7 @@ class HandlePickingTest {
 
     @Test
     fun theMoveHandleShowsWhateverTheHandleSettingFarFromThePointerToo() = uiTest {
-        // The view menu's handle setting is for sizes; the move handle is not one of them (owner report 305).
+        // The view menu's handle setting is for sizes; the move handle is not one of them (regression case 305).
         val frames = Frames()
         sample.view.select(Selection.Feature(hole))
         Workspace(sample, modelDrawing = frames.drawing).let { made -> setContent { DittoScreen(made) } }

@@ -23,7 +23,7 @@ class ToolButtonWordsTest {
         assertEquals("Apply (Ctrl+Enter)", toolButtons(OpenTool.Reach, keys).first.tip, "the tooltip follows the user's keys")
     }
 
-    /** Owner report 695: Apply is drawn as every main action is, filled in the accent; Cancel as a plain one. */
+    /** Regression case 695: Apply is drawn as every main action is, filled in the accent; Cancel as a plain one. */
     @Test
     fun applyIsTheMainActionAndCancelAPlainOne() {
         listOf(OpenTool.Reach, OpenTool.PickFace, OpenTool.PickCurves).forEach { tool ->

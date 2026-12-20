@@ -21,7 +21,7 @@ import kotlin.test.assertTrue
 
 /**
  * A region picked in a sketch shows its own inspector: its area, perimeter and holes, and Extrude, Cut and Revolve of
- * it (owner report 197). The sweeps act on profiles: the regions picked, or every region of a sketch picked whole, and
+ * it (regression case 197). The sweeps act on profiles: the regions picked, or every region of a sketch picked whole, and
  * none is named as an operation on the sketch (report 265).
  */
 @OptIn(ExperimentalTestApi::class)

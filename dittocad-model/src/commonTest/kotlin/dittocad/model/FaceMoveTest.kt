@@ -69,7 +69,7 @@ class FaceMoveTest {
         assertNear(40.0 * 40.0 * 15.0, volume(pushed), "pushed down 5 mm")
     }
 
-    /** The owner's report: dragging one piece of a face a cut split moves that piece alone. */
+    /** The reference report: dragging one piece of a face a cut split moves that piece alone. */
     @Test
     fun onePieceOfASplitFaceMovesAloneAndTheFaceByItsOwnNameMovesWhole() {
         val pieces = topPieces(evaluate(slotted))

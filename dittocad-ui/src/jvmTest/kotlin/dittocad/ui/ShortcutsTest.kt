@@ -16,7 +16,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Owner report 585: shortcuts reach the keymap whatever has the keyboard, and a click never leaves a control holding it
+ * Regression case 585: shortcuts reach the keymap whatever has the keyboard, and a click never leaves a control holding it
  * (Ctrl+Space opened a document after a cancelled click there).
  */
 @OptIn(ExperimentalTestApi::class)

@@ -37,14 +37,14 @@ tasks.named<Test>("jvmTest") {
 }
 
 tasks.register<Test>("f3dSamples") {
-    description = "Reads every .f3d in -Pf3d=<folder> (default D:/workspace/zz-scratch/f3d) and checks each entry against its CRC-32."
+    description = "Reads every .f3d in -Pf3d=<folder> (default build/f3d-samples) and checks each entry against its CRC-32."
     group = "verification"
     val jvmTest = tasks.named<Test>("jvmTest")
     testClassesDirs = jvmTest.get().testClassesDirs
     classpath = jvmTest.get().classpath
     useJUnitPlatform()
     filter { includeTestsMatching(f3dSamples) }
-    systemProperty("dittocad.f3d.samples", providers.gradleProperty("f3d").getOrElse("D:/workspace/zz-scratch/f3d"))
+    systemProperty("dittocad.f3d.samples", providers.gradleProperty("f3d").getOrElse("build/f3d-samples"))
     testLogging.showStandardStreams = true
     outputs.upToDateWhen { false }
 }

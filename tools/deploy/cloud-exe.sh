@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the portable Windows exe in a Linux cloud container, so the owner's PC only downloads, installs and checks it
+# Builds the portable Windows exe in a Linux cloud container, so a desktop PC only downloads, installs and checks it
 # (tools/deploy/install-cloud-exe.ps1). The exe is the one deploy-exe.ps1 packs on Windows: the app's jar, a Java runtime
 # linked for Windows from Azul's JDK (the build's JDK release, from foojay, on cdn.azul.com) and Portable.cs's stub
 # compiled by Mono; wgpu's library is built for Windows with Rust's MinGW target.

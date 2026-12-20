@@ -23,7 +23,7 @@ import kotlin.test.assertTrue
 /**
  * A fillet a file holds along a curved edge is a B-spline face between arcs of its radius, and is a fillet all the
  * same: any face of it deleted takes the whole fillet off, its straight pieces and its turns, and leaves the sharp edge
- * (owner report 425, the owner's door stop: every patch of its fillets refused; geometry defined in a STEP file is
+ * (regression case 425, the reference door-stop STEP fixture: every patch of its fillets refused; geometry defined in a STEP file is
  * never invalid).
  */
 class SweptFilletDeleteTest {

@@ -18,7 +18,7 @@ import dittocad.viewport.standingAt
 import kotlin.math.sign
 
 /**
- * The size typed to move a picked face that nothing sizes yet, as its press-pull handle moves it (owner report 629): a
+ * The size typed to move a picked face that nothing sizes yet, as its press-pull handle moves it (regression case 629): a
  * round face's radius, drawn as its own size is and typed there, which the handle's tap opens too; any other face's
  * distance to move, opened by the tap. [shown] is what [handlesShown] gives now, found once by the caller.
  */
@@ -143,7 +143,7 @@ internal fun typableSizes(
 
 /** What a size at a point would be drawn over: the picked faces count as most in the way, then the rest of their bodies. */
 internal fun overOf(session: Session, aim: Aim): (Vec3) -> Over {
-    // Worked out once for each selection and scene, not each frame the view turns (owner report 628).
+    // Worked out once for each selection and scene, not each frame the view turns (regression case 628).
     val (picked, bodies) = session.view.highlighted.setsOf(highlightedFaces(session, session.view.selection))
     return { point ->
         val drawn = aim.drawnAt(point)

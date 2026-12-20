@@ -9,7 +9,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * The wheel zooms the view a step a notch (owner report 270), counted in notches on every platform: the browser's
+ * The wheel zooms the view a step a notch (regression case 270), counted in notches on every platform: the browser's
  * pixels are made notches by compose-lib's wheelNotches, the desktop's already are.
  */
 @OptIn(ExperimentalTestApi::class)

@@ -15,7 +15,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * Every origin a feature is placed by has the move handle (owner report 263): a draft's neutral plane, a pattern's
+ * Every origin a feature is placed by has the move handle (regression case 263): a draft's neutral plane, a pattern's
  * centre, a principal plane a mirror or a cut names; each moves only where moving it changes something, and a drag
  * writes the origin that places it.
  */

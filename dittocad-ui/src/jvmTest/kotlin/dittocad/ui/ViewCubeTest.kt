@@ -83,7 +83,7 @@ class ViewCubeTest {
     @Test
     fun eachArrowTurnsTheViewTheWayItPointsAQuarterTurn() {
         // How far round the screen, anticlockwise, the X axis is drawn: the view turning anticlockwise turns what it
-        // shows clockwise on the screen, as turning a camera does (owner report 159).
+        // shows clockwise on the screen, as turning a camera does (regression case 159).
         fun xAngle(camera: Camera) = camera.onScreen(Vec3.X).let { atan2(it.y, it.x) }
         val bottom = front.turnedTo(-Vec3.Z)
         for (camera in listOf(top, bottom)) {

@@ -50,11 +50,11 @@ class HoldListTest {
         val body = session.view.shown.bodies.single()
         val face = FaceKey(body.id, body.body.faces.first())
         val wholes = session.wholesOf(listOf(Pick.OnFace(face)))
-        // The volume once, as its row in the elements panel: never a volume and an element of one name (owner report 698).
+        // The volume once, as its row in the elements panel: never a volume and an element of one name (regression case 698).
         assertEquals(listOf<Selection>(Selection.Feature(made.second)), wholes)
         val look = session.wholeLook(wholes.single())
         val feature = session.part.feature(made.second)
-        assertEquals(WholeLook(feature.name, iconOf(feature), kindOf(feature)), look, "drawn as its row is (owner report 699)")
+        assertEquals(WholeLook(feature.name, iconOf(feature), kindOf(feature)), look, "drawn as its row is (regression case 699)")
         assertTrue(session.wholesOf(emptyList()).isEmpty(), "nothing under the press, nothing it is in")
     }
 

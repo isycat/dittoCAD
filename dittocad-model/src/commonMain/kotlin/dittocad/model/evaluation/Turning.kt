@@ -45,7 +45,7 @@ internal class Turning(
     private fun refuse(problem: Problem): Nothing = measures.refuse(problem)
 
     /**
-     * [made] with the turns of faces folded into [feature] applied, one after another, as it is made (owner report 616);
+     * [made] with the turns of faces folded into [feature] applied, one after another, as it is made (regression case 616);
      * each solid where it stands, [own] carrying it into the part.
      */
     fun folded(
@@ -172,7 +172,7 @@ internal class Turning(
     /**
      * [made] with the volumes [feature] makes standing where its location and rotation put them, at its own step: what
      * follows adds to them or cuts from them where they stand, and a cutter left where it is cuts them only where they
-     * meet it there (owner report 662).
+     * meet it there (regression case 662).
      */
     fun standing(feature: Feature, made: Map<BodyId, Body>, linkable: Map<BodyId, Body>): Map<BodyId, Body> {
         if (!feature.moved) return made
@@ -258,7 +258,7 @@ internal class Turning(
         )
         is RotationAxis.Principal -> principalLine(about)
         is RotationAxis.OwnAxis -> ownAxisLine(about, body, face)
-        // Written in the scope's own coordinates, so it goes where the element it is made in goes (owner report 653).
+        // Written in the scope's own coordinates, so it goes where the element it is made in goes (regression case 653).
         is RotationAxis.Fixed -> Line(
             place.point(Vec3(about.origin[0], about.origin[1], about.origin[2])),
             place.direction(Vec3(about.direction[0], about.direction[1], about.direction[2])),

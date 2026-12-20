@@ -85,7 +85,7 @@ class InterfaceWarmUpTest {
     /**
      * The warm-up shows the start page and a part's tab in turn, the tab composing the whole part screen anew as a tab first
      * shown does, counted in the elements panels composed: a second file's tab first shown then runs code run before,
-     * where cold it held the window's thread for 402 to 605 ms on the owner's PC (2026-11-26).
+     * where cold it held the window's thread for 402 to 605 ms on a desktop PC (2026-11-26).
      */
     @Test
     fun theWarmUpComposesAPartTabFirstShownAgainAndAgain() {

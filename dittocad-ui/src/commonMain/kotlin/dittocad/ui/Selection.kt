@@ -96,7 +96,7 @@ sealed interface Selection {
     data class Assembly(val id: AssemblyId) : Selection
 
     /**
-     * Several rows of the elements panel picked together (owner report 323): elements and volumes, each as its own row
+     * Several rows of the elements panel picked together (regression case 323): elements and volumes, each as its own row
      * stands for it, in the order they were picked; never fewer than two.
      */
     data class Rows(val rows: List<Selection>) : Selection
@@ -236,7 +236,7 @@ fun featureOf(selection: Selection): FeatureId? = when (selection) {
 /** [selection] in words, for the status line: "Top face of plate", "3 faces", "Volume block", "Element through hole". */
 fun describe(session: Session, selection: Selection): String? = when (selection) {
     Selection.Empty -> null
-    // Named as a person says them (the owner's audit): "Top face of block", "Edge between top and front faces of block".
+    // Named as a person says them (the reference audit): "Top face of block", "Edge between top and front faces of block".
     is Selection.Faces -> selection.faces.singleOrNull()?.let { faceInWords(session, it) } ?: "${selection.faces.size} faces"
     is Selection.Edges -> selection.edges.singleOrNull()?.let { edgeInWords(session, it) } ?: "${selection.edges.size} edges"
     is Selection.Vertices -> selection.vertices.singleOrNull()?.let { vertexInWords(session, it) } ?: "${selection.vertices.size} vertices"

@@ -8,7 +8,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** The editor's help (owner report 113): tokens to colour a script by, and what may be written at a caret. */
+/** The editor's help (regression case 113): tokens to colour a script by, and what may be written at a caret. */
 class AssistTest {
     private val scripts = KotlinScripts()
 

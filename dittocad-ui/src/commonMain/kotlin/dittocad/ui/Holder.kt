@@ -6,7 +6,7 @@ import dittocad.model.document.PartId
 
 /**
  * What holds settings among what is picked: a part, an assembly, or a feature of the part open; an instance's are its
- * source's, so it stands for its source (owner report 623).
+ * source's, so it stands for its source (regression case 623).
  */
 internal sealed interface Holder {
     data class OfPart(val id: PartId) : Holder

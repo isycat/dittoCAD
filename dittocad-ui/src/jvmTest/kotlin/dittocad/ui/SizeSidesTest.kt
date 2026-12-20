@@ -25,7 +25,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * A picked face's sizes are set off outside the part from every side it is seen from (owner report 112): never over
+ * A picked face's sizes are set off outside the part from every side it is seen from (regression case 112): never over
  * it, never on its edge; seen nearly edge-on they go to the side the face looks out of the part; too short to read,
  * they are not drawn.
  */
@@ -150,7 +150,7 @@ class SizeSidesTest {
         val project = projectorOf(camera)
         val along = Annotation.Span(Vec3(0.0, 0.0, 0.0), Vec3(70.0, 0.0, 0.0), -Vec3.Z, "70", -Vec3.Y)
         assertNull(spanLine(along, project, Density(1f), sightOf(camera)))
-        // Shorter than its two arrows, a size is still drawn (owner report 150), its arrows pointing in from outside.
+        // Shorter than its two arrows, a size is still drawn (regression case 150), its arrows pointing in from outside.
         val short = Annotation.Span(Vec3(0.0, 0.0, 0.0), Vec3(0.0, 0.0, 2.0), -Vec3.Y, "2", -Vec3.X)
         val length = project(short.to)!! - project(short.from)!!
         assertTrue(length.getDistance() in MIN_PX..ARROWS_PX, "a 2 mm line is ${length.getDistance()} px here")

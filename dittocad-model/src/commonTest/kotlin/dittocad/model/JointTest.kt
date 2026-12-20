@@ -155,7 +155,7 @@ class JointTest {
         val at = moved.getValue(p2)
         assertTrue(((at.point(Vec3(100.0, 50.0, 0.0)) - Vec3(20.0, 20.0, 0.0)) cross Vec3.Z).length < 1e-6, "still on the axis")
         assertEquals(before.z + 20.0, at.point(grabbed).z, 0.1, "risen about as far as it was pulled up")
-        // The first part moves as any other (owner report 654), as its joint lets it: up the pin's axis.
+        // The first part moves as any other (regression case 654), as its joint lets it: up the pin's axis.
         val first = assertNotNull(Joining.dragged(joined, bodies, emptyMap(), Pull(p1, Vec3.ZERO, Vec3(0.0, 0.0, 5.0))))
         assertEquals(5.0, first.getValue(p1).point(Vec3.ZERO).z, 0.1, "the first part moved")
     }

@@ -86,7 +86,7 @@ class ContextPicksTest {
 
     @Test
     fun aHeldClickAddsAnEdgeAsAClickDoes() = uiTest {
-        // Owner report 394: a click held a while before it is let go is a click to every tool, a chamfer's edges too.
+        // Regression case 394: a click held a while before it is let go is a click to every tool, a chamfer's edges too.
         val (part, chamfer) = Part().adding("block", block).first.adding(
             "chamfer",
             BlendFeature(listOf(EdgeReference(FaceReference("F1.bottom"), FaceReference("F1.side0"))), "2 mm", BlendShape.CHAMFER),

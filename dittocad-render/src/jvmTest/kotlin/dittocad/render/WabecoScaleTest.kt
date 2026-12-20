@@ -18,10 +18,10 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** The owner's Wabeco support, as the viewport sees it: 58 bodies. */
+/** The reference Wabeco support, as the viewport sees it: 58 bodies. */
 private const val BODIES = 58
 
-/** A 4K screen, as the owner's. */
+/** A 4K screen, as the reference. */
 private const val WIDTH = 3840
 private const val HEIGHT = 2160
 

@@ -279,7 +279,7 @@ fun Part.movingInto(item: Selection, into: ElementId?): Part? = when (item) {
 }
 
 /**
- * Whether what is picked on the model, faces, edges or corners, lives in [item]'s row (owner report 257): made by that
+ * Whether what is picked on the model, faces, edges or corners, lives in [item]'s row (regression case 257): made by that
  * volume, or by a volume inside that element. Its row and those of the elements round it light faintly to say where.
  */
 fun Session.holdsPick(item: Selection): Boolean {
@@ -324,7 +324,7 @@ fun Session.placing(item: Selection, drop: Drop.Beside): Part? = (place(item, dr
 
 /**
  * Where [item] put beside the row [drop] names would go: there, unless what it builds on, or what builds on it, would
- * keep it from standing there once the part is ordered again (owner report 315: dragging respects the dependency graph,
+ * keep it from standing there once the part is ordered again (regression case 315: dragging respects the dependency graph,
  * as every operation does). Null where nothing would change, or it cannot go to that level.
  */
 fun Session.place(item: Selection, drop: Drop.Beside): RowPlace? {

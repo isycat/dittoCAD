@@ -75,7 +75,7 @@ class WindowContentTest {
         onNodeWithContentDescription("Edit").performClick()
         assertEquals(ElementId("E1"), bracket.view.editing)
         onNodeWithTag(EDITING_PATH).assertExists()
-        // The tree stands as it did; the context only dims what is outside it (owner report 697).
+        // The tree stands as it did; the context only dims what is outside it (regression case 697).
         assertEquals(listOf("disc extrude", "bore extrude", "plate extrude", "slots extrude"), texts(VOLUME_ROW), "the tree unchanged")
         onNode(hasText("Part 1") and hasAnyAncestor(hasTestTag(EDITING_PATH))).performClick()
         assertEquals(null, bracket.view.editing, "the path goes back to the part")
@@ -84,7 +84,7 @@ class WindowContentTest {
 
     @Test
     fun eachLevelOfTheEditingPathIsMarkedAsWhatItIsSoRepeatedNamesReadApart() = uiTest {
-        // The document titled as its element is named, as an imported part's levels often are (owner report 302).
+        // The document titled as its element is named, as an imported part's levels often are (regression case 302).
         val bracket = Session(BracketModel.document(), "boss")
         Workspace(bracket).let { made -> setContent { DittoScreen(made) } }
         bracket.view.enter(ElementId("E1"))
@@ -132,7 +132,7 @@ class WindowContentTest {
         onNode(hasContentDescription("New drawing") and hasAnyAncestor(hasTestTag("$PANEL:Elements"))).assertDoesNotExist()
         onNodeWithContentDescription(HOST_MENU, substring = true).performClick()
         waitForIdle()
-        // The hamburger holds files and the app alone (owner, 2026-12-02).
+        // The hamburger holds files and the app alone.
         onNodeWithText("Add part").assertDoesNotExist()
         onNodeWithText("New drawing").assertDoesNotExist()
     }
@@ -334,7 +334,7 @@ class WindowContentTest {
         waitForIdle()
         val listed = checkNotNull(session.view.through).picks
         assertTrue(listed.size >= 2, "the top and what is under it: $listed")
-        // Letting go is a click as any other (owner report 394): the top is picked, and the list stays to pick through.
+        // Letting go is a click as any other (regression case 394): the top is picked, and the list stays to pick through.
         assertEquals(selectionOf(listed[0]), session.view.selection, "letting go picks what a click picks")
         onNodeWithTag("$THROUGH:1").performMouseInput { moveTo(center) }
         assertEquals(selectionOf(listed[1]), session.view.pointing, "pointing at an entry lights it")
@@ -351,7 +351,7 @@ class WindowContentTest {
         setContent { DittoScreen(workspace) }
         val view = onNodeWithContentDescription("model view")
         val size = view.fetchSemanticsNode().size
-        // On the middle of the plate's top front edge (owner report 286).
+        // On the middle of the plate's top front edge (regression case 286).
         val pixel = checkNotNull(session.view.camera.project(dittocad.kernel.math.Vec3(35.0, 0.0, 20.0), size.width, size.height)).pixel
         view.performMouseInput {
             moveTo(Offset(pixel.x.toFloat(), pixel.y.toFloat()))
@@ -427,7 +427,7 @@ class WindowContentTest {
         assertEquals(Projection.ORTHOGRAPHIC, session.view.camera.projection, "framing keeps the choice")
         workspace.newDocument()
         assertEquals(Projection.ORTHOGRAPHIC, checkNotNull(workspace.front).view.camera.projection, "a new part takes the choice")
-        // The lasting preferences are in Settings, View, not in the eye's menu (owner report 499), but for what the
+        // The lasting preferences are in Settings, View, not in the eye's menu (regression case 499), but for what the
         // view orbits about, which the menu keeps too (owner, 2026-11-19).
         onNodeWithTag(VIEW_MENU).performClick()
         listOf("Show only significant sizes", "Handles", "Smooth edges", "Selection through objects")
@@ -675,5 +675,5 @@ private const val HOST_MENU = "The menu"
 private val NARROW_WIDTH = 700.dp
 private val NARROW_HEIGHT = 600.dp
 
-/** What the editing path marks its first levels as (owner report 302); the document is on its tab, not here. */
+/** What the editing path marks its first levels as (regression case 302); the document is on its tab, not here. */
 private val PATH_LEVELS = listOf("Part", "Element")

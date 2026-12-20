@@ -12,7 +12,7 @@ import dittocad.model.document.renumbered
 import dittocad.model.evaluation.FeatureOutcome
 
 /**
- * A part copied, pasted anywhere outside a sketch as a part of its own beside the rest, named for it (owner report 239).
+ * A part copied, pasted anywhere outside a sketch as a part of its own beside the rest, named for it (regression case 239).
  * A part's ids are its own, so the copy keeps them all.
  */
 class CopiedPart(private val part: Part) : Copied {
@@ -30,7 +30,7 @@ class CopiedPart(private val part: Part) : Copied {
 /**
  * Elements and volumes copied out of a part: [top], an element with all it holds or a volume alone, and what it [holds].
  * Pasted in the part being edited, outside a sketch, into the element being edited there; every one gets an id of its
- * own, and what they name of each other names the copies (owner report 239).
+ * own, and what they name of each other names the copies (regression case 239).
  */
 class CopiedPieces(private val from: Part, private val top: Selection, private val holds: Part) : Copied {
     override fun pastesIn(workspace: Workspace) = workspace.front?.view?.let { it.inPart && it.sketch.feature == null } == true

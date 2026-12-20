@@ -42,7 +42,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * Owner report 276, for what an edit costs before anything is computed: an evaluation looks again only at what the edit
+ * Regression case 276, for what an edit costs before anything is computed: an evaluation looks again only at what the edit
  * could have changed. The order the steps go in is kept while nothing that decides it is another, a result met with
  * the volumes as it last met them is held against none of them again, and a sketch is shown where it was while it and
  * its plane stand. Counted, never timed: on a part of 1,000 elements this was most of what every edit cost.

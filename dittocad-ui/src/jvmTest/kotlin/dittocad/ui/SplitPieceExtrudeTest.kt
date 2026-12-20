@@ -8,7 +8,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Extruding one piece of a face a cut split acts on that piece alone (owner report 313), whether or not the piece was
+ * Extruding one piece of a face a cut split acts on that piece alone (regression case 313), whether or not the piece was
  * extended or cut first: the sample plate's end face, split in two by the hole, each piece by itself.
  */
 class SplitPieceExtrudeTest {

@@ -47,7 +47,7 @@ class ConstructionWithPicksTest {
 
     @Test
     fun aPlanesRowPickedWithCtrlJoinsAFacePickedOnTheModel() {
-        // Owner report 520: a face picked on the model, then the plane's row with Ctrl, for the line where they meet.
+        // Regression case 520: a face picked on the model, then the plane's row with Ctrl, for the line where they meet.
         val plane = across()
         val isDatum = { id: dittocad.model.document.FeatureId -> id in sample.evaluation.datums }
         view.select(Pick.OnFace(top))

@@ -70,7 +70,7 @@ fun Part.isWithin(level: ElementId?, around: ElementId?): Boolean =
 
 /**
  * [feature] as one feature per level its references lie at, each restricted to the references there and made at that
- * level as [levelFor] says (owner report 452: a fillet across two elements becomes one in each);
+ * level as [levelFor] says (regression case 452: a fillet across two elements becomes one in each);
  * one alone where they all lie at one level.
  */
 fun Part.byLevel(feature: Feature, evaluation: Evaluation): List<Pair<ElementId?, FeatureDefinition>> {

@@ -28,7 +28,7 @@ import kotlin.test.assertEquals
 /**
  * A sector of a thick ring about x with a wider sector stacked on its end as a shoulder, the edge between the ring's
  * curved outer wall and one of its flat sides rounded, and the edges where the shoulder's face meets the ring rounded
- * smaller: a closed chain of small fillets, one of them running over the end of the big round (a corner of the owner's
+ * smaller: a closed chain of small fillets, one of them running over the end of the big round (a corner of the reference
  * RC buggy file). The wall moved, the big round beside it comes off, and the small fillets laid over it, which round an
  * edge of it, come off first and go back after it. (The small fillet over the big round alone is left out: where it
  * runs into the wall and the side its end is taken by the last digits of the body, docs/kernel.md, Fillets.)

@@ -26,7 +26,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
-/** The owner's report 27: rays, planes through three points, and extrusions up to slanted planes and to faces. */
+/** The reference report 27: rays, planes through three points, and extrusions up to slanted planes and to faces. */
 class UnboundedTest {
     private fun evaluate(part: Part): Evaluation = Evaluator().evaluate(part)
 

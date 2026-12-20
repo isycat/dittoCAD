@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The check before a push, run in a cloud container, never on the owner's PC: lint and the JVM tests of the modules this
+# The check before a push, run in a cloud container, never on a desktop PC: lint and the JVM tests of the modules this
 # branch changed since origin/dev and of every module that depends on them, the Wasm compile of the common ones, and,
 # when the kernel's own code changed, the kernel gate and the face recount. Green: push.
 #   tools/check.sh                what this branch changed (committed or not)
@@ -11,7 +11,7 @@
 # A change to the build itself checks every module, a moved submodule the modules
 # that use it; the V8 tests and the browser link run only for browser code; config/daily-tests.txt runs only with --full.
 # The kernel gate's cut files are public (FreeCAD library, CC-BY-3.0) and are fetched into dittocad-bench/build/cut-bench
-# once; the door stop is /mnt/project-files/magnet-door-unstop-ajarifier.step. Ends with tools/check-submodules.sh and
+# once; the door stop is ${DITTOCAD_DOOR_STEP:-}. Ends with tools/check-submodules.sh and
 # a count of the work done: Gradle tasks executed and tests run. Exits 0 only when green.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
@@ -158,7 +158,7 @@ fi
 
 if [ "$kernel" -eq 1 ]; then
   cuts=dittocad-bench/build/cut-bench
-  door=/mnt/project-files/magnet-door-unstop-ajarifier.step
+  door=${DITTOCAD_DOOR_STEP:-}
   mkdir -p "$cuts"
   library=https://raw.githubusercontent.com/FreeCAD/FreeCAD-library/master
   for file in "Electrical%20Parts/Motors/DC%20motor/Mabuchi-Encoder/DCMotorEncoder.step" "Generic%20objects/beer_bottle.step" \

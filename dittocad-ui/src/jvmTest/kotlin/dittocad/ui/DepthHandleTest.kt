@@ -12,7 +12,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * An extrusion's depth has a handle (owner report 203): a new one, selected as it is made, shows the handle that drags
+ * An extrusion's depth has a handle (regression case 203): a new one, selected as it is made, shows the handle that drags
  * its depth from wherever it is seen, and the inspector edits the same depth.
  */
 @OptIn(ExperimentalTestApi::class)

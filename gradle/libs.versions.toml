@@ -27,14 +27,14 @@ lwjgl = "3.4.3"
 
 [libraries]
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
-# YAML for dittoCAD's files (owner, 2026-12-02: never JSON): read by snakeyaml-engine's multiplatform port, Apache 2.0.
+# YAML for dittoCAD's files (YAML, never JSON): read by snakeyaml-engine's multiplatform port, Apache 2.0.
 snakeyaml-engine-kmp = { module = "it.krzeminski:snakeyaml-engine-kmp", version = "4.0.1" }
 kotlinx-coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "kotlinx-coroutines" }
 compose-foundation = { module = "org.jetbrains.compose.foundation:foundation", version.ref = "compose" }
 compose-ui-test = { module = "org.jetbrains.compose.ui:ui-test", version.ref = "compose" }
 compose-material3 = { module = "org.jetbrains.compose.material3:material3", version.ref = "material3" }
 compose-icons = { module = "org.jetbrains.compose.material:material-icons-extended", version.ref = "materialIcons" }
-# The owner's component library, built from the compose-lib submodule (settings.gradle.kts substitutes it).
+# The reference component library, built from the compose-lib submodule (settings.gradle.kts substitutes it).
 compose-lib = { module = "com.github.isycat:compose-lib", version = "v1.0.2" }
 # The registry on Windows, at the version compose-lib uses.
 jna-platform = { module = "net.java.dev.jna:jna-platform", version = "5.14.0" }

@@ -9,7 +9,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
- * A document saved as a project for version control (owner report 515, decision 16): the same model as one file, split
+ * A document saved as a project for version control (regression case 515, decision 16): the same model as one file, split
  * so a diff or a merge touches only what changed. Every file is a `.dittocad` file of YAML ([Yaml]), nothing else.
  *
  * - The project's own file, at the top: [ROOT], or `<name>.dittocad` (both supported), the document less its parts and
@@ -22,7 +22,7 @@ import kotlinx.serialization.json.jsonPrimitive
  * [PART] and the project's file list the ids of their top-level elements and features, parts and assemblies in the order the one file holds them, so
  * the project reads back to the document it was written from, as [DocumentFormat.encode] writes it.
  *
- * Names are safe and never collide (owner, 2026-12-02): a part's, an assembly's or an element's is a slug of its name, ASCII
+ * Names are safe and never collide: a part's, an assembly's or an element's is a slug of its name, ASCII
  * lowercase letters and digits joined by `-`, then `_` and its id the same way ([nameOf]), so no name can climb out of
  * the project, be a reserved device name, hold a quote, a space or a separator, or differ from another by case alone.
  * The fixed names hold no `_`, so no generated name is ever one of them; two things whose ids make the same name in one

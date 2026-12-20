@@ -16,7 +16,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Each column has a stack of panels at its top and one at its bottom, kept where they are put (owner report 325); the
+ * Each column has a stack of panels at its top and one at its bottom, kept where they are put (regression case 325); the
  * inspector stands down with nothing selected unless the settings keep it (324).
  */
 @OptIn(ExperimentalTestApi::class)

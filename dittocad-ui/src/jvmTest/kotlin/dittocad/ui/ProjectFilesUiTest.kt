@@ -14,7 +14,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * A document saved as a project for version control and opened from it, as the window does (owner report 515,
+ * A document saved as a project for version control and opened from it, as the window does (regression case 515,
  * decision 16; FEAT-21 to FEAT-24): `project.dittocad` or `<name>.dittocad` at the top, every file YAML.
  */
 class ProjectFilesUiTest {

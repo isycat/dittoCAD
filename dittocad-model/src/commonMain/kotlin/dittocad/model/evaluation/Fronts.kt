@@ -91,7 +91,7 @@ internal fun Kept<List<Any?>, String>.written(owner: Any, parts: List<Any?>): St
  * each definition's sizes read, what each element depends on, and the cache keys of every sketch, element and level,
  * each kept with the parts it was built from. An evaluation builds a key again only where one of its parts is another,
  * so what an edit costs before anything is computed does not grow with how long every other definition is written out
- * (owner report 276): a key is the whole definition as text, and building and hashing one for each element was most of
+ * (regression case 276): a key is the whole definition as text, and building and hashing one for each element was most of
  * what was left of an evaluation that changes nothing.
  */
 internal class Fronts {

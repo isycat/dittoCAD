@@ -22,7 +22,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Owner report 276: an edit computes anew only the features it reaches. A feature's result stands while what its
+ * Regression case 276: an edit computes anew only the features it reaches. A feature's result stands while what its
  * computation saw of the bodies before it still holds, so a cut is not computed again because a volume it lies clear of
  * changed; and what an evaluator makes after any run of edits is what a fresh one makes of the same part.
  */

@@ -455,7 +455,7 @@ object Interference {
             // What is in both is an overlap however thin (owner), but for what lies within the accuracy the file holds the
             // two to, which is where they touch (decisions, 2026-11-26).
             // A screw's thread in its tapped hole, the band between the screw at its nominal size and the hole at the
-            // thread's minor size, is no collision (owner report 572).
+            // thread's minor size, is no collision (regression case 572).
             val pieces = overlap.map { it to MassProperties.of(it) }.filter { (_, mass) -> mass.volume > 0.0 }
             val threads = ArrayList<Body>()
             // A piece that is a thread engaged and nothing more is no collision; one about a thread and more is what is left of

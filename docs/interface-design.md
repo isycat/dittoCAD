@@ -1,9 +1,9 @@
 # dittoCAD interface design (M2)
 
 The design the interface is rebuilt to, before it is built (plan §7, §12 M2). It follows the manifesto (§4, §5, §7),
-the owner's decisions (one app on every platform, composable elements edited in place, production grade, nothing
+the reference decisions (one app on every platform, composable elements edited in place, production grade, nothing
 faked) and, where those do not decide, this layout: panels floating over a viewport that fills the window.
-Drafted 2026-11-08 for the owner's review; nothing here is built until it is agreed.
+Drafted 2026-11-08 for the reference review; nothing here is built until it is agreed.
 
 ## Principles
 
@@ -157,7 +157,7 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
   distance drags from its end. Its inspector says what it follows in the part's words. **Unlink**, on such a volume or
   on an element holding one, keeps the outline it sweeps now and lets the face go; offered only where the face is
   there to keep.
-- **Links made by snapping** (owner report 289): whenever a handle is snapped to something, a click on it and then on
+- **Links made by snapping** (regression case 289): whenever a handle is snapped to something, a click on it and then on
   a vertex, an edge, a face or a principal plane, or the move handle's origin point dropped on a vertex or an edge,
   the heads-up place asks "Create link?" with Always, Yes, No and Never, and nothing waits on the answer; the next
   edit takes it as No. Always and Never are kept as "Link when snapping" in Settings, General, where they are changed
@@ -365,7 +365,7 @@ Every tool (move, rotate, scale, and those to come) behaves the same way (owner,
   fill), and space alone separates the sections: no outlines, no horizontal rules. Text at ditto3D's compact sizes in
   the theme's styles: the name 20 sp semi-bold, card titles 12.5 sp semi-bold, every muted line 11 sp, section names
   12 sp bold. Theme colours only, as ditto3D's start lays them out.
-- Every choice a user can make lives in Settings, shipped with the feature that brings it (owner report 289). A quicker
+- Every choice a user can make lives in Settings, shipped with the feature that brings it (regression case 289). A quicker
   place, such as the view menu, may offer a choice too, but never instead of Settings.
 
 ## Style

@@ -437,7 +437,7 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
     private suspend fun openAt(place: String, asked: TimeSource.Monotonic.ValueTimeMark) {
         val placed = files as? PlacedFiles ?: return
         workspace.documents.firstOrNull { it.place == place }?.let { open -> return workspace.show(Tab.Part(open)) }
-        // Its tab opens as it is asked for, before a byte is read (owner, 2026-12-02).
+        // Its tab opens as it is asked for, before a byte is read.
         val reading = workspace.openReading(nameOfPlace(place))
         try {
             show(placed.read(place), asked, reading)
@@ -555,7 +555,7 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         settings: MeshSettings,
         parts: Set<PartId>?,
     ): List<MeshFile> = try {
-        // The window's evaluations and the volumes meshed ahead are read, never made again (owner, 2026-12-02).
+        // The window's evaluations and the volumes meshed ahead are read, never made again.
         val wanted = MeshWanted(form, settings, parts, session.evaluationsAtRest(), session.printMeshes)
         writeMesh(session.document, title, Clock.System.now().toString(), wanted).also {
             wanted.meshes?.let(session::keepPrintMeshes)

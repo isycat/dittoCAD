@@ -16,7 +16,7 @@ import kotlin.test.assertTrue
 /**
  * What a frame of the interface costs the garbage collector while the view is turned or the pointer moves over the
  * model, on every thread together, counted in bytes, never timed: each collection the garbage brings stops or slows
- * the window, and on the owner's Wabeco part G1's young collections were its dropped frames (frame pacing baseline,
+ * the window, and on the reference Wabeco part G1's young collections were its dropped frames (frame pacing baseline,
  * 2026-11-17). The model drawn on the GPU is FrameAllocationTest's; this is the rest of the window.
  */
 @OptIn(ExperimentalTestApi::class)
@@ -133,7 +133,7 @@ class FrameGarbageTest {
         return threads.getThreadAllocatedBytes(threads.allThreadIds).filter { it > 0 }.sum()
     }
 
-    /** [VOLUMES] blocks in rows of ten, as many as the owner's Wabeco support meshes. */
+    /** [VOLUMES] blocks in rows of ten, as many as the reference Wabeco support meshes. */
     private fun blocks(): Session {
         var part = Part()
         repeat(VOLUMES) { i ->

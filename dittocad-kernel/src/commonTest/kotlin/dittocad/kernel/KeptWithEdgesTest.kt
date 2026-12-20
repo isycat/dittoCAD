@@ -18,7 +18,7 @@ import kotlin.test.assertTrue
  * A face cut only in its outline keeps what was worked out of its holes: how each of their edges is drawn in the
  * surface's parameters, and what each hole takes of the face's area. A plate's top with a hundred holes, cut at one
  * corner, is a hundred holes that did not change: its area is the area it had less the corner, and each step of a drag
- * on the owner's column, whose wall holds ninety tooth pockets, summed every pocket's outline again (report 381).
+ * on the reference rack column, whose wall holds ninety tooth pockets, summed every pocket's outline again (report 381).
  */
 class KeptWithEdgesTest {
     private val tolerance = Tolerance.DEFAULT

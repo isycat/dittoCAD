@@ -25,7 +25,7 @@ import kotlin.test.assertNull
 
 /**
  * A sector of a thick ring about x, its curved outer wall rounded small along both its edges with the flat sides (a
- * wall of the owner's RC buggy file). The wall runs smoothly into a fillet along each edge, as a fillet runs into its
+ * wall of the reference RC buggy file). The wall runs smoothly into a fillet along each edge, as a fillet runs into its
  * sides, but it is the wall between them: moved, it moves as a face and the fillets follow it, and it is not resized
  * as a fillet of its own radius between the two.
  */

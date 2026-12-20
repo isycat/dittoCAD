@@ -37,7 +37,7 @@ import kotlin.test.assertTrue
  * a shoulder whose face is flat out past the wall and a cone below it, a web beside the rib: the round's end crosses
  * where the two meet. The small fillets all round the rib's foot are one fillet: the one over the round meets the one
  * along the cone in a mitre where the flat and the cone cross, and those along the cone are pipes rolled along curved
- * edges (a corner of the owner's RC buggy file, which writes those as B-splines). Taken off, they leave the body built
+ * edges (a corner of the reference RC buggy file, which writes those as B-splines). Taken off, they leave the body built
  * without them; taken off with the round round the wall, as a move of the wall does, they leave the rib built sharp.
  */
 class RoundChainOverACreaseTest {

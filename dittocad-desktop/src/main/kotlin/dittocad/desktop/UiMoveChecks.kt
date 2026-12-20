@@ -31,7 +31,7 @@ private const val VOLUME_NEAR = 1e-3
  * `move-past-cutter`: a new document, a box made in it and an upright cylinder cut down through its right side; the
  * box's row clicked, M pressed, its arrow along X dragged the box's length to the left, then a click on nothing in the
  * view. The click confirms the move: the tool closes and the box stays moved. The cutter stays where it is, so the box,
- * clear of it now, has nothing cut from it (owner report 662).
+ * clear of it now, has nothing cut from it (regression case 662).
  */
 internal fun UiRun.movePastCutter(): String {
     val (session, box) = boxDocument()

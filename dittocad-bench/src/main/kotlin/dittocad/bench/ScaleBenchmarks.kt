@@ -30,7 +30,7 @@ private val samplePlate = Booleans.subtract(
     Solids.cylinder(8.0, 40.0, "F3", Frame(Vec3(70.0, 20.0, -10.0), Vec3.X, Vec3.Y)).orThrow(),
 ).orThrow()
 
-/** The cylinder the owner joined: radius 10 mm on the plate's corner, taller than the plate. */
+/** The reference joined cylinder: radius 10 mm on the plate's corner, taller than the plate. */
 private val tallCylinder = Solids.cylinder(10.0, 30.0, "F4").orThrow()
 
 private val joinedPlate = Booleans.union(samplePlate, tallCylinder).orThrow()
@@ -115,7 +115,7 @@ private fun patternedPlate(copies: Int): Part {
     return holed.adding("holes", PatternFeature(cut, Placement.Along(Axis.X, "8 mm"), "$copies", Operation.Cut())).first
 }
 
-/** The owner's join, and the plan's §9 sizes: a Boolean of two bodies of about 1,000 faces, an edit on 500. */
+/** The reference Boolean join, and the plan's §9 sizes: a Boolean of two bodies of about 1,000 faces, an edit on 500. */
 internal fun scaleTimings(): List<Timing> {
     val warm = Evaluator().also { it.evaluate(joinedSample("30 mm")) }
     val heights = generateSequence(1) { it + 1 }.map { "${30.0 + it * STEP} mm" }.iterator()

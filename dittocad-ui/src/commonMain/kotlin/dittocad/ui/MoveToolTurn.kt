@@ -33,7 +33,7 @@ internal fun Session.turnAbout(pick: Pick?): Boolean {
     open.about = about
     open.pivot = null
     open.handle = ToolHandle.ROTATE
-    // The angle opens for typing at once: R, a line clicked, a number typed (owner report 609).
+    // The angle opens for typing at once: R, a line clicked, a number typed (regression case 609).
     view.editingSize = HandleName.TURN_ABOUT_LINE
     return true
 }

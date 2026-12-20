@@ -19,7 +19,7 @@ import dittocad.kernel.topology.over
  * a fillet, with the chain it runs on into, gives back the sharp edges it rounded; a hole or a pocket whose rims are
  * openings in the faces round it is filled, those faces whole again; any other face closes to a point where the faces
  * round it meet, as a corner's small face does. What comes of it is a whole solid or a refusal, never a solid that is
- * not one (owner report 425).
+ * not one (regression case 425).
  */
 object Heals {
     fun deleteFaces(body: Body, faces: Set<FaceName>, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =

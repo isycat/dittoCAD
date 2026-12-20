@@ -9,7 +9,7 @@ import dittocad.viewport.Annotation
 internal fun dragSize(session: Session, shown: List<DrivenSize>): List<Annotation> {
     val held = session.view.dragging ?: return emptyList()
     // The move handle's square moves two coordinates, its origin point three: each shows. A size already shown, as a
-    // picked round face's radius, follows the drag itself and is never drawn twice (owner report 583).
+    // picked round face's radius, follows the drag itself and is never drawn twice (regression case 583).
     return held.all.filter { drag -> shown.none { it.label == sizeLabelOf(drag.handle) } }.flatMap { dragSize(session, it) }
 }
 

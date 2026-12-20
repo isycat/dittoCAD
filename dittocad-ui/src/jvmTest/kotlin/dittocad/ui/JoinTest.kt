@@ -73,7 +73,7 @@ class JoinTest {
         val top = session.view.shown.faces.first { it.face.name.value == "F1.top" && session.view.drawing.partOf(it.body).value == "P1" }
         session.view.select(top)
         session.view.select(round("P1"), adding = true)
-        assertEquals(Selection.Empty, session.view.selection, "a face of the part picked, added, takes the part out (owner report 625)")
+        assertEquals(Selection.Empty, session.view.selection, "a face of the part picked, added, takes the part out (regression case 625)")
         assertTrue(!Workspace(session).runsOnPicks(Commands.JOIN))
     }
 

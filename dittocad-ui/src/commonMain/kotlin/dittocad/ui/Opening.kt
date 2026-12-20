@@ -11,7 +11,7 @@ import dittocad.model.evaluation.makerOf
 
 /**
  * How [selection] opens as an edit context: a part, an element, a sketch, or a feature with a context of its own; null
- * where it has none. A double click on the model or on a row, and Edit on a menu, all open through it (owner report 293).
+ * where it has none. A double click on the model or on a row, and Edit on a menu, all open through it (regression case 293).
  */
 fun opening(session: Session, selection: Selection): (() -> Unit)? {
     val view = session.view
@@ -135,7 +135,7 @@ internal fun lastMaker(session: Session, faces: Set<FaceName>): FeatureId? {
 }
 
 /**
- * A double click on [pick] climbs one level (owner report 292): it selects what the pick belongs to, whole, and opens it
+ * A double click on [pick] climbs one level (regression case 292): it selects what the pick belongs to, whole, and opens it
  * only where that whole was selected already, before the double click's first click or by it. On nothing, it goes back
  * up one edit context. A face of what is not selected selects it first, as every pick does (owner, 2026-11-20); once it
  * is selected, a double click on its face opens the feature that made it, wherever it was made (report 647), and a face

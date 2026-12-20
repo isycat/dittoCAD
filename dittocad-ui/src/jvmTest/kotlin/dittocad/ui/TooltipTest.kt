@@ -12,7 +12,7 @@ import androidx.compose.ui.test.performMouseInput
 import dittocad.model.document.FeatureId
 import kotlin.test.Test
 
-/** Every icon's tooltip names it wherever the pointer is on what it stands for (owner report 216). */
+/** Every icon's tooltip names it wherever the pointer is on what it stands for (regression case 216). */
 @OptIn(ExperimentalTestApi::class)
 class TooltipTest {
     @Test

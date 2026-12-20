@@ -27,7 +27,7 @@ import dittocad.model.evaluation.SourceEdit
 import kotlin.math.roundToInt
 
 /**
- * A problem found running [source], shown where it is in the code (owner report 605): [span] underlined, what [says]
+ * A problem found running [source], shown where it is in the code (regression case 605): [span] underlined, what [says]
  * and how to fix it in a tooltip on a mark at the end of its line, and the [edit] that fixes it, where one is known, a
  * click or Alt+Enter away.
  */

@@ -4,7 +4,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 
-/** The commands that step between tabs by when they were used, as JetBrains' IDEs and VS Code do (owner report 585). */
+/** The commands that step between tabs by when they were used, as JetBrains' IDEs and VS Code do (regression case 585). */
 object TabCommands {
     const val NEXT_TAB = "view.next-tab"
     const val PREVIOUS_TAB = "view.previous-tab"

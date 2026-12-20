@@ -17,7 +17,7 @@ import kotlin.test.assertEquals
 /**
  * A block whose upright edge is rounded, a step cut into the round's foot by a flat face that runs along it, and the
  * edge where that face cut the round rounded smaller: the small fillet runs smoothly into the round along its length,
- * part way round its arc, as a file's fillet laid on a round does (the owner's door stop, its wall face 10 beside
+ * part way round its arc, as a file's fillet laid on a round does (the reference door-stop STEP fixture, its wall face 10 beside
  * round 11). It rides on the round and is no side of it: a wall the round runs into moved, the round is made anew
  * between its two walls and the small fillet after it, on it.
  */

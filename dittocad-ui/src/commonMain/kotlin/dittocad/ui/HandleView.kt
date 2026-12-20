@@ -265,7 +265,7 @@ class HandleGrips {
 @Composable
 fun Modifier.handleGrips(session: Session, grips: HandleGrips): Modifier {
     // The last click let go, so a handle its first click brought under the pointer leaves the second to the model, which
-    // counts the two as a double click (owner report 294); the handle still shows at once. And the handle held.
+    // counts the two as a double click (regression case 294); the handle still shows at once. And the handle held.
     val lastClick = remember { arrayOfNulls<LetGo>(1) }
     val holding = remember { arrayOfNulls<HandleHeld>(1) }
     return pointerSteps(session to grips, PointerEventPass.Initial) { step ->

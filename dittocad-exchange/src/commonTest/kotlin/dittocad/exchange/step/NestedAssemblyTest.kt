@@ -13,7 +13,7 @@ import kotlin.test.assertTrue
  * A nested assembly as many files write one: each product's shape a plain SHAPE_REPRESENTATION, related to the solid's
  * ADVANCED_BREP_SHAPE_REPRESENTATION by a SHAPE_REPRESENTATION_RELATIONSHIP of its own, and each use placed by a
  * transformation between placements in the two shapes. A part used by a sub-assembly that the top assembly uses twice
- * stands twice, each where the two placings composed put it (the wabeco file, owner report 356).
+ * stands twice, each where the two placings composed put it (the wabeco file, regression case 356).
  */
 class NestedAssemblyTest {
     private val box = Solids.box(Vec3(10.0, 4.0, 2.0), "block", Frame.WORLD).orThrow()

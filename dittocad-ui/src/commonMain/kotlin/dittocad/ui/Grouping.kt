@@ -33,7 +33,7 @@ fun Session.canUngroup(): Boolean = part.topOf(membersOf(view.selection)).let { 
 }
 
 /**
- * Groups what is selected into a new element (owner report 323), as one change that undo takes back, and selects it
+ * Groups what is selected into a new element (regression case 323), as one change that undo takes back, and selects it
  * with its name to type over. Every member keeps its id, so whatever links to it or depends on it still does. What a
  * member builds on goes into the element with it, as a chamfer's block does, since an element is made from what it holds
  * alone; where that cannot go with it, nothing is grouped and why is said.
@@ -47,7 +47,7 @@ fun Session.group() {
 }
 
 /**
- * Ungroups what is selected (owner report 323), as one change: each element picked is dissolved, what it held put in its
+ * Ungroups what is selected (regression case 323), as one change: each element picked is dissolved, what it held put in its
  * place, and each volume picked is carried out of the element it is in, unless what stays in the element builds on it:
  * then nothing is ungrouped and why is said. What came out is selected. Editing in place
  * inside an element dissolved goes to what held it.

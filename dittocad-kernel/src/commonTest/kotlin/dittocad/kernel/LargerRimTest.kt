@@ -5,7 +5,7 @@ import kotlin.test.assertEquals
 
 /**
  * A top rim blended by more than the radius of the rounded uprights it runs round, on corners that are not square
- * (owner report 376). The blends ease down to the uprights' radius as they come to each corner
+ * (regression case 376). The blends ease down to the uprights' radius as they come to each corner
  * ([dittocad.kernel.blend.EasedCorner]); mitred, as they were, each fillet's cylinder touched the rounding of the
  * upright beside it at one point, where a crease between them started. Of the 351 such fillets a tenth of a
  * millimetre apart on a hexagon, a parallelogram and a triangle, 103 were refused, which ones turning on the last digits of their sizes ("curves through points where two surfaces touch

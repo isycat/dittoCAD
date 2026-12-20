@@ -36,7 +36,7 @@ data class Notation(
 
     fun length(millimetres: Real): String = measured(decimalOf(millimetres / Real.of(lengthUnit.millimetres), lengthPrecision), 1)
 
-    /** [precision] for lengths: to the micrometre in inches too, where it is to the micrometre (owner report 317). */
+    /** [precision] for lengths: to the micrometre in inches too, where it is to the micrometre (regression case 317). */
     private val lengthPrecision: Precision get() = precision.forLength(lengthUnit)
 
     fun area(squareMillimetres: Real): String =

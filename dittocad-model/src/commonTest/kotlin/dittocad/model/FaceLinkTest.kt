@@ -27,7 +27,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** The owner's report 134: a volume extruded from a picked face stays linked to that face by how it was made. */
+/** The reference report 134: a volume extruded from a picked face stays linked to that face by how it was made. */
 class FaceLinkTest {
     private val plate = BodyId("F1")
     private val pocket = FeatureId("F2")

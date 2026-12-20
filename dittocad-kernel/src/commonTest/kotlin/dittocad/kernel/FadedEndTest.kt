@@ -18,7 +18,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * A blend chosen on part of a tangent chain, the rest left sharp. The blend runs out along the edge it runs on into, its size easing to nothing with no turn and no step, and
+ * A blend chosen on part of a tangent chain, the rest left sharp (regression case 638: "a fillet ending where its edge runs
+ * on smoothly into an edge not filleted is not built yet", and on her shelled part a single arc's fillet that came out
+ * invalid). The blend runs out along the edge it runs on into, its size easing to nothing with no turn and no step, and
  * leaves that edge sharp from there on: a fillet's run-out is tangent to the fillet, to both faces and, at its point, to
  * the edge; a chamfer's to the chamfer.
  */

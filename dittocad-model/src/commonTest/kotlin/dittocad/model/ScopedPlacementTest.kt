@@ -57,7 +57,7 @@ class ScopedPlacementTest {
     private fun Part.level(definition: FeatureDefinition, asked: ElementId? = null) =
         levelFor(definition, asked, Evaluator().evaluate(this))
 
-    /** The owner's case: a plate and a block in one element, the block's top edges filleted with nothing else involved. */
+    /** The reference case: a plate and a block in one element, the block's top edges filleted with nothing else involved. */
     @Test
     fun aFeatureOnOneChildGoesInWithIt() {
         val (holding, element) = Part().addingElement("element")

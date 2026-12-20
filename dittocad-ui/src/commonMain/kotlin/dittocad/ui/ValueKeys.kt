@@ -20,7 +20,7 @@ import androidx.compose.ui.input.key.type
 val LocalConfirmTool = staticCompositionLocalOf<(() -> Unit)?> { null }
 
 /**
- * The one rule every value field keeps with its keys (owner report 240): Enter takes what is typed, through [take], told
+ * The one rule every value field keeps with its keys (regression case 240): Enter takes what is typed, through [take], told
  * whether Ctrl was held, and leaves the field for [home]; Escape puts the value back, through [putBack], leaves the field for [home], and does what
  * else [escaped] does, as take back the tool the field opened with. The keys bound
  * to Undo and Redo leave the field as Escape does and undo or redo the model (report 576); where what was typed was
@@ -43,7 +43,7 @@ fun Modifier.valueKeys(
         val down = event.type == KeyEventType.KeyDown
         val keys = keysOf(event)?.takeIf { down && history?.takes(it) == true }
         when {
-            // Enter takes the value, changed or not, and confirms the tool open, which ends (owner report 611); then the
+            // Enter takes the value, changed or not, and confirms the tool open, which ends (regression case 611); then the
             // keyboard goes back to the viewport, unless taking it sent the keyboard elsewhere or [refused] what is
             // typed, which stays to be put right (owner, 2026-12-02: a field kept the keyboard after Enter).
             down && (event.key == Key.Enter || event.key == Key.NumPadEnter) -> true.also {

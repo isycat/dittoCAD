@@ -158,7 +158,7 @@ private fun elementsChange(before: List<Element>, after: List<Element>): String 
     }
 }
 
-/** An element's switch turned: its Combine children, or its lock (owner report 487); or what its volume does set. */
+/** An element's switch turned: its Combine children, or its lock (regression case 487); or what its volume does set. */
 private fun switchChange(olds: Map<ElementId, Element>, after: List<Element>): String {
     val switched = after.filter { element -> olds[element.id]?.let { it.joined != element.joined } == true }
     val locked = after.filter { element -> olds[element.id]?.let { it.locked != element.locked } == true }
@@ -279,7 +279,7 @@ private fun operationChange(before: Operation, after: Operation, name: String): 
 }
 
 /**
- * A grouping or an ungrouping (owner report 323): "Group into element 1", "Ungroup boss", "Ungroup 3". Nothing but where
+ * A grouping or an ungrouping (regression case 323): "Group into element 1", "Ungroup boss", "Ungroup 3". Nothing but where
  * elements and volumes stand changed, with one element made that everything moved went into, or every one moved going
  * further out, and any element gone dissolved.
  */

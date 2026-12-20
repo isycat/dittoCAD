@@ -16,7 +16,7 @@ const val OPENING_WINDOW = "Opening the window"
 val OPENING_STEPS = listOf(OPENING_WORKSPACE, OPENING_WINDOW)
 
 /**
- * The face of dittoCAD's opening card, drawn by compose-lib as the owner's apps draw theirs, laid out as ella's mockup:
+ * The face of dittoCAD's opening card, drawn by compose-lib as other host apps draw theirs, laid out as the design mockup:
  * the name, "ditto" in the text colour and "CAD" in the accent, with the icon over its end, screen-blended onto it.
  */
 fun dittoCard(): SplashArt {
@@ -37,7 +37,7 @@ fun dittoCard(): SplashArt {
 }
 
 /**
- * The opening card's icon: ella's art, scaled by the build (`AppIcon.kt`) and read here as an image, so the card has it
+ * The opening card's icon: the app icon artwork, scaled by the build (`AppIcon.kt`) and read here as an image, so the card has it
  * from its first frame rather than after Skia starts.
  */
 fun cardIcon(): BufferedImage {

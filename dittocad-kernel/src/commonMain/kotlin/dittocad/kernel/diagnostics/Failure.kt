@@ -147,7 +147,7 @@ internal inline fun <T> about(faces: List<FaceName>, at: () -> Vec3, block: () -
 
 /**
  * [what] went wrong followed by its [cause], as `what: cause`; [what] alone where the cause says nothing it does not,
- * every word of it already in [what], so no failure says its reason twice (owner report 694).
+ * every word of it already in [what], so no failure says its reason twice (regression case 694).
  */
 fun withCause(what: String, cause: String): String = if (wordsOf(cause).all(wordsOf(what)::contains)) what else "$what: $cause"
 

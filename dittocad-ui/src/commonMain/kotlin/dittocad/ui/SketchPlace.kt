@@ -64,7 +64,7 @@ fun placeAt(aim: Aim, pixel: Offset, datums: Datums, reaches: (FaceKey) -> Boole
 /**
  * How far along each of its axes a plane through the origin is drawn while a sketch is placed: as far as [PLACING_SHARE]
  * of the view's height at the origin, so the three stay small, apart and in sight at any zoom and with any model, never
- * filling the view (owner report 493).
+ * filling the view (regression case 493).
  */
 fun placingSize(camera: Camera): Double {
     val depth = if (camera.orthographic) camera.distance else maxOf((Vec3.ZERO - camera.eye) dot -camera.facing, NEAREST)

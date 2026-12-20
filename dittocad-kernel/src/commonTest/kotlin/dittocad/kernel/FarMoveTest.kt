@@ -17,7 +17,7 @@ import kotlin.test.assertTrue
 
 /**
  * A face tried a kilometre out or in, as the search for how far it goes tries it first, is moved or refused: it is
- * never thrown out of, and the machine is not run out of memory (owner report 388). A hole's wall tried a kilometre
+ * never thrown out of, and the machine is not run out of memory (regression case 388). A hole's wall tried a kilometre
  * wider cast rays a kilometre long through its countersink, each sought along at eight places to the millimetre.
  */
 class FarMoveTest {
@@ -88,7 +88,7 @@ class FarMoveTest {
 
     /**
      * How far a face goes is asked through the same fault and answered: the face goes no way, and whoever asked is not
-     * stopped (owner report 397).
+     * stopped (regression case 397).
      */
     @Test
     fun howFarAFaceGoesIsAnsweredThroughAFault() {

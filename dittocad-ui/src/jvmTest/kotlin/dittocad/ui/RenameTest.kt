@@ -31,7 +31,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Everything named is renamed from its own menu, its row shown to rename in (owner report 278); leaving a field being
+ * Everything named is renamed from its own menu, its row shown to rename in (regression case 278); leaving a field being
  * edited for anywhere else confirms it, and the click does what it does (279).
  */
 @OptIn(ExperimentalTestApi::class)

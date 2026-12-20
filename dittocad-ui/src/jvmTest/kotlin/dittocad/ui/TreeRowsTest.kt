@@ -79,7 +79,7 @@ class TreeRowsTest {
         Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         val top = listOf(row(PART_ROW, "bracket"), row(PART_ROW, "41 - Ressort"), row(ASSEMBLY_ROW, "Blocage vertical"))
-        // The owner's case: a part beside an assembly, both at the document's level, their icons in one column.
+        // The reference case: a part beside an assembly, both at the document's level, their icons in one column.
         val topX = top.map { iconX(it) }
         assertEquals(1, topX.distinct().size, "the document's own level in one column: $topX")
         val step = with(density) { 22.dp.toPx() }

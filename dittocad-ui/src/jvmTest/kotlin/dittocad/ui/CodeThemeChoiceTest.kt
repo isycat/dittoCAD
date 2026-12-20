@@ -5,7 +5,7 @@ import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** dittoCAD's code theme (owner report 290): moonshine's themes, isycat at first, earlier choices carried over. */
+/** dittoCAD's code theme (regression case 290): moonshine's themes, isycat at first, earlier choices carried over. */
 class CodeThemeChoiceTest {
     @Test
     fun isycatIsTheThemeAtFirst() = runBlocking {

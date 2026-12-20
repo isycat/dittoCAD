@@ -30,7 +30,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * Owner report 315: a link made by snapping is a dependency like any other. What its place reads applies before what
+ * Regression case 315: a link made by snapping is a dependency like any other. What its place reads applies before what
  * it holds, and a link that would read what reads it is a cycle, found as any other.
  */
 class LinkOrderTest {

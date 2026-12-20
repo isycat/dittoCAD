@@ -18,7 +18,7 @@ import dittocad.code.units.Unit as MeasureUnit
  * The units the interface shows and takes lengths and angles in: the one place that says so. Everything a user reads
  * or types goes through here: how numbers are written, the unit a bare number is taken in, the unit chip, the status
  * line, the steps a drag snaps to. The model keeps millimetres and radians inside, exactly, and 25.4 mm is an inch
- * exactly, so inches are a change here and in the document's own choice of unit (owner report 80), not a rewrite.
+ * exactly, so inches are a change here and in the document's own choice of unit (regression case 80), not a rewrite.
  */
 object Units {
     /** The unit lengths are shown and typed in. */
@@ -31,7 +31,7 @@ object Units {
     val shown: Notation get() = Notation(lengthUnit = length, angleUnit = angle, precision = precision)
 
     /**
-     * The places the document shown sets its sizes to (owner report 317), within what a document may set: at least four,
+     * The places the document shown sets its sizes to (regression case 317), within what a document may set: at least four,
      * a thou's (report 353).
      */
     var decimals: Int by mutableStateOf(Document.DECIMALS)

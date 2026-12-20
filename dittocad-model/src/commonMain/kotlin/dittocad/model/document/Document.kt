@@ -90,7 +90,7 @@ value class ElementId(val value: String) : Comparable<ElementId> {
  * its Combine children, the volumes it makes are one solid wherever they meet, as an add makes them (owner,
  * 2026-11-16); otherwise each stays a volume of its own, as an imported file's solids and an assembly's do. An element
  * with a [link] is an instance of another: it holds nothing of its own, and stands for all its source holds, placed
- * again. Where [locked] (owner report 487), nothing in it, however deep, nor where it stands, can be changed until it
+ * again. Where [locked] (regression case 487), nothing in it, however deep, nor where it stands, can be changed until it
  * is unlocked ([Part.lockedChanged]). Its [operation] is what it does with the one volume all it makes adds up to, as a
  * volume's is (owner, 2026-11-25): a new volume of its own, as it always was where it does not say, or a cut, an add or
  * an intersection of the volumes it meets in what holds it, targets inferred and overridable. Format 138.
@@ -514,9 +514,9 @@ sealed interface Datum {
     }
 
     /**
-     * The point midway between [ends], places on the model named by the faces they lie on (owner report 532): two
+     * The point midway between [ends], places on the model named by the faces they lie on (regression case 532): two
      * corners, or the middle of an edge; or, [along] given, that portion of the way from the first end to the second, a
-     * point part way along a straight edge (owner report 615). It follows them as edits move them, placed among the
+     * point part way along a straight edge (regression case 615). It follows them as edits move them, placed among the
      * features after those that made and changed their faces, as [OnFace] is, and waits while one is not there.
      */
     @Serializable
@@ -649,7 +649,7 @@ sealed interface FeatureDefinition {
     /**
      * The bodies the feature changes whole as the features made before it leave them: those a blend rounds every edge
      * of, those a shell hollows closed all round. It applies after each earlier feature that could change them, as
-     * with [facesRead] (owner report 374).
+     * with [facesRead] (regression case 374).
      */
     val bodiesRead: List<BodyId> get() = emptyList()
 
@@ -664,7 +664,7 @@ sealed interface FeatureDefinition {
 
     /**
      * The definition with [reference] taken away: itself where it does not read the reference, and null where taking
-     * it away leaves the feature nothing to act on, so the feature itself goes (owner report 364).
+     * it away leaves the feature nothing to act on, so the feature itself goes (regression case 364).
      */
     fun without(reference: FeatureReference): FeatureDefinition? = this
 
@@ -699,7 +699,7 @@ fun PlaneReference.relinked(from: FaceLink, to: FaceLink): PlaneReference =
 fun EdgeReference.repointed(from: FaceReference, to: FaceReference): EdgeReference =
     copy(first = first.repointed(from, to), second = second.repointed(from, to))
 
-/** A reference a feature reads that a user can take away, picked on the model (owner report 364). */
+/** A reference a feature reads that a user can take away, picked on the model (regression case 364). */
 sealed interface FeatureReference {
     /** A face, as a shell opens through or a draft tilts. */
     data class Face(val face: FaceReference) : FeatureReference
@@ -1038,7 +1038,7 @@ data class Part(
     /**
      * Adds a feature with a new id to [element], or to the part when that is null; returns the part and the id. Without
      * a [priority] it takes the last place there ([lastPriority]), so it applies after what is already there wherever
-     * dependencies leave a choice (owner report 374).
+     * dependencies leave a choice (regression case 374).
      */
     fun adding(name: String, definition: FeatureDefinition, priority: Int? = null, element: ElementId? = null): Pair<Part, FeatureId> {
         val id = FeatureId("F$nextFeature")

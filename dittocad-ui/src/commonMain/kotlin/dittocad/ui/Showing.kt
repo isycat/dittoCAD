@@ -35,7 +35,7 @@ fun PartView.toolsOf(picked: Selection): Set<FeatureId> {
 
 /**
  * Hides all [shown] holds, or shows it all where all of it is hidden: one press always leaves it alike, a selection
- * partly shown hidden whole (owner report 264). What the hide key and every row's hide button do.
+ * partly shown hidden whole (regression case 264). What the hide key and every row's hide button do.
  */
 fun PartView.toggleHidden(shown: Showing) = setHidden(shown, !isHidden(shown))
 

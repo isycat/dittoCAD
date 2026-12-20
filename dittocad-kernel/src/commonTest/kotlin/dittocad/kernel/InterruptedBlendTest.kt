@@ -27,7 +27,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** Blends along edges that cuts and earlier blends interrupt or end (the owner's reports of 2026-11-11). */
+/** Blends along edges that cuts and earlier blends interrupt or end (the reference reports of 2026-11-11). */
 class InterruptedBlendTest {
     private fun edge(body: Body, a: String, b: String) = Blends.edgesBetween(body, FaceName(a), FaceName(b))
 
@@ -74,7 +74,7 @@ class InterruptedBlendTest {
     }
 
     /**
-     * The owner's block: a slot 10 wide down the whole height of the front face, 5 deep to where its back wall turns half
+     * The reference block: a slot 10 wide down the whole height of the front face, 5 deep to where its back wall turns half
      * round, which splits the front face in two. The top front edge's two pieces chamfered, each stops at the slot's wall.
      */
     @Test
@@ -128,7 +128,7 @@ class InterruptedBlendTest {
     }
 
     /**
-     * The owner's steps on the sample model: the notch stops 5 mm below the top, so the top edge there is whole. A chamfer
+     * The reference steps on the sample model: the notch stops 5 mm below the top, so the top edge there is whole. A chamfer
      * of more than 5 mm reaches down into the notch's end, and one of 12 mm past its sides: both take the chamfer's
      * triangle along the 40 mm, less what of it the notch had already taken.
      */
@@ -244,7 +244,7 @@ class InterruptedBlendTest {
     }
 
     /**
-     * The owner's box: one top edge filleted 2 mm, then three edges that meet at the next corner, one of them ending on
+     * The reference box: one top edge filleted 2 mm, then three edges that meet at the next corner, one of them ending on
      * that fillet, filleted at any radius, less than it, the same or more. The three take what they take of a whole box,
      * a ball rounding their corner, and where the one runs over the earlier fillet's end what both hold is taken once.
      */

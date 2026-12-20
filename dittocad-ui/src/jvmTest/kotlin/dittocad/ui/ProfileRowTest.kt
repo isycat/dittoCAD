@@ -18,7 +18,7 @@ import kotlin.test.assertEquals
 
 /**
  * An extrusion of a sketch shows one Profile row, as an extrusion of a rectangle or a circle does, with the sketch's
- * name as a link that opens it where the rectangle and circle choice stands; no caption, no button (owner report 219).
+ * name as a link that opens it where the rectangle and circle choice stands; no caption, no button (regression case 219).
  */
 @OptIn(ExperimentalTestApi::class)
 class ProfileRowTest {

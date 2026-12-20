@@ -99,7 +99,7 @@ class StepAssembliesTest {
         assertTrue(own.min.distanceTo(unplaced.min) < 1e-6 && own.max.distanceTo(unplaced.max) < 1e-6, "$own against $unplaced")
     }
 
-    /** Owner report 460: sub-assemblies open as assemblies, nested as the file nests them, never as composite elements. */
+    /** Regression case 460: sub-assemblies open as assemblies, nested as the file nests them, never as composite elements. */
     @Test
     fun subAssembliesAreAssembliesNestedAsTheFileNestsThem() {
         val leg = AssemblyUse("leg-1", "Leg")

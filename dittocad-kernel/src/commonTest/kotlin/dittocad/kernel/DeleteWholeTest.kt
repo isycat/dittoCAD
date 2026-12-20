@@ -22,7 +22,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * A face that cannot be deleted alone, and what it goes with (report 425): the hole, pocket or boss it is
+ * A face that cannot be deleted alone, and what it goes with (regression case 425): the hole, pocket or boss it is
  * part of, found from the one face. A delete gives a whole solid or is refused; it never gives a solid that is not one,
  * as deleting the wall of a boss on a file's solid did.
  */
@@ -58,7 +58,7 @@ class DeleteWholeTest {
     /**
      * A chamfer round the top of a block with rounded corners: a flat piece of it cannot go alone, the turn beside it
      * having no corner to end at, and goes with the whole chamfer, which comes off and leaves the rim sharp (owner
-     * report 425: the chamfer round the foot of the owner's part).
+     * regression case 425: the chamfer round the foot of the reference part).
      */
     @Test
     fun aPieceOfAChamferGoesWithTheChamferRoundItsCorners() {
@@ -138,8 +138,8 @@ class DeleteWholeTest {
 
     /**
      * A delete the kernel stops on a fault of its own in, as of a fillet beside a face that nothing bounds, is refused
-     * as that, and the refusal keeps where the fault was: on the owner's file one such fault ended an audit of every
-     * face (report 425). Beside a face whose loop does not close the corner it leaves cannot be walked round, which is
+     * as that, and the refusal keeps where the fault was: on the reference STEP file one such fault ended an audit of every
+     * face (regression case 425). Beside a face whose loop does not close the corner it leaves cannot be walked round, which is
      * refused as a corner that cannot be split, the kernel no longer stopping on it.
      */
     @Test

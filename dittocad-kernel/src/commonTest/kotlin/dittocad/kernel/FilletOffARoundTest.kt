@@ -29,7 +29,7 @@ import kotlin.test.assertEquals
  * slant, coming down the round towards where it leaves the floor, to an upright corner with a square side wall. The
  * fillet round the slanted wall's foot touches the round where the foot stands high on it; further along the strip of
  * round in front of the wall grows narrower than the ball, and the ball rolls off the round onto the floor, part-way
- * along the edge, passing over the strip (the owner's door stop: the radius 4 fillet at the foot of wall 10 over the
+ * along the edge, passing over the strip (the reference door-stop STEP fixture: the radius 4 fillet at the foot of wall 10 over the
  * radius 24 round 55, rolling onto floor 58, laid back when the radius 8 fillet under it is deleted).
  */
 class FilletOffARoundTest {

@@ -21,7 +21,7 @@ import kotlin.test.assertTrue
 
 /**
  * A rim's fillet and the rounding of an upright it runs past both touch the side between them, so they touch each
- * other at one point, and the crease between them leaves that point four ways (owner report 376). Whether the two
+ * other at one point, and the crease between them leaves that point four ways (regression case 376). Whether the two
  * cylinders were found to touch turned on the last digits of their places: rounding leaves one a little way inside the
  * other as often as not, by 1e-13 mm or so, and they were then taken to cross, in two curves 6e-7 mm apart that no
  * tracing can follow. Of rim fillets one and a half times their uprights' radius, 16 of 60 sizes were refused so on a

@@ -327,7 +327,7 @@ private class WindowRun(
     }
 
     /**
-     * A hole's rim looked into with the face it is cut in picked, where the owner saw black dots, saved as a picture
+     * A hole's rim looked into with the face it is cut in picked, where black-dot rendering artifacts occurred, saved as a picture
      * for a person to look at: in the folder `dittocad.windowCheck.pictures` names, or the temporary one.
      */
     private fun holeShot(session: Session) {

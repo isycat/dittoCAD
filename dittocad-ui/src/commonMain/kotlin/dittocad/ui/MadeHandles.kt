@@ -41,7 +41,7 @@ import kotlin.math.sign
 import kotlin.math.sin
 
 /**
- * The handles on what [feature] made, where its number is no extrusion's (owner report 275), one way for every kind:
+ * The handles on what [feature] made, where its number is no extrusion's (regression case 275), one way for every kind:
  * an arrow on a face it made, out along the way that face goes as the number grows, its length the distance that face
  * has gone, each millimetre along it the number's share. A revolve's angle on its end, as far round as a whole turn; a
  * pattern's spacing on its first copy and its count on the far side of its last, along its axis or round it, and round

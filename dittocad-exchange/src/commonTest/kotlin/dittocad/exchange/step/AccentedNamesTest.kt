@@ -3,7 +3,7 @@ package dittocad.exchange.step
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** A name with accents reads exactly, whichever escape a file spells them with, and as plain UTF-8 (owner report 336). */
+/** A name with accents reads exactly, whichever escape a file spells them with, and as plain UTF-8 (regression case 336). */
 class AccentedNamesTest {
     private fun read(written: String): StepValue = StepFile.parse(stepOf(written)).entities.getValue(1).attributes().single()
 

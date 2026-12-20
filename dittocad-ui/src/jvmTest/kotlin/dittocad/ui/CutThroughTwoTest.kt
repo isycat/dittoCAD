@@ -19,7 +19,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * The owner's brief, in the app: one extrusion that cuts, carried through two volumes, cuts both and stays one cut to
+ * The reference brief, in the app: one extrusion that cuts, carried through two volumes, cuts both and stays one cut to
  * edit; the volumes it cuts are found from where it stands, and any of them is kept out, and let in again, by hand.
  */
 @OptIn(ExperimentalTestApi::class)

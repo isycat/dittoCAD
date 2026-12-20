@@ -549,7 +549,7 @@ private class Picture(
     }
 
     /**
-     * The places a press held still at [at] offers to snap to, where it is on a round face (owner report 630): the
+     * The places a press held still at [at] offers to snap to, where it is on a round face (regression case 630): the
      * face's rims' centres and points, then the face, as [roundPlaces] lists them; none elsewhere.
      */
     fun placesAt(session: Session, at: Offset): List<SnapPlace> {
@@ -683,7 +683,7 @@ private class ViewportGestures(private val session: Session, private val picture
     private var heldStill = false
     private var lastClickWhere = Offset.Zero
 
-    // What was selected before the last single click, which a double click's first click changes (owner report 292).
+    // What was selected before the last single click, which a double click's first click changes (regression case 292).
     private var selectedBefore: Selection = Selection.Empty
 
     // How far apart in time and place two clicks make a double click, as the pointer's own configuration says.
@@ -899,9 +899,9 @@ private class ViewportGestures(private val session: Session, private val picture
         // A view turned or moved looks at what is at its middle, whatever point the drag left the camera turning about.
         if (movedView) session.lookingAtMiddle(picture().aim)
         draggingPart = null
-        // A press held still and let go where it went down is a click as any other, to every tool (owner report 394);
+        // A press held still and let go where it went down is a click as any other, to every tool (regression case 394);
         // the list of what was under it stays open, to pick something else there.
-        // A list that chooses what the press is (owner report 630) waits for its choice: letting go clicks nothing.
+        // A list that chooses what the press is (regression case 630) waits for its choice: letting go clicks nothing.
         val choosing = heldStill && session.view.through?.chooses == true
         heldStill = false
         if (!dragging && !choosing) {

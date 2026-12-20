@@ -24,7 +24,7 @@ import kotlin.test.assertTrue
 /**
  * Where a cone meets a cylinder or another cone about its own axis: in circles, by formula. They were traced, and two
  * cones of one slope 0.05 mm apart, a chamfer and the same chamfer moved, ran out of cells with nothing to find
- * (owner report 381). And a traced curve in a region far longer than it is wide, which was lost.
+ * (regression case 381). And a traced curve in a region far longer than it is wide, which was lost.
  */
 class ConeMeetingsTest {
     private val tolerance = Tolerance.DEFAULT

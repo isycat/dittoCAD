@@ -91,7 +91,7 @@ class DoublingBackNearestTest {
     /**
      * A point far off a wide surface models where a search heads from only the few of the spread that may lie nearer
      * than the first nearest found: every one of them within reach was modelled, hundreds to thousands, and a cut
-     * across a file's B-spline asked it of every point the tracing weighed (owner report 402).
+     * across a file's B-spline asked it of every point the tracing weighed (regression case 402).
      */
     @Test
     fun aFarPointModelsFewOfTheSpread() {

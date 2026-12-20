@@ -27,7 +27,7 @@ private const val LOOSE = 3e-4
 
 /**
  * A box whose upright edge between two walls a file wrote in two lines, split at a vertex 0.3 microns off the walls
- * where no other face meets them, as the door stop's wall foot (owner report 632: its bottom face dragged up 0.6 mm,
+ * where no other face meets them, as the door stop's wall foot (regression case 632: its bottom face dragged up 0.6 mm,
  * where its chamfer reached the split, and no further). Two planes meet in one line: the split is no corner, and the
  * two lines are read as the one edge, so the bottom goes up past where the split was.
  */

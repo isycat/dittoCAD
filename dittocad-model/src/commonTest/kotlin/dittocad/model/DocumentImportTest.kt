@@ -21,7 +21,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** Owner report 516: a part imported from another document, kept linked to it, refreshed from afar, not editable but for its parameters. */
+/** Regression case 516: a part imported from another document, kept linked to it, refreshed from afar, not editable but for its parameters. */
 class DocumentImportTest {
     private val file = "C:/parts/bracket.dittocad"
 

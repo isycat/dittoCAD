@@ -34,7 +34,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Owner report 289: a snap asks, and a link made keeps what was snapped where it was snapped to, moved
+ * Regression case 289: a snap asks "Create link?", and a link made keeps what was snapped where it was snapped to, moved
  * the way it was snapped, as its target moves: a move handle's arrow, its origin point dragged, a volume's size and a
  * face's press-pull.
  */

@@ -25,7 +25,7 @@ import kotlin.test.assertTrue
 /**
  * Faces deleted and moved on a solid a file wrote too loosely to be worked on at its own accuracy, an edge of it
  * further than [LOOSEST_FIT] off its face: what the file left loose is not the edit's fault, and stops none (owner
- * report 425: no face of a solid of the owner's file could be deleted, a vertex of it lying a third of a micron off
+ * regression case 425: no face of a solid of the reference STEP file could be deleted, a vertex of it lying a third of a micron off
  * its edge).
  */
 class TooLooseSolidEditTest {

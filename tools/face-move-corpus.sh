@@ -8,8 +8,8 @@
 #
 # Without --all only the representatives run, one a group of drags alike (refusal class, surface, direction, the
 # reference's outcome); --all runs every drag. --write writes each drag made now into the corpus as made: commit it with
-# the change that made it, so it is held from then on. The STEP file is the owner's and stays out of the repository:
-# name it, or in cloud sessions it is taken from the zip of that name under /mnt/project-files. Each drag that runs
+# the change that made it, so it is held from then on. The STEP file is the reference and stays out of the repository:
+# name it, or from any matching zip under ${DITTOCAD_CORPUS_DIR:-build/corpus}. Each drag that runs
 # past the limit (10 s unless given) is written as over, as is one that runs on long past it without stopping. --resume
 # takes the folder of a run that stopped (a long --all run): the cases it wrote are not made again, and its lines are
 # joined with this run's.
@@ -40,7 +40,7 @@ mkdir -p "$out"
 for ((i = 0; i < ${#resume[@]}; i++)); do awk -F'\t' 'NF >= 7' "${resume[$i]}" > "$out/done.$i.tsv"; done
 step="${2:-}"
 if [ -z "$step" ]; then
-  for zip in /mnt/project-files/*.zip; do
+  for zip in "${DITTOCAD_CORPUS_DIR:-build/corpus}"/*.zip; do
     if unzip -l "$zip" 2>/dev/null | grep -qF "$name"; then
       unzip -o -q -j "$zip" "*$name" -d dittocad-bench/build/face-move-corpus/steps
       step="dittocad-bench/build/face-move-corpus/steps/$name"

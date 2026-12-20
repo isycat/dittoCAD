@@ -12,7 +12,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 
 /**
- * Controls hold what their values are (owner report 114): measures in their units, whole and decimal numbers, truths
+ * Controls hold what their values are (regression case 114): measures in their units, whole and decimal numbers, truths
  * and enums' entries, by the type a `val` is written with or else by its value; set, each is written as Kotlin writes it.
  */
 class TypedControlsTest {

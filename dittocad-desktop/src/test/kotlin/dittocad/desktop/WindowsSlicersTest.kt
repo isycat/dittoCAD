@@ -4,7 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * Slicers are found on any drive from what their installers registered, as on the owner's PC (2026-12-13): Bambu Studio,
+ * Slicers are found on any drive from what their installers registered, as on a desktop PC (2026-12-13): Bambu Studio,
  * PrusaSlicer and two versions of Cura on E:, none at the C:\Program Files guesses listed before.
  */
 class WindowsSlicersTest {

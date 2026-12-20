@@ -62,7 +62,7 @@ fun Session.regionGroupsOf(feature: FeatureId): List<List<String>>? {
 
 /**
  * Splits sweep [feature] of a sketch's regions apart from each other into one sweep per group of regions that share
- * edges, side by side in a composed element named as it was (owner report 316), as one change, and selects the element.
+ * edges, side by side in a composed element named as it was (regression case 316), as one change, and selects the element.
  */
 fun Session.splitByRegions(feature: FeatureId) {
     val (next, element) = splitByRegions(part, feature) ?: return

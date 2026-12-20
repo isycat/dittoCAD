@@ -17,7 +17,7 @@ import kotlin.test.assertTrue
 /**
  * Where a line meets a cone or a torus is found by formula, however long the line: it was sought at eight places to
  * each millimetre of the line, so a ray a kilometre long, as a face tried a kilometre out casts through its body, ran
- * the machine out of memory (owner report 388).
+ * the machine out of memory (regression case 388).
  */
 class LineRootsTest {
     private val tolerance = Tolerance.DEFAULT

@@ -17,7 +17,7 @@ import kotlin.math.sin
 internal const val RADIUS_ARROW_CHECK = "radius-arrow"
 
 /**
- * `radius-arrow` (owner report 582: a round face's arrow stands where its radius ends): a new document's cylinder,
+ * `radius-arrow` (regression case 582: a round face's arrow stands where its radius ends): a new document's cylinder,
  * 10 mm round and 40 mm tall, picked: its radius arrow is drawn from the rim of one of its ends, not halfway down its side.
  */
 internal fun UiRun.radiusArrow(): String {

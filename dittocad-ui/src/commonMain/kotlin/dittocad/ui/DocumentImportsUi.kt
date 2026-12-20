@@ -11,7 +11,7 @@ import dittocad.model.document.makingImportsLocal
 import dittocad.model.document.refreshingImports
 import dittocad.model.document.relinkingImports
 
-// Parts and assemblies imported from other files, kept linked to them (owner report 516): imported, refreshed when their
+// Parts and assemblies imported from other files, kept linked to them (regression case 516): imported, refreshed when their
 // files change, found again when moved, made parts of this document's own, and their documents opened to change them.
 
 /** [source], the document at [file] named [name], imported: its one part as a part, or its parts as an assembly of them, selected. */

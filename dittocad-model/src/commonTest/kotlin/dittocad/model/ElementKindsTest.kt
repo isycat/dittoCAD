@@ -76,7 +76,7 @@ class ElementKindsTest {
         // Each kind, with why a person would call it a thing (docs/ux-standards.md §0).
         val STUFF: Map<String, String> = (BASELINE - REMOVED.keys).associateWith { "in the set of 2026-11-15" }
 
-        const val APPROVAL = "Adding, removing or renaming a kind of element needs the owner's explicit approval first " +
+        const val APPROVAL = "Adding, removing or renaming a kind of element needs the reference explicit approval first " +
             "(docs/ux-standards.md, Object model): an element is a thing; a move, a rotation or a dependency is an attribute or a link."
 
         // Kinds added since 2026-11-15 and not yet taken out; none now. (Move went in format 82, the sphere kind in 84,

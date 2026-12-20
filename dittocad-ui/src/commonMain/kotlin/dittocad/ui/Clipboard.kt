@@ -64,7 +64,7 @@ class CopiedSketchElements(
 fun Workspace.copyPicked(): Copied? {
     val session = front ?: return null
     val mode = session.view.sketch
-    // Outside a sketch, what the elements panel picks: a part, an element, a volume (owner report 239).
+    // Outside a sketch, what the elements panel picks: a part, an element, a volume (regression case 239).
     if (mode.feature == null) return session.copyPiece()
     val definition = sketchOf(session, mode.feature)
     val solved = mode.feature?.let { session.evaluation.sketches[it] }

@@ -16,7 +16,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-/** Add sphere (owner report 432): a ball at the origin, its radius open to type, then edited by its radius. */
+/** Add sphere (regression case 432): a ball at the origin, its radius open to type, then edited by its radius. */
 class SphereCommandTest {
     private val session = Session(Part(), "ball")
     private val workspace = Workspace(session)

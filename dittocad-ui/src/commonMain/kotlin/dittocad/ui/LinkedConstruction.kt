@@ -57,7 +57,7 @@ internal object LinkedConstruction {
 
     /**
      * The point midway between the two corners [session] has picked, or at the middle of the one straight edge, linked to
-     * them so it follows them as edits move them (owner report 532); a fixed point where what is picked has no lasting
+     * them so it follows them as edits move them (regression case 532); a fixed point where what is picked has no lasting
      * name, as construction points have not; null where [ConstructionPicks.midpointOf] finds no midpoint.
      */
     fun linkedMidpointOf(session: Session): Datum? = ConstructionPicks.midpointOf(session)?.let { linkedMiddleOf(session, it) }

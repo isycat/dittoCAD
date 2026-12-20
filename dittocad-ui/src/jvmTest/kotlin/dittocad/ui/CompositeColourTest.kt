@@ -8,7 +8,7 @@ import dittocad.model.evaluation.instancing
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** Everything inside a composite element, its instances' volumes too, inherits the part's colour, as loose volumes do (owner report 488). */
+/** Everything inside a composite element, its instances' volumes too, inherits the part's colour, as loose volumes do (regression case 488). */
 class CompositeColourTest {
     @Test
     fun everyVolumeInsideACompositeSharesOneColour() {

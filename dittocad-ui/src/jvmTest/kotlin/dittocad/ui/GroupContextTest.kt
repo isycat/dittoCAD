@@ -10,7 +10,7 @@ import kotlin.test.assertTrue
 
 /**
  * docs/ux-standards.md §7: pressing the number of the group selected already frames it, first entering the lowest edit
- * context that holds everything in the group where another is open (owner, 2026-12-02): the boss's element for faces
+ * context that holds everything in the group where another is open: the boss's element for faces
  * made in it, the part for faces made in it and outside it, the document looked at whole for a group of parts.
  */
 class GroupContextTest {

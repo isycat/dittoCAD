@@ -313,7 +313,7 @@ internal val Launch.checking: Boolean get() = orbitCheck != null || windowCheck 
 /**
  * The folder the app keeps its errors, freezes, preferences, timings and reports in: the user's own `.dittocad`, except
  * for a check, whose run has one of its own ([checkHome]), so no automated run ever writes among the user's files (a
- * deploy's checks and a pace probe's runs filed reports, freezes and error logs in the owner's, 2026-11-26).
+ * deploy's checks and a pace probe's runs filed reports, freezes and error logs in the reference, 2026-11-26).
  */
 internal fun appHome(
     checking: Boolean,

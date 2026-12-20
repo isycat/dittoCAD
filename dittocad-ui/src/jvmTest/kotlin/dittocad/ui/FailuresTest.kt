@@ -36,7 +36,7 @@ class FailuresTest {
         markers[0].performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(Selection.Feature(FeatureId("F4")), sample.view.selection)
         // Picked, it is said once, in the inspector: what failed, why, and its fixes to click; no card over the model
-        // says it again (owner report 587).
+        // says it again (regression case 587).
         onAllNodesWithTag(FAILURE_CARD).assertCountEquals(1)
         onAllNodesWithTag(LARGEST).assertCountEquals(1)
         // Edit, Suppress and Delete are offered once, as the card's icons, not again as worded buttons above it.

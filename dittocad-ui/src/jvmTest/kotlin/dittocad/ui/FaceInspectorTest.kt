@@ -118,7 +118,7 @@ class FaceInspectorTest {
         val fillet = session.part.features.last()
         session.view.select(Selection.Feature(fillet.id))
         setContent { DittoTheme { InspectorContent(session) } }
-        // A compact icon named in its tooltip (owner report 696).
+        // A compact icon named in its tooltip (regression case 696).
         assertTrue(onAllNodes(hasText(DELETE_TITLE)).fetchSemanticsNodes().isEmpty(), "no worded Delete button")
         assertTrue(onAllNodes(hasContentDescription(DELETE_TITLE)).fetchSemanticsNodes().isNotEmpty(), "a Delete icon")
         onNodeWithTag(DELETE_TITLE).performClick()

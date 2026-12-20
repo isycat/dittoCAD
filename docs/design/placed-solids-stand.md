@@ -1,7 +1,7 @@
 # A placed file solid stands where its file has it (PERF-44 step 5)
 
-Status: approved with changes by Fable (2026-12-03). Build to the required changes in
-`placed-solids-stand-review-fable.md`; the outcome is in `docs/decisions.md`.
+Status: approved with changes by design review (2026-12-03). Build to the required changes in
+`placed-solids-stand-review-design review.md`; the outcome is in `docs/decisions.md`.
 
 ## Where things are now (dev, 2026-12-03)
 
@@ -52,7 +52,7 @@ Status: approved with changes by Fable (2026-12-03). Build to the required chang
    the larger one's frame with `Body.transformed`. `MovedCopies.bodies` counts it, and a test pins that it is the only
    way a placed solid is ever laid out.
 
-## How this differs from the lay-out-on-demand step Fable rejected
+## How this differs from the lay-out-on-demand step design review rejected
 
 That step kept `transformed` and made it lazy. A placed body still was a laid-out body, built the first time anything
 asked for its faces or edges. The first pick laid out the whole part, and so did every drag step that read the moved
@@ -206,8 +206,8 @@ tool, centroids, `FaceMover.faceOf` and the move tool's turns, `RepeatEdits`, dr
   `PlacedEditsStandTest.aPlacingThatIsTheIdentityToTheFilesAccuracyIsNone`,
   `PlacedVolumesStandTest.theMoveToolAndRepeatsReadAPlacedSolidWhereItStands`.
 
-**Mirrors.** A reflection can be a placing: Fable approved it with required changes
-(`mirror-placing-review-fable.md`): a gate on raw reflecting motions, frames carried with `transformedKeepingZ` or the
+**Mirrors.** A reflection can be a placing: design review approved it with required changes
+(`mirror-placing-review-design review.md`): a gate on raw reflecting motions, frames carried with `transformedKeepingZ` or the
 kernel's surface move, rotation senses per axis kind, a front-culling twin for each culled shader with batches split by
 handedness, mesh export winding, and a mirror that adds or cuts laying its image out once. That is the next slice, in the
 review's order. Drawings and measuring wait with it: the projection hides each body by every other in one frame.
@@ -217,7 +217,7 @@ interference (parked), and mirrors.
 
 ## Slice 6a: mirror images read through a reflecting motion, model side (2026-12-03)
 
-Following the reviewed design (mirror-placing-review-fable.md). A volume's raw motion (`Volume.own`) is behind the
+Following the reviewed design (mirror-placing-review-design review.md). A volume's raw motion (`Volume.own`) is behind the
 `RawPlacing` opt-in: a reader that forgets the motion may reflect no longer compiles. Readers use the safe reads in
 `VolumeReads.kt` (point, direction, whole surface, whole curve, plane, plane carried back), and only helpers that
 compose the motion whole opt in. Fixed on the way: a flat face's plane read off a placed solid kept its normal

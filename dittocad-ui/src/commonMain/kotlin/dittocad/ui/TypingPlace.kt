@@ -26,7 +26,7 @@ val LocalTypingPlace = staticCompositionLocalOf { TypingPlace() }
 
 /**
  * Marks a text field, every one: while it has the keyboard, [focused] by default, the window hears so ([LocalTyping]) and
- * knows where it is ([LocalTypingPlace]), so a press anywhere else confirms it as Enter would (owner report 279).
+ * knows where it is ([LocalTypingPlace]), so a press anywhere else confirms it as Enter would (regression case 279).
  */
 @Composable
 fun Modifier.typingField(focused: (FocusState) -> Boolean = { it.isFocused }): Modifier {

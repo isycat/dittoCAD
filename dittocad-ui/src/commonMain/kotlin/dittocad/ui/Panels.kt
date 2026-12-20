@@ -339,7 +339,7 @@ private fun rememberCarrying(panel: Panel, places: OverPanels): Carrying {
 
 /**
  * The app's one icon button, in panels, rows, bars and menus alike: lit square under the pointer and while [selected],
- * as the title bar's buttons are (owner report 235), with its [description] as a tooltip.
+ * as the title bar's buttons are (regression case 235), with its [description] as a tooltip.
  */
 @Composable
 fun PanelButton(

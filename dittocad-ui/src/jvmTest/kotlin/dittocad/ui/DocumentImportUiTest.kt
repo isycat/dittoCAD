@@ -19,7 +19,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Owner report 516: a part imported from another document stays linked to it, is refreshed from afar, is not editable
+ * Regression case 516: a part imported from another document stays linked to it, is refreshed from afar, is not editable
  * but for its parameters, and opens its document.
  */
 class DocumentImportUiTest {

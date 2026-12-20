@@ -3,7 +3,7 @@
 # type TEXT, gap MS, wait MS, shot FILE) under a hard time limit. However it ends, finished, failed or timed out, Edge
 # is stopped and its profile deleted.
 #   powershell -File tools\browser-check.ps1 -Script steps.txt [-TimeoutSeconds 300]
-# Never without InPrivate: a plain scratch profile signed itself into the owner's Microsoft account (2026-11-11).
+# Never without InPrivate: a plain scratch profile signed itself into the reference Microsoft account (2026-11-11).
 param(
     [Parameter(Mandatory)] [string]$Script,
     [int]$TimeoutSeconds = 300

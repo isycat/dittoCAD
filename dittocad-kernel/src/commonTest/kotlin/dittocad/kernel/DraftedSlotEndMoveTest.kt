@@ -30,7 +30,7 @@ private const val DRAFT = 7.0 * PI / 180.0
 
 /**
  * A drafted slot sunk into a block: two flat walls leaning apart and a round end at each, half a cone, that runs
- * smoothly into both (a pocket in the owner's Wabeco file). Moved alone, an end no longer touched its walls along their
+ * smoothly into both (a pocket in the reference Wabeco assembly). Moved alone, an end no longer touched its walls along their
  * shared line: "faces that meet smoothly moved by different distances". As a slot's round bottom does, it moves with
  * the walls it runs into, the slot that much wider or narrower all round: the slot built so, its draft the same.
  */

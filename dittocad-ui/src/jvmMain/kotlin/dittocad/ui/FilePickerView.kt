@@ -110,7 +110,7 @@ fun FilePickerView(picker: FilePicker) {
     val keysFor = LocalKeys.current
     val keys by rememberUpdatedState(keysFor)
     // Escape, the keys that reach the window and the mouse's back and forward buttons go to the picker alone while it
-    // shows: nothing behind it acts (owner, 2026-12-02).
+    // shows: nothing behind it acts.
     ModalSurface(picker::back, keys = { pressed -> picker.key(pressed, keys) || true }) { back ->
         picker.act(if (back) PickerAction.BACK else PickerAction.FORWARD)
     }
@@ -495,7 +495,7 @@ private fun FileRow(now: FilePicker.Asking, row: FileEntry, index: Int) {
         Row(
             Modifier.fillMaxWidth().height(ROW_HEIGHT).padding(horizontal = 4.dp).clip(MaterialTheme.shapes.small)
                 .background(if (selected) colors.secondaryContainer else Color.Transparent)
-                // Being renamed, the field's own outline is the one outline: none round it (owner, 2026-12-02).
+                // Being renamed, the field's own outline is the one outline: none round it.
                 .then(
                     if (selected && !renaming && now.area == PickerArea.LIST) {
                         Modifier.border(1.dp, colors.primary, MaterialTheme.shapes.small)

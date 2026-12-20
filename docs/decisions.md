@@ -37,13 +37,13 @@ feature type: those are listed last as recommendations and wait for the owner.
 | 14 | Ctrl+Z in a feature open for editing | It takes back one change at a time, each redoable. With no change left since the feature was opened, the next one closes it, as Escape does. | A person who drew ten lines in an open sketch wants the last one back, not all ten. With nothing left it agrees with every other tool, where Ctrl+Z cancels. | Key handling only. |
 | 15 | Enter with several separate rows selected | It opens their settings together: the inspector shows what all of them have, each once, differing values as Mixed, with the first value box taking the keys. A change sets it on all of them in one undo step. Where they share nothing to type, focus goes to the inspector and nothing else happens. It never opens one of them alone and never answers with a message. | Enter edits what is picked, and every action works on several things by the one path the inspector already has. Opening one of several would be a guess. | Key handling only. |
 | 16 | In-app Git: project file | A project directory has a root dittoCAD file, `project.dittocad` (default) or `<project name>.dittocad`, both supported, with a header that makes the app treat it as a project and not as a normal file. The in-app Git plugin is compact, good-looking and intuitive, ships internally, and is on only when a Git project directory is open instead of a file. | Owner's own instruction 2026-11-25 (with report 515's folder layout). The header is one stored field: a format change, approved by her. No element kind or feature type is added. | Not stored before it lands; after, a format row in format-versions.md. |
-| 17 | Imported ball corners against the file's fitted patches (coordinator decision) | Where fillets of one radius meet, the ball made here counts as the file's corner: a file face lying within 5 µm of a ball made here is that ball, and a file edge of 0.05 mm or less with both ends within 0.05 mm of one corner made here is that corner. Nothing else is loosened. | Where the radii are equal the ball is pinned and touches each face at one point. Files fit a patch to it a few micrometres off (the cut bench's cup: 24 corners, 3.6 to 4.3 µm) and may draw its one touching point as a short edge (the cup: 0.036 mm). The shape made here is the exact one. | Two constants in the import check. |
-| 18 | A shell that passes through itself (coordinator decision) | The body check finds an edge of a shell passing through a face of the same shell, however shallow, with no allowance for depth. Five face moves on the cut bench's cup (solid 15 faces 57, 60, 61, 64, 65, each 0.05 mm in) made a corner ball that the file's edge between faces 43 and 68 passes through by 42 µm; they now count as refused, and fixing that put-back corner is its own task (KB-18). | Real defects are never hidden: a body that passes through itself is no result, and a refusal is never counted as a pass. | The check is one rule; the kept counts are restored when KB-18 lands. |
-| 19 | A file's blend face taken as the round it continues (coordinator decision) | Where a fillet is laid back across the tip of a round, a file's B-spline face beside the round's cylinder may be taken as that cylinder continued only where it lies on the cylinder to the model's resolution (1e-7 mm) within the fillet's footprint, and that is reported as a heal; otherwise the delete is refused. No general allowance for creases. On the door stop (faces 25 and 43), face 26 lies 1.2 µm off cylinder 22 within 0.5 mm of their seam and 5 µm within 1 mm, turning 0.011 rad away: it is a surface of its own, so those deletes stay refused and no heal is built. | The file's geometry is the file's; a crease is a defect, never absorbed by loosening a joint. | Faces 25 and 43 need another way to put the r1 fillet back, or stay refused. Reopened 2026-11-26 as a bug: a refusal of something a valid solid exists for is never kept (AGENTS.md); KB-03. |
-| 20 | A fillet move that opens a wall (coordinator decision) | A fillet moved takes the radius whose middle lies where the move puts it, and its chain with it; on a shallow corner that grows many times the move. Where the grown fillets open a hole through the solid, or pass through the wall's other side, the move is refused everywhere alike, saying the radius they went from and to and that it is too large for the solid there. The cut bench cup's five handle round moves (KB-18) are such moves, rightly refused. | A move adds and cuts no face: a wall holed is a wrong result, not a made move. | Moves the kernel made by opening a wall become refusals; the kept counts mark them refused. Reopened 2026-11-26 as a bug: a fillet's chain can grow through such a corner without opening the wall, so the refusal is never kept (AGENTS.md); KB-18. |
-| 21 | Bottle neck bead: the surface crosses itself (coordinator decision, following 18) | The bead faces are no knife edges: at each bead the file's outer surface crosses itself in a loop about 0.04 mm across and 0.28 mm tall (cones 37 and 28 with face 38 between; cones 30 and 35 with face 29 between, 38 and 29 being 1.5 mm offsets of 1 mm bends, turned inside out past the bends' centres). The body check finds two faces of one shell crossing along a ring inside both, and a move of a face of such a loop is refused for now saying the surface crosses itself there, the loop's faces and the ring lit. That refusal is a bug, never kept (AGENTS.md): the fix is to read such a solid as the region it encloses, the loop cut away where the faces cross, so the bead's faces move (KM-06). | A shell that passes through itself is no sound solid (decision 18), and a refusal of something a valid solid exists for is a bug. | KM-06 carries the fix. |
+| 17 | Imported ball corners against the file's fitted patches | Where fillets of one radius meet, the ball made here counts as the file's corner: a file face lying within 5 µm of a ball made here is that ball, and a file edge of 0.05 mm or less with both ends within 0.05 mm of one corner made here is that corner. Nothing else is loosened. | Where the radii are equal the ball is pinned and touches each face at one point. Files fit a patch to it a few micrometres off (the cut bench's cup: 24 corners, 3.6 to 4.3 µm) and may draw its one touching point as a short edge (the cup: 0.036 mm). The shape made here is the exact one. | Two constants in the import check. |
+| 18 | A shell that passes through itself | The body check finds an edge of a shell passing through a face of the same shell, however shallow, with no allowance for depth. Five face moves on the cut bench's cup (solid 15 faces 57, 60, 61, 64, 65, each 0.05 mm in) made a corner ball that the file's edge between faces 43 and 68 passes through by 42 µm; they now count as refused, and fixing that put-back corner is its own task (KB-18). | Real defects are never hidden: a body that passes through itself is no result, and a refusal is never counted as a pass. | The check is one rule; the kept counts are restored when KB-18 lands. |
+| 19 | A file's blend face taken as the round it continues | Where a fillet is laid back across the tip of a round, a file's B-spline face beside the round's cylinder may be taken as that cylinder continued only where it lies on the cylinder to the model's resolution (1e-7 mm) within the fillet's footprint, and that is reported as a heal; otherwise the delete is refused. No general allowance for creases. On the door stop (faces 25 and 43), face 26 lies 1.2 µm off cylinder 22 within 0.5 mm of their seam and 5 µm within 1 mm, turning 0.011 rad away: it is a surface of its own, so those deletes stay refused and no heal is built. | The file's geometry is the file's; a crease is a defect, never absorbed by loosening a joint. | Faces 25 and 43 need another way to put the r1 fillet back, or stay refused. Reopened 2026-11-26 as a bug: a refusal of something a valid solid exists for is never kept (AGENTS.md); KB-03. |
+| 20 | A fillet move that opens a wall | A fillet moved takes the radius whose middle lies where the move puts it, and its chain with it; on a shallow corner that grows many times the move. Where the grown fillets open a hole through the solid, or pass through the wall's other side, the move is refused everywhere alike, saying the radius they went from and to and that it is too large for the solid there. The cut bench cup's five handle round moves (KB-18) are such moves, rightly refused. | A move adds and cuts no face: a wall holed is a wrong result, not a made move. | Moves the kernel made by opening a wall become refusals; the kept counts mark them refused. Reopened 2026-11-26 as a bug: a fillet's chain can grow through such a corner without opening the wall, so the refusal is never kept (AGENTS.md); KB-18. |
+| 21 | Bottle neck bead: the surface crosses itself (following 18) | The bead faces are no knife edges: at each bead the file's outer surface crosses itself in a loop about 0.04 mm across and 0.28 mm tall (cones 37 and 28 with face 38 between; cones 30 and 35 with face 29 between, 38 and 29 being 1.5 mm offsets of 1 mm bends, turned inside out past the bends' centres). The body check finds two faces of one shell crossing along a ring inside both, and a move of a face of such a loop is refused for now saying the surface crosses itself there, the loop's faces and the ring lit. That refusal is a bug, never kept (AGENTS.md): the fix is to read such a solid as the region it encloses, the loop cut away where the faces cross, so the bead's faces move (KM-06). | A shell that passes through itself is no sound solid (decision 18), and a refusal of something a valid solid exists for is a bug. | KM-06 carries the fix. |
 | 22 | A file's fillets and chamfers on opening (owner decision, 2026-11-26) | Each fillet and chamfer a file's solid has is a Fillet or Chamfer row as the file is read, before the document is handed over, read from the file's own faces in one pass over them. The solid is stored as the file gives it and each row holds the blend the file has, so the part is the file's solid and nothing is made anew. Editing a row's size makes that blend anew at the new size; deleting a row takes the blend off the stored solid, on the faces it names and those beside them alone, sharp where it was. Any failure of that shows on that row. Nothing changes the document after it opens but its user. | "Why would a recognized fillet not be a fillet?" A file's fillets can be read in time linear in the file, and a document that adds or removes rows on its own is wrong. | No new stored field: whether a row holds the file's blend is read from the solid (the two faces its edges name meet in no edge, a blend of its size between them). Settles PERF-26. |
-| 23 | Precision of results (owner decision, 2026-11-26) | Values are decimals, not floating point, judged at the project's precision limit, by default 4 decimal places, so 1 mil converts to mm and back exactly and both mil and micron are supported. A result is the same where it agrees at that precision; tests compare at it, never bit for bit. | owner's own words. | How values are stored is not changed by this row; a change of representation needs the owner. |
+| 23 | Precision of results (owner decision, 2026-11-26) | Values are decimals, not floating point, judged at the project's precision limit, by default 4 decimal places, so 1 mil converts to mm and back exactly and both mil and micron are supported. A result is the same where it agrees at that precision; tests compare at it, never bit for bit. | The reference own words: "we are supposed to be using decimals, guy, and each project has a set precision limit". | How values are stored is not changed by this row; a change of representation needs the owner. |
 
 Notes on what is not decided by the above:
 
@@ -56,7 +56,7 @@ Notes on what is not decided by the above:
 
 ### Recommended, waiting for the owner
 
-These add to or reuse the stored kinds, so only the owner's own approval settles them (Model: closed kinds). Nothing is
+These add to or reuse the stored kinds, so only the reference own approval settles them (Model: closed kinds). Nothing is
 built on them until then.
 
 | Question | Recommendation | Reason |
@@ -100,7 +100,7 @@ Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01
 
 ## 2026-11-26
 
-### Decided under the owner's rule: no performance shortcuts, done properly the first time
+### Decided under the reference rule: no performance shortcuts, done properly the first time
 
 - **A traced step is proven, not measured.** Where a B-spline bore holds a pin nearly flush (PERF-66), each step's
   bound takes the two surfaces' bends along the curve with their signs, and how far that difference can change within
@@ -109,7 +109,7 @@ Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01
   sampled today with a margin, is made proven by the same work. Sampling the difference at a step's ends and middle
   with a margin was faster to build and was not taken.
 
-### Decided by the coordinator while the owner was away; hers to reverse
+### Pending review decisions
 
 - **An overlap within the file's own accuracy is where two parts touch.** A lump of what two parts share that is no
   thicker anywhere than the resolution their file holds them to (the meeting tolerance, from how far the file's own
@@ -117,17 +117,17 @@ Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01
   up to 0.001 mm where the file is accurate to 0.002 mm, made four 7e-6 mm³ "collisions" in the RC buggy. No new number
   and no stored field: the accuracy is the file's own. An overlap thicker than that anywhere is a collision as before.
 - **Our own copy of skiko, keeping Skia's compiled shaders on disk.** The window's first frame spends 119 to 217 ms
-  compiling Skia's Direct3D shaders on the window's thread (the local machine, 2026-11-26), and skiko gives no way to hand Skia a
+  compiling Skia's Direct3D shaders on the window's thread (her PC, 2026-11-26), and skiko gives no way to hand Skia a
   persistent shader cache. The app keeps its own copy of skiko, as it does of kool: as small a change as does it, in
   the same style as the kool copy, its licence checked, so every launch after the first skips the compile.
   **Held, on reading Skia (2026-11-26):** Skia's Direct3D back end keeps only each shader's HLSL in such a cache and
   compiles it with `D3DCompile` again at every launch (`GrD3DPipelineStateBuilder::loadHLSLFromCache`), and the
   pipeline states are made anew too, so the copy would save the translation alone, not the compile. Keeping the
-  compiled shaders needs a change to Skia itself, which skiko ships prebuilt: not started without the owner's word.
+  compiled shaders needs a change to Skia itself, which skiko ships prebuilt: not started without the reference word.
 
 ## 2026-11-27
 
-### Decided by the coordinator while the owner was away; hers to reverse
+### Pending review decisions
 
 - **A part's colour follows its id, not its place in the list.** Each part's colour was the palette's at its place
   among the parts, so taking an early part away recoloured every part after it, and showing them again cost as much
@@ -150,7 +150,7 @@ Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01
 - **Dissolve is an operation.** It is something that happens to elements, not something kept: dissolving a face,
   an edge or a corner changes the elements it acts on (a face deleted, a cut or an extension), and adds no Dissolve
   element.
-- **One sketch, one list (3D sketch, decision 3).** Taken as the Fable thread recommended, on the owner's word to take
+- **One sketch, one list (3D sketch, decision 3).** Taken as the design review thread recommended, on the reference word to take
   its recommendation (write-up in the project's decisions directory, sketch-line-storage). A sketch keeps one list each
   of points, curves and constraints. A point is flat, on the sketch's plane (two numbers), or free, off it (three, in
   the sketch's axes); curves carry no mark. A sketch is 2D exactly when it has no free points. A point changes between
@@ -162,7 +162,7 @@ Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01
   a spot on a face, a plane's point. A line's link holds it along its place's way: an axis, a plane's normal, a straight
   edge. No new kind of link place.
 
-### Decided by the 3D sketch thread, reversible; the owner's to reverse
+### Decided by the 3D sketch thread, reversible; the reference to reverse
 
 - **Constraints that mean "in the plane" hold flat points only.** Horizontal, vertical, tangent, symmetric, midpoint,
   on a circle and the other plane-only kinds keep their plane meaning. One that reads a free point says which
@@ -189,7 +189,7 @@ Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01
   the radius wide. A rib's leaning walls keep their lean. It is a move of those faces driven by the radius, so it builds
   wherever moving them builds.
 
-### Decided by Fable while the owner was away; hers to reverse
+### Decided by design review while the owner was away; hers to reverse
 
 - **A full round comes off as a flat end at its far point.** A full round is one round from wall to wall whose walls
   would meet further past it than they lie apart across it, or never meet: a slot's round end, a rib's round top.
@@ -205,10 +205,10 @@ Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01
 
 ## 2026-12-03
 
-### Decided by Fable while the owner was away; hers to reverse
+### Decided by design review while the owner was away; hers to reverse
 
 - **A placed file solid stands where its file has it (PERF-44 step 5).** Approved with changes
-  (`design/placed-solids-stand.md`, review `design/placed-solids-stand-review-fable.md`). An evaluated volume is a
+  (`design/placed-solids-stand.md`, review `design/placed-solids-stand-review-design review.md`). An evaluated volume is a
   runtime pair, the standing solid plus its motion, answering in its part's frame. The evaluation's bodies map holds
   these pairs, so every reader fails to compile until it is converted. There is no opt-in gate, and no body claims a
   motion it does not have. A feature that edits a placed solid builds its tool in the part's frame as it does now, then
@@ -220,7 +220,7 @@ Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01
 
 ## 2026-12-08
 
-### Decided by the coordinator while the owner was away; hers to overrule
+### Pending review decisions
 
 - **dittoCAD's model view inside the editor module host's window.** The host draws each window's interface on one
   surface of its own, and shows a 3D view by taking finished frames from another graphics API on the same device
@@ -237,7 +237,7 @@ Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01
 
 ## 2026-12-10
 
-### Decided by Fable while the owner was away; hers to reverse
+### Decided by design review while the owner was away; hers to reverse
 
 - **A crossing of two surfaces stays exactly proven.** The intersection search counts a cell as holding a crossing
   only where its bounds prove the two surfaces cross through it in one arc. A cell is never taken as a crossing because
@@ -247,7 +247,7 @@ Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01
 
 ## 2026-12-11
 
-### Decided by Fable while the owner was away; hers to reverse
+### Decided by design review while the owner was away; hers to reverse
 
 - **A result body carries its operand's derived maps (PERF-81).** A body made from another by removing and adding a
   few faces takes the other's lookup maps patched by the change, instead of rebuilding them from the whole face list.
@@ -259,7 +259,7 @@ Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01
   the check, then the blend build. Face order needs a stable key before lists and box trees can be carried. Done is a
   counted test on disjoint boxes and on one connected shell at 100 and 10,000 faces, every carried value equal to the
   one rebuilt, and a bytes test that carried results at rest hold no more than rebuilt ones. Review: project files
-  `design/perf81-carried-body-maps-review-fable.md`.
+  `design/perf81-carried-body-maps-review-design review.md`.
 
 - **A fillet's centre path is followed from a true centre of its ball (KB-41).** Where a centre of the ball touching
   both faces beside the edge is found, with both feet inside the faces' surfaces, the centre path is the branch of the
@@ -268,11 +268,11 @@ Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01
   fillet's. A centre not found, or a walk that stops at a crease short of the offsets' borders, falls back to the
   search, so no result the search gave is lost. The walk's own steps still grow as one over the crossing's sine; the
   next step is a bound on how the two offsets bend relative to each other, which proves steps growing as one over its
-  square root. Review: project files `design/kb41-near-smooth-centre-path-review-fable.md`.
+  square root. Review: project files `design/kb41-near-smooth-centre-path-review-design review.md`.
 
 ## 2026-12-12
 
-### Decided by Fable while the owner was away; hers to reverse
+### Decided by design review while the owner was away; hers to reverse
 
 - **A STEP file's own small faces are read as the file writes them (KX-16).** A face is taken off at import only
   where it is narrower than 1e-4 mm (the document's fixed precision floor, never the decimals setting, never widened
@@ -281,7 +281,7 @@ Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01
   text alone. On Support Wabeco no face meets the rule: part 17's planar triangles close only by moving corners
   5.5e-3 mm, and part 4's small face is 5e-3 mm wide, a real face. So nothing is built until a file
   needs it; an unexpected face count is not a defect by itself. Joining faces that lie on one surface is a
-  separate question. Review: project files `design/kx16-import-sliver-heal-review-fable.md`.
+  separate question. Review: project files `design/kx16-import-sliver-heal-review-design review.md`.
 
 - **Deleting a picked fillet face takes off the whole fillet (KX-19).** Delete on one face of a fillet takes off the
   fillet it belongs to, the whole tangent chain the face runs on into, and brings back the sharp edges it rounded: the

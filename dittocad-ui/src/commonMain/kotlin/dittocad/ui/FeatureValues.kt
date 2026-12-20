@@ -92,7 +92,7 @@ fun FeatureDefinition.values(session: Session? = null, feature: FeatureId? = nul
     is ImportedFeature -> importedValues()
     is CodeFeature -> codeValues(session, feature)
     is SketchFeature -> sketchValues(session, feature)
-    // Every face it moves goes out or in together, by a length never negative (owner report 283).
+    // Every face it moves goes out or in together, by a length never negative (regression case 283).
     is FaceMoveFeature -> listOf(
         choice(Language.spoken.type(), listOf(false, true), cuts, { if (it) CUT_WORD else EXTEND_WORD }) { moving(it, length) },
         ToolInput.Number("distance", Language.spoken.distance(), Dimension.LENGTH, length, positive = true) { moving(cuts, it) },

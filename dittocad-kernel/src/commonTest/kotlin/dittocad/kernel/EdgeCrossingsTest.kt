@@ -26,7 +26,7 @@ private const val APART = 5.0
 private const val CLEAR = 5.5
 
 /**
- * What the body check asks of a face's edges (owner report 381): no two that share no corner cross. The faulty face
+ * What the body check asks of a face's edges (regression case 381): no two that share no corner cross. The faulty face
  * here is put together from the faces of two sound plates, each with one hole: a top face that holds both holes'
  * loops, and the second hole's wall beside it.
  */
@@ -138,7 +138,7 @@ class EdgeCrossingsTest {
     }
 
     /**
-     * A hole that lies inside a wider hole, as one held on the wider one's axis came to (owner report 385): nothing
+     * A hole that lies inside a wider hole, as one held on the wider one's axis came to (regression case 385): nothing
      * crosses, every edge is used as often as before and the loops' areas add up to more than nothing, and the face
      * is still no region of its plane. It is the finding of a hole left outside what the rest of its face's boundary
      * bounds, on a flat face as on a curved one. Two holes side by side are what a plate has.

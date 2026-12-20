@@ -333,7 +333,7 @@ subprojects {
         (options as org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions).excludeTags(*notGiven.toTypedArray())
         maxHeapSize = "1g"
         // A test's temporary files go in the build's own folder, emptied as its tests start, never the system's
-        // temporary folder, where nothing takes them away (owner, 2026-12-02).
+        // temporary folder, where nothing takes them away.
         val temporary = layout.buildDirectory.dir("tmp/$name-files").get().asFile
         systemProperty("java.io.tmpdir", temporary.path)
         // The JDK's own bin is searched before java.library.path, so a wgpu library left there (wgpu4k extracted its

@@ -67,7 +67,7 @@ enum class Projection {
 /**
  * A camera orbiting [target] at [distance], turned by [yaw] about Z and tilted by [pitch] above the XY plane; Z is up,
  * as in the model, unless the model is drawn in a frame of its own: then [turn] takes the world's directions into it,
- * and the camera turns about the world's vertical as it lies there (owner report 655: the view stays where it is in the
+ * and the camera turns about the world's vertical as it lies there (regression case 655: the view stays where it is in the
  * world as a part tilted in an assembly opens). [fieldOfView] is vertical, in radians; a parallel view shows what a perspective one would at the
  * target, so a change of [projection] keeps the target's size on the screen.
  */
@@ -251,7 +251,7 @@ fun Camera.lockedAbout(pivot: Vec3): Camera {
     val locked = orbitedAbout(pivot, yawBy, square.pitch - pitch)
     // A parallel view shows everything at the size the view in perspective shows what lies as far off as its target.
     // The target may lie far before or behind what is turned about, as after zooming towards the pointer, and the model
-    // would jump to another size as the view locks (owner report 393). From the same eye, looking the same way, the
+    // would jump to another size as the view locks (regression case 393). From the same eye, looking the same way, the
     // target is taken as far off as the pivot: in perspective nothing changes, and locked the pivot keeps its size.
     val depth = (pivot - locked.eye) dot locked.forward
     return if (depth > 0.0) locked.copy(target = locked.eye + locked.forward * depth, distance = depth) else locked

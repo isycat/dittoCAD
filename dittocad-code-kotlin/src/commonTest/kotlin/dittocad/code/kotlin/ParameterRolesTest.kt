@@ -12,7 +12,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * A script's x, y, z, width and height (owner report 88): declared as such (`xParam`), or named so (`val width by
+ * A script's x, y, z, width and height (regression case 88): declared as such (`xParam`), or named so (`val width by
  * param`) where no declaration claims the role; the evaluation says where each acts, for a drag handle.
  */
 class ParameterRolesTest {

@@ -13,7 +13,7 @@ import kotlin.test.Test
 
 /**
  * Of an extrusion of a sketch, the sketch and an extrusion of a rectangle, only the first is linked, and only its row
- * shows the link mark (owner report 266).
+ * shows the link mark (regression case 266).
  */
 @OptIn(ExperimentalTestApi::class)
 class LinkMarkTest {

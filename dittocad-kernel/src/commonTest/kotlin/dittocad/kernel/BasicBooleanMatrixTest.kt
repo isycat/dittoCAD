@@ -21,7 +21,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * The basic Booleans (owner report 471): union, subtraction and intersection of boxes, cylinders, balls and cones that
+ * The basic Booleans (regression case 471): union, subtraction and intersection of boxes, cylinders, balls and cones that
  * share faces, edges or points, touch along a line or at a point, lie one inside the other, or are the same solid.
  * Each case gives how much the two hold in common, in closed form, or where there is none, the intersection's volume
  * stands for it and the union and the subtraction must agree with it; every result must be a sound solid of the volume

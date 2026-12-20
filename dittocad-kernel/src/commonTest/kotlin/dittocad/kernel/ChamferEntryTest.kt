@@ -27,7 +27,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * A press-pull of a chamfer's face ([Shells.moveFace]) is the chamfer cut again ([ChamferMoves], owner report 381):
+ * A press-pull of a chamfer's face ([Shells.moveFace]) is the chamfer cut again ([ChamferMoves], regression case 381):
  * at every distance, with its own range. Where the chamfer cannot be cut again, as past a pocket that is not carried
  * on, the face still moves alone as far as it did.
  */

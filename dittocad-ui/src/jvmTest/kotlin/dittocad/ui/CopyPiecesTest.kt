@@ -9,7 +9,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Parts, elements with all they hold, and volumes copy and paste as a sketch's elements do (owner report 239). A part
+ * Parts, elements with all they hold, and volumes copy and paste as a sketch's elements do (regression case 239). A part
  * or an element pasted in the document it was copied from is a linked instance of it (owner, 2026-11-18); pasted in
  * another, a copy of its own.
  */

@@ -12,7 +12,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Constraints a sketch meets only by drawing a line down to nothing cannot all hold (owner report 174): a line held
+ * Constraints a sketch meets only by drawing a line down to nothing cannot all hold (regression case 174): a line held
  * level and upright is a conflict to answer, never a rectangle collapsed without a word.
  */
 class SketchCollapseTest {

@@ -27,7 +27,7 @@ import kotlin.test.assertTrue
  * rounds run into each other in a crease. A wall stands across that crease, so near that the ball of a fillet along its
  * foot, rolling from one round to the other, crosses the tip of the floor and never comes to the crease. The fillet is
  * the two rounds' own and a cylinder between them along the wall and the floor, a face that touches neither edge
- * picked; the crease and the floor's tip lie under it (the owner's door stop: wall 10, floor 55, flat 58 and round 22).
+ * picked; the crease and the floor's tip lie under it (the reference door-stop STEP fixture: wall 10, floor 55, flat 58 and round 22).
  */
 class BlendRunsAcrossTest {
     @Test

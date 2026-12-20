@@ -28,7 +28,7 @@ class BlendsStandInTest {
     // the end wall is gone), and rounds along its floor's other edges.
     private fun tray(shape: BlendShape): Pair<Session, FeatureId> {
         val box = FeatureId("F1")
-        // All in one element, as the owner's door handle is.
+        // All in one element, as the reference door handle is.
         val (grouped, element) = Part().addingElement("handle")
         var part = grouped.adding("box", ExtrudeFeature(ProfileDefinition.Rectangle("60 mm", "30 mm"), "20 mm"), element = element).first
         val (shelled, shell) = part.adding(

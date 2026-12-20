@@ -13,7 +13,7 @@ import dittocad.kernel.topology.FaceName
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
-/** An edge a move makes is a piece of its curve from a lower parameter to a higher one (owner report 397). */
+/** An edge a move makes is a piece of its curve from a lower parameter to a higher one (regression case 397). */
 class EdgeSpanTest {
     private val top = FaceName("box.top")
 

@@ -78,7 +78,7 @@ tasks.named<Test>("jvmTest") {
     providers.gradleProperty("assemblyFile").orNull?.let { file ->
         systemProperty("dittocad.assemblyFile", file)
         outputs.upToDateWhen { false }
-        // A real assembly needs the room the app has: a test's own 512 MB ran out on the owner's RC buggy, its 642 parts
+        // A real assembly needs the room the app has: a test's own 512 MB ran out on the reference RC buggy, its 642 parts
         // open, and took the test process down after its report was written (2026-11-19).
         maxHeapSize = "6g"
     }

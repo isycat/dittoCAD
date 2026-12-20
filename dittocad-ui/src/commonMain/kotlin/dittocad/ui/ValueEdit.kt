@@ -140,7 +140,7 @@ internal class ValueEdit(private val definition: String, private val shown: Stri
 
     /**
      * Goes on from [before], the edit of the definition this one replaces, as Enter takes a value and the field keeps the
-     * keyboard: still focused, the caret or selection where it was (owner report 330).
+     * keyboard: still focused, the caret or selection where it was (regression case 330).
      */
     fun goOnFrom(before: ValueEdit) {
         focused = before.focused

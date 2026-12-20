@@ -20,7 +20,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Owner report 650: an element or a volume carried in the elements panel onto another part's row goes into that part,
+ * Regression case 650: an element or a volume carried in the elements panel onto another part's row goes into that part,
  * standing in the world where it stood, its links kept, in one step; where a link would break it stays and says why.
  */
 class RowsAcrossTest {

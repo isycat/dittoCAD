@@ -65,7 +65,7 @@ internal class Offers {
 }
 
 /**
- * The one action bar (owner report 169), only what fits what is being done: in a sketch, the sketch's tools; elsewhere,
+ * The one action bar (regression case 169), only what fits what is being done: in a sketch, the sketch's tools; elsewhere,
  * what can be made in the part being edited, then the selection's actions where something is selected. It stands
  * where the panels keep it, at the bottom's middle at first, and its grip carries it to any corner or the top's middle,
  * as the view cube is carried.
@@ -91,7 +91,7 @@ fun DockedActionBar(workspace: Workspace, session: Session) {
 
 /**
  * Outside a sketch: with nothing selected, what can be made in the part being edited; with something, what acts on it
- * (owner report 288).
+ * (regression case 288).
  */
 @Composable
 private fun RowScope.PartActions(workspace: Workspace, session: Session) {

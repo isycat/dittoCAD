@@ -775,7 +775,7 @@ object HandleName {
     val COUNT: String get() = Language.spoken.count()
     val THICKNESS: String get() = Language.spoken.thickness()
 
-    /** A sweep's end, which sets how far along its path it is carried (owner report 275). */
+    /** A sweep's end, which sets how far along its path it is carried (regression case 275). */
     val PORTION: String get() = Language.spoken.portion()
     val START: String get() = Language.spoken.start()
     const val WIDTH = HandleNames.WIDTH

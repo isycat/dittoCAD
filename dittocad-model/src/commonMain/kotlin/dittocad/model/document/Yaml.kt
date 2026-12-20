@@ -17,7 +17,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonUnquotedLiteral
 
 /**
- * dittoCAD's files are YAML (owner, 2026-12-02: never JSON). A document is held in memory as kotlinx's element tree,
+ * dittoCAD's files are YAML (YAML, never JSON). A document is held in memory as kotlinx's element tree,
  * which its serializers and readers of older versions work on; [write] gives it as block YAML, written the same way
  * every time so one model always saves to the same bytes, and [read] takes any YAML 1.2 back to that tree. A scalar
  * keeps what it was: a quoted one is text, a plain one is read by YAML's core schema (a number, true or false, null or

@@ -157,7 +157,7 @@ private object LastNearest {
 
 /**
  * How many relations stand on the model at once: the most telling, so that what relates two faces reads at a glance
- * (owner report 372).
+ * (regression case 372).
  */
 const val DRAWN_RELATIONS = 2
 

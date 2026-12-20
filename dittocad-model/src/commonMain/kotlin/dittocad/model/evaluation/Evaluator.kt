@@ -1574,7 +1574,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         }
 
         /**
-         * This with the turns of faces folded into the feature made, as it is made (owner report 616), each where its
+         * This with the turns of faces folded into the feature made, as it is made (regression case 616), each where its
          * solid stands; then standing where the feature's location and rotation put what it makes.
          */
         private fun Computed.turned(): Computed = withStanding { solids, own -> turning.folded(feature, solids, tolerance, own) }

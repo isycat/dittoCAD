@@ -89,7 +89,7 @@ fun MenuRow(
 ) {
     val colours = MenuDefaults.itemColors()
     Row(
-        // Lit under the pointer in the rounded shape every row of the app is lit in (owner report 236).
+        // Lit under the pointer in the rounded shape every row of the app is lit in (regression case 236).
         modifier.height(MENU_ITEM_HEIGHT).padding(horizontal = MENU_ROW_INSET).clip(MaterialTheme.shapes.small)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .fillMaxWidth().widthIn(min = MENU_ROW_LEAST).padding(horizontal = MENU_ITEM_PADDING),

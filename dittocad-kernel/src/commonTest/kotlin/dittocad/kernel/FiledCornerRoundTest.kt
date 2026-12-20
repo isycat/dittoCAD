@@ -24,7 +24,7 @@ import kotlin.test.assertTrue
 /**
  * A wall's upright edge rounded large, the slanted top's edges round it rounded small, and the small round over the
  * large one written as a file writes it: a cubic B-spline that meets its sides some thousandths off tangent and lies
- * off its arcs across by up to a thousandth (the owner's door stop, Body1.face31 over round 25, refused whenever
+ * off its arcs across by up to a thousandth (the reference door-stop STEP fixture, Body1.face31 over round 25, refused whenever
  * wall 63 moved). The wall moves, carrying the large round along the other wall; the small round goes with it and is
  * rolled anew, a round as the kernel makes one, and the body is the one the kernel's own round moves to.
  */

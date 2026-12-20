@@ -39,7 +39,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** Every message a user reads names features, volumes and faces by their names, never by their ids (owner report 262). */
+/** Every message a user reads names features, volumes and faces by their names, never by their ids (regression case 262). */
 class NamesInMessagesTest {
     private val block = ExtrudeFeature(ProfileDefinition.Rectangle("20 mm", "10 mm"), "10 mm")
 

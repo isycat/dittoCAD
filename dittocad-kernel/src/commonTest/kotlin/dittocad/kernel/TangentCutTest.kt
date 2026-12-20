@@ -12,7 +12,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** The owner's report 61: a cut that only touches a face, tangent to it, leaves the face whole, with no edge where they touch. */
+/** The reference report 61: a cut that only touches a face, tangent to it, leaves the face whole, with no edge where they touch. */
 class TangentCutTest {
     private val plate = box(70.0, 40.0, 20.0, name = "F1")
     private val front = FaceName("F1.side0")

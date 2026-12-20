@@ -16,7 +16,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** A ball joint (docs/implementation-plan.md, owner report 15): two balls' centres, or origins, held at one place, free to turn. */
+/** A ball joint (docs/implementation-plan.md, regression case 15): two balls' centres, or origins, held at one place, free to turn. */
 class BallJointTest {
     private val p1 = PartId("P1")
     private val p2 = PartId("P2")

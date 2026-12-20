@@ -4,7 +4,7 @@ import dittocad.kernel.diagnostics.withCause
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** A failure never says its reason twice: a cause whose every word the failure says already is left off (owner report 694). */
+/** A failure never says its reason twice: a cause whose every word the failure says already is left off (regression case 694). */
 class FailureCauseTest {
     @Test
     fun aCauseSaidAlreadyIsLeftOff() {

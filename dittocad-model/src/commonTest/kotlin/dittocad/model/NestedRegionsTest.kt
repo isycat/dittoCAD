@@ -26,7 +26,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * The owner's report of 2026-11-16: a loop drawn inside another, as inside a face's outline, could not be picked. Its
+ * The reference report of 2026-11-16: a loop drawn inside another, as inside a face's outline, could not be picked. Its
  * inside is a region to pick and sweep on its own, however deep it lies, and a sketch swept whole sweeps what it did:
  * the plate with its holes.
  */

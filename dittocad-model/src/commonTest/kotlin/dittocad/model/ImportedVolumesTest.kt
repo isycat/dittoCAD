@@ -26,7 +26,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** An imported file's solids are volumes of their own (owner report 301): named as the file names them, placed, movable, dissolvable. */
+/** An imported file's solids are volumes of their own (regression case 301): named as the file names them, placed, movable, dissolvable. */
 class ImportedVolumesTest {
     private val block = Solids.box(Vec3(10.0, 4.0, 2.0), "block", Frame.WORLD).orThrow()
     private val base = Solids.box(Vec3(40.0, 30.0, 5.0), "base", Frame.WORLD).orThrow()

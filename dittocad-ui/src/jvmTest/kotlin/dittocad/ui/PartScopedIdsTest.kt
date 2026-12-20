@@ -22,7 +22,7 @@ import dittocad.model.evaluation.makerOf as makerOfName
 
 /**
  * Feature ids are a part's own, so in an assembly every imported part's solid is F1: what finds bodies or faces by the
- * feature that made them finds the part being edited's alone. Owner report 571: in the RC buggy, one solid's eye hid
+ * feature that made them finds the part being edited's alone. Regression case 571: in the RC buggy, one solid's eye hid
  * every part in the document, and the pointer on its row lit them all.
  */
 class PartScopedIdsTest {

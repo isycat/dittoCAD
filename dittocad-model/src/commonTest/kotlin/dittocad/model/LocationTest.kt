@@ -103,7 +103,7 @@ class LocationTest {
     @Test
     fun aCutterLeftWhereItIsCutsAMovedVolumeOnlyWhereTheyMeet() {
         // A volume stands where it is moved before what follows acts: a cutter placed by its own numbers stays where it
-        // is, and cuts the volume only where they still meet (owner report 662).
+        // is, and cuts the volume only where they still meet (regression case 662).
         val (withHole, _) = moved { it.copy(location = listOf("0 mm", "0 mm", "50 mm")) }.adding(
             "hole",
             ExtrudeFeature(

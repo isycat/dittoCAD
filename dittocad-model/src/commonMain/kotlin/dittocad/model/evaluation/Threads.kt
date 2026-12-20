@@ -15,7 +15,7 @@ import kotlin.math.abs
 
 /**
  * Screw threads as files model them: a screw at its nominal size in a hole at its thread's minor size, so the two
- * overlap by the depth of the thread along the length they engage (owner report 572). A STEP file carries no thread,
+ * overlap by the depth of the thread along the length they engage (regression case 572). A STEP file carries no thread,
  * only the two cylinders; the band between them is a screw in its tapped hole, not two parts in each other's space.
  */
 internal object Threads {

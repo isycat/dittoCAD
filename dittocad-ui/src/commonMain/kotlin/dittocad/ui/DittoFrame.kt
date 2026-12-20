@@ -75,7 +75,7 @@ fun DittoLocals(workspace: Workspace, content: @Composable () -> Unit) {
     val motion = remember(workspace.motion, flight) { workspace.motion?.let { Motion(it, flight) } }
     // Every drag in the window is followed, so a list scrolls while one is held at its end (scrollsWhileDragging).
     val drag = remember { WindowDrag() }
-    // Every hold, a key's, a button's or a press on the model's, reads the long-press time chosen (owner report 626).
+    // Every hold, a key's, a button's or a press on the model's, reads the long-press time chosen (regression case 626).
     val platform = LocalViewConfiguration.current
     val heldFor = remember(platform, workspace.holdTime.chosen) { HeldFor(platform, workspace.holdTime.chosen.millis) }
     // One painter for each icon, however many places in the window draw it.
@@ -262,7 +262,7 @@ private fun Modifier.keyboardStaysHome(workspace: Workspace, home: FocusRequeste
     return pointerPresses(workspace, PointerEventPass.Final) { step ->
         when (step.kind) {
             StepKind.PRESS -> primary = step.buttons.isPrimaryPressed
-            // A drag is no click: what has the keyboard keeps it (owner report 644).
+            // A drag is no click: what has the keyboard keeps it (regression case 644).
             StepKind.DRAGGED -> primary = false
             StepKind.RELEASE -> if (primary && !workspace.typing) home.requestFocus()
             else -> Unit
@@ -271,7 +271,7 @@ private fun Modifier.keyboardStaysHome(workspace: Workspace, home: FocusRequeste
 }
 
 /**
- * A key held with Ctrl, Alt or Cmd reaches the keymap before whatever has the keyboard (owner report 585), so no button,
+ * A key held with Ctrl, Alt or Cmd reaches the keymap before whatever has the keyboard (regression case 585), so no button,
  * row, card or panel that holds it can swallow a shortcut: Ctrl+Space, Ctrl+Tab, Ctrl+Alt+Left, Ctrl+Z. A text field keeps
  * its own Ctrl keys (copy, paste, select all) but Ctrl+Space and Ctrl+Tab. Space or Enter held with any of them never
  * presses the button, row or card that has the keyboard: a shortcut is never a click.
@@ -293,7 +293,7 @@ internal fun passesFields(event: KeyEvent): Boolean = event.isCtrlPressed && !ev
 
 /**
  * A press that starts off the text field that has the keyboard and leaves it there once it is done confirms the field,
- * as Enter would, by taking the keyboard [home] (owner report 279), the press placed in the window by the content's
+ * as Enter would, by taking the keyboard [home] (regression case 279), the press placed in the window by the content's
  * [origin]; the press does what it does all the same, so a click
  * on another row picks it. A press into another field takes the keyboard there itself, so it is left to do so.
  */
@@ -302,7 +302,7 @@ private fun Modifier.confirmOnPressOff(place: TypingPlace, home: FocusRequester,
     return pointerPresses(place, PointerEventPass.Final) { step ->
         when (step.kind) {
             StepKind.PRESS -> held = place.owner?.takeIf { place.off(origin() + step.position) }
-            // A drag, as one turning or moving the view, is no click: the field keeps the keyboard (owner report 644).
+            // A drag, as one turning or moving the view, is no click: the field keeps the keyboard (regression case 644).
             StepKind.DRAGGED -> held = null
             StepKind.RELEASE -> {
                 if (held != null && place.owner === held) home.requestFocus()
@@ -339,7 +339,7 @@ fun Workspace.stepBy(back: Boolean) {
  * with Ctrl or Alt reach the keymap, so typing never runs a command.
  */
 fun handleKey(workspace: Workspace, event: KeyEvent): Boolean {
-    // A dialog or the file picker open takes every key: nothing behind it runs (owner, 2026-12-02).
+    // A dialog or the file picker open takes every key: nothing behind it runs.
     if (workspace.popups.modal) return modalKey(workspace, event)
     // Ctrl held while a handle waits shows the planes through the origin, to reach one.
     val ctrl = event.key == Key.CtrlLeft || event.key == Key.CtrlRight
@@ -374,7 +374,7 @@ private fun keyDown(workspace: Workspace, event: KeyEvent): Boolean {
     if (event.key == Key.Escape && workspace.popups.closeNewest()) return true
     // A menu open over the window takes its rows' letters first.
     if (keysOf(event)?.let(workspace.popups::keys) == true) return true
-    // What has the keyboard keeps every key it did not take but the chords no field uses (owner report 640).
+    // What has the keyboard keeps every key it did not take but the chords no field uses (regression case 640).
     // Escape still reaches the keymap from what is no text field, as a menu or a button the keyboard was tabbed to.
     val escapes = event.key == Key.Escape && !workspace.typing
     if (workspace.keysOwned && !passesFields(event) && !escapes) return false
@@ -408,7 +408,7 @@ private fun ClosingDialog(workspace: Workspace, tab: Tab.Part) {
     }
 }
 
-/** Asks whether a .step that carries a dittoCAD document opens as the document or as STEP (owner report 299). */
+/** Asks whether a .step that carries a dittoCAD document opens as the document or as STEP (regression case 299). */
 @Composable
 private fun StepOpeningDialog(opening: StepOpening) {
     val answers = listOf(
@@ -487,8 +487,8 @@ private fun historyKeysOf(workspace: Workspace) = HistoryKeys(
 )
 
 /**
- * The app's one dialog (owner report 271): compose-lib's slim one, opaque, as a question over the whole window is; only
- * what floats over the model is see-through (owner report 332).
+ * The app's one dialog (regression case 271): compose-lib's slim one, opaque, as a question over the whole window is; only
+ * what floats over the model is see-through (regression case 332).
  */
 @Composable
 private fun Confirmation(title: String, question: String, detail: String, answers: List<DialogAnswer>, close: () -> Unit) {

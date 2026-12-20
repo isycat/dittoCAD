@@ -528,7 +528,7 @@ fun <T> Choice(
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
         FieldLabel(label)
         // Each option keeps its whole name on one line: options share the row, and wrap onto the next when their names
-        // will not fit side by side, never clipped (owner report 646).
+        // will not fit side by side, never clipped (regression case 646).
         SharedRows(Modifier.weight(1f).border(1.dp, colors.outlineVariant, MaterialTheme.shapes.small)) {
             options.forEach { option ->
                 val drawn = icon?.invoke(option)
@@ -614,7 +614,7 @@ val VALUE_MOST = 200.dp
 /** The narrowest a value's box goes, room for a usual value and its unit, as "100.5 mm" or "-45°" (owner, 2026-11-24). */
 val VALUE_LEAST = 72.dp
 
-// As tall as a field, so a row of choices and a row with a field take the same room down a panel (owner report 472).
+// As tall as a field, so a row of choices and a row with a field take the same room down a panel (regression case 472).
 internal val CHOICE_HEIGHT = FIELD_HEIGHT
 private val CHOICE_ICON = 18.dp
 private val CHOICE_PADDING = 8.dp

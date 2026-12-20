@@ -299,7 +299,7 @@ internal fun ToolHead(session: Session, tool: OpenTool, head: (@Composable () ->
 /**
  * Apply and Cancel of [tool]: each button says its word alone, the keys that do it, as the keymap binds them, in its
  * tooltip (owner, 2026-11-20: no key in a button's label). Apply is the main action, drawn as every main action is (a
- * failure's first fix, Unlock); Cancel is a plain one, as Dismiss is (owner report 695).
+ * failure's first fix, Unlock); Cancel is a plain one, as Dismiss is (regression case 695).
  */
 @Composable
 internal fun ToolButtons(session: Session, tool: OpenTool) {

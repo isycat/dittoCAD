@@ -11,7 +11,7 @@ import kotlin.math.abs
 internal const val CODE_NAMES_CHECK = "code-names"
 
 /**
- * `code-names` (owner report 604: names become Kotlin values): a new document's box named "Through hole" and Convert to
+ * `code-names` (regression case 604: names become Kotlin values): a new document's box named "Through hole" and Convert to
  * code run on it: its script declares `throughHole`, the volume is the same and nothing is wrong.
  */
 internal fun UiRun.codeNames(): String {

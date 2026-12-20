@@ -7,7 +7,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * dittoCAD's keys in the host's keymap (owner report 303): Standard shipped and read only, a change made in a scheme of the
+ * dittoCAD's keys in the host's keymap (regression case 303): Standard shipped and read only, a change made in a scheme of the
  * user's own, kept in the keymap file for the next run and put back as it started.
  */
 class KeymapTest {

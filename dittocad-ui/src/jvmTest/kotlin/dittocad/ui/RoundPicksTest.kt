@@ -33,7 +33,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Owner report 630: a press held on a round face, picked or while something waits for a place, offers its rims and
+ * Regression case 630: a press held on a round face, picked or while something waits for a place, offers its rims and
  * their centres to pick or snap to, and a snap to a centre is linked as the centre, which follows the round; a sketch's
  * circle held offers its centre to a constraint waiting for picks.
  */

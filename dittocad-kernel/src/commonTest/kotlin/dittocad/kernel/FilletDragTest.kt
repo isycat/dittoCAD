@@ -21,7 +21,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
- * A fillet's face dragged along its normal (the class of owner report 381, for rounds): the fillet made again at the
+ * A fillet's face dragged along its normal (the class of regression case 381, for rounds): the fillet made again at the
  * radius that puts its middle where the drag takes it. Each moved body is held against the part made with that radius
  * in the first place. A square corner's fillet of radius r has its middle r(√2 - 1) from the sharp edge, so a drag of
  * d outwards makes the radius d / (√2 - 1) smaller.

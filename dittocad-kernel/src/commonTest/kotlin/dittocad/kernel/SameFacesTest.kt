@@ -16,7 +16,7 @@ import kotlin.test.assertTrue
  * A Boolean gives back the faces it does not cut as the very same faces, and their edges as the very same edges: what
  * is worked out of a face and kept with it, its bounds, its area, what the check found of it, its mesh, then holds for
  * the result, and a small cut in a large solid costs what it changes. Every face was made anew by every Boolean, and
- * each step of a drag on a file's solid of 456 faces measured and checked them all again (owner report 381).
+ * each step of a drag on a file's solid of 456 faces measured and checked them all again (regression case 381).
  */
 class SameFacesTest {
     private val tolerance = Tolerance.DEFAULT

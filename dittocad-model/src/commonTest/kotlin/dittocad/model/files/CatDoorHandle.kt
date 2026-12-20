@@ -1,6 +1,6 @@
 package dittocad.model.files
 
-/** The owner's cat door handle: a filleted box shelled open at the top, filleted inside, with a 0.4 mm chamfer round both rims. */
+/** The reference cat door handle: a filleted box shelled open at the top, filleted inside, with a 0.4 mm chamfer round both rims. */
 internal const val CAT_DOOR_HANDLE = """
 {
     "format": "dittocad",

@@ -9,7 +9,7 @@ import dittocad.model.document.Part
 import dittocad.model.document.SketchFeature
 
 /**
- * The part with [members] grouped into a new element named [name] (owner report 323), and the new element's id. It is
+ * The part with [members] grouped into a new element named [name] (regression case 323), and the new element's id. It is
  * made where they all are: in the innermost element that holds every one of them, or the part. Each member is carried
  * out of the elements between, keeping where it stands and its order, as [dissolving] carries what an element held, and
  * then into the new element at the origin of what holds it. Nothing is redefined: every link, reference and dependency
@@ -52,7 +52,7 @@ fun Part.grouping(members: Members, name: String): Pair<Part, ElementId> {
 }
 
 /**
- * The part with [members] ungrouped (owner report 323), and what came out, to select: each member element is
+ * The part with [members] ungrouped (regression case 323), and what came out, to select: each member element is
  * dissolved, what it held put in its place, and each member volume in an element is carried out of it into what holds
  * that, each where it stood. A volume of the part itself has nowhere further out to go and stays. As with grouping,
  * nothing is redefined, so every link and dependency holds.

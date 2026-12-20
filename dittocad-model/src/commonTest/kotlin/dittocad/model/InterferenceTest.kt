@@ -143,7 +143,7 @@ class InterferenceTest {
     /**
      * A housing 20 mm square and [deep] thick with a tapped hole [tapped] deep from its top, [hole] across (an M3
      * thread's minor diameter, 2.459 mm, as files model a tapped hole), and a screw [screw] across and [long] down
-     * into it from the top: as the RC buggy's screws stand in their holes (owner report 572).
+     * into it from the top: as the RC buggy's screws stand in their holes (regression case 572).
      */
     private fun screwed(
         screw: String,
@@ -177,7 +177,7 @@ class InterferenceTest {
         val m3 = answer(screwed("1.5 mm"))
         assertEquals(null, m3.collision, "an M3 screw in a hole at its minor diameter")
         assertEquals(1, m3.threaded.size)
-        // An M6 ball stud in its hole at 4.917 mm, the owner's Lengőkar_gömb.
+        // An M6 ball stud in its hole at 4.917 mm, the reference Lengőkar_gömb.
         assertEquals(null, answer(screwed("3 mm", hole = "2.4585 mm")).collision)
     }
 

@@ -14,7 +14,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
- * The rims of many holes blended at once, on the plate of owner report 276: 8 mm a hole long, 20 wide and 10 thick,
+ * The rims of many holes blended at once, on the plate of regression case 276: 8 mm a hole long, 20 wide and 10 thick,
  * holes of 3 mm radius 8 mm apart along its middle, 2 mm of plate between one rim and the next. Blended 1 mm, each
  * rim's blend meets its neighbour's at one point and the swept blend has no room: every rim was then cut by two
  * Booleans of the whole plate, and a plate of forty holes took seconds. The rims' rings are one tool now, cut in one
@@ -121,7 +121,7 @@ class CrowdedRimsTest {
 
     /**
      * Every edge of the plate blended with its rims, the size at which the rims' blends touch: built, by the formula,
-     * with the same Booleans however many the holes. It is the element owner report 276's plate was given, which took
+     * with the same Booleans however many the holes. It is the element regression case 276's plate was given, which took
      * seconds.
      */
     @Test

@@ -18,7 +18,7 @@ class OpenSketchInspectorTest {
         setContent { DittoTheme { InspectorContent(session) } }
         waitForIdle()
         assertTrue(onAllNodes(hasText("Name")).fetchSemanticsNodes().isNotEmpty(), "Name shown, selection ${session.view.selection}")
-        // Suppress is an icon named in its tooltip (owner report 696).
+        // Suppress is an icon named in its tooltip (regression case 696).
         assertTrue(onAllNodes(hasContentDescription(SUPPRESS)).fetchSemanticsNodes().isNotEmpty(), "Suppress shown")
     }
 }

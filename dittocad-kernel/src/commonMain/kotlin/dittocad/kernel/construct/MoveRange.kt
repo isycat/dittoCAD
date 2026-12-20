@@ -151,7 +151,7 @@ internal class MoveRange(
     /**
      * [good], which the face goes, and [bad], which it does not, with a move tried a little out from [good] first: an
      * end close to where the face stands, as where a move soon opens a pocket into another face, is found in one short
-     * move, not by halving down from far off, each move there as slow as the far way is long (owner report 402).
+     * move, not by halving down from far off, each move there as slow as the far way is long (regression case 402).
      */
     private fun nearFirst(good: Double, bad: Double, moves: (Double) -> Boolean): Pair<Double, Double> {
         val near = good * NEAR

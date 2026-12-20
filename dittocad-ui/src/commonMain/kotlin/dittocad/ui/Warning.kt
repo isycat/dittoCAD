@@ -124,7 +124,7 @@ private fun WarningRow(warning: Warning, onClick: () -> Unit) = HoverTooltip(too
     WarningItem(warning, onClick)
 }
 
-// A warning's row, as tall as its two lines: a menu item grows with what it holds (owner report 619: rows chopped up).
+// A warning's row, as tall as its two lines: a menu item grows with what it holds (regression case 619: rows chopped up).
 @Composable
 private fun WarningItem(warning: Warning, onClick: () -> Unit) = DropdownMenuItem(
     text = {

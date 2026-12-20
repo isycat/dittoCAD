@@ -15,7 +15,7 @@ class ViewPlaces(private val preferences: Preferences) {
 
     /**
      * Whether the inspector shows with nothing selected, the part or the document; hidden at first, so it stands only
-     * for what is selected, the part included where it is picked (owner report 324). A setting, kept as it changes,
+     * for what is selected, the part included where it is picked (regression case 324). A setting, kept as it changes,
      * which putting the panels back where they start leaves as it is.
      */
     var inspectorAlways: Boolean by mutableStateOf(preferences[INSPECTOR_ALWAYS] == ON)
@@ -56,7 +56,7 @@ class ViewPlaces(private val preferences: Preferences) {
 
     /**
      * Where the view cube and the action bar stand at one place, whether the cube is the one at the edge, the bar inside
-     * it, as at first; else the bar is at the edge (owner report 201). Kept as it changes.
+     * it, as at first; else the bar is at the edge (regression case 201). Kept as it changes.
      */
     var cubeAtEdge: Boolean
         get() = cubeEdge

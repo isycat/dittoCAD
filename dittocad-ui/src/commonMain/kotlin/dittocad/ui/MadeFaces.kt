@@ -30,7 +30,7 @@ internal class MadeFaces private constructor(val scene: Scene, previous: List<Ma
     class Made(val body: SceneBody, val mesh: FaceMesh, val key: FaceKey)
 
     // Each mesh's faces by their makers, as places in the mesh: a mesh drawn in the scene before keeps its own.
-    // Only the part being edited's bodies: another part's features share its ids (owner report 571).
+    // Only the part being edited's bodies: another part's features share its ids (regression case 571).
     // The bodies a feature of the part may have made, by their places among the scene's: its own, where every body drawn
     // after them is another part's, as while a part is edited among the others; each step of the RC buggy's chamfer
     // edit looked at its every other part's every body (2026-11-27).

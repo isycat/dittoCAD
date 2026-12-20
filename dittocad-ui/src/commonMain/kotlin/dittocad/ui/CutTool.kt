@@ -145,7 +145,7 @@ private fun Cutting?.cutting(targets: List<BodyId>): Cutting {
  */
 fun Session.applyCut() {
     val open = view.cut ?: return
-    // Waiting for what to cut with, there is nothing to make yet: Enter says so, never nothing (owner report 658).
+    // Waiting for what to cut with, there is nothing to make yet: Enter says so, never nothing (regression case 658).
     val cut = open.cut ?: return view.announce(PICK_CUTTER)
     toolEdit.apply()
     view.cut = null

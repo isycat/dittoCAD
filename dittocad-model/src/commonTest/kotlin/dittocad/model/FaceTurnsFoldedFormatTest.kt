@@ -20,7 +20,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** Format 115 (owner report 616): a face turn folded into what made the face is made with it, and the file keeps it. */
+/** Format 115 (regression case 616): a face turn folded into what made the face is made with it, and the file keeps it. */
 class FaceTurnsFoldedFormatTest {
     @Test
     fun aFoldedTurnIsMadeWithItsFeatureAndKeptInTheFile() {

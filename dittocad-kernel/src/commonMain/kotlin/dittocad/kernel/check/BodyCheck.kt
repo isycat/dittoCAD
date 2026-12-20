@@ -719,7 +719,7 @@ object BodyCheck {
      * clear of the other holes. A loop whose corners lie some inside and some outside the rest crosses one of them, and
      * the face is no region of its surface, though every edge of it is used rightly and its area is more than nothing:
      * so a chamfer's cone came out when it was pulled until its rim on the wall had risen past a pocket cut into it, the
-     * pocket's loop left hanging below the rim, and was drawn (owner report 381). Corners that lie on another loop say
+     * pocket's loop left hanging below the rim, and was drawn (regression case 381). Corners that lie on another loop say
      * nothing; where all of a loop's do, its edges' middles are asked: a hole whose two corners lie on the outline's edge
      * may bulge out across it between them, as a bore's rim did past a fillet's rail once the fillet was rolled anew. A face of one loop is not asked, nor one on a searched surface, whose points cost a search each, nor one worked out of its tiles ([Face.tiled]). A loop
      * is held against those a point of it may lie within or on ([Lay.near]), and not at all where a face of [before]

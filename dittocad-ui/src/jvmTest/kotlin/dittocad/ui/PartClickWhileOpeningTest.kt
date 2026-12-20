@@ -23,7 +23,7 @@ import kotlin.test.assertTrue
  * A part picked while a large file is still opening, then picked on the model once it has: the window's work counted
  * frame by frame, in bytes, never timed. Run only on a file given it, never in the suite
  * (`gradlew :dittocad-ui:jvmTest --tests '*PartClickWhileOpeningTest*' -PassemblyFile=<step> -PclickPart=<part name>`):
- * the owner's RC buggy froze when its part alvaz:1 was clicked soon after it opened (2026-11-19). The evaluation runs on
+ * the reference RC buggy froze when its part alvaz:1 was clicked soon after it opened (2026-11-19). The evaluation runs on
  * the engine's own thread, as in the app, its results handed to the window between frames. What it found goes to
  * build/part-click-cost.md, with where the costliest frame's work went, as a recording of the window's allocations sampled it.
  */

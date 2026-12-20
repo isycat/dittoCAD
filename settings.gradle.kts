@@ -27,7 +27,7 @@ dependencyResolutionManagement {
     }
 }
 
-// compose-lib, the owner's component library (the tabbed title bar among them), is a submodule built with this build,
+// compose-lib, the reference component library (the tabbed title bar among them), is a submodule built with this build,
 // pinned to the commit cardSTUDIO uses: its published coordinate resolves to the checkout.
 check(file("compose-lib/settings.gradle.kts").isFile) { "compose-lib isn't checked out: run `git submodule update --init`" }
 
@@ -52,7 +52,7 @@ includeBuild("compose-lib") {
     }
 }
 
-// kotl, the owner's Kotlin interpreter (a fork of Kotlite), runs Kotlin scripts in the app on every platform. It is a
+// kotl, the reference Kotlin interpreter (a fork of Kotlite), runs Kotlin scripts in the app on every platform. It is a
 // submodule built with this build, pinned at a commit of its dev branch: its coordinates resolve to the checkout.
 check(file("kotl/settings.gradle.kts").isFile) { "kotl isn't checked out: run `git submodule update --init`" }
 includeBuild("kotl") {
@@ -63,7 +63,7 @@ includeBuild("kotl") {
 }
 
 // kool, the engine the viewport's GPU renderer draws with, is a submodule built with this build, pinned at a commit of
-// the owner's fork (branch dittocad: headless rendering on WebGPU): its coordinates resolve to the checkout.
+// the reference fork (branch dittocad: headless rendering on WebGPU): its coordinates resolve to the checkout.
 check(file("kool/settings.gradle.kts").isFile) { "kool isn't checked out: run `git submodule update --init`" }
 includeBuild("kool") {
     dependencySubstitution {

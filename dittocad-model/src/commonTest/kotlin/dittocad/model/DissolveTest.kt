@@ -13,7 +13,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** An element dissolved puts what it held in its place, each where it stood (owner report 248). */
+/** An element dissolved puts what it held in its place, each where it stood (regression case 248). */
 class DissolveTest {
     private fun block(width: String) = ExtrudeFeature(ProfileDefinition.Rectangle(width, "10 mm"), "10 mm")
 

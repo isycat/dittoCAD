@@ -1,14 +1,14 @@
 # Settings for deploy-exe.ps1. Copy outside the repo, fill in, and pass with -Config.
 @{
     # A worktree of this repo the script owns: it is checked out detached at each build.
-    Worktree   = 'D:\workspace\dittoCAD-exe'
+    Worktree   = '<worktree>\dittoCAD-exe'
     # The JDK the app image ships (jlinked from it).
-    RuntimeJdk = 'D:/workspace/zz-scratch/exe-jdk28/jdk-28'
+    RuntimeJdk = '.\build\jdk'
     # State, logs, failed-<time> evidence and the packed exe before it is installed.
-    StateDir   = 'D:\workspace\zz-scratch\exe-deploy'
+    StateDir   = '.\build\exe-deploy'
     # The only install: where dittoCAD.exe (the app with its Java runtime, one file) goes, a folder outside every
     # checkout and build folder, so a taskbar pin of it keeps working. Leave it out to only build and check.
-    PortableDir = 'D:\workspace\dittoCAD-dist'
+    PortableDir = '.\build\dittoCAD-dist'
     # Optional: the exe's icon.
     Icon       = ''
     # Optional: STEP files the window and UI checks open after the sample,. Only read.

@@ -189,7 +189,7 @@ class CuttingPlaneCommandTest {
 
     @Test
     fun aPiecesFacePulledMovesThatPieceAloneAndTheSourcesHeightStillReachesBoth() {
-        // The owner's example (reports 250, 258): a block cut in half, one half pulled longer, the block made taller.
+        // The reference example (reports 250, 258): a block cut in half, one half pulled longer, the block made taller.
         val block = ExtrudeFeature(ProfileDefinition.Rectangle("20 mm", "10 mm"), "height")
         val across = ConstructionFeature(Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "5 mm")), Cutting())
         val session = Session(Part().withParameter("height", "10 mm").adding("block", block).first.adding("across", across).first, "block")

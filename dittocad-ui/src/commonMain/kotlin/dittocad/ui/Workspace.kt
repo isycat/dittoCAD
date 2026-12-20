@@ -17,7 +17,7 @@ sealed interface Tab {
 
     /**
      * File [name] being read, in its own tab from the moment it is asked for, which its document's tab takes the place
-     * of once read: an opening shows where it will be, never on the start page (owner, 2026-12-02). Each reading its own.
+     * of once read: an opening shows where it will be, never on the start page. Each reading its own.
      */
     class Reading(val name: String) : Tab
 
@@ -30,7 +30,7 @@ class StepOpening(val name: String) {
     val answer = CompletableDeferred<Boolean?>()
 }
 
-/** The question asked as a .step that carries a dittoCAD document opens, one at a time (owner report 299). */
+/** The question asked as a .step that carries a dittoCAD document opens, one at a time (regression case 299). */
 class StepOpenings {
     /** The question being asked, until the user answers it. */
     var asking: StepOpening? by mutableStateOf(null)
@@ -124,7 +124,7 @@ class Workspace(
 
     /**
      * Whether something in the window other than the window itself has the keyboard: a text field that marks itself or
-     * not (the palette's search, a dialog's), a menu. Its keys are its own first (owner report 640).
+     * not (the palette's search, a dialog's), a menu. Its keys are its own first (regression case 640).
      */
     var keysAway: Boolean by mutableStateOf(false)
 
@@ -270,7 +270,7 @@ class Workspace(
         val session = front
         session?.view?.lastMade = null
         command.run(this)
-        // What a command made opens as a tool, whichever way the command was started (owner report 658).
+        // What a command made opens as a tool, whichever way the command was started (regression case 658).
         session?.openMadeAsTool()
         return true
     }

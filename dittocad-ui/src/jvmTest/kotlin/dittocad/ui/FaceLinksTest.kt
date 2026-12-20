@@ -24,7 +24,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
- * A volume extruded from a picked face, linked to it by how it was made (owner report 134): it follows the face
+ * A volume extruded from a picked face, linked to it by how it was made (regression case 134): it follows the face
  * through edits; Unlink, on the volume or on an element holding it, keeps the outline it sweeps and lets the face go.
  */
 @OptIn(ExperimentalTestApi::class)

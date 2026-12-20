@@ -332,7 +332,7 @@ private fun isNumber(expression: String): Boolean = parseMaths(expression).value
 }
 
 /**
- * A parameter's name, with its own menu on the right button, as everything named has (owner report 278): Rename, which
+ * A parameter's name, with its own menu on the right button, as everything named has (regression case 278): Rename, which
  * turns the name into a field holding it selected, checked as it is typed, taken by Enter or by leaving it, and put
  * back by Escape; Resolve, where its value is an expression; and Remove. A click on the name opens or closes its min and max ([toggle]); a double click on it renames it as
  * Rename does (report 348). Why a typed name cannot be taken goes to [problem] as it is typed, null while it can.

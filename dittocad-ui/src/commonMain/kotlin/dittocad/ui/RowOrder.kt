@@ -16,7 +16,7 @@ import dittocad.model.evaluation.solvedFirst
 /**
  * What stands at level [scope] in the elements panel, in its order: the elements and volumes in the order they apply, an
  * element where it is taken in, then those that do not apply, by priority; and among them each row solved before any
- * applies, as a sketch, after what it builds on and before what builds on it (owner report 458).
+ * applies, as a sketch, after what it builds on and before what builds on it (regression case 458).
  */
 fun Session.listed(scope: ElementId?): List<Selection> {
     val part = part

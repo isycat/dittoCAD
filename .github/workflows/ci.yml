@@ -1,0 +1,172 @@
+name: CI
+
+on:
+  workflow_dispatch:
+    inputs:
+      full:
+        description: "Run full suite (skip -PlandingCheck) and include Wasm tests"
+        type: boolean
+        required: false
+        default: false
+      include_gpu:
+        description: "Also run software-Vulkan UI/render/desktop tests (manual only)"
+        type: boolean
+        required: false
+        default: false
+  push:
+    branches: [ dev, main ]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+  pull_request:
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: [self-hosted, linux, x64, gcp-spot]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      # Run Gradle daemon on JDK 21 so Detekt 1.23.8 does not fail parsing JDK 25 version string;
+      # project code still compiles with JDK 25 via Gradle Java toolchains.
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' }}
+
+      - name: Run ktlint and detekt
+        run: |
+          chmod +x gradlew
+          ./gradlew lint --max-workers=8 -Dorg.gradle.priority=normal
+
+  kernel-and-core-tests:
+    runs-on: [self-hosted, linux, x64, gcp-spot]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' }}
+
+      - name: Run headless CPU-only kernel & core JVM tests
+        run: |
+          chmod +x gradlew
+          EXTRA=""
+          if [ "${{ inputs.full }}" != "true" ] && [ "${{ github.ref }}" != "refs/heads/main" ]; then
+            EXTRA="-PlandingCheck"
+          fi
+          ./gradlew \
+            :dittocad-numbers:jvmTest \
+            :dittocad-kernel:jvmTest \
+            :dittocad-exchange:jvmTest \
+            :dittocad-constraints:jvmTest \
+            :dittocad-model:jvmTest \
+            :dittocad-drawing:jvmTest \
+            :dittocad-code:jvmTest \
+            :dittocad-code-kotlin:jvmTest \
+            :dittocad-viewport:jvmTest \
+            :dittocad-revision:jvmTest \
+            :dittocad-strings:jvmTest \
+            $EXTRA --max-workers=8 -Dorg.gradle.priority=normal
+
+  wasm-tests:
+    if: github.ref == 'refs/heads/main' || inputs.full == true
+    runs-on: [self-hosted, linux, x64, gcp-spot]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' }}
+
+      - name: Run Wasm V8 tests
+        run: |
+          chmod +x gradlew
+          EXTRA=""
+          if [ "${{ inputs.full }}" != "true" ]; then
+            EXTRA="-PlandingCheck"
+          fi
+          ./gradlew wasmTests $EXTRA --max-workers=8 -Dorg.gradle.priority=normal
+
+  ui-render-desktop-tests:
+    # Gated manual-only: CPU-only gcp-spot runners do not run heavy software-Vulkan GPU render suites on push/PR.
+    if: github.event_name == 'workflow_dispatch' && inputs.include_gpu == true
+    runs-on: [self-hosted, linux, x64, gcp-spot]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' }}
+
+      - name: Ensure headless graphics/font libraries
+        run: |
+          if ! dpkg -s libfontconfig1 libgl1 xvfb mesa-vulkan-drivers >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends xvfb libgl1 libglx-mesa0 libegl1 libegl-mesa0 mesa-vulkan-drivers libfontconfig1
+          fi
+
+      - name: Cache patched wgpu-native build
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/wgpu-native
+            build/native
+          key: wgpu-native-${{ runner.os }}-${{ hashFiles('tools/wgpu-native/**', 'tools/wgpu/**', 'gradle/libs.versions.toml') }}
+
+      - name: Run headless UI, render, and desktop JVM tests
+        env:
+          XDG_RUNTIME_DIR: /tmp/xdg-runtime
+        run: |
+          mkdir -p "$XDG_RUNTIME_DIR"
+          chmod +x gradlew
+          EXTRA=""
+          if [ "${{ inputs.full }}" != "true" ] && [ "${{ github.ref }}" != "refs/heads/main" ]; then
+            EXTRA="-PlandingCheck"
+          fi
+          xvfb-run -a ./gradlew \
+            :dittocad-render:jvmTest \
+            :dittocad-ui:jvmTest \
+            :dittocad-desktop:test \
+            $EXTRA --max-workers=8 -Dorg.gradle.priority=normal

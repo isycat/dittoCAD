@@ -4,7 +4,7 @@ import dittocad.model.document.kotlinValueName
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** Owner report 604: a name made a script's value follows Kotlin's naming as `throughHole`. */
+/** Regression case 604: a name made a script's value follows Kotlin's naming, "through hole" as `throughHole`. */
 class KotlinNamesTest {
     @Test
     fun namesBecomeLowerCamelCaseValues() {

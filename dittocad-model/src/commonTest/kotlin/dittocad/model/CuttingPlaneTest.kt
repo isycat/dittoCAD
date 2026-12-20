@@ -200,7 +200,7 @@ class CuttingPlaneTest {
 
     @Test
     fun editingTheOriginalReachesThePiecesAndAPieceIsEditedOnItsOwnOnTop() {
-        // The owner's example: one half of a split cube made longer, and the original's height still changed.
+        // The reference example: one half of a split cube made longer, and the original's height still changed.
         val split = part(block(), plane())
         val (pulled, pull) = split.pressingOrPulling(FaceName("F1.top"), "5 mm", body = inFront)
         val longer = evaluate(pulled)

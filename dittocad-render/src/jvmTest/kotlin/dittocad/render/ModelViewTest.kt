@@ -164,7 +164,7 @@ class ModelViewTest {
     }
 
     /**
-     * Owner report 357: a construction plane is a crisp, flat, see-through fill. Drawn alone, square to the eye and
+     * Regression case 357: a construction plane is a crisp, flat, see-through fill. Drawn alone, square to the eye and
      * slanted, every pixel it covers shows its one colour over the background and every other pixel the background:
      * no outline, no feather, no gradient.
      */

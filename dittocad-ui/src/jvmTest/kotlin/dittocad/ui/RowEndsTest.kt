@@ -22,7 +22,7 @@ import kotlin.test.assertTrue
 
 /**
  * Every row of the elements panel ends in the same room at the panel's edge, whatever it is and whatever its name or
- * kind (owner report 383): its eye, or its link where it has nothing of its own to hide, stands in one column down the
+ * kind (regression case 383): its eye, or its link where it has nothing of its own to hide, stands in one column down the
  * list.
  */
 @OptIn(ExperimentalTestApi::class)

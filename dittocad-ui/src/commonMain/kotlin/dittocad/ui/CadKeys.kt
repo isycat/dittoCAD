@@ -165,7 +165,7 @@ class CadKeys(
             MoveCommands.TOOL_APPLY to "Enter",
             MoveCommands.TOOL_CANCEL to "Escape",
             MoveCommands.TOOL_HANDLE to "Space",
-            // Back and forward through what was selected and opened, as JetBrains' IDEs go (owner report 585).
+            // Back and forward through what was selected and opened, as JetBrains' IDEs go (regression case 585).
             Commands.PREVIOUS to "Ctrl+Alt+Left",
             Commands.NEXT to "Ctrl+Alt+Right",
             TabCommands.NEXT_TAB to "Ctrl+Tab",

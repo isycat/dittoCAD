@@ -40,7 +40,7 @@ const val ROW_NAME = "row-name"
 
 /**
  * What a row says under its name, why it failed, is paused or dimmed: one line, cut short where it is long, the whole of
- * it in its tooltip. A row never grows with what it says (owner report 694).
+ * it in its tooltip. A row never grows with what it says (regression case 694).
  */
 @Composable
 internal fun RowNote(text: String) {

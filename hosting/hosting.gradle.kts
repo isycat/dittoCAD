@@ -9,7 +9,7 @@ import java.security.MessageDigest
 import java.util.Properties
 import java.util.zip.GZIPOutputStream
 
-// Hosting the browser app on Firebase Hosting, in the owner's Google Cloud project, through Hosting's own API: nothing
+// Hosting the browser app on Firebase Hosting, in the reference Google Cloud project, through Hosting's own API: nothing
 // is downloaded or installed (no Firebase CLI, no Node). The one tool is the gcloud already on the machine, signed in
 // as the owner, which only hands these tasks an access token; its settings are never changed. The site is unlisted:
 // where it's deployed (the project and the Hosting site) is kept out of git, in hosting.local.properties

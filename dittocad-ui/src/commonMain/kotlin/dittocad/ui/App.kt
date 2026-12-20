@@ -172,7 +172,7 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
             area.size = it.size
         },
     ) {
-        // A double click climbs one level: to what the click is on belongs to, whole, then into it (owner report 292).
+        // A double click climbs one level: to what the click is on belongs to, whole, then into it (regression case 292).
         Viewport(session, menu = menu, opens = { pick, before -> climb(session, pick, before) }, modifier = Modifier.fillMaxSize())
         StartList(workspace, session, Modifier.align(Alignment.Center))
         val (cube, bar) = workspace.places.cube to workspace.places.bar
@@ -190,7 +190,7 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
                 if (cubeHere && cubeFirst != top) PlacedViewCube(session, workspace.places)
             }
         }
-        // The inspector stands down with nothing selected, unless the settings keep it (owner report 324) or a tool is
+        // The inspector stands down with nothing selected, unless the settings keep it (regression case 324) or a tool is
         // open, which opens it where it was folded: an open tool always shows its panel.
         val shows = { panel: OverPanel -> panel != Panel.INSPECTOR.over || inspectorShows(workspace, session) }
         val toolOpen = watched(session) { session.openTool() != null }
@@ -210,7 +210,7 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
                     Modifier.zIndex(if (carried == side) 1f else 0f),
                     shows = shows,
                     top = { anchored(side, true) },
-                    // No status bar (owner report 229): the status floats at the left's foot, the view menu at the right's.
+                    // No status bar (regression case 229): the status floats at the left's foot, the view menu at the right's.
                     bottom = {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(PANEL_GAP)) {
                             anchored(side, false)
@@ -552,11 +552,11 @@ private fun ColumnScope.PanelFor(panel: Panel, workspace: Workspace, session: Se
 
 /**
  * Whether the part evaluated and how long that took, or its first problem, which a click selects, and the selection in
- * words: floating over the model's foot rather than on a bar of its own (owner report 229).
+ * words: floating over the model's foot rather than on a bar of its own (regression case 229).
  */
 @Composable
 private fun FloatingStatus(session: Session, modifier: Modifier) {
-    // No surface behind it (owner report 274): a subtle indicator, read over any model by its halo.
+    // No surface behind it (regression case 274): a subtle indicator, read over any model by its halo.
     Box(
         modifier.height(FLOATING_STATUS).widthIn(max = STATUS_WIDTH).padding(horizontal = 4.dp).testTag(STATUS_LINE),
         contentAlignment = Alignment.CenterStart,
@@ -567,10 +567,10 @@ private fun FloatingStatus(session: Session, modifier: Modifier) {
 @Composable
 private fun Status(session: Session, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
-    // A feature only paused is a warning, behind the sign, never a problem (owner report 693).
+    // A feature only paused is a warning, behind the sign, never a problem (regression case 693).
     val problems = session.failedProblems()
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        // The warnings wait here, never written on the model (owner report 573).
+        // The warnings wait here, never written on the model (regression case 573).
         // Composed only where there are warnings: with none, an edit composes none of it again.
         if (session.warnings().isNotEmpty()) WarningsSign(session)
         if (session.evaluating) {

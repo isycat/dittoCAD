@@ -32,7 +32,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** Owner report 289: the places a snap links to last, found again where the edits took them. */
+/** Regression case 289: the places a snap links to last, found again where the edits took them. */
 class SnapAnchorTest {
     private val block = FeatureId("F1")
     private val body = BodyId("F1")

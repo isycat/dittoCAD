@@ -11,7 +11,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Owner report 580: a double click on an assembly, or Edit on it, opens its edit context, as a part's does: looked at
+ * Regression case 580: a double click on an assembly, or Edit on it, opens its edit context, as a part's does: looked at
  * whole, only its own parts are picked, a part added goes into it, and Escape leaves a part opened from it back to it,
  * then out of it.
  */

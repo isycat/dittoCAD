@@ -16,7 +16,7 @@ import kotlin.test.fail
 
 /**
  * A prism's top rim chamfered by half again its uprights' radius, eased down to that radius at each corner, where the
- * chamfer becomes a cone whose point lies on the top (owner report 638). Shelled opened at the top, the walls move in
+ * chamfer becomes a cone whose point lies on the top (regression case 638). Shelled opened at the top, the walls move in
  * and the cone's point sinks below the top; at a sharp corner the two eased bands either side then close off the top,
  * and the chamfers beside them come to meet, on a parallelogram's corner all four at one point. The corners there lie
  * where two faces that meet smoothly touch once both are moved in, which steps towards them do not settle on, and the

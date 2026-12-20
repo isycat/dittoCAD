@@ -332,12 +332,12 @@ private fun Selected(session: Session, selection: Selection) {
         }
         // Points of a sketch picked on the model, for construction to be placed from (CON-03).
         is Selection.SketchedPoints -> Heading(sketchedPointsInWords(session, selection))
-        // Each row picked, by name, as the elements panel shows it: a link to it alone (owner report 620).
+        // Each row picked, by name, as the elements panel shows it: a link to it alone (regression case 620).
         is Selection.Rows -> {
             selection.rows.forEach { row ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     PickLink(session, row, inspectorTitle(session, row))
-                    // An instance is marked, its settings its source's (owner report 623).
+                    // An instance is marked, its settings its source's (regression case 623).
                     (row as? Selection.Part)?.let { part -> session.document.partsById[part.id]?.link?.source }
                         ?.let { source ->
                             InheritedMark(
@@ -349,7 +349,7 @@ private fun Selected(session: Session, selection: Selection) {
                         }
                 }
             }
-            // What every one of them holds, set on all of them at once (owner report 623).
+            // What every one of them holds, set on all of them at once (regression case 623).
             SharedSettings(session, selection.rows)
             session.partClearanceText()?.let { ReadOnlyRow(Language.spoken.clearance(), it) }
             session.pickedCollision()?.let {
@@ -369,7 +369,7 @@ private fun PartInspector(session: Session, part: PartId) {
     // An instance is made as its source is made, its origin and parameters the source's: marked by the link beside its
     // name, whose tooltip names the source and whose click selects it (report 621).
     val source = shown.link?.source?.let { linked -> session.document.partsById[linked] }
-    // How it can move is a mark beside its name, never a row of the document's (owner report 622).
+    // How it can move is a mark beside its name, never a row of the document's (regression case 622).
     NameField(shown.name, {
         Row(verticalAlignment = Alignment.CenterVertically) {
             source?.let { instanceMark(session, Selection.Part(it.id), it.name)() }
@@ -395,10 +395,10 @@ private fun PartInspector(session: Session, part: PartId) {
     SnapLinksSection(session, part, HandleOwner.Part)
     // What its volumes are made of, the part's colour where none is set; an instance's is its source's (report 574).
     if (shown.from == null) PartMaterialRow(session, part)
-    // Where its overlaps are meant, as a press fit's or a spring's, they are warned of no more (owner report 573); an
+    // Where its overlaps are meant, as a press fit's or a spring's, they are warned of no more (regression case 573); an
     // instance follows its source, so its switch is its source's.
     // An assembly it is in with the switch on holds it on: shown so, marked where it is set, not to be switched here
-    // (owner report 624).
+    // (regression case 624).
     val owner = source ?: shown
     val held = session.ignoringAssemblyOf(owner.id)
     SwitchField(
@@ -415,7 +415,7 @@ private fun PartInspector(session: Session, part: PartId) {
     ParametersSection(session, ParameterScope.OfPart(part))
     // A problem names a feature of its own part, which is selected only where that part is being edited.
     Problems(session, session.resultOf(part), fixing = session.view.inPart && part == session.active)
-    // The document's own, last, under its heading: nothing of the part's stands after it (owner report 622). Its overlap
+    // The document's own, last, under its heading: nothing of the part's stands after it (regression case 622). Its overlap
     // warning threshold with them: the inspector shows nothing with nothing picked unless set to (report 639).
     ParametersSection(session, ParameterScope.OfDocument)
     DecimalsRow(session)
@@ -872,7 +872,7 @@ val ELEMENT_DELETE_TIP: String get() = Language.spoken.deleteThisElementAndEvery
 /** What an instance says it is: an instance of [source], edited there. */
 fun instanceCaption(source: String) = Language.spoken.instanceOf(source)
 
-/** The mark beside an instance's name: the link, its tooltip naming [source], a click selecting it (owner report 621). */
+/** The mark beside an instance's name: the link, its tooltip naming [source], a click selecting it (regression case 621). */
 private fun instanceMark(session: Session, source: Selection, name: String): @Composable () -> Unit =
     { InheritedMark(session, source, Icons.Outlined.Link, instanceCaption(name)) }
 
@@ -885,7 +885,7 @@ private fun MakeIndependentButton(session: Session, whyNot: String? = null) = In
     MAKE_INDEPENDENT_TITLE,
     Icons.Outlined.LinkOff,
     enabled = whyNot == null && session.instanceSelected(),
-    // Why it cannot be, on the button itself, never a sentence under it (owner report 621).
+    // Why it cannot be, on the button itself, never a sentence under it (regression case 621).
     tip = whyNot?.let { "$CANNOT_MAKE_INDEPENDENT: $it" },
 ) { session.makeIndependent() }
 
@@ -894,7 +894,7 @@ val CANNOT_MAKE_INDEPENDENT: String get() = Language.spoken.cannotBeMadeIndepend
 
 /**
  * The mark beside a reflected part's name, its tooltip saying what that means: an icon, never a sentence under the name
- * (owner report 621). Its sketches are drawn as its features make it, before the reflection.
+ * (regression case 621). Its sketches are drawn as its features make it, before the reflection.
  */
 @Composable
 private fun ReflectedMark() = HoverTooltip(tooltip = { Tip(REFLECTED_TIP) }) {
@@ -944,7 +944,7 @@ private fun FeatureButtons(session: Session, feature: FeatureId, suppressed: Boo
 
 /**
  * Convert, for a solid read from a file: what it is made again as on pointing at it, or, shown disabled, why it cannot
- * be, on the button itself (owner report 621); while that is worked out, disabled without a reason.
+ * be, on the button itself (regression case 621); while that is worked out, disabled without a reason.
  */
 @Composable
 private fun ConvertReadButton(session: Session) {

@@ -30,7 +30,7 @@ import kotlin.test.assertTrue
  * and runs on smoothly into the round's own top edge. Rounded alone, that edge's fillet runs on past its end along the
  * wall's plane until the round of the corner, turning in under it, has cut it off: its contact on the wall ends on the
  * line the wall and the round touch along, where the two only touch, and its contact on the top where it crosses the
- * round past the edge's end, not where the round's whole cylinder crosses it as far back (the owner's door stop, the
+ * round past the edge's end, not where the round's whole cylinder crosses it as far back (the reference door-stop STEP fixture, the
  * fillet between its wall face 10 and floor face 55 beside round 9).
  */
 class BlendEndsOnSmoothRunTest {

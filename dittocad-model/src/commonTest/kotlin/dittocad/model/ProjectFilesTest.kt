@@ -17,7 +17,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * A document saved as a project for version control (owner report 515, decision 16): a directory per assembly and per
+ * A document saved as a project for version control (regression case 515, decision 16): a directory per assembly and per
  * part, one `.dittocad` file of YAML per top-level row, read back to the same document, an edit changing only the files
  * of what it changed; names safe and never colliding.
  */

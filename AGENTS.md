@@ -30,18 +30,13 @@ own, `Model: <name>`, and `tools/check-model-rules.sh` refuses the push without 
   the files in the repository (samples, test files, fixtures) into the current form instead of adding code that
   converts older files on open.
 - **Model: closed kinds.** The stored kinds and the element kinds are a closed set (`ElementKindsTest`,
-  `ObjectModelTest`). Adding, removing or renaming one needs the owner's explicit approval first.
+  `ObjectModelTest`). Adding, removing or renaming one requires explicit maintainer approval first.
 - **Model: plain words.** Docs, comments, tests and commit messages state plain rules. No chat messages or quotes are
   put in git.
 
 These rules apply to every change, by people and agents alike. The principles
-(in [README.md](README.md)) are the short rules every change follows; read them first. The manifesto
-([docs/dittoCAD-MANIFESTO.md](docs/dittoCAD-MANIFESTO.md)) defines what dittoCAD is; the plan
-([docs/implementation-plan.md](docs/implementation-plan.md)) records what is proven, what is an experiment and what is
-still an assumption. Review each change against both before committing.
+(in [README.md](README.md)) are the short rules every change follows; read them first. still an assumption. Review each change against both before committing.
 
-Open questions decided while the owner was away, and what still waits for the owner, are in
-[docs/decisions.md](docs/decisions.md). Before starting any work, read [docs/owner-reports.md](docs/owner-reports.md): what the owner reported, in their
 words, stays there until it is fixed and checked in the running app, and nothing on it is dropped. The interface never
 waits on the engine: [docs/threads.md](docs/threads.md) says which thread runs what, on the desktop and in the
 browser. Every word a user reads follows [docs/terminology.md](docs/terminology.md): one word per idea, everywhere.
@@ -137,7 +132,7 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
 
 ## Where checks run
 
-- **Every test suite runs in the cloud, never on the owner's PC.** The check before a push is `tools/check.sh`, run in
+- **Every test suite runs in the cloud, never on maintainer PC.** The check before a push is `tools/check.sh`, run in
   the thread's cloud container: lint and JVM tests of the changed modules and every module that uses them, the Wasm
   compile of the common ones, the V8 tests and link only for browser code, the kernel gate and the face recount when
   the kernel's code changed, then `tools/check-submodules.sh`. It ends with the work it did (Gradle tasks executed,
@@ -159,7 +154,7 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
 - Tests that draw need a GPU adapter. Where there is none, as in a cloud container, install the software one first
   (`apt-get install -y mesa-vulkan-drivers`) so they run instead of being skipped.
 - Every check is headless or off-screen: no windows, no mouse or keyboard driving.
-- **Nothing is written where it is not needed, and nothing in a hidden system folder** (owner, 2026-12-02). Everything
+- **Nothing is written where it is not needed, and nothing in a hidden system folder**. Everything
   the app keeps lives in the user's `~/.dittocad`: never AppData, never the system's temporary folder, and no large
   files. The portable exe unpacks beside itself (`dittoCAD builds`) and keeps only the build it runs. A check's run
   writes only in `~/.dittocad/checks/<process>`, its temporary files too (`startCheckHome`, `checkFolder`), and the
@@ -205,15 +200,15 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
 - Work lands on `dev`, one commit per verified piece of work, each building and passing its tests. A commit holds a
   whole change: corrections and extensions fold into the change they belong to.
 - Conventional Commits, imperative, subject under about 60 characters.
-- Files the owner provides (art, sources, documents) are committed exactly as given; clean-ups touch only files you
+- Files the maintainer provides (art, sources, documents) are committed exactly as given; clean-ups touch only files you
   wrote, named one by one.
 - Before every push that changes the kernel (`dittocad-kernel`), the kernel gate must say `KERNEL GATE OK`
   (`tools/check.sh` runs it): `tools/kernel-gate.sh <folder of cut files> <door stop STEP file>`. It cuts four public files (key ring, cup, beer
   bottle, motor encoder) and fails unless every cut is sound, then counts the cells the door stop's move ranges search
   (Body10 faces 3 and 4) and the cells and megabytes the bottle's neck face's range takes, and fails past their
   ceilings. About three minutes. The files stay out of the repo: the cut
-  files are the cut bench's (CC-BY-3.0), the door stop is the owner's
-  (`/mnt/project-files/magnet-door-unstop-ajarifier.step` in cloud sessions). A ceiling moves only with a measurement
+  files are the cut bench's (CC-BY-3.0), the door stop is maintainer
+  (`${DITTOCAD_DOOR_STEP:-}` in cloud sessions). A ceiling moves only with a measurement
   that says why.
 - Before every push that changes how faces move (`dittocad-kernel`), check that no face move is lost and push only on
   `FACE RECOUNT OK` (`tools/check.sh` runs it for every kernel change): `tools/face-recount.sh` (in cloud sessions it finds the cloud files itself: cut bench, door stop,
@@ -233,7 +228,7 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
   coordinator updates dittoSPACE. Work that is not a task yet is reported to the coordinator, who creates it. Every new
   report gets its task named in its line of `docs/report-index.md` the moment it is filed.
 - Merge work branches into `dev`, and push `dev` and work branches, without asking once their commits pass: fetch
-  first, fast-forward only, never force. `main` changes only when the owner asks.
+  first, fast-forward only, never force. `main` changes only when the maintainer asks.
 - Once a branch's work is on `dev` (merged, cherry-picked or squashed), the thread that made it deletes that branch on
   GitHub and locally, and its worktree. Probe, experiment, check and backup branches are never pushed: they stay
   local and are deleted when the thread ends. A branch that is not worth landing is dropped with a line in

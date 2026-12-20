@@ -369,7 +369,7 @@ object HoldTools {
 
     /**
      * Each way's command: offered for the selection where it places something, adding it and selecting it; run where it
-     * places nothing yet, it opens as an operation that waits for the rest of its picks (owner report 607).
+     * places nothing yet, it opens as an operation that waits for the rest of its picks (regression case 607).
      */
     val COMMANDS: List<Command> = ALL.flatMap { tool ->
         val icon = checkNotNull(iconOfTool(tool.tool))
@@ -528,7 +528,7 @@ fun Workspace.tapTool(tool: HoldTool) {
 
 /**
  * Runs [way]: where what is picked places something it is placed at once and selected, and that is returned; otherwise
- * the way opens as an operation that waits for its picks (owner report 607).
+ * the way opens as an operation that waits for its picks (regression case 607).
  */
 fun Workspace.runWay(way: Way): Datum? {
     val session = front ?: return null

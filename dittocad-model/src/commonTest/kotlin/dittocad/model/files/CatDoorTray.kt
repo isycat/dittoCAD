@@ -1,7 +1,7 @@
 package dittocad.model.files
 
 /**
- * The owner's cat door handle tray as dittoCAD wrote it to STEP before its inner floor was filleted (report 162): the
+ * The reference cat door handle tray as dittoCAD wrote it to STEP before its inner floor was filleted (report 162): the
  * file another app filleted the floor's 7 edges of at 6 mm and 8 mm.
  */
 internal const val CAT_DOOR_TRAY_STEP = """ISO-10303-21;

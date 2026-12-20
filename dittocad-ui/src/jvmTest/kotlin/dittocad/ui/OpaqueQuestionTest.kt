@@ -9,7 +9,7 @@ import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
-/** A question over the whole window is opaque; only what floats over the model is see-through (owner report 332). */
+/** A question over the whole window is opaque; only what floats over the model is see-through (regression case 332). */
 @OptIn(ExperimentalTestApi::class)
 class OpaqueQuestionTest {
     @Test

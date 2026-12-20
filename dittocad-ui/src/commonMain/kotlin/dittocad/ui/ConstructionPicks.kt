@@ -35,7 +35,7 @@ import dittocad.viewport.partOf
 import kotlin.math.abs
 
 /**
- * Construction planes and lines placed from what is picked (owner report 27): a plane on a flat face, a plane through
+ * Construction planes and lines placed from what is picked (regression case 27): a plane on a flat face, a plane through
  * three points, a line along a straight edge, a line through a point. One through corners or along an edge is linked
  * to them and follows them; the rest are placed by numbers read off the geometry as it is now, written to four places
  * of a millimetre, and do not follow the geometry after.

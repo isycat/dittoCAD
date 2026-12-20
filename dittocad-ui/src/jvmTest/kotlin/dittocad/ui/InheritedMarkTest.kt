@@ -8,7 +8,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * Owner report 621: a value an instance takes from its source is shown by a mark beside the control, a link to the
+ * Regression case 621: a value an instance takes from its source is shown by a mark beside the control, a link to the
  * source with a tooltip, never a sentence under it.
  */
 @OptIn(ExperimentalTestApi::class)

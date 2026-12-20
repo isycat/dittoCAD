@@ -18,7 +18,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** The owner's Wabeco support, as a drawing sees it: 58 bodies. */
+/** The reference Wabeco support, as a drawing sees it: 58 bodies. */
 private const val BODIES = 58
 
 /** Plates in a row across the part, as the viewport's stand-in for Wabeco lays them out. */

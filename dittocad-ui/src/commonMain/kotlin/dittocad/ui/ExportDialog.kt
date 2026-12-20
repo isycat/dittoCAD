@@ -55,7 +55,7 @@ fun exportedSketch(session: Session): FeatureId? = session.view.sketch.feature
     ?: (session.view.selection as? Selection.Feature)?.id?.takeIf { session.part.featureOrNull(it)?.definition is SketchFeature }
 
 /**
- * The one way to write a part in another program's form (owner report 296): a dialog over the window listing STEP,
+ * The one way to write a part in another program's form (regression case 296): a dialog over the window listing STEP,
  * STL, 3MF, OBJ and DXF, the one chosen written where the user then says. DXF holds a sketch, so it is offered only where
  * one is open or selected, and says so otherwise. A mesh form shows how the volumes are meshed ([MeshSettingsFields]);
  * opened for parts picked ([Exporting.parts]), it offers the mesh forms alone. Enter exports; Escape, the close button
@@ -137,7 +137,7 @@ fun ExportDialog(workspace: Workspace, exporting: Exporting) {
 }
 
 /**
- * Whether a STEP export carries the dittoCAD document as a .stepx does (owner report 300), with a warning of what that
+ * Whether a STEP export carries the dittoCAD document as a .stepx does (regression case 300), with a warning of what that
  * shares: anyone given the file can open the whole document, not the solids alone.
  */
 @Composable

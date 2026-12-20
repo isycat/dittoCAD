@@ -372,7 +372,7 @@ class SurfaceView(private val target: FrameTarget) {
             ),
         )
         backend = (context.backend as? RenderBackendWgpu4k)?.also { gpu ->
-            // Fifo unless -Ddittocad.presentMode=mailbox asks for Mailbox: under Mailbox the owner's view went dark
+            // Fifo unless -Ddittocad.presentMode=mailbox asks for Mailbox: under Mailbox the reference view went dark
             // between frames and came back on each hover (2026-11-17), where Fifo had shown it for weeks.
             gpu.mailboxWanted = System.getProperty(PRESENT_MODE).equals("mailbox", ignoreCase = true)
         }

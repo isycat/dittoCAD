@@ -280,7 +280,7 @@ private fun angleOf(definition: String): Double? =
 
 /**
  * The eye at the end of the status line: a menu of how the views project the model, the one in use ticked; the grid;
- * and a reset of the part's view. The lasting preferences are in Settings, View (owner report 499).
+ * and a reset of the part's view. The lasting preferences are in Settings, View (regression case 499).
  */
 @Composable
 fun ViewMenu(workspace: Workspace, modifier: Modifier = Modifier) {
@@ -293,7 +293,7 @@ fun ViewMenu(workspace: Workspace, modifier: Modifier = Modifier) {
             selected = open,
             size = VIEW_BUTTON,
             iconSize = VIEW_ICON,
-            // On the model with no surface (owner report 274).
+            // On the model with no surface (regression case 274).
             halo = true,
         ) { open = true }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {

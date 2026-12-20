@@ -128,7 +128,7 @@ fun SuppressAction(suppressed: Boolean, onClick: () -> Unit) = if (suppressed) {
 
 /**
  * Deletes what the inspector shows, its icon alone, [tip] saying what goes with it (reports 359, 373). Edit, Suppress and
- * Delete are compact icons with tooltips wherever they show (owner report 696).
+ * Delete are compact icons with tooltips wherever they show (regression case 696).
  */
 @Composable
 fun FlowRowScope.DeleteButton(tip: String, onClick: () -> Unit) = InspectorAction(

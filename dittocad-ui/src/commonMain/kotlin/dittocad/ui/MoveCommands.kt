@@ -60,7 +60,7 @@ object MoveCommands {
             needs = Language.spoken.aVolumeAFaceOrTwo(),
             inputs = listOf(ToolInput.Picks(MOVED + PickKind.VERTEX, Language.spoken.pickWhatToMove())),
         ) { workspace ->
-            // One Move for whatever is picked (owner report 649): one face in the move tool, its own location and rotation;
+            // One Move for whatever is picked (regression case 649): one face in the move tool, its own location and rotation;
             // several faces along their normals; volumes in the move tool.
             val session = checkNotNull(workspace.front)
             when {

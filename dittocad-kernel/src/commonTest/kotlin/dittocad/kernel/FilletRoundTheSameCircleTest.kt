@@ -26,7 +26,7 @@ import kotlin.test.assertEquals
  * Two ring sectors standing on a cone, as two spokes of a wheel on its hub, their outer walls on one cylinder about the
  * cone's axis: the fillet round one's foot leaves its contact on the cone on the circle the other's fillet touches the
  * cone along. The ball rolling round the second's foot touches that contact only where the first stands, far round the
- * circle from where it rolls, so filleting one after the other is filleting both at once (a hub of the owner's RC buggy
+ * circle from where it rolls, so filleting one after the other is filleting both at once (a hub of the reference RC buggy
  * file).
  */
 class FilletRoundTheSameCircleTest {

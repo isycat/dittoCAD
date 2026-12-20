@@ -15,7 +15,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Delete on what other features build on never leaves them broken unsaid (owner report 652): the heads-up place names
+ * Delete on what other features build on never leaves them broken unsaid (regression case 652): the heads-up place names
  * them and asks whether they go too (Enter), stay (K) or nothing is done (Escape). One undo step either way.
  */
 class DeleteDependentsTest {

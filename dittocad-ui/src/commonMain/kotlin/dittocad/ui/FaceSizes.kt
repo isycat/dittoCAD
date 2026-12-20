@@ -39,7 +39,7 @@ enum class FaceSizes { OVERALL, EVERY_EDGE }
  * the way they run and its arcs by their circle; each group counts for as much of the outline as it takes, a straight
  * group by its longest edge, a circle by its arcs' length. The two groups that count for most are its main sizes,
  * however much shorter the second is: a flat face's two ways across, one where it is round; a cylinder's radius and
- * height; a cone's two radii (owner report 372). A straight one is drawn on its longest edge, set off outwards in a
+ * height; a cone's two radii (regression case 372). A straight one is drawn on its longest edge, set off outwards in a
  * flat face's plane or off a curved face, where [over] ranks its line best, then higher on the screen, [up]. Null for
  * a face with no edges, as a whole sphere.
  */
@@ -130,7 +130,7 @@ private fun groupsOf(key: FaceKey, notation: Notation): List<MainSize> {
         .values.map { arcs ->
             val circle = arcs.first().curve as Circle
             val sweep = arcs.sumOf { if (it.isClosed) 2 * PI else it.end - it.start }
-            // Sized by its radius, whole circle or arc, as everything round is (owner report 485).
+            // Sized by its radius, whole circle or arc, as everything round is (regression case 485).
             val rim = if (arcs.any {
                     it.isClosed
                 }
@@ -238,7 +238,7 @@ internal fun onFaceOf(face: FaceKey): (Vec3) -> Boolean = { drawn ->
 /**
  * The number of [driven] that [size], a size of something picked (a face, an edge, two vertices), measures, drawn where
  * [size] is with that number's words, to be edited there; null where no number drives it. The one matcher every pick
- * goes through: a span by its length and direction, a radius by its length (owner report 485).
+ * goes through: a span by its length and direction, a radius by its length (regression case 485).
  */
 internal fun drivenAt(size: Annotation, driven: List<DrivenSize>): DrivenSize? {
     val number = when (size) {

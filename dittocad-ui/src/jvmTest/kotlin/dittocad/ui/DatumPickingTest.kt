@@ -156,13 +156,13 @@ class DatumPickingTest {
         val line = sample.part.features.last()
         val through = assertIs<Datum.Line>((line.definition as ConstructionFeature).datum, "a plain line")
         assertEquals(DatumGeometry.Line(Vec3(0.0, 0.0, 20.0), Vec3.Z), sample.evaluation.datums[line.id], "through the corner")
-        // A ray is a line whose Runs is one way (owner report 608).
+        // A ray is a line whose Runs is one way (regression case 608).
         sample.update(line.id) { it.copy(definition = ConstructionFeature(through.copy(runs = Direction.ALONG))) }
         assertEquals(DatumGeometry.Line(Vec3(0.0, 0.0, 20.0), Vec3.Z, ray = true), sample.evaluation.datums[line.id])
         // A corner picked: a point there.
         sample.view.select(Selection.Vertices(listOf(VertexKey("F1", corner, emptySet()))))
         waitForIdle()
-        // With something picked the bar offers what acts on it, not what makes something new (owner report 288).
+        // With something picked the bar offers what acts on it, not what makes something new (regression case 288).
         onNode(hasContentDescription("Add construction point") and hasAnyAncestor(hasTestTag(ACTION_BAR))).assertDoesNotExist()
         onNode(hasContentDescription("Point at vertex", substring = true) and hasAnyAncestor(hasTestTag(ACTION_BAR))).performClick()
         waitForIdle()

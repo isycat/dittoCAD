@@ -15,7 +15,7 @@ import kotlin.test.Test
 /**
  * A wedge's upright edge rounded, the foot of the wall and its round chamfered along the floor: a flat chamfer along
  * the wall and a cone round the round. The wall moved carries its round along the other wall, and the chamfers with
- * them along the floor: they keep their width, and the body is the wedge made that much wider (the owner's door stop,
+ * them along the floor: they keep their width, and the body is the wedge made that much wider (the reference door-stop STEP fixture,
  * wall 63, its round 25 and the chamfers 41 and 32 at their foot, where met anew the chamfer grew by the move).
  */
 class CarriedChamferTest {

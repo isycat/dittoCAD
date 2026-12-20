@@ -48,7 +48,7 @@ private const val TRAVELLED = 20.0
 private const val READIED = 2L
 
 /**
- * A face's range is found with a handful of bodies built (owner report 378: the range of a face of a file's solid took
+ * A face's range is found with a handful of bodies built (regression case 378: the range of a face of a file's solid took
  * minutes, each of about a hundred trial moves a body built and checked whole), and is dropped once it is wanted no
  * more. The work is counted, whatever else the machine does.
  */
@@ -98,7 +98,7 @@ class MoveRangeWorkTest {
 
     /**
      * A floor whose way runs past the low side of a slanted rim just past the least move is found going on to the
-     * rim's high side in a few moves, not by halving down from as far as its faces meet (owner report 402: a chamfer of
+     * rim's high side in a few moves, not by halving down from as far as its faces meet (regression case 402: a chamfer of
      * Wabeco's base that went 1.6 µm was halved down to from 1.7 m, each move out there taking seconds).
      */
     @Test
@@ -129,7 +129,7 @@ class MoveRangeWorkTest {
 
     /**
      * A face with points its body turns at ahead of it is not asked first whether it goes a kilometre: a move refused far
-     * off costs as much as the way is long (owner report 469: a corner round of a case's wall pushed in took 32 s to be
+     * off costs as much as the way is long (regression case 469: a corner round of a case's wall pushed in took 32 s to be
      * refused at a kilometre, 21 s more at half of that, 60 ms at 100 mm, and its range 71 s). A hole's range is sought
      * out from where its wall stands, the moves tried going no further in all than [TRAVELLED] times as far as it goes:
      * they went 50,000 times as far, a kilometre and more.

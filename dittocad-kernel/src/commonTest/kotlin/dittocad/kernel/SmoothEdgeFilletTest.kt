@@ -14,7 +14,7 @@ import kotlin.test.assertTrue
 
 /**
  * A fillet picked on the line where a shelled tray's inside corner round meets a wall, the floor's round laid round
- * that corner after (owner report 638, her Fillet 7). The faces run into each other there with no corner, so the
+ * that corner after (regression case 638, her Fillet 7). The faces run into each other there with no corner, so the
  * fillet rounds the corner the line runs along at its own radius: the round made anew, the floor's round laid back
  * round it. It came out as a face of no width, a solid that was no solid, or a spike at the rim.
  */

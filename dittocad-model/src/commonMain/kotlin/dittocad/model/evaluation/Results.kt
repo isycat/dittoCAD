@@ -147,7 +147,7 @@ sealed interface FeatureOutcome {
         val swept: ProfileDefinition.Frozen? = null,
         /** The axis a revolve turns about, a point on it and its direction, where its turn handle reads it. */
         val turn: Pair<Vec3, Vec3>? = null,
-        /** The length of the whole path a sweep is carried along, where its portion handle reads it (owner report 275). */
+        /** The length of the whole path a sweep is carried along, where its portion handle reads it (regression case 275). */
         val path: Double? = null,
         /** Where each copy a pattern makes stands from its source, the first copy's first, as unlinking one keeps it. */
         val moves: List<Transform>? = null,
@@ -386,7 +386,7 @@ class Evaluation(
 }
 
 /**
- * Where a script's parameter of [role] acts on the model, for a drag handle there (owner report 88): at [point], along
+ * Where a script's parameter of [role] acts on the model, for a drag handle there (regression case 88): at [point], along
  * [direction], on the bodies whose instructions read it, the way an extrusion's size handle sits on the face it moves.
  * A position sits at the middle of those bodies along its axis; a width on their side towards +X, a height on their
  * top. Dragging it rewrites [control], the literal the parameter is declared with, when it is declared with one.

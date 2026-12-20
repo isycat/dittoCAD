@@ -123,7 +123,7 @@ internal fun Session.pausedWhy(feature: Feature): String? {
 /**
  * Whether [problem] is only that its feature is paused ([pausedWhy]): a no-op waiting on a face gone, often wanted or
  * passing, so no failure. It is never marked on the model, counted as a problem or filed; its row says it is paused, it
- * waits behind the warning sign, and its inspector card is a warning (owner report 693).
+ * waits behind the warning sign, and its inspector card is a warning (regression case 693).
  */
 internal fun Session.isPaused(problem: Problem): Boolean =
     problem.parameter == null && problem.fault == null && part.featureOrNull(problem.feature)?.let { pausedWhy(it) } != null
@@ -133,7 +133,7 @@ internal fun Session.failedProblems(): List<Problem> = evaluation.problems.let {
     if (all.isEmpty()) all else all.filterNot(::isPaused)
 }
 
-/** The paused features of the part, each as a warning whose pick selects its row (owner report 693). */
+/** The paused features of the part, each as a warning whose pick selects its row (regression case 693). */
 internal fun Session.pausedWarnings(): List<Warning> = evaluation.problems.filter(::isPaused).mapNotNull { problem ->
     val feature = part.featureOrNull(problem.feature) ?: return@mapNotNull null
     val why = pausedWhy(feature) ?: return@mapNotNull null

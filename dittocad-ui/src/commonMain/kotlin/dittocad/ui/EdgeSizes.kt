@@ -71,7 +71,7 @@ private fun relationOf(one: Line, other: Line, middle: Vec3): EdgesRelation? {
 /**
  * What picked edges show on the model, written in [notation]: one straight edge its length beside it, set off away
  * from the part between the faces it bounds; a circle its radius, square to the view from [facing], as an arc its
- * radius (owner report 485); any other curve its length at its middle. Two straight edges their angle, drawn as an arc where they
+ * radius (regression case 485); any other curve its length at its middle. Two straight edges their angle, drawn as an arc where they
  * meet or nearest, and the distance between them where they do not meet. [facesOf] gives the faces an edge bounds.
  */
 fun edgeSizes(edges: List<EdgeKey>, facesOf: (EdgeKey) -> List<FaceKey>, facing: Vec3, notation: Notation): List<Annotation> =

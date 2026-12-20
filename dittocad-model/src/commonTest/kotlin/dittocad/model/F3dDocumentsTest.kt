@@ -55,7 +55,7 @@ class F3dDocumentsTest {
     }
 
     /**
-     * Owner report 460: a component holding components is an assembly, and a component placed twice is one part and a
+     * Regression case 460: a component holding components is an assembly, and a component placed twice is one part and a
      * linked instance of it, as Fusion's own STEP export opens in SolidWorks and Onshape.
      */
     @Test

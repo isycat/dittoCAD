@@ -58,7 +58,7 @@ class GroupColoursTest {
 
     /**
      * An imported file's solids held in a group keep the colours the file painted them, as a repaint keeps its own: the
-     * file's colours were lost in the group's (owner report 482). A solid the file left unpainted inherits the part's colour.
+     * file's colours were lost in the group's (regression case 482). A solid the file left unpainted inherits the part's colour.
      */
     @Test
     fun importedSolidsInAGroupKeepTheFilesColours() {

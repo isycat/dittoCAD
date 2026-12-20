@@ -144,7 +144,7 @@ class BSplineTest {
 
     /**
      * A search for a corner that runs away asks a surface its distance from a point at infinity: a B-spline answers as
-     * every other surface does, with no number, where it stopped the move it was asked in (owner report 388).
+     * every other surface does, with no number, where it stopped the move it was asked in (regression case 388).
      */
     @Test
     fun aPatchIsNoDistanceFromAPointThatIsNowhere() {

@@ -189,7 +189,7 @@ internal fun partsIn(selection: Selection): List<PartId>? = when (selection) {
 
 /**
  * The two faces of two parts a joint would join, the document looked at whole: two faces picked, or the faces two parts
- * picked whole were picked by (owner report 625: picking parts by their faces keeps them parts, and loses no joint).
+ * picked whole were picked by (regression case 625: picking parts by their faces keeps them parts, and loses no joint).
  */
 internal fun Session.facesPickedToJoin(): Pair<FaceKey, FaceKey>? {
     if (view.inPart) return null

@@ -7,7 +7,7 @@ import kotlin.test.assertTrue
 
 /**
  * Entering an element's edit context changes nothing of how the elements panel's tree stands: every row is still listed,
- * at the same depth, in the same order; the context only dims the rows outside it (owner report 697).
+ * at the same depth, in the same order; the context only dims the rows outside it (regression case 697).
  */
 class EditContextTreeTest {
     @Test

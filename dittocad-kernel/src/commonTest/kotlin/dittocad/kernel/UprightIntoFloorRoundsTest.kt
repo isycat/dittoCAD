@@ -13,7 +13,7 @@ import kotlin.test.assertTrue
 
 /**
  * A tray's inside upright filleted after its floor was: the floor's fillets meet in a mitre under the upright and run on
- * round from both walls past its foot (owner report 638, on her shelled part). The upright's fillet fills the corner
+ * round from both walls past its foot (regression case 638, on her shelled part). The upright's fillet fills the corner
  * between the walls on down between the floor's rounds, as far as the hollow inside both goes, and meets their
  * surfaces there; it stopped at the upright's foot in a small flat shelf over that hollow.
  */

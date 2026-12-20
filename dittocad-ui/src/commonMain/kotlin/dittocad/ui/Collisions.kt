@@ -29,7 +29,7 @@ import kotlin.concurrent.Volatile
  * Where the document's parts, placed, take up the same space, as the last evaluation found it, but for the parts whose
  * overlaps are ignored ([ignoresOverlaps]); none while a drag is under way, nor where the document has one part. Never
  * found here: the kernel's intersections run behind the engine ([Colliding]), never on the interface thread nor in
- * composition. Each is a warning ([warnings]), never written on the model (owner report 573).
+ * composition. Each is a warning ([warnings]), never written on the model (regression case 573).
  */
 internal fun Session.collisions(): List<Collision> = if (gesturing ||
     document.parts.size < 2
@@ -84,7 +84,7 @@ internal class SearchSkips private constructor(private val document: Document, v
 /**
  * Where the two parts of the overlap picked collision, a warning or one no thicker than the threshold, as the view draws it
  * from the part being edited: see-through, in the colour of a cut, and only while its two parts are picked whole; no
- * other collision is drawn (owner report 573).
+ * other collision is drawn (regression case 573).
  */
 internal fun Session.collisionBodies(): List<SceneBody> {
     if (gesturing || document.parts.size < 2) return emptyList()
@@ -637,5 +637,5 @@ internal class Colliding private constructor(
 
 internal const val COLLISION = "collision:"
 
-// An overlap is a warning, drawn in the warning colour, never a failure's red (owner report 618).
+// An overlap is a warning, drawn in the warning colour, never a failure's red (regression case 618).
 internal val COLLISION_COLOUR = WarningColour.toRgb()

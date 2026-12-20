@@ -12,7 +12,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Owner report 451, by the app's own commands: a cut through two elements offers Clone for each interaction, which makes
+ * Regression case 451, by the app's own commands: a cut through two elements offers Clone for each interaction, which makes
  * one linked cut in each in one undo step, and Unlink on the copy makes it a cut of its own.
  */
 class CloneForEachUiTest {

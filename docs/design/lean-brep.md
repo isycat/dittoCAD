@@ -36,7 +36,7 @@ share, about 150 MB, which is what stands between about 380 MB and the budget.
 ## Rules this design keeps
 
 - No edit is slower. Edits stay instant, so what an edit reads is never dropped at rest to be worked out again (the
-  coordinator's call on letting go of reads of bodies in use: no).
+  bodies in use are never released during a read).
 - Work is counted, never timed: every change lands with a test that counts objects or bytes kept, and the work tests
   that exist stay green.
 - The model is untouched: no element, row or stored type changes. Everything here is how derived data and the B-rep's
@@ -154,7 +154,7 @@ format) per face batch. This touches about 60 call sites in the kernel, viewport
 | Total | about 330 |
 
 These six steps don't reach 250 MB. The rest of the gap, about 80 MB, is the source B-rep itself and the reads that
-keep edits instant. There are two ways to close it, and both are the owner's call:
+keep edits instant. There are two ways to close it, and both are the reference call:
 
 - Keep the reads of parts that are not open in a packed form: the same numbers, read where an edit asks, without the
   objects. This is a larger redesign of `FaceWork`, `ShapeRead` and the curve reads, and it is not designed here.

@@ -11,7 +11,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * The owner's plate (report 280): a block with a half-round notch cut through one side, every top edge picked and
+ * The reference plate (report 280): a block with a half-round notch cut through one side, every top edge picked and
  * blended, the two short ones between the notch and the corners among them; then those two alone, blended again.
  */
 class NotchedBlendTest {

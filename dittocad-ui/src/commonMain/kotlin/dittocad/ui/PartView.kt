@@ -77,7 +77,7 @@ class PartView(internal val session: Session) {
         private set
 
     /**
-     * The assembly whose edit context is open (owner report 580): looked at whole, only its parts are picked, the rest
+     * The assembly whose edit context is open (regression case 580): looked at whole, only its parts are picked, the rest
      * faded, and what is added goes into it; it stays open under a part opened from it, for leaving the part to come back
      * to it. Null at the document's own level.
      */
@@ -246,7 +246,7 @@ class PartView(internal val session: Session) {
             session.joined().placements,
             session.gesturing,
             peeksUnder,
-            // The overlap of the collision picked, the one drawn (owner report 573): the same list while its pair's answer
+            // The overlap of the collision picked, the one drawn (regression case 573): the same list while its pair's answer
             // stands, so a search going on draws nothing anew (Wabeco: a drawing a step while its pairs were asked).
             session.pickedCollision()?.takeUnless { inPart }?.let { session.colliding?.overlapOf(it) },
         )
@@ -310,7 +310,7 @@ class PartView(internal val session: Session) {
         // Most scenes show no tool: their bodies are the part's own as they are, never listed again.
         val (tools, ownBodies) = drawnOwn.bodies.takeIf { all -> all.any { toolOf(it.id) != null } }?.partition { toolOf(it.id) != null }
             ?: (emptyList<SceneBody>() to drawnOwn.bodies)
-        // Outside a part's editing context its volumes take the part's own colour (owner report 511), and stand where
+        // Outside a part's editing context its volumes take the part's own colour (regression case 511), and stand where
         // the part does, moved from where the view stands: as the engine placed them with the evaluation where it
         // placed them so, else here, once for the scene and the place, as the other parts are.
         val placedOwn = session.ownPlaced()
@@ -754,7 +754,7 @@ class PartView(internal val session: Session) {
 
     /**
      * The net volume of what is picked, as the inspector reads it: worked out where the selection or what it measures
-     * changed, never again for each frame the view turns (owner report 628).
+     * changed, never again for each frame the view turns (regression case 628).
      */
     internal val netVolume: NetVolume? by derivedStateOf { session.netVolume() }
 
@@ -971,7 +971,7 @@ class PartView(internal val session: Session) {
     /**
      * Picks [key], or with [adding] adds it to what is picked, faces, edges and vertices together, or takes it out; null
      * picks nothing. While the document is looked at as a whole, it picks the part [key] is of; added to parts picked
-     * whole, it adds that part or takes it out: what is picked keeps its level (owner report 625).
+     * whole, it adds that part or takes it out: what is picked keeps its level (regression case 625).
      */
     fun select(key: FaceKey?, adding: Boolean = false) = steps.taking {
         refused = null
@@ -1031,7 +1031,7 @@ class PartView(internal val session: Session) {
 
     /**
      * Opens [element] for editing in place, or [operation]'s own context in it, or with null goes back to the part; what
-     * is opened is what is selected (owner report 327). A sketch open is the innermost edit context, so going to any other
+     * is opened is what is selected (regression case 327). A sketch open is the innermost edit context, so going to any other
      * closes it.
      */
     fun enter(element: ElementId?, operation: FeatureId? = null) = steps.taking {
@@ -1094,7 +1094,7 @@ class PartView(internal val session: Session) {
     /** Every body there is to draw, hidden or not, by each feature that made one of its faces. */
     internal val bodiesByMaker: Map<FeatureId, Set<BodyId>> by derivedStateOf {
         // Only the part being edited's own: another part's features share its ids (F1 in every imported part), and its
-        // bodies counted as this part's made one solid's eye hide the whole document (owner report 571). The others'
+        // bodies counted as this part's made one solid's eye hide the whole document (regression case 571). The others'
         // are never read: each of 558 parts' bodies was put in a map at each result (2026-11-24).
         val bodies = drawing.own
         // Each body's makers read from its faces once for each mesh, so a change reads only the bodies it changed.
@@ -1356,7 +1356,7 @@ private const val OTHER_PART = "part:"
 /**
  * Whether the scene body [body] is of a part other than the one being edited. Feature and element ids are a part's own,
  * so the same id names features of other parts too (every imported part's first is F1): whatever finds faces or bodies
- * by the feature or element that made them asks this first, or it acts on every part in the document (owner report 571).
+ * by the feature or element that made them asks this first, or it acts on every part in the document (regression case 571).
  */
 fun ofAnotherPart(body: String): Boolean = body.startsWith(OTHER_PART)
 
@@ -1477,7 +1477,7 @@ private const val HALF = 0.5
 
 /**
  * The feature that made [face], as [makerOf] finds it from the face's name, among the features of the part being edited;
- * for a face of another part, an id no feature of it has, since that part's features share its ids (owner report 571).
+ * for a face of another part, an id no feature of it has, since that part's features share its ids (regression case 571).
  */
 fun makerOf(face: FaceKey): FeatureId = if (ofAnotherPart(face.body)) FeatureId(face.body) else makerOf(face.name)
 

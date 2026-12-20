@@ -22,7 +22,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /**
- * Moving a feature in the list makes what building the features in that order makes (owner report 642): a corner round
+ * Moving a feature in the list makes what building the features in that order makes (regression case 642): a corner round
  * dragged above a fillet of a whole loop adds the edges it makes to that loop, as picking the loop after the round would
  * have; dragged below it again, the loop is the one picked on the sharp corner. The same holds for an edit of a feature
  * before the loop and for one put in before it.
@@ -136,7 +136,7 @@ class ChainReorderTest {
 
     @Test
     fun aCornerRoundDraggedAboveAFilletOfAShelledRimRoundsTheRimAsBuiltInThatOrder() {
-        // The owner's tray: a shelled block, a round of one outside corner, the rim's outside loop rounded.
+        // The reference tray: a shelled block, a round of one outside corner, the rim's outside loop rounded.
         val part = Part().with("block", block, 0).with("shell", ShellFeature("2 mm", open = listOf(top)), 1)
             .with("corner", BlendFeature(listOf(upright), "4 mm"), 2).with("rim", loop("0.8 mm"), 3)
         val built = loopPicked(part, topEdge, top)

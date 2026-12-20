@@ -9,7 +9,7 @@
 #
 # --all counts every move of the files and, when none is lost, writes the kept counts anew: run it when a change makes
 # faces move that did not, and commit the counts with it, so they are held from then on. With no files given, the cloud
-# set under /mnt/project-files is counted. Counts of each run are kept under dittocad-bench/build/face-recount/.
+# set under ${DITTOCAD_CORPUS_DIR:-build/corpus} is counted. Counts of each run are kept under dittocad-bench/build/face-recount/.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 all=0
@@ -23,7 +23,7 @@ while [ "$#" -gt 0 ]; do
 done
 files=("$@")
 if [ "${#files[@]}" -eq 0 ]; then
-  set -- /mnt/project-files/cut-bench/*.step /mnt/project-files/magnet-door-unstop-ajarifier.step "/mnt/project-files/nozzle-tin-box-case v10.step"
+  set -- "${DITTOCAD_CORPUS_DIR:-build/corpus}"/cut-bench/*.step ${DITTOCAD_DOOR_STEP:-}
   for step in "$@"; do [ -f "$step" ] && files+=("$step"); done
 fi
 [ "${#files[@]}" -gt 0 ] || { echo "usage: tools/face-recount.sh [--all] [--jobs N] <STEP file>..." >&2; exit 2; }

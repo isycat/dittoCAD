@@ -9,7 +9,7 @@ enum class MotionAxis { TX, TY, TZ, RX, RY, RZ }
  * How far a six-axis controller's cap is pushed, each axis from -1 to 1, as the device reports it: pushed right, x is
  * negative; pushed away from the user, y is positive; lifted, z is positive; tilted with its top towards the user, rx
  * is negative; twisted clockwise seen from above, rz is negative. That is each axis the other way from the frame HID's
- * usage tables suggest, as a SpaceMouse was found to report on the owner's desk (2026-11-19, every motion went the wrong
+ * usage tables suggest, as a SpaceMouse was found to report on the reference desk (2026-11-19, every motion went the wrong
  * way); Settings can turn any axis round, or off, where a device differs.
  */
 data class SixAxis(

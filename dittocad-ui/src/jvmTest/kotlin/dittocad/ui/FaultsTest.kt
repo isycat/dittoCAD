@@ -8,7 +8,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Owner report 593: a raw dialog after dragging a hole's radius past the block's
+ * Regression case 593: a raw "Index 1 out of bounds for length 1" dialog after dragging a hole's radius past the block's
  * edge. The failures' overlay now lays out what it composed, whatever changed since; and any fault nothing caught is
  * logged, takes back what was under way, and says what and where in the tab's notice, never as a bare dialog.
  */

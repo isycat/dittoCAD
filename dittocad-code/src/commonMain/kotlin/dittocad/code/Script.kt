@@ -6,7 +6,7 @@ import dittocad.code.units.Unit
 import kotlin.jvm.JvmInline
 
 /**
- * What a script's parameter is on the model, so the window can drag it there (owner report 88): a position along an
+ * What a script's parameter is on the model, so the window can drag it there (regression case 88): a position along an
  * axis, or a size. A parameter takes a role by how it is declared (`val left by xParam(10.mm)`), or else by its name
  * ([named]: `val width by param(40.mm)`), unless another parameter is declared with that role.
  */

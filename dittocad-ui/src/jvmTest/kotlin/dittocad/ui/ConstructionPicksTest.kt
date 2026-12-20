@@ -122,7 +122,7 @@ class ConstructionPicksTest {
         assertFalse(Commands.POINT_AT_MIDPOINT in offered(), "one corner is the point itself")
     }
 
-    /** Owner report 532: a point at a midpoint follows the corners, or the edge, it was placed between. */
+    /** Regression case 532: a point at a midpoint follows the corners, or the edge, it was placed between. */
     @Test
     fun aPointAtAMidpointFollowsItsCornersAndEdges() {
         val (low, high) = plate.bounds.min to plate.bounds.max

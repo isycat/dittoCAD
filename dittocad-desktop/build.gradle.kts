@@ -71,7 +71,7 @@ application {
     applicationDefaultJvmArgs = appJvmOptions
 }
 
-// ella's art (branding/icon_2.png) scaled by the app's own code (AppIcon.kt) into the exe's icon and the app's icon. It runs
+// the app icon artwork (branding/icon_2.png) scaled by the app's own code (AppIcon.kt) into the exe's icon and the app's icon. It runs
 // on the compiled classes and the libraries, not the app's resources, which take its output.
 val artFile = rootProject.layout.projectDirectory.file("branding/icon_2.png")
 val iconFolder = layout.buildDirectory.dir("icons")
@@ -211,7 +211,7 @@ val fatJar by tasks.registering(MergeJars::class) {
     mainClass.set(appMain)
     commit.set(providers.exec { commandLine("git", "rev-parse", "HEAD") }.standardOutput.asText.map { it.trim() })
     // Named for what went into it, so each build's jar is a file of its own: an app already running keeps reading the
-    // jar it started from while the next build writes another (owner report 93).
+    // jar it started from while the next build writes another (regression case 93).
     archiveFile.set(layout.buildDirectory.file(buildStamp.map { "libs/dittoCAD-$it.jar" }))
     // Only this build's jar is kept here: the exe runs its own copy.
     val libs = layout.buildDirectory.dir("libs")

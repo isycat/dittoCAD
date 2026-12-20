@@ -10,7 +10,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * The planes through the origin a new sketch is placed on (owner report 493): small squares apart from each other, the
+ * The planes through the origin a new sketch is placed on (regression case 493): small squares apart from each other, the
  * same size on the screen at any zoom and with any model, picked where they are drawn, over the part too.
  */
 class SketchPlacingTest {

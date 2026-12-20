@@ -76,7 +76,7 @@ class AnchorCarrying(val modifier: Modifier, val carry: Carry)
  * Carrying [docked], which stands at [current]: a drag takes it with the pointer, showing where it would stand, and let
  * go it is put at the anchor nearest its middle by [place]. Where [other] stands at that anchor too, the two stack, and
  * [place] is told whether the carried one goes at the edge: it does where its middle is let go nearer the edge than the
- * other's (owner report 201); else null.
+ * other's (regression case 201); else null.
  */
 @Composable
 fun rememberAnchorCarrying(docked: Docked, current: Anchor, other: Anchor, place: (Anchor, atEdge: Boolean?) -> Unit): AnchorCarrying {

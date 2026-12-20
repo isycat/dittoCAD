@@ -345,7 +345,7 @@ private fun anchorIn(part: PartId, bodies: Map<BodyId, Body>, target: SnapTarget
     Snapped.VERTEX -> bodies.keys.firstNotNullOfOrNull { cornerAt(part, it, target.point, bodies) }
     // An edge's middle is the point half along it.
     Snapped.EDGE, Snapped.MIDPOINT -> bodies.keys.firstNotNullOfOrNull { edgePointAt(part, it, target.point, NEAR, bodies) }
-    // A round edge's centre lasts as that, following the round (owner report 630); a flat face's middle as its point.
+    // A round edge's centre lasts as that, following the round (regression case 630); a flat face's middle as its point.
     Snapped.CENTRE -> bodies.keys.firstNotNullOfOrNull { centreAt(part, it, target.point, bodies) } ?: pointOnFace(part, bodies, target)
     Snapped.FACE -> pointOnFace(part, bodies, target)
     Snapped.PLANE -> target.plane?.let { planePointAt(part, SketchPlane.valueOf(it.name), target.point) }

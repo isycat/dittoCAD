@@ -62,7 +62,7 @@ internal class Painting(part: Part, private val evaluation: Evaluation, private 
 
     /**
      * The part's own colour: what every volume of it with no material of its own inherits, never a colour generated for
-     * that volume or its group alone, and what its volumes are drawn in outside its editing context (owner report 511).
+     * that volume or its group alone, and what its volumes are drawn in outside its editing context (regression case 511).
      */
     val partColour: Rgb get() = palette[start.mod(palette.size)]
 

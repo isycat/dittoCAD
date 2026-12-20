@@ -15,7 +15,7 @@ import dittocad.numbers.Message
 
 /**
  * What the user calls things, for every message and row that names them: features, volumes and faces by the names the
- * user gave, never by their ids (owner report 262).
+ * user gave, never by their ids (regression case 262).
  */
 object Names {
     /** What a user calls feature [id]: its name, or null where the part no longer has it. */

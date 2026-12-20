@@ -16,7 +16,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
-/** Grouping and ungrouping keep everything where it stood, and every member's id, so nothing that names it breaks (owner report 323). */
+/** Grouping and ungrouping keep everything where it stood, and every member's id, so nothing that names it breaks (regression case 323). */
 class GroupTest {
     private fun block(width: String) = ExtrudeFeature(ProfileDefinition.Rectangle(width, "10 mm"), "10 mm")
 

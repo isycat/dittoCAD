@@ -8,7 +8,7 @@ import dittocad.model.document.Datum
 
 /**
  * Where [datum] stands among [linkable]: midway between the places it lies between, found again where edits took them
- * (owner report 532), or [along] that portion of the way from the first to the second; a failure where one is not there now.
+ * (regression case 532), or [along] that portion of the way from the first to the second; a failure where one is not there now.
  */
 internal fun pointBetween(datum: Datum.Between, linkable: Map<BodyId, Body>, along: Double? = null): DatumGeometry.Point {
     // Part way along one edge, the share of its length typed; part way between two places, the share of the way.

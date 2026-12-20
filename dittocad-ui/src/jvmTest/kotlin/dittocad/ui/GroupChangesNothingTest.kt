@@ -36,7 +36,7 @@ class GroupChangesNothingTest {
     }
 
     /**
-     * The owner's case (references kept when grouping): inside an element, a plate with its
+     * The reference case (references kept when grouping): inside an element, a plate with its
      * top cut down and then turned in place, two fillets of it suppressed after, a shell, and a block.
      */
     private fun herCase(): Part {
@@ -84,7 +84,7 @@ class GroupChangesNothingTest {
         val start = Session(Document.of(part()), "plate")
         assertEquals(emptyList(), start.evaluation.problems)
         val before = shape(start)
-        // Every feature is a row of its own, the cut too (owner report 659).
+        // Every feature is a row of its own, the cut too (regression case 659).
         val rows = start.part.features.map { it.id }
         for (from in rows.indices) {
             for (to in from + 1..rows.size) {

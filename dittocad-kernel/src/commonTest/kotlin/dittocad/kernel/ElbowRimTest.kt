@@ -17,7 +17,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * An L-shaped block's top rim blended by more than the radius of its rounded uprights (owner report 376). Round the
+ * An L-shaped block's top rim blended by more than the radius of its rounded uprights (regression case 376). Round the
  * five corners that turn outwards the straight blends ease down to the uprights' radius. Inside the elbow the body turns round the
  * rim: the blend's path there is wider than the arc by the blend's own size, and nothing is too tight for it. Every
  * such blend was refused, 26 of 26 in the probe, in words that were false: "the radius of 3 mm is larger than the

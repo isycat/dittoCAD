@@ -2,7 +2,7 @@ package dittocad.model.document
 
 /**
  * [feature], a sweep of a sketch's regions, [order]ed as its sketch solves them, split into one sweep per group of
- * [groups] (owner report 316): a composed element named as it was, where it stood, holding a sweep per group side by
+ * [groups] (regression case 316): a composed element named as it was, where it stood, holding a sweep per group side by
  * side and kept apart, each picking its own regions of the sketch. The first keeps its id, so what links to it keeps
  * linking. Every reference elsewhere to a face it made names that face on the sweep that makes it now, and a target
  * scope that lists its volume lists every piece. Null where [feature] is not a sweep of a sketch's regions or [groups] are fewer than two.

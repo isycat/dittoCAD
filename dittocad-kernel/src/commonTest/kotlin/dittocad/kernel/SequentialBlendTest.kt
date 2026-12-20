@@ -53,7 +53,7 @@ class SequentialBlendTest {
     }
 
     /**
-     * Owner report 280: a 70 × 40 × 20 plate with a hole of radius 8 through its end, on (70, 20), which splits the end
+     * Regression case 280: a 70 × 40 × 20 plate with a hole of radius 8 through its end, on (70, 20), which splits the end
      * face in two. Each piece answers to its own name as well as the face's, so the top edge beside the notch is found by
      * the piece it borders. A chamfer of both runs from the plate's corner to the hole's wall, which at depth t from the
      * end lies 20 - √(64 - t²) along the edge, and takes a triangle's width d - t there.
@@ -80,7 +80,7 @@ class SequentialBlendTest {
     }
 
     /**
-     * The same plate with every top edge chamfered 2, the arc round the notch among them (the owner's case): the chamfer
+     * The same plate with every top edge chamfered 2, the arc round the notch among them (the reference case): the chamfer
      * takes, at each point of the top, 2 less its distance from the nearest edge. Along each straight edge that is d²/2
      * a millimetre, less d³/3 at each square corner the strips share; round the arc, of radius 8, d²/2 · 8 + d³/6 a
      * radian over half a turn; and where a short edge's strip and the arc's overlap, the lesser of the two taken once.

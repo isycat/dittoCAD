@@ -16,7 +16,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Snapping in a sketch (owner report 431): every tool places on a point, a line's middle or a curve within reach, and a
+ * Snapping in a sketch (regression case 431): every tool places on a point, a line's middle or a curve within reach, and a
  * point dragged lands on them too and stays there.
  */
 class SketchSnapTest {

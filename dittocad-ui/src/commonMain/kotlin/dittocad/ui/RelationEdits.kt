@@ -191,7 +191,7 @@ internal fun Session.setFaceSpan(face: FaceKey, size: DrivenSize, expression: St
 /**
  * The face of [face]'s body that ends [span] squarely, at its far end or else its near one, and its move there; where a
  * round runs between [face] and the face square to the span past its end, as a fillet does, that face, so the span is
- * set as pulling that face sets it (owner report 513).
+ * set as pulling that face sets it (regression case 513).
  */
 private fun Session.spanMoveOf(face: FaceKey, span: Annotation.Span): SpanMove? =
     view.spanMoves.of(view.shown, face, span) { spanMoveFound(face, span) }
@@ -269,7 +269,7 @@ internal fun withRelationSizes(
     }
 }
 
-/** The relations of two picked faces drawn on the model, most telling first and few (owner report 372). */
+/** The relations of two picked faces drawn on the model, most telling first and few (regression case 372). */
 internal fun drawnRelations(session: Session): List<Relation> {
     val faces = (session.view.selection as? Selection.Faces)?.faces?.takeIf { it.size == 2 } ?: return emptyList()
     return relationsOf(session.view.shown, faces, Units.onModel).filter { it.drawn != null }.take(DRAWN_RELATIONS)

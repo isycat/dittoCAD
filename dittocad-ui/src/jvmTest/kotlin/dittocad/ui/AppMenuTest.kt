@@ -5,7 +5,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * The menu behind the hamburger holds files and the app alone (owner, 2026-12-02; docs/ux-standards.md): nothing the
+ * The menu behind the hamburger holds files and the app alone (docs/ux-standards.md): nothing the
  * title bar or the host's own menu has already, nothing that models, and on the start tab nothing that needs a document.
  */
 class AppMenuTest {

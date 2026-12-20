@@ -338,7 +338,7 @@ object SketchCommands {
             part.openSketch(child)
         },
         // A sweep of regions apart from each other made one sweep per group of regions that share edges, side by side in a
-        // composed element (owner report 316).
+        // composed element (regression case 316).
         Command(
             SPLIT_BY_REGION,
             Language.spoken.splitIntoOnePerRegion(),

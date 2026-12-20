@@ -29,7 +29,7 @@ private const val FLOOR = 3.0
 
 /**
  * A groove's floor rounded into one wall, the round written as two pieces of one cylinder that meet along a line of it
- * from end to end, as a file writes the rounds at the foot of a graduation ring's marks (the owner's Wabeco file).
+ * from end to end, as a file writes the rounds at the foot of a graduation ring's marks (the reference Wabeco assembly).
  * Each piece runs smoothly into one side alone, and each was read as a round of its own between the other piece and
  * that side: taken off and put back, "the faces no longer meet, so it has no edge to round". The pieces are one round
  * between the floor and the wall: either piece moved, or the wall, comes out as the same move of the round written

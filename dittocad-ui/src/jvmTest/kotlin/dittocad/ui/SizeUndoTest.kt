@@ -17,7 +17,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 
-/** One edit of a size on the model is one undo (owner report 155). */
+/** One edit of a size on the model is one undo (regression case 155). */
 @OptIn(ExperimentalTestApi::class)
 class SizeUndoTest {
     private val sample = Session(SampleModel.document().unlocking("thickness", "hole"), SampleModel.TITLE)

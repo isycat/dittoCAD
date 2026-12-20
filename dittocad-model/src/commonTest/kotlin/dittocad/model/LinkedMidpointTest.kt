@@ -21,7 +21,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-/** Owner report 532: a point at a midpoint is linked to the corners it lies between, and follows them. */
+/** Regression case 532: a point at a midpoint is linked to the corners it lies between, and follows them. */
 class LinkedMidpointTest {
     private val body = BodyId("F1")
 

@@ -312,7 +312,7 @@ class CollisionTest {
         const val STEP = 9f
     }
 
-    /** A collision is a warning, never written on the model: with nothing picked, its part picked, or its two parts (owner report 573). */
+    /** A collision is a warning, never written on the model: with nothing picked, its part picked, or its two parts (regression case 573). */
     @Test
     fun aCollisionIsNeverWrittenOnTheModel() {
         val words = session.collisionInWords(session.collisions().single())
@@ -461,7 +461,7 @@ class CollisionTest {
     }
 
     /**
-     * An assembly with Skip overlap check on leaves out the overlaps of every part in it, at any depth (owner report 624),
+     * An assembly with Skip overlap check on leaves out the overlaps of every part in it, at any depth (regression case 624),
      * one step to undo, and kept through a file.
      */
     @Test

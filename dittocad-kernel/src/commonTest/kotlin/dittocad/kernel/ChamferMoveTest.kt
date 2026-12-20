@@ -156,7 +156,7 @@ class ChamferMoveTest {
     }
 
     /**
-     * A rack tooth's gap as the owner's column has it, cut into the chamfer: two flanks, a flat root and the root's
+     * A rack tooth's gap as the reference rack column has it, cut into the chamfer: two flanks, a flat root and the root's
      * corners rounded, each face running smoothly into the next. Pulled out, the gap goes on through the wedge by its
      * own outline, rounded corners and all, and comes to cut through the rim.
      */

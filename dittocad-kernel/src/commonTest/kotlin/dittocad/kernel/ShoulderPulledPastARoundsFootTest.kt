@@ -28,7 +28,7 @@ import kotlin.test.assertEquals
 /**
  * A rib, a sector of a thick ring about x with its wall's edge with one side rounded, standing on a shoulder whose flat
  * face turns into a cone exactly at the wall's radius, a web under the rib: the round runs out tangent to the wall where
- * the flat, the cone, the wall and the round meet at one corner (a rib of the owner's RC buggy file). Pulled out, the
+ * the flat, the cone, the wall and the round meet at one corner (a rib of the reference RC buggy file). Pulled out, the
  * flat face rises over the cone: the corner splits, the cone's crease running down the round's foot, and past the
  * round's far end the crease runs on along the rib's side. Each pull comes out as the body built with the flat face
  * there.

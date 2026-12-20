@@ -64,7 +64,7 @@ internal fun UiRun.rowPriority(): String {
 }
 
 /**
- * `row-across` (owner report 650: things dragged between parts): a block in the part being edited and a second part,
+ * `row-across` (regression case 650: things dragged between parts): a block in the part being edited and a second part,
  * Lid, standing 50 mm along X. The block's row carried onto Lid's row goes into Lid, standing where it stood (inside an
  * element Lid's place is taken off by), one step to undo, and the model has no problem; undo takes it back.
  */

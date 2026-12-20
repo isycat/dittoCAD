@@ -1,7 +1,8 @@
 package dittocad.ui
 
 /**
- * What the app does with any fault nothing else caught, on the window's thread or any other: it never reaches the user as a
+ * What the app does with any fault nothing else caught, on the window's thread or any other (regression case 593: a raw
+ * "Error" dialog reading "Index 1 out of bounds for length 1" after an ordinary drag): it never reaches the user as a
  * bare exception. Its whole trace goes to the error log; what was under way in the tab in front, a drag or an open tool,
  * is taken back, so the document stays as it was before it; and the tab says what failed and where, in its notice.
  */

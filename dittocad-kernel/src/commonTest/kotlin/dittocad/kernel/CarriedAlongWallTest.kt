@@ -20,8 +20,8 @@ import kotlin.test.assertTrue
 /**
  * A flat face pulled with the fillet that runs into it, the fillet a B-spline as a file writes one: where the fillet
  * ends on a wall that runs on along the pull, the two meet along the edge they met on, carried. Searching the surfaces
- * for it took the owner's door stop 200,000 cells twice over for each move tried, found nothing, and refused every
- * move of the face; its reach took 23 s to come out as nothing (owner report 402).
+ * for it took the reference door-stop STEP fixture 200,000 cells twice over for each move tried, found nothing, and refused every
+ * move of the face; its reach took 23 s to come out as nothing (regression case 402).
  */
 class CarriedAlongWallTest {
     /** A block 40 by 30 by 20 with one edge of its top rounded at 5, the round's surface a B-spline. */

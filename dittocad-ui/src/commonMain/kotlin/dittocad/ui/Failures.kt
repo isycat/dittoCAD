@@ -71,7 +71,7 @@ data class Failure(
     val feature: FeatureId? = null,
     val pressing: Boolean = false,
     val fault: Boolean = false,
-    /** Only paused, waiting on a face gone ([isPaused]): its card is a warning, not a failure (owner report 693). */
+    /** Only paused, waiting on a face gone ([isPaused]): its card is a warning, not a failure (regression case 693). */
     val paused: Boolean = false,
     /** The faces its words name by a letter, `face A`, each by its letter: shown on the face itself (UX-33). */
     val lettered: List<Pair<String, FaceName>> = emptyList(),
@@ -306,7 +306,7 @@ const val FAILURE_CARD = "failure-card"
  * Every failure on the model: its faces lit in the error colour (by the viewport), a marker where it is, at its points
  * or among its faces, and the card of each that asks to be answered beside its marker, kept inside the view and clear of
  * the marker; one with nowhere on the model has its card at the top of the viewport. Any other failure is said once,
- * where its feature is, on its row and in the inspector, never by a card over the model too (owner report 587). A
+ * where its feature is, on its row and in the inspector, never by a card over the model too (regression case 587). A
  * marker's click picks its feature.
  */
 @Composable
@@ -318,7 +318,8 @@ fun FailureOverlay(session: Session, camera: () -> Camera, width: Int, height: I
     val failures by remember(session) { derivedStateOf { session.failing.map { failure -> failure to anchorOf(session, failure) } } }
     // The faces each failure whose card shows names by a letter, each where it is on the model, its letter on it.
     val letters by remember(session) { derivedStateOf { session.failing.map { lettersShown(session, it) } } }
-    // Laid out as composed: a drag that changes the failures between composing and laying out must never place what was not composed.
+    // Laid out as composed: a drag that changes the failures between composing and laying out (regression case 593, "Index 1
+    // out of bounds" dragging a hole's radius past the block's edge) must never place what was not composed.
     val anchored = failures
     val tagged = letters.takeIf { it.size == anchored.size } ?: anchored.map { emptyList() }
     if (anchored.isEmpty()) return
@@ -435,7 +436,7 @@ private fun Marker(session: Session, failure: Failure) = HoverTooltip(tooltip = 
  * [failure] said, as compact as it reads: what failed, with editing, suppressing or deleting it as small icons on the
  * same line; why, where known; what may help where it says more than why; then its fixes as buttons, the likeliest
  * first and filled. Over the model it floats, as a card; in a panel, [inline], it is part of the panel, one surface for
- * each failure (owner report 587). Where the panel offers its feature's actions already, [actions] false leaves them
+ * each failure (regression case 587). Where the panel offers its feature's actions already, [actions] false leaves them
  * off the card, so nothing is offered twice.
  */
 @Composable
@@ -489,7 +490,7 @@ private fun FailureWords(failure: Failure, actions: Boolean, modifier: Modifier)
             ) {
                 fixes.forEachIndexed { index, fix ->
                     // A fix that works aside says so on its own button at once, and is not pressed again meanwhile:
-                    // a pulse at the heads-up place faded long before a search of a minute ended (owner, 2026-12-02).
+                    // a pulse at the heads-up place faded long before a search of a minute ended.
                     val working = fix.working()
                     InspectorAction(
                         working ?: fix.label,

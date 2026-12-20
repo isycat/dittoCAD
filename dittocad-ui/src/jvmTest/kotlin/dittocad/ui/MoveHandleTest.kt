@@ -30,7 +30,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * The move handle at a selected feature's origin (owner report 139): an arrow along each of X, Y and Z that moves the
+ * The move handle at a selected feature's origin (regression case 139): an arrow along each of X, Y and Z that moves the
  * origin exactly, as one edit; nothing where there is no origin, never the centre.
  */
 @OptIn(ExperimentalTestApi::class)

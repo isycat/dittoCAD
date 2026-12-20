@@ -13,7 +13,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * What fails as it is made is not kept (owner report 308): no element is left in the list, nothing to undo or redo,
+ * What fails as it is made is not kept (regression case 308): no element is left in the list, nothing to undo or redo,
  * what was picked stays picked, and the heads-up says why. A value typed into what was made that fails is kept.
  */
 class FailedMakingTest {
@@ -28,7 +28,7 @@ class FailedMakingTest {
 
     @Test
     fun aBlendThatFailsAsItIsMadeStaysOpenAndCancelTakesItBack() {
-        // Owner report 637 (in place of 308): kept open to put right, more edges to pick or a smaller size to type.
+        // Regression case 637 (in place of 308): kept open to put right, more edges to pick or a smaller size to type.
         val session = small()
         val picked = session.view.selection
         BlendShape.entries.forEach { shape ->

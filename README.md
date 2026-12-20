@@ -101,8 +101,8 @@ tools/kernel-gate.sh <cut files> <door stop>   in a kernel push's check (tools/c
 
 ### The installed exe
 
-The owner's exe is built in a cloud container, never on the PC. `tools/deploy/cloud-exe.sh --publish`, run from a
-clean checkout of `dev` in the cloud, builds the portable Windows exe from Linux (`portableExe` with
+The portable Windows executable can be cross-built on Linux. `tools/deploy/cloud-exe.sh --publish`, run from a
+clean checkout of `dev`, builds the portable Windows exe from Linux (`portableExe` with
 `-PtargetOs=windows`: wgpu's library by Rust's MinGW target, the Java runtime linked for Windows from Azul's JDK of the
 build's release, the stub compiled by Mono) and pushes it to its own branch, one commit with no history:
 

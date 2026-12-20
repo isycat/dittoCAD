@@ -29,7 +29,7 @@ import dittocad.model.document.SketchFeature
 import dittocad.model.document.SweepFeature
 
 /**
- * The part with [element] dissolved (owner report 248): what it held, its features and the elements in it, put in its
+ * The part with [element] dissolved (regression case 248): what it held, its features and the elements in it, put in its
  * place in what holds it, and the element gone. Each stays where it stood: where the element's location carried what
  * it held, that carry is added to theirs, an element's location, or the numbers a feature places itself by. Each keeps its
  * order among the others held there, at the element's place among those beside it. What it held now acts with what is

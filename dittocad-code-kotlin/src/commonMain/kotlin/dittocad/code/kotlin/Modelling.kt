@@ -73,7 +73,7 @@ internal enum class ScriptType(val written: String, val dimension: Dimension? = 
 
     /**
      * A volume of the model: what `box(...)`, a Boolean or a move gives, and what `val block by volume(...)` declares;
-     * one type, so what a script holds is a `Volume` however it was made (owner report 277).
+     * one type, so what a script holds is a `Volume` however it was made (regression case 277).
      */
     SOLID("Volume"),
 

@@ -15,7 +15,7 @@ import dittocad.model.evaluation.Locating
 
 /**
  * What carrying [item], an element with all it holds or a volume with what is its own (its sketches and what acts on it
- * alone, as a copy takes), out of the part being edited into part [to] would give (owner report 650): it stands in the
+ * alone, as a copy takes), out of the part being edited into part [to] would give (regression case 650): it stands in the
  * world where it stood, at [to]'s own level, and keeps every link it has, or it does not go and says why. A volume
  * going to a part that stands elsewhere goes inside an element named for it that stands it where it was; what was
  * written keeps how it was written wherever the two parts stand alike.

@@ -24,7 +24,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
-/** A sphere (owner report 432): made at a centre, cut from a volume, written as a script and read back from one. */
+/** A sphere (regression case 432): made at a centre, cut from a volume, written as a script and read back from one. */
 class SphereTest {
     private val scripts = KotlinScripts()
 

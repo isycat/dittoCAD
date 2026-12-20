@@ -26,7 +26,7 @@ import kotlin.math.tan
  * A sweep of sizes over the blends and shells of one convex prism, [HEIGHT] high on [points]: its uprights filleted,
  * its top rim then filleted or chamfered by a share of that radius, and the result shelled, closed all round, opened
  * at the top and opened through a side. Whether a size builds must not turn on its last digit: a probe of two sizes
- * hid 118 refusals of 312 (owner report 376). Each body's volume is held against a closed form where there is one, and
+ * hid 118 refusals of 312 (regression case 376). Each body's volume is held against a closed form where there is one, and
  * an open shell against a second route where that applies, so a sound body of the wrong shape is found as well as a
  * refusal. The sweep's size is its count of cases, [tried], which its lists of sizes fix; nothing in it is timed.
  */

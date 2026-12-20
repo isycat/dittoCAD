@@ -164,7 +164,7 @@ class LabelsWholeTest {
         val INSET = 14.dp
         val SETTINGS = 900.dp
 
-        // As narrow as the owner's inspector was when the overlap threshold's label wrapped (2026-11-24).
+        // As narrow as the reference inspector was when the overlap threshold's label wrapped (2026-11-24).
         val NARROW = 240.dp
 
         // A value this short needs no box wider than this, its insets, its unit and a button at its end included.

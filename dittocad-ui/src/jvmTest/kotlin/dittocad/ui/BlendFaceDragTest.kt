@@ -16,7 +16,7 @@ import kotlin.test.assertTrue
 
 /**
  * Dragging a face a fillet or a chamfer made sizes that blend, the face following the pointer, and adds nothing to the
- * elements list (owner report 310): each shape.
+ * elements list (regression case 310): each shape.
  */
 class BlendFaceDragTest {
     private fun blended(shape: BlendShape): Session {

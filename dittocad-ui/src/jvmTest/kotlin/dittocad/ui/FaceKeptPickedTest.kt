@@ -9,7 +9,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 
 /**
- * A face picked stays picked through an edit and after it, whatever its name becomes (owner report 60): split by a
+ * A face picked stays picked through an edit and after it, whatever its name becomes (regression case 60): split by a
  * cut, it is the piece nearest where it was.
  */
 class FaceKeptPickedTest {

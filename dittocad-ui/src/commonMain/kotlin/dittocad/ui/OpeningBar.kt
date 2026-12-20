@@ -21,7 +21,7 @@ const val OPENING_BAR = "opening-bar"
 
 /**
  * What shows a file being opened, in the middle of the window over everything, from the moment its name is known until
- * its model is made, meshed and on the screen (owner report 386: a large file sat on a dark window that looked broken): its name, the
+ * its model is made, meshed and on the screen (regression case 386: a large file sat on a dark window that looked broken): its name, the
  * stage it is at, and one bar for the whole of it, filling once as its parts are made and meshed.
  * It also shows a model being meshed for Print or Export mesh, from the moment it is asked for until it is written.
  * It moves nothing: it stands over the window.
@@ -29,7 +29,7 @@ const val OPENING_BAR = "opening-bar"
 @Composable
 fun OpeningBar(workspace: Workspace, modifier: Modifier = Modifier) {
     val loading = workspace.front?.loading
-    // Read in its own tab, shown over that tab alone (owner, 2026-12-02).
+    // Read in its own tab, shown over that tab alone.
     val reading = (workspace.shown as? Tab.Reading)?.name
     // Filled as far as it has ever been for this file: a count come late from one part never takes it back.
     val filled = remember(workspace.front) { BarFilled() }
@@ -53,7 +53,7 @@ fun OpeningBar(workspace: Workspace, modifier: Modifier = Modifier) {
     ) {
         Text(name, style = MaterialTheme.typography.titleSmall, color = colours.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
         // How long reading or meshing takes is not known as it goes: the bar runs, until making begins or it is written.
-        // No bar has the dot that marks its end: it read as a fault, the bar seeming to stop short (owner, 2026-12-02).
+        // No bar has the dot that marks its end: it read as a fault, the bar seeming to stop short.
         if (reading != null || meshing != null) {
             LinearProgressIndicator(Modifier.fillMaxWidth(), color = colours.primary)
         } else {
@@ -70,7 +70,7 @@ internal fun barShare(loading: Loading?): Float = loading?.share ?: 1f
 /**
  * What the opening says it is at while its parts are made and meshed: the volumes meshed of all there are once every
  * part has begun and the count is whole, as the bar then fills by; before that, the volumes meshed so far, never "81 of
- * 81" over a bar not half full (owner, 2026-12-02).
+ * 81" over a bar not half full.
  */
 internal fun stageOf(loading: Loading): String = when {
     loading.of != null -> Language.spoken.meshingOfVolumes(loading.meshed, loading.of)

@@ -8,7 +8,7 @@ import java.io.File
 import javax.imageio.ImageIO
 
 /**
- * Scales ella's icon (the PNG named by the first argument) into the folder named by the second: the exe's icon
+ * Scales the app icon (the PNG named by the first argument) into the folder named by the second: the exe's icon
  * (`dittoCAD.ico`) and the app's own (`app-icon.png`), which the opening card, the title bar and the window show. The
  * build runs it: `gradlew :dittocad-app:appIcons`.
  */

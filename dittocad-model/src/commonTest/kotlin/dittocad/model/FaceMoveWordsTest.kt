@@ -13,7 +13,7 @@ import dittocad.model.evaluation.word
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** A face move is an extension or a cut by the sign of its distance, shown as a length never negative (owner report 283). */
+/** A face move is an extension or a cut by the sign of its distance, shown as a length never negative (regression case 283). */
 class FaceMoveWordsTest {
     private fun move(distance: String) = FaceMoveFeature(FaceReference("F1.top"), distance)
 

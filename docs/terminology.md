@@ -36,7 +36,7 @@ own, `Model: <name>`, and `tools/check-model-rules.sh` refuses the push without 
 - **Model: non-destructive.** Everything stays editable. A file from an older format opens and builds as it did, each
   retired kind migrated into what it is now.
 - **Model: closed kinds.** The stored kinds and the element kinds are a closed set (`ElementKindsTest`,
-  `ObjectModelTest`). Adding, removing or renaming one needs the owner's explicit approval first.
+  `ObjectModelTest`). Adding, removing or renaming one needs the reference explicit approval first.
 - **Model: plain words.** Docs, comments, tests and commit messages state plain rules. No chat messages or quotes are
   put in git.
 
@@ -70,7 +70,7 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   Opening its own file opens the project; opening an assembly's file opens that assembly with all in its directory, and
   a part's or an element's file opens that part, each by itself, with only what it names read besides (owner,
   2026-12-02: the file system is composable). The same document as one file holds. Never "folder", "document
-  folder", "repository" or "workspace" in a label (owner, 2026-12-02); the directory it lives in is only ever named by
+  folder", "repository" or "workspace" in a label; the directory it lives in is only ever named by
   its location.
 - **part**: a separately made object in a document, with its own elements; exported on its own. Never "component",
   "body", "model" (the model is everything shown).
@@ -97,7 +97,7 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   adds one in the assembly selected, else at the document's level. Never an element and never a composite element.
 - **lock**: an element, a volume or a part locked keeps all it holds, however deep, and where it stands (a volume, the
   sketches it is made from too): an edit that would change any of it is refused, saying it is locked, until it is
-  **Unlock**ed (owner report 487; volumes and parts, owner 2026-11-20). Its row shows a closed lock, which unlocks it;
+  **Unlock**ed (regression case 487; volumes and parts, owner 2026-11-20). Its row shows a closed lock, which unlocks it;
   the row selected of one unlocked shows an open lock, which locks it. A rename changes nothing a lock keeps. Never "freeze", "fix", "pin".
 - **volume**: a closed piece of space an element makes, shown shaded; what is cut, added to, measured and exported.
   In scripts, `volume(...)` makes a `Volume`. Never "body", "solid" (see below), "shape", "mesh".
@@ -164,7 +164,7 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
 
 - **add**: puts a tool volume's space into the volumes it meets. Never "join", "union", "merge", "combine".
 - **combine children**: a composite element's switch, on unless turned off: its volumes are added together wherever they
-  meet, one solid. Off, each stays a volume of its own, as an imported file's solids do. The owner's name for it
+  meet, one solid. Off, each stays a volume of its own, as an imported file's solids do. The reference name for it
   (2026-11-16); with the Combine command, the only places "combine" is said; never "add all" or "join all".
 - **cut**: takes a tool volume's space out of the volumes it meets, whatever made the tool (an extrusion, a plane, a
   pushed face). A slice is a cut with a plane, not a different thing. Never "subtract", "difference", "remove material",

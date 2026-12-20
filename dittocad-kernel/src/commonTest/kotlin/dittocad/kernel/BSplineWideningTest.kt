@@ -18,7 +18,7 @@ import kotlin.test.assertTrue
 /**
  * A fillet a file holds as a B-spline surface ends at its rails, and past them runs on straight. A fillet beside it
  * that comes off leaves faces to meet it again past a rail, where the ball that rolled it would have gone on: widened,
- * the surface is the file's own over its span and the ball's arc beyond (owner report 425, the door stop's radius 8
+ * the surface is the file's own over its span and the ball's arc beyond (regression case 425, the door stop's radius 8
  * fillets under its radius 1 ones).
  */
 class BSplineWideningTest {

@@ -52,7 +52,7 @@ class Through(
 /**
  * What the nearest face, edge or vertex of [picks] is in, as the list under a held press offers it after them (owner
  * reports 512 and 514): looking at the document whole, its part; in a part, the volume as the elements panel lists it,
- * its row, once (never a volume and an element of one name, owner report 698), then each element that holds it,
+ * its row, once (never a volume and an element of one name, regression case 698), then each element that holds it,
  * innermost first.
  */
 internal fun Session.wholesOf(picks: List<Pick>): List<Selection> {
@@ -126,7 +126,7 @@ fun ThroughList(session: Session, through: Through) {
             }
             SketchItemRows(session, through, ::close)
             through.wholes.forEachIndexed { index, whole ->
-                // Drawn as its row in the elements panel is: its icon, its name, its kind in grey (owner report 699).
+                // Drawn as its row in the elements panel is: its icon, its name, its kind in grey (regression case 699).
                 val look = session.wholeLook(whole)
                 val tint = (whole as? Selection.Feature)?.let { session.part.featureOrNull(it.id) }
                     ?.let { tintOf(it, session.wayOf(it)) } ?: MaterialTheme.colorScheme.primary
@@ -188,7 +188,7 @@ private fun Modifier.lighting(session: Session, shows: Selection): Modifier = po
 
 /**
  * [pick] chosen from the list: in an edit context, added to what the feature acts on or taken away where it has it, as a
- * click there does (owner report 394); elsewhere exactly what was chosen is selected, Shift [adding] it, never what it is
+ * click there does (regression case 394); elsewhere exactly what was chosen is selected, Shift [adding] it, never what it is
  * in: a face chosen while the document is looked at whole is that face, where a click on it picks its part.
  */
 internal fun Session.pickThrough(pick: Pick, adding: Boolean) {
@@ -238,7 +238,7 @@ internal fun hiddenLayers(session: Session): List<HiddenLayer> {
     val colour = MaterialTheme.colorScheme.primary.toArgb()
     val (gap, width) = with(LocalDensity.current) { STRIPE_GAP.toPx() to STRIPE_WIDTH.toPx() }
     // Found again only where the selection, the scene or what is see-through changed: the same list every frame the view
-    // turns, which the GPU then marks nothing anew for (owner report 628).
+    // turns, which the GPU then marks nothing anew for (regression case 628).
     val selected by remember(session) {
         derivedStateOf {
             highlightedFaces(session, session.view.selection).filterNot { session.view.seeThrough(it.body) }
@@ -268,7 +268,7 @@ private val STRIPE_WIDTH = 2.dp
 /** How a whole under a held press is drawn, as its row in the elements panel: its [name], [icon] and [kind]. */
 internal data class WholeLook(val name: String, val icon: ImageVector?, val kind: String? = null)
 
-/** [whole]'s look, the same as its row's in the elements panel (owner report 699). */
+/** [whole]'s look, the same as its row's in the elements panel (regression case 699). */
 internal fun Session.wholeLook(whole: Selection): WholeLook = when (whole) {
     is Selection.Feature -> part.featureOrNull(whole.id)?.let { feature ->
         val way = wayOf(feature)

@@ -21,7 +21,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** A blend along an edge a slot interrupts (the owner's block on a plate, 2026-11-11). */
+/** A blend along an edge a slot interrupts (the reference block on a plate, 2026-11-11). */
 class InterruptedBlendTest {
     private val plate = Part().adding(
         "plate",
@@ -79,7 +79,7 @@ class InterruptedBlendTest {
     }
 
     /**
-     * An edge lies where its faces do (the owner's rule, 2026-11-11): a chamfer of the top front edge comes after the
+     * An edge lies where its faces do (the reference rule, 2026-11-11): a chamfer of the top front edge comes after the
      * pull that raises the top, even where the pull's priority would put it later, so the chamfer is on the raised edge.
      */
     @Test

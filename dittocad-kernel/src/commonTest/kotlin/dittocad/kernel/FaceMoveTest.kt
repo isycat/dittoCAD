@@ -28,7 +28,7 @@ import kotlin.test.assertTrue
 private const val RANGE_ASKS = 11_000L
 
 /**
- * One face moved along its normal, its neighbours stretching to meet it (owner report 272): no face added, none cut,
+ * One face moved along its normal, its neighbours stretching to meet it (regression case 272): no face added, none cut,
  * as far as the faces round it allow.
  */
 class FaceMoveTest {

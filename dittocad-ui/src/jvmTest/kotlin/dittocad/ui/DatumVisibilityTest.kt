@@ -18,7 +18,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * Construction geometry hides and shows as any element does (owner report 268), and shows only inside the edit context
+ * Construction geometry hides and shows as any element does (regression case 268), and shows only inside the edit context
  * of the part and the element that hold it (269).
  */
 @OptIn(ExperimentalTestApi::class)

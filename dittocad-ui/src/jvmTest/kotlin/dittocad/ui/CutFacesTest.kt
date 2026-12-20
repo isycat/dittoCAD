@@ -12,7 +12,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * A cut's every face drags (owner report 34): its ends and its sides, picked on its tool volume, and the walls it
+ * A cut's every face drags (regression case 34): its ends and its sides, picked on its tool volume, and the walls it
  * leaves in the model.
  */
 class CutFacesTest {
@@ -65,7 +65,7 @@ class CutFacesTest {
 
     @Test
     fun aPiecePressedInStopsAtTangencyWithTheHole() {
-        // Owner report 272: the end face's piece beside the hole moves itself, nothing carved, as far as tangency.
+        // Regression case 272: the end face's piece beside the hole moves itself, nothing carved, as far as tangency.
         val piece = sample.scene.faces.first {
             it.body == "F1" && baseOf(it.face.name).value == "F1.side1" &&
                 it.face.name.value != "F1.side1"

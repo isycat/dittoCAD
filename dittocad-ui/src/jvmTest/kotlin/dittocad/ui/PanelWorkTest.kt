@@ -234,7 +234,7 @@ class PanelWorkTest {
         const val STEPS = 10
         const val ROW = 10
 
-        // A few volumes, and as many as the owner's Wabeco support meshes: the same work for each step whatever the count.
+        // A few volumes, and as many as the reference Wabeco support meshes: the same work for each step whatever the count.
         val VOLUMES = listOf(6, 58)
     }
 }

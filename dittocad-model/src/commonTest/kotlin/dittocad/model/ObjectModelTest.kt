@@ -10,7 +10,7 @@ import kotlin.test.assertTrue
 
 /**
  * The object model is closed (owner, 2026-11-16): the kinds of
- * feature are these and no more, and an element is one kind, whatever it holds or links to. A new kind is the owner's
+ * feature are these and no more, and an element is one kind, whatever it holds or links to. A new kind is the reference
  * call, made here on purpose, never a side effect of a tool.
  */
 @OptIn(ExperimentalSerializationApi::class)
@@ -18,7 +18,7 @@ class ObjectModelTest {
     @Test
     fun theKindsOfFeatureAreClosed() {
         val kinds = FeatureDefinition.serializer().descriptor.getElementDescriptor(1).elementNames.toSet()
-        assertEquals(KINDS, kinds, "a kind of feature added or taken away: that needs the owner's explicit approval first")
+        assertEquals(KINDS, kinds, "a kind of feature added or taken away: that needs the reference explicit approval first")
         assertTrue("instance" !in kinds, "an instance is an element linked to its source, never a kind of its own")
     }
 

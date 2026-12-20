@@ -19,7 +19,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * The owner's steps on the sample model (reports 306 to 308 and the chamfer over the notch, 2026-11-11): the code
+ * The reference steps on the sample model (reports 306 to 308 and the chamfer over the notch, 2026-11-11): the code
  * block's top face pulled up 15 mm, then the top edge above the plate chamfered. The through hole stops 5 mm below the
  * new top, so a chamfer of 5.2 mm reaches down into its end and one of 12 mm past its sides.
  */

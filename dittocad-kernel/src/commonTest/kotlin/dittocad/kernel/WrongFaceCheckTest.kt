@@ -67,7 +67,7 @@ class WrongFaceCheckTest {
     /**
      * A block with a hole down through it that lies wholly outside the block: its top and bottom keep the hole's rims
      * as loops, clear of their outlines, and its wall stands beside it. So a chamfer came out, pulled on until its rim
-     * had passed a pocket cut into it altogether (owner report 381): no two edges cross, every face bounds area, and
+     * had passed a pocket cut into it altogether (regression case 381): no two edges cross, every face bounds area, and
      * each face with such a hole is found.
      */
     @Test

@@ -19,7 +19,7 @@ import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
 
 /**
- * Owner report 276's part: [plates] plates side by side, each a volume of its own, each with a hole through it and a
+ * Regression case 276's part: [plates] plates side by side, each a volume of its own, each with a hole through it and a
  * pattern of that hole, [holes] holes a plate: three features a plate. Plate k is feature 3k + 1, its hole 3k + 2 and
  * its pattern 3k + 3.
  */

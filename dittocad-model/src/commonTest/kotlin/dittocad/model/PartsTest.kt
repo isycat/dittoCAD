@@ -20,7 +20,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
-/** The owner's report 71: a document of several parts, each evaluated on its own, with parameters every part reads. */
+/** The reference report 71: a document of several parts, each evaluated on its own, with parameters every part reads. */
 class PartsTest {
     private val first = PartId("P1")
 

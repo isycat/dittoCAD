@@ -59,7 +59,7 @@ fun Part.unreached(): Set<Pair<FeatureId, FeatureId>> {
 /**
  * Every feature [this] one builds on, whether or not it takes a place in the order: what it reads, the makers of the
  * faces it reads by link, the sketches it sweeps, and for a sketch what it lies on, a face's makers, a construction plane
- * or the sketch it lies in (owner report 458: rows are placed by what they build on, whatever they are).
+ * or the sketch it lies in (regression case 458: rows are placed by what they build on, whatever they are).
  */
 fun Feature.buildsOn(): Set<FeatureId> = reads() + definition.sketchesRead + liesOn()
 
@@ -82,7 +82,7 @@ val Feature.solvedFirst: Boolean get() = !takesAPlace
 
 /**
  * Every feature of this part, not among [gone], that builds on one of [gone], itself or through others ([buildsOn]): what
- * would be left with nothing to build on were [gone] deleted, in the part's order (owner report 652).
+ * would be left with nothing to build on were [gone] deleted, in the part's order (regression case 652).
  */
 fun Part.builtOn(gone: Set<FeatureId>): List<FeatureId> {
     val rest = features.filterNot { it.id in gone }.associate { it.id to it.buildsOn() }

@@ -25,7 +25,7 @@ import kotlin.test.assertTrue
 /**
  * A feature left a no-op because what it acts on is gone is paused, which is often wanted or passing: no failure. Its row
  * says so as it did; it is never marked on the model nor counted as a problem, it waits behind the warning sign, and its
- * inspector card is a warning (owner report 693). Rows never grow with what they say (694); Edit, Suppress and Delete
+ * inspector card is a warning (regression case 693). Rows never grow with what they say (694); Edit, Suppress and Delete
  * are icons (696).
  */
 @OptIn(ExperimentalTestApi::class)

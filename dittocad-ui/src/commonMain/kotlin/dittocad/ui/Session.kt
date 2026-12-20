@@ -875,7 +875,7 @@ class Session(
         // parts went through them all three times a step, 2026-11-19).
         val changed = changedParts(document, proposed)
         keepBuiltSizes(proposed)
-        // A locked element keeps all it holds and where it stands until it is unlocked (owner report 487).
+        // A locked element keeps all it holds and where it stands until it is unlocked (regression case 487).
         // Refused, it is offered to unlock at the heads-up place, as a locked parameter is: one question for every lock.
         document.lockedBy(changed, proposed)?.let { locked ->
             view.unlockOffer = Unlocking.OfThing(locked)
@@ -1592,7 +1592,7 @@ private fun partsSolvedIn(next: Document, result: Evaluated, changed: Set<PartId
 
 /**
  * The name of what is locked that [proposed], changing the parts [changed] of this document, would change: a locked
- * element keeps all it holds and where it stands (owner report 487), a locked volume itself and its sketches, and a
+ * element keeps all it holds and where it stands (regression case 487), a locked volume itself and its sketches, and a
  * locked part all it holds and where it stands (owner, 2026-11-20). Null where it changes nothing locked.
  */
 private fun Document.lockedBy(changed: List<Pair<Part, Part>>, proposed: Document): LockedThing? =

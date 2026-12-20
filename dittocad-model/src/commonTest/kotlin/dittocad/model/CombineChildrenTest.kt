@@ -16,7 +16,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * A composite element's Combine children (the owner's name, 2026-11-16): its volumes are one solid wherever they meet,
+ * A composite element's Combine children (the reference name, 2026-11-16): its volumes are one solid wherever they meet,
  * overlapping or sharing a face, as an add makes them; off, each stays its own, as an imported file's solids do.
  */
 class CombineChildrenTest {

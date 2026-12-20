@@ -18,7 +18,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
-/** A plane at an angle about a line (format 116, owner report 614): through the line, turned from its reference by its angle. */
+/** A plane at an angle about a line (format 116, regression case 614): through the line, turned from its reference by its angle. */
 class PlaneAtAngleTest {
     private val part = Part().withParameter("tilt", "30 deg")
         .adding(

@@ -104,7 +104,7 @@ class TracingWorkTest {
 
     /**
      * Two cones about different axes touch only along a line through both apexes: two drafted ends of a slot, on
-     * parallel axes 18 mm apart, are not traced for a curve they touch along (owner report 401: 685 thousand cells
+     * parallel axes 18 mm apart, are not traced for a curve they touch along (regression case 401: 685 thousand cells
      * each time Wabeco's face121 was pulled), and a cone moved along one of its own lines touches the first along it.
      */
     @Test

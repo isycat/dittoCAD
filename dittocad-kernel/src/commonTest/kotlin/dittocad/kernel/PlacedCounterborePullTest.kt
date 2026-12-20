@@ -84,7 +84,7 @@ class PlacedCounterborePullTest {
      * The rim's round deleted, either half of it: both halves come off and the bore's wall goes on up to the top in a
      * sharp rim, the wall staying though it is a cone that ends on the round at its widest. A cone was taken to close
      * with a fillet it ended on so, as a chamfer's turn does round a rounded upright; one the fillet runs smoothly
-     * into is a face the fillet rounds. On the owner's plate this kept the top from being pushed in past its
+     * into is a face the fillet rounds. On the reference plate this kept the top from being pushed in past its
      * counterbores, whose rim rounds come off for the move.
      */
     @Test

@@ -24,7 +24,7 @@ import kotlin.test.assertNotEquals
 
 /**
  * The click that gives a value box the keyboard selects its whole value, however long the click was held, so what is
- * typed next replaces it; the clicks and keys after it place the caret as usual (owner report 212, no time limits).
+ * typed next replaces it; the clicks and keys after it place the caret as usual (regression case 212, no time limits).
  */
 @OptIn(ExperimentalTestApi::class)
 class FocusClickTest {

@@ -114,7 +114,7 @@ class ClosedPatchTest {
      * A file writes the corner where the quarter circles meet a little off the point they come down to, 0.06 µm on the
      * owner's door stop. The face is summed across that gap too, along which the patch's parameters have no rate, and
      * its area came to no number: the solid's volume was none either, and the delete audit took a delete beside the
-     * corner for a body made wrong (report 425). Its area is the face's with the corner on the point.
+     * corner for a body made wrong (regression case 425). Its area is the face's with the corner on the point.
      */
     @Test
     fun aFaceWhoseCornerLiesBesideThePointHasTheAreaItHasThere() {
@@ -132,7 +132,7 @@ class ClosedPatchTest {
     /**
      * How sharply the patch bends is asked of every surface a cut is traced across. At the point its bend has no bound,
      * and the bound says that; it was a fault, "a zero vector has no direction", which stopped a delete on a file's
-     * solid whose healing cut such a patch (report 425). Far from the point the bound is the tube's and a margin.
+     * solid whose healing cut such a patch (regression case 425). Far from the point the bound is the tube's and a margin.
      */
     @Test
     fun thePatchsBendHasNoBoundAtThePointAndTheTubesAwayFromIt() {
@@ -143,7 +143,7 @@ class ClosedPatchTest {
 
     /**
      * A flat cut through the point the patch closes to that meets it nowhere else is that point alone, told in a few
-     * cells: the search went on to its limit of two million, most of a minute of a delete on the owner's solid (report
+     * cells: the search went on to its limit of two million, most of a minute of a delete on the reference solid (report
      * 425), and was then refused. A cut that passes beside the point is found, a twentieth or a hundredth of a millimetre off it as two millimetres off: the patches of the
      * surface's own parameters are halved towards the point, and those the cut crosses grow flat a little way short
      * of it. Cuts within a thousandth of where they were looked for were refused with those through the point.
@@ -179,7 +179,7 @@ class ClosedPatchTest {
     /**
      * A flat cut along one of the patch's side borders, which run into the point, or along a quarter circle between
      * them, is a curve from the arc at the top to the point, where it ends. A face beside such a corner moved in and
-     * back out again lands its plane there, and the cut was refused with every cut through the point (the owner's door
+     * back out again lands its plane there, and the cut was refused with every cut through the point (the reference door
      * stop, faces beside its corner patch). Towards the point no step is proven but ever shorter ones: the walk ends
      * at the point once it heads for it.
      */
@@ -230,7 +230,7 @@ class ClosedPatchTest {
      * A cut beside the point is found, in a few hundred cells. The patch's side borders end at the point, and the slope
      * leading off them there is nothing but rounding: the surface carried on past them lay any way at all, a millimetre
      * apart between neighbouring parameters, and the search halved it to its limit of cells or the stack's depth, which
-     * refused moves of the faces beside such a corner on the owner's door stop.
+     * refused moves of the faces beside such a corner on the reference door-stop STEP fixture.
      */
     @Test
     fun aCutBesideThePointIsFoundInAFewCells() {
@@ -282,7 +282,7 @@ class ClosedPatchTest {
     }
 
     private companion object {
-        // How far off the point a file writes the corner there, in millimetres: as the owner's door stop does.
+        // How far off the point a file writes the corner there, in millimetres: as the reference door-stop STEP fixture does.
         const val LOOSE_CORNER = 6e-8
 
         const val CORNERS = 3

@@ -16,7 +16,7 @@ import com.isycat.compose.components.outerShadow
 
 /**
  * The one surface everything floating over the model stands on: panels, the action bar, the path at the top, the status
- * and the view menu, the size editor and prompts (owner report 234). Far more see-through than a window's chrome, so the
+ * and the view menu, the size editor and prompts (regression case 234). Far more see-through than a window's chrome, so the
  * model shows through; one definition, so they all change together.
  */
 @Composable
@@ -44,7 +44,7 @@ fun SeeThroughSurface(modifier: Modifier = Modifier, shape: Shape = MaterialThem
 @Composable
 fun floatingColour(): Color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = FLOATING_ALPHA)
 
-/** A field's fill on a floating surface: see-through black, so it reads as sunk into it (owner report 234). */
+/** A field's fill on a floating surface: see-through black, so it reads as sunk into it (regression case 234). */
 val FieldFill = Color.Black.copy(alpha = 0.28f)
 
 private const val FLOATING_ALPHA = 0.78f

@@ -21,7 +21,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * Owner report 629, a radius that could not be typed: a round face of
+ * Regression case 629, a radius that could not be typed: a round face of
  * a solid read from a file, which no number sizes: a tap on its handle, or a click on its radius, opens the radius to
  * type, and the radius typed moves the face to it; a flat face's tap opens the distance it stands from where the file
  * put it, which moves the post's own top.

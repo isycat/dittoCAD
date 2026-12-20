@@ -92,7 +92,7 @@ fun Session.revolveFrom(face: FaceKey, axis: EdgeReference) {
 
 /**
  * Extrudes [face] [DEPTH] out along its outward normal as a new volume, in the innermost element holding the face
- * ([levelFor], owner report 450), linked to the face by how it was made, so it follows the face through edits and waits
+ * ([levelFor], regression case 450), linked to the face by how it was made, so it follows the face through edits and waits
  * while an edit makes it vanish; selects it.
  */
 fun Session.extrudeFrom(face: FaceKey) {

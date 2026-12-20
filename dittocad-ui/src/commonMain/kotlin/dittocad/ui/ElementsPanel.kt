@@ -231,7 +231,7 @@ fun kindOf(feature: Feature, way: FaceWay? = null): String = when (val definitio
         is Datum.Point, is Datum.Between, is Datum.Centroid -> "point"
         is Datum.Through -> if (datum.planar) "plane" else "line"
     }
-    // An extrusion that cuts, adds or intersects is an extrusion all the same (owner report 215); its icon says which.
+    // An extrusion that cuts, adds or intersects is an extrusion all the same (regression case 215); its icon says which.
     is ExtrudeFeature -> "extrude"
 }
 
@@ -277,7 +277,7 @@ fun ElementsContent(session: Session, openDrawing: (DrawingId) -> Unit = {}) {
         derivedStateOf { (session.view.renaming ?: session.view.selection.rows.lastOrNull())?.takeIf { it.hasRow } }
     }.value
     val faded = with(LocalDensity.current) { ScrollHintDefaults.FadeHeight.roundToPx() }
-    // What is to be renamed, or was picked or made last, is shown: every element round it opens (owner report 450), and
+    // What is to be renamed, or was picked or made last, is shown: every element round it opens (regression case 450), and
     // round each other row picked with it, as the pieces Separate by element makes in elements of their own.
     LaunchedEffect(wanted) {
         val part = session.part
@@ -332,7 +332,7 @@ fun ElementsContent(session: Session, openDrawing: (DrawingId) -> Unit = {}) {
                     }
                 }
                 // Where a carried row would go between others; where what it builds on, or what builds on it, keeps it from
-                // going, the line in the warning colour, and why under it: a drop refused is no failure (owner report 618).
+                // going, the line in the warning colour, and why under it: a drop refused is no failure (regression case 618).
                 val held = carry.held
                 val accent = if (held == null) MaterialTheme.colorScheme.primary else WarningColour
                 carry.line?.let { (start, length) ->
@@ -469,7 +469,7 @@ private fun AssemblyRow(session: Session, row: ListRow.OfAssembly) {
         derivedStateOf(structuralEqualityPolicy()) { session.view.shownBy(stands).let { it to session.view.isHidden(it) } }
     }.value
     val colors = MaterialTheme.colorScheme
-    // Opened as a part is, by a double click or its Edit button (owner report 580).
+    // Opened as a part is, by a double click or its Edit button (regression case 580).
     val opens = { session.view.enterAssembly(row.id) }
     TreeRow(
         session,
@@ -739,7 +739,7 @@ internal fun Session.listRows(
     PanelWork.seen(LISTED)
     val listing = listing()
     // The whole part, as it is outside any edit context: the element whose context is open, and those it is in, stand
-    // open, and the rows outside it are dimmed; entering changes nothing of how the tree stands (owner report 697).
+    // open, and the rows outside it are dimmed; entering changes nothing of how the tree stands (regression case 697).
     val context = listing.scope?.let { setOf(it) + part.ancestors(it) }.orEmpty()
     val isOpen = { element: ElementId -> opened[element] == true || element in context }
     val edited = partLevel(part, evaluation, isOpen, Listed(::listed, rowsInside()), lines = ::listsLines, halves = ::halfRows)
@@ -1289,7 +1289,7 @@ private fun VolumeRow(session: Session, row: ListRow.OfVolume, said: State<Pair<
                 // A sketch is no volume: it is drawn while it is edited, and has nothing to hide.
                 sketch -> Unit
                 // An edit of faces another feature made (moved, turned, drafted, deleted) has no volume of its own whose
-                // eye could ever be used: it leads to the volume it edits instead (owner report 473).
+                // eye could ever be used: it leads to the volume it edits instead (regression case 473).
                 feature.definition.facesMoved.isNotEmpty() -> EditedLink(session, feature)
                 else -> Visibility(session, shown, hidden)
             }
@@ -1497,7 +1497,7 @@ private fun LockMark(locked: Boolean) {
 }
 
 /**
- * The room every row ends in, the same on every row whatever it holds (owner report 383): a button there, an eye or a
+ * The room every row ends in, the same on every row whatever it holds (regression case 383): a button there, an eye or a
  * link, stands at the panel's edge in one column down the list, and a row with neither keeps the room empty.
  */
 @Composable
@@ -1517,7 +1517,7 @@ private fun AttachedLink(session: Session, faces: List<FaceReference>) {
 
 /**
  * Selects what [feature] edits in place, the features that made the faces it moves, turns, drafts or deletes, as a click
- * on their rows would: the link an edit's row shows where a volume's row shows its eye (owner report 473).
+ * on their rows would: the link an edit's row shows where a volume's row shows its eye (regression case 473).
  */
 @Composable
 private fun EditedLink(session: Session, feature: Feature) {
@@ -1581,7 +1581,7 @@ private fun TreeRow(
     val carry = LocalRowCarry.current
     val carried = carry?.carried == stands
     val target = takes != null && (carry?.over as? Drop.Inside)?.into == takes
-    // What is picked on the model lives here: lit faintly, so the row says where (owner report 257).
+    // What is picked on the model lives here: lit faintly, so the row says where (regression case 257).
     val holds = remember(session, stands) { derivedStateOf(structuralEqualityPolicy()) { session.holdsPick(stands) } }.value
     DisposableEffect(carry, stands, takes) { onDispose { carry?.forget(stands, takes) } }
     // What a press on the row found, read by its handlers alone, never by its composition: plain fields, not states, as
@@ -1651,7 +1651,7 @@ private fun TreeRow(
                 }
             }
             .graphicsLayer { translationY = if (carried) carry.by.y else 0f }
-            // Lit under the pointer in the shape it is lit in when selected (owner report 236).
+            // Lit under the pointer in the shape it is lit in when selected (regression case 236).
             .clip(MaterialTheme.shapes.small)
             .background(
                 when {
@@ -1813,7 +1813,7 @@ internal const val LISTED = "ListRows"
 
 /**
  * Whether what stands in [element] (null: the part itself) is outside the edit context open: its row is dimmed, never
- * left out, so the tree stands as it does outside any context (owner report 697).
+ * left out, so the tree stands as it does outside any context (regression case 697).
  */
 internal fun Session.outsideContext(element: ElementId?): Boolean {
     val context = view.editing ?: return false

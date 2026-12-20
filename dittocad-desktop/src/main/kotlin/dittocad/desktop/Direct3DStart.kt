@@ -9,7 +9,7 @@ import java.lang.foreign.ValueLayout
 import kotlin.concurrent.thread
 
 /**
- * The first Direct3D 12 device made in a process sets the driver up, 172 to 181 ms on the owner's PC, where each one
+ * The first Direct3D 12 device made in a process sets the driver up, 172 to 181 ms on a desktop PC, where each one
  * after it takes 0.4 ms (measured, 2026-11-26); the window's first frame made its first, on the window's thread, about
  * half its hold. So one is made as the app starts, on a thread of its own, long before the window is made, and let go
  * once the window has drawn with its own: the driver is set up by then. Elsewhere than on Windows, or where it cannot

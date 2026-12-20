@@ -90,7 +90,7 @@ internal fun UiRun.rotateVolume(): String {
 /**
  * `turn-face-twice`: a new document, a box made in it; its top face clicked and R pressed, a ring of it turned, then the
  * face clicked again, R again, and the other ring turned. However often a face is turned it holds one turn, folded into
- * the box that made it (owner report 616): the tree shows no Turn row, the part holds no Turn, the box holds one, and the
+ * the box that made it (regression case 616): the tree shows no Turn row, the part holds no Turn, the box holds one, and the
  * face is tilted.
  */
 internal fun UiRun.turnFaceTwice(): String {

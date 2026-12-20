@@ -28,7 +28,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * The owner's brief, readable diagnostics: whatever fails, a row says so and why in the user's own words, and the model
+ * The reference brief, readable diagnostics: whatever fails, a row says so and why in the user's own words, and the model
  * shows where: at the problem's own faces or points, else where the element that failed is at work.
  */
 @OptIn(ExperimentalTestApi::class)
@@ -76,7 +76,7 @@ class EveryFailureTest {
         failing.forEach { (what, case) ->
             val session = session(what)
             val failed = session.part.features.last()
-            // A feature only paused on a face gone is no failure on the model: its card is a warning (owner report 693).
+            // A feature only paused on a face gone is no failure on the model: its card is a warning (regression case 693).
             val failure = session.failureOf(session.evaluation.problems.single())
             assertEquals(if (failure.paused) "failing is paused" else "failing failed", failure.what, what)
             assertEquals(!failure.paused, session.failures().any { it.feature == failed.id }, what)

@@ -34,7 +34,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-/** A volume cut by a construction plane, one side kept (owner report 230): volumes and faces exact. */
+/** A volume cut by a construction plane, one side kept (regression case 230): volumes and faces exact. */
 class PlaneCutTest {
     /** A 40 x 20 x 10 block from the origin. */
     private val block = ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "20 mm"), "10 mm")

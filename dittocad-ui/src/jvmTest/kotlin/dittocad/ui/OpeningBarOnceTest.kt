@@ -56,7 +56,7 @@ class OpeningBarOnceTest {
 
     /**
      * The words never say more is done than the bar shows: "81 of 81 volumes" stood over a bar not half full while parts
-     * still to begin had volumes nobody had counted (owner, 2026-12-02).
+     * still to begin had volumes nobody had counted.
      */
     @Test
     fun theWordsAndTheBarAgree() {

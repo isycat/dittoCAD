@@ -216,7 +216,7 @@ object Commands {
     const val KEEP_TOGETHER = "pieces.keep-together"
     const val CUT_WITH_FACE = "feature.cut-with-face"
 
-    /** Move face: Move itself, with faces picked, one command and one key for whatever is picked (owner report 649). */
+    /** Move face: Move itself, with faces picked, one command and one key for whatever is picked (regression case 649). */
     const val PRESS_PULL = MoveCommands.MOVE
     const val TURN_FACE = "feature.turn-face"
     const val MAKE_PARALLEL = "constraint.parallel"
@@ -411,7 +411,7 @@ object Commands {
             Language.spoken.edit(),
             ELEMENT,
             Icons.Outlined.Edit,
-            // On the menu of anything with an edit context, opening it as a double click does (owner report 293).
+            // On the menu of anything with an edit context, opening it as a double click does (regression case 293).
             forSelection = true,
             available = { it.onPart(::editable) },
         ) { workspace -> editing(workspace.session)?.invoke() },
@@ -420,7 +420,7 @@ object Commands {
             Language.spoken.rename(),
             ELEMENT,
             Icons.Outlined.DriveFileRenameOutline,
-            // On every named thing's own menu, in the list and on the model (owner report 278), its row shown to rename in.
+            // On every named thing's own menu, in the list and on the model (regression case 278), its row shown to rename in.
             forSelection = true,
             inBar = false,
             available = { it.onPart { session -> session.view.selection.renamable() } },
@@ -767,7 +767,7 @@ object Commands {
         ReportCommands.ALL + TabCommands.ALL + ViewCommands.ALL + ProjectCommands.ALL + FilePickerCommands.ALL +
         ReportMarkupCommands.ALL
 
-    /** Every command, each tool that works on picks able to open and wait for them (owner report 641). */
+    /** Every command, each tool that works on picks able to open and wait for them (regression case 641). */
     val STANDARD: List<Command>
         get() {
             // Read in a composable, the language it was made in is a dependency of it: a new language makes the list again.
@@ -784,7 +784,7 @@ object Commands {
      */
     val MENU: List<List<String>> = listOf(
         // Files alone: Undo and Redo are on the title bar, a tab is opened by its +, parts and drawings are added where
-        // the model is (owner, 2026-12-02). New, Open, Save, Save as, Close and Preferences are the host's menu's own.
+        // the model is. New, Open, Save, Save as, Close and Preferences are the host's menu's own.
         listOf(ProjectCommands.SAVE_AS_PROJECT, EXPORT, SEND_TO_SLICER),
         listOf(IMPORT_DOCUMENT, REFRESH_IMPORTS, SketchCommands.IMPORT_DXF),
         listOf(ReportCommands.REPORT_BUG),
@@ -851,7 +851,7 @@ private fun Session.pickedFaces() = view.selection.picks.faces.filter { toolOf(i
 /**
  * Whether a blend is offered beside what is picked: on edges and faces, not on whole volumes, where rounding every edge
  * is reached from the palette and its key (owner, 2026-11-18). A shell is offered on a volume or an element whole,
- * which it hollows (owner report 645).
+ * which it hollows (regression case 645).
  */
 private fun onEdgesOrFaces(workspace: Workspace): Boolean = workspace.front?.pickedBodies()?.isEmpty() == true
 

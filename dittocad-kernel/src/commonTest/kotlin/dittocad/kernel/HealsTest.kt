@@ -61,7 +61,7 @@ class HealsTest {
 
     /**
      * A pocket cut across the edge between the front and the top, open to both: its wall and floor deleted, the two
-     * pieces of that edge become one edge again and the plate is whole (owner report 425: a magnet's pocket that
+     * pieces of that edge become one edge again and the plate is whole (regression case 425: a magnet's pocket that
      * broke through the fillet above it could not be deleted).
      */
     @Test
@@ -92,7 +92,7 @@ class HealsTest {
     /**
      * A fillet round a disc's rim with a pocket in the wall below that breaks into it: the fillet deleted, the wall goes
      * on up to the sharp rim and the pocket's rim lies whole in it, as the disc drilled before it was rounded (owner
-     * report 425: the fillet round the top of the owner's part, a magnet's pocket cutting into it, would not come off).
+     * regression case 425: the fillet round the top of the reference part, a magnet's pocket cutting into it, would not come off).
      */
     @Test
     fun aFilletComesOffWhereAPocketBesideItCutsIntoIt() {
@@ -144,7 +144,7 @@ class HealsTest {
     /**
      * Sides a hair off parallel, as a file writes them, meet too far off for any corner to be known to lie there: the
      * face between them is refused as the block's top is, and no solid is made with corners out where numbers are
-     * spaced wider than the tolerance (owner report 425: the bottom of a block of the owner's file, its two walls
+     * spaced wider than the tolerance (regression case 425: the bottom of a block of the reference STEP file, its two walls
      * written a sixteenth decimal apart, was closed into a solid of no volume).
      */
     @Test
@@ -187,7 +187,7 @@ class HealsTest {
      * Two fillets of 2 on a top's edges that meet above a facet half a millimetre down the upright: they run out on the
      * facet, which the top never met. Either deleted, both come off, and where they closed the corner's four faces part
      * again into the top's corner and the facet's: corners a fillet left to be met anew stay so through a change in how
-     * the faces meet (found on the owner's door stop, a fillet of 4 that touched a strip the faces it rounded never met).
+     * the faces meet (found on the reference door-stop STEP fixture, a fillet of 4 that touched a strip the faces it rounded never met).
      */
     @Test
     fun filletsThatRanOntoAFaceTheirEdgesNeverMetComeOff() {
@@ -233,7 +233,7 @@ class HealsTest {
 
     /**
      * Two fillets that are one face where the side between them has no width, as a file writes the rims of a wall as
-     * thick as both fillets (owner report 425, the door stop's fillets of 1 either side of a wall 2 thick): deleted,
+     * thick as both fillets (regression case 425, the door stop's fillets of 1 either side of a wall 2 thick): deleted,
      * both come off, the side there again between the two sharp edges and one face with its pieces under the blocks.
      */
     @Test
@@ -251,7 +251,7 @@ class HealsTest {
     /**
      * A fillet with a later one laid over its end, as a block's rounded upright under the round of its top's rim: the
      * later one rounds an edge of it, and the two are told apart by that, the earlier one rounding no edge of the later.
-     * Deleted together the later one comes off first, as it went on last, and the earlier one then (owner report 425,
+     * Deleted together the later one comes off first, as it went on last, and the earlier one then (regression case 425,
      * the door stop's radius 1 fillets under its radius 4 ones). The later one still comes off alone.
      */
     @Test

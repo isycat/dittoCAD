@@ -429,7 +429,7 @@ private class GatedNeeds(private val explicit: Map<OrderStep, Set<OrderStep>>, p
  * face of the volumes it hollows, a draft after those of its faces, and a face move reads none. So a chamfer of an
  * extended face's edge comes after the extension, and a shell's walls keep their thickness round a face pulled out,
  * however either was added or listed, and the same elements give the same shape. A shell and a draft of the same
- * volume go by which was made first, as a shell and a blend do ([featureNeeds], owner report 374): walls of one
+ * volume go by which was made first, as a shell and a blend do ([featureNeeds], regression case 374): walls of one
  * thickness tilted with the draft before the shell, or the outside alone tilted after it.
  */
 private fun placers(active: List<Feature>): (Feature) -> List<FeatureId> {

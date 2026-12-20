@@ -17,7 +17,7 @@ import dittocad.viewport.drawnAt
 import dittocad.viewport.standingAt
 
 /**
- * A place a press held still offers to snap to, where something waits for a place (owner report 630): [point], what it
+ * A place a press held still offers to snap to, where something waits for a place (regression case 630): [point], what it
  * is [on], on the volume [body], said as [name]; [shows] is lit on the model while the row is pointed at.
  */
 class SnapPlace(val name: String, val point: Vec3, val on: Snapped, val body: BodyId, val shows: Selection)

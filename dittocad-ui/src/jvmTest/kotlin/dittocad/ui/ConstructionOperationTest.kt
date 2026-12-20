@@ -91,7 +91,7 @@ class ConstructionOperationTest {
         sample.add("point", ConstructionFeature(Datum.Point(listOf("5 mm", "6 mm", "7 mm"))))
         val point = sample.part.features.last().id
         val through = HoldTools.LINE.ways.first { it.id == Commands.LINE_THROUGH_POINT }
-        // Picked on the model, in the elements panel, or with another row: one point each time (owner report 613).
+        // Picked on the model, in the elements panel, or with another row: one point each time (regression case 613).
         listOf(Selection.Feature(point), Selection.Mixed(emptyList(), emptyList(), emptyList(), listOf(point))).forEach {
             view.select(it)
             assertTrue(workspace.available(through.id) && workspace.commands.first { c -> c.id == through.id }.onBar(workspace), "$it")

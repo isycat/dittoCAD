@@ -22,7 +22,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * Owner report 276 for parts drawn as sketches: an edit computes anew only what it reaches. A sketch on a face reads
+ * Regression case 276 for parts drawn as sketches: an edit computes anew only what it reaches. A sketch on a face reads
  * the volume that face is on and no other, and a cut that runs through everything reads of the volumes only how far
  * they reach, so neither is made again because some other volume changed.
  */

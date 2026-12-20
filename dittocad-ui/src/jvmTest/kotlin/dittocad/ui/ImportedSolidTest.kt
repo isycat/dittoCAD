@@ -112,7 +112,7 @@ class ImportedSolidTest {
     }
 
     /**
-     * Delete on a solid deletes the solid, as on any feature: its extension, a row of its own (owner report 659), is
+     * Delete on a solid deletes the solid, as on any feature: its extension, a row of its own (regression case 659), is
      * deleted when it is picked too, and one undo brings back what went.
      */
     @Test
@@ -148,7 +148,7 @@ class ImportedSolidTest {
     }
 
     /**
-     * Delete on one wall of a pocket, which cannot go alone, takes the pocket it is part of (report 425): one edit of
+     * Delete on one wall of a pocket, which cannot go alone, takes the pocket it is part of (regression case 425): one edit of
      * the solid deleting its five faces, said in the heads-up, and undone in one step.
      */
     @Test

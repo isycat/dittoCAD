@@ -14,7 +14,7 @@ import kotlin.test.assertTrue
 
 /**
  * A block moved by its own location stands where it is moved before what follows acts: a cutter left where it was cuts
- * it only where they still meet (owner report 662).
+ * it only where they still meet (regression case 662).
  */
 class MovedBlockCutTest {
     private val block = FeatureId("F1")

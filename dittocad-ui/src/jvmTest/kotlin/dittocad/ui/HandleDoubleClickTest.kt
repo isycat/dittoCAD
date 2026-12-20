@@ -12,7 +12,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
-/** The second click of a double click goes to what the first hit, never to a handle the first brought (owner report 294). */
+/** The second click of a double click goes to what the first hit, never to a handle the first brought (regression case 294). */
 @OptIn(ExperimentalTestApi::class)
 class HandleDoubleClickTest {
     private val sample = Session(SampleModel.document().unlocking("thickness", "hole"), SampleModel.TITLE)

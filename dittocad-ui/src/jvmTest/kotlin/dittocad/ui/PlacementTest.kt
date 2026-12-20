@@ -167,7 +167,7 @@ class PlacementTest {
         setContent { DittoScreen(workspace) }
         assertTrue(session.view.selectionThrough, "the selection shows through at first")
         onNodeWithTag("$VIEW_SETTING:SELECTION_THROUGH").performScrollTo().performClick()
-        assertTrue(!session.view.selectionThrough, "Settings turns it off (owner report 499: not the view menu)")
+        assertTrue(!session.view.selectionThrough, "Settings turns it off (regression case 499: not the view menu)")
         assertTrue(!checkNotNull(workspace().front).view.selectionThrough, "and that is kept")
         workspace.newDocument()
         assertTrue(!checkNotNull(workspace.front).view.selectionThrough, "a new part takes the choice")

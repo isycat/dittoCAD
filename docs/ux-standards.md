@@ -9,7 +9,7 @@ A standard marked **to build** is decided and not yet built everywhere; until it
 [What is still to build](#what-is-still-to-build).
 
 The principles behind these standards are in [interface-design.md](interface-design.md) (Principles), and every word
-a user reads is from [terminology.md](terminology.md). Where this document and those disagree, the owner's newest
+a user reads is from [terminology.md](terminology.md). Where this document and those disagree, the reference newest
 words decide, and all three are brought into line.
 
 ## 0. Object model
@@ -42,7 +42,7 @@ own, `Model: <name>`, and `tools/check-model-rules.sh` refuses the push without 
 - **Model: non-destructive.** Everything stays editable. A file from an older format opens and builds as it did, each
   retired kind migrated into what it is now.
 - **Model: closed kinds.** The stored kinds and the element kinds are a closed set (`ElementKindsTest`,
-  `ObjectModelTest`). Adding, removing or renaming one needs the owner's explicit approval first.
+  `ObjectModelTest`). Adding, removing or renaming one needs the reference explicit approval first.
 - **Model: plain words.** Docs, comments, tests and commit messages state plain rules. No chat messages or quotes are
   put in git.
 
@@ -246,17 +246,17 @@ top (host 0.12.3, `PreferencesRailTest`).
   vertices (Shift and a click, in either order, or Ctrl and a click on its row in the elements panel, owner report
   520: ConstructionWithPicksTest); rows of other elements are picked together on their own.
 - **A face's own length that ends on a round is set past it.** Where a fillet or other round runs between a face and
-  the flat face square to its length, setting the length moves that flat face, as pulling it does (owner report 513).
+  the flat face square to its length, setting the length moves that flat face, as pulling it does (regression case 513).
 - **Any two picks show the least distance between them.** Faces, edges, vertices and construction geometry, two of
   any kinds: a face or edge within its bounds, a construction line or plane without end, a ray from its point.
 - **A held press lists everything under it.** Pressing and holding still on the model lists every vertex and edge
   seen within reach (the first is what a click picks), the construction geometry there, every face under the press,
   nearest first, and the vertices and edges within reach hidden behind the model; then what the nearest is in: its volume, the element that made it and each composite element holding
   that, or, looking at the document whole, its part (owner reports 286, 512, 514).
-- **A problem in code is shown at its line** (owner report 605). The code's problem underlines where it is, in the
+- **A problem in code is shown at its line** (regression case 605). The code's problem underlines where it is, in the
   error colour, with a mark at the end of that line whose tooltip says what is wrong and how to fix it; where a fix is
   known to work, a fix mark beside it makes it on a click or Alt+Enter, as JetBrains IDEs do (ScriptEditorTest).
-- **A held press on a round face offers its rims and their centres** (owner report 630). On a round face already
+- **A held press on a round face offers its rims and their centres** (regression case 630). On a round face already
   picked, the list adds the face's circle and arc edges after it. While something waits for a place (a handle's target,
   the move tool's origin or points), a held press on a round face lists instead each rim's centre and its point nearest
   the press, nearest rim first, then the face itself; letting go of the press snaps nothing, and the row chosen snaps
@@ -324,12 +324,12 @@ A tool that can be done more than one way (a plane: on a face, through three poi
 in the tone of borders (the theme's outline variant), never the icon's colour or an accent, set apart from the glyph so
 it does not read as part of the icon. It indicates that a menu is there; it does not set the button apart from the
 others (owner, 2026-11-16). HoldToolsTest checks its size, place and tone. The hold menu opens by holding the tool's key
-or its button ([§2](#2-keys-tap-hold-and-release)), at once by a right click on the button (owner report 612), or by a
+or its button ([§2](#2-keys-tap-hold-and-release)), at once by a right click on the button (regression case 612), or by a
 click on the button's corner round the mark (14 dp; the report of 2026-11-17, the triangles were too small).
 
 - **Each way is a command of its own**, with its name ("Plane from 3 points"), its icon, and its own rebindable key;
   the palette (Ctrl+Space) lists each one. Its tooltip, its palette row and its menu row name the keys that reach it:
-  its own, or its tool's key and then its letter in the menu, "P F" (owner report 627; HoldInputsTest). Keys pressed one
+  its own, or its tool's key and then its letter in the menu, "P F" (regression case 627; HoldInputsTest). Keys pressed one
   after another are written with a space between them, never a comma, which would read as separate shortcuts (owner,
   2026-11-24): "L C", not "L, C".
 - **Every way can be chosen, whatever is picked.** An every-way menu's rows never move, vanish or grey out (the
@@ -364,7 +364,7 @@ menu when they are.
 
 | Tool | Ways |
 |---|---|
-| Plane | Plane on face (linked to the face, its offset out from it, 0 mm to start, open to type at once and dragged by an arrow); Plane offset from plane (a construction plane, 0 mm to start, typed or dragged the same); Plane tangent to cylinder at point (along the line of it nearest the point); Plane square to curve at point (a curved edge and a point, facing along the curve where it passes nearest the point, following both); Plane of circle (the plane a circle or arc edge lies in); Plane from 3 points; Plane through line and point; Plane through 2 lines (in one plane, meeting or parallel); Plane normal to line at point; Plane parallel through point (parallel to a flat face or plane); Plane midway between 2 planes (parallel flat faces or planes); Plane at angle about line (a straight edge or construction line; its angle, 45° to start, open to type at once and dragged by a ring about the line; from a flat face the edge bounds, positive out of the volume, or for a construction line from the model's plane that holds it, said at the heads-up place; owner report 614) |
+| Plane | Plane on face (linked to the face, its offset out from it, 0 mm to start, open to type at once and dragged by an arrow); Plane offset from plane (a construction plane, 0 mm to start, typed or dragged the same); Plane tangent to cylinder at point (along the line of it nearest the point); Plane square to curve at point (a curved edge and a point, facing along the curve where it passes nearest the point, following both); Plane of circle (the plane a circle or arc edge lies in); Plane from 3 points; Plane through line and point; Plane through 2 lines (in one plane, meeting or parallel); Plane normal to line at point; Plane parallel through point (parallel to a flat face or plane); Plane midway between 2 planes (parallel flat faces or planes); Plane at angle about line (a straight edge or construction line; its angle, 45° to start, open to type at once and dragged by a ring about the line; from a flat face the edge bounds, positive out of the volume, or for a construction line from the model's plane that holds it, said at the heads-up place; regression case 614) |
 | Line | Line along edge (any straight edge, in any direction); Line through point (along Z); Line from 2 points (pointing from the first to the second); Line where 2 planes meet (construction planes or flat faces, along any direction: slanted, fixed by numbers); Line from cylinder (its axis, linked; also from cone or hole); Line from circle (the axis of the round face a circle or arc edge bounds, linked); Line normal to plane at point (a construction plane or flat face); Line tangent to curve at point (a curved edge and a point, along the curve where it passes nearest the point, through that place on it, following the curve); Line normal to line at point (a straight edge or construction line: off the line, from it to the point; on it, its angle about the line open to type at once and dragged by a ring, from the face the edge bounds or the model's plane that holds the line; owner, 2026-11-18); Line parallel through point; Line midway between 2 lines (parallel) |
 | Rectangle (sketch) | Rectangle from 2 corners; Centre rectangle (a construction diagonal's middle held on the centre); Polygon (regular, by its centre and a corner on a construction circle, sides held equal; its radius typed, and its sides after a comma, "20, 8"; 6 sides until another count is typed) |
 | Circle (sketch) | Circle by centre and radius; Circle from 2 points (across it); Circle from 3 points (on it) |
@@ -380,7 +380,7 @@ tangent to a cylinder and from a cylinder (its axis). A new way of one comes wit
 has none.
 
 Wherever a way reads a point, a vertex and a construction point are the same to it, in any mix, picked on the model
-or as rows of the elements panel (owner report 613); a straight edge and a
+or as rows of the elements panel (regression case 613); a straight edge and a
 construction line are the same line; a flat face and a construction plane are the same plane.
 
 A ray is not a tool: it is the word for a line without end one way, a line whose Runs is set one way in its inspector
@@ -655,7 +655,7 @@ feature open in its own context (a fillet just made, a feature opened to edit). 
 
 A new sketch with nothing picked waits for its place. The XY, XZ and YZ planes then show as small squares out from the
 origin, each its own way, so the three stand apart as a corner; each is about a fifth of the view tall at any zoom and
-with any model, never filling the view (owner report 493). A click takes the nearest under the pointer of these, a
+with any model, never filling the view (regression case 493). A click takes the nearest under the pointer of these, a
 construction plane and a flat face.
 
 A sketch started on a flat face lies on it and is linked to it. As it opens, the heads-up place asks
@@ -893,7 +893,7 @@ Already built, each held by its test:
 - **Names of things are links** (report 620). Wherever the inspector names something
   picked or something another thing lies on, it is a `PickLink`: underlined, pointing at it lights the thing, a click
   picks it. Parts picked are counted as parts, assemblies as assemblies, never as volumes: WarningSurfaceTest.
-- **A part's state is a mark on it, the document's settings under the document** (owner report 622). How a part moves
+- **A part's state is a mark on it, the document's settings under the document** (regression case 622). How a part moves
   is a lock beside its name with its tooltip; nothing of a part's stands under the "Document parameters" heading, which
   comes last: WarningSurfaceTest.
 
@@ -936,19 +936,19 @@ Already built, each held by its test:
   its tooltip, as the keymap binds them now, so they follow the user's own keys (owner, 2026-11-20; ToolButtonWordsTest).
 - **A main action looks like every main action.** The one action that does what a card or tool is for (a tool's Apply,
   a failure's first fix, Unlock) is the filled accent button; the others beside it (Cancel, Dismiss) are plain ones.
-  One component draws both, `InspectorAction` with `main` (owner report 695; ToolButtonWordsTest).
+  One component draws both, `InspectorAction` with `main` (regression case 695; ToolButtonWordsTest).
 - **Edit, Suppress and Delete are icons.** Wherever they show (the inspector, a failure card, a list of constraints)
-  they are compact icon buttons named in their tooltips, never worded buttons (owner report 696; PausedIsNoFailureTest).
+  they are compact icon buttons named in their tooltips, never worded buttons (regression case 696; PausedIsNoFailureTest).
 - **A row's note is one line.** What a row says under its name (why it failed, is paused or dimmed, what it now cuts) is
   one line, cut short where it is long, the whole of it in its tooltip; a row never grows with what it says. A failure
   never says its reason twice (owner reports 694; PausedIsNoFailureTest, FailureCauseTest).
 - **Paused is not failed.** A feature left doing nothing because what it acts on is gone is often wanted or passing: its
   row says "paused: ... is gone", dimmed; nothing is marked on the model, the status counts no problem, it is listed
   behind the warning sign, and its inspector card is a warning, still offering to pick a face in place of the one gone
-  (owner report 693; PausedIsNoFailureTest).
+  (regression case 693; PausedIsNoFailureTest).
 - **An edit context never changes the tree.** Entering an element's edit context lists every row as it was, at the same
   depth and in the same order; the element, and those it is in, stand open, and rows outside it are dimmed. Nothing
-  moves, goes or comes (owner report 697; EditContextTreeTest).
+  moves, goes or comes (regression case 697; EditContextTreeTest).
 - **A volume or an element looks the same wherever it is listed.** The list under a held press offers what the nearest
   face is in as the elements panel lists it: the volume once (never a volume and an element of one name), then each
   element that holds it, each with its row's icon, name and grey kind (owner reports 698, 699; HoldListTest).
@@ -1117,7 +1117,7 @@ A tool that makes or changes something from inputs (the cut, the move tool) has 
 1. **Offered by the selection, chosen without one.** A tool whose first input is selected shows among the selection's
    tools (and the right-click menu, and the palette); with nothing it can use selected, it is not offered beside the
    selection. It can still be chosen from the palette, its button or its key, whatever is selected, nothing included,
-   and is never greyed out for want of a pick (owner report 641): chosen so, it opens, puts down what was picked, says
+   and is never greyed out for want of a pick (regression case 641): chosen so, it opens, puts down what was picked, says
    what it waits for ("Pick edges, faces or volumes to round") and takes each click on the model as a pick, added or
    taken out, in any order; as soon as the picks are enough it opens on them as if they had been selected first.
    Escape or Cancel closes it and picks again what was picked.
@@ -1155,7 +1155,7 @@ The cut follows it (CutToolTest); the move tool follows it, with its handles as 
    has to apply is applied, as clicking away from a move keeps it; one with nothing to apply yet, waiting for a pick, is
    cancelled. Undo cancels a tool (item 6); a handle's wait for a pick after an edit already made is let go of and
    that edit undone (report 576); redo cancels a tool too, and keeps a feature open in its context as it is. ToolLeavesTest goes through every tool and every way out.
-10. **No fault reaches the user bare**. Whatever nothing
+10. **No fault reaches the user bare** (regression case 593: a raw "Error" dialog after an ordinary drag). Whatever nothing
    else caught, on any thread, is logged whole, takes back what was under way (a drag, an open tool), and the tab's
    notice says what failed and where (`Workspace.caught`, FaultsTest).
 11. **Nothing is a state a tool passes through** (owner, 2026-11-20). Every size a tool sets starts at 0 (an
@@ -1329,7 +1329,7 @@ Three places offer commands, each only what applies where it is (owner, 2026-11-
   while they can run.
 - **Whole volumes** are not offered Fillet or Chamfer beside them; edges and faces are. Rounding every edge of a
   volume is reached from the palette and its key. Shell is offered beside a volume, a body or an element whole, which it
-  hollows closed all round (owner report 645).
+  hollows closed all round (regression case 645).
 
 Each is a property of the command (`inBar`, `offeredFor`), the same for every selection; MenuFitTest holds the
 menu and the palette, this table the bar.
@@ -1414,14 +1414,14 @@ what it acts on, never at the bottom of the part because it came last:
    the same and nothing more is opened; an element open for editing that the place lies outside gives way to the
    place, which opens.
 4. **A row's place stays the user's say.** A row dragged elsewhere afterwards stays where it was put.
-5. **Every row is placed alike** (owner report 458). A row that takes no place in the order, as a sketch, stands right
+5. **Every row is placed alike** (regression case 458). A row that takes no place in the order, as a sketch, stands right
    after what it builds on (a sketch on a face after the volume making it) and before what builds on it; one that
    builds on nothing listed, as a sketch on a base plane, right before what builds on it, else at the end of its
    level, never at the top; one lying in another, as a sketch in a sketch, right after it and a step in. A row dropped
    on another row's top or bottom third goes beside it, as a sibling; only a row's middle third takes it in, and only
    where it can lie there (an element takes anything, a sketch a sketch). A drop that would put a row before what it
    builds on, or after what builds on it, is refused, and the place says why (RowsByDependencyTest).
-6. **Separate by element** (owner report 452). A fillet, chamfer, shell or draft whose edges or faces lie in more than
+6. **Separate by element** (regression case 452). A fillet, chamfer, shell or draft whose edges or faces lie in more than
    one element is offered Separate by element on its menu: it becomes one of its kind in each element, each placed
    there as point 1 says, all reading one new parameter for the size they are made around, so a value typed into
    either, or a drag of either, changes all. The geometry does not change (SeparateByElementTest).
@@ -1442,7 +1442,7 @@ what it acts on, never at the bottom of the part because it came last:
    follows it and stands after what made it (LinkedConstructionsTest). The setting "Rows that build on nothing at the
    top" (Modelling, off by default) lists a row that builds on nothing there, as a sketch on a base plane, at the top
    of its level instead of where it was made.
-9. **A row's place speaks for itself** (owner report 529). No row carries words about where it stands ("placed
+9. **A row's place speaks for itself** (regression case 529). No row carries words about where it stands ("placed
    before ..."): its place in the list says that, and words give nothing to act on. A problem a row shows names
    something the user can see and says what to do about it; a drop that is refused says why at the drop.
 
@@ -1530,7 +1530,7 @@ computer is kept in the browser under its own name, numbered where the name is t
 
 ## What is still to build
 
-Nothing from the owner's list of 2026-11-16 is left to build; new items join here as they come. The distance between
+Nothing from the reference list of 2026-11-16 is left to build; new items join here as they come. The distance between
 any two picks is drawn on the model, edges within their ends and faces within their edges (`LeastBetween`,
 `LeastBetweenTest`).
 

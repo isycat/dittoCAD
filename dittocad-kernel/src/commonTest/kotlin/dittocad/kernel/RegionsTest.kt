@@ -59,7 +59,7 @@ class RegionsTest {
         assertNear(400.0 - PI * 36.0 + PI * 4.0, volume(Regions.of(corners, curves, frame)))
     }
 
-    /** Owner report 2026-11-16: a loop drawn inside another, as inside a face's outline, could not be picked. */
+    /** Regression case 2026-11-16: a loop drawn inside another, as inside a face's outline, could not be picked. */
     @Test
     fun theInsideOfALoopInsideAnotherIsARegionToo() {
         val curves = lines(0, 4) + Drawn.Circle(Vec2(10.0, 10.0), 6.0)
