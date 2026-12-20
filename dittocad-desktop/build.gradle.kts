@@ -32,7 +32,7 @@ dependencies {
     implementation(project(":dittocad-render"))
     // kool's shared pictures, handed to the host's interface as its own ([SharedDrawing]).
     implementation("de.fabmax.kool:kool-core:0.20.0-SNAPSHOT")
-    implementation("com.isycat:toolkit-lwjgl:${libs.versions.editor.module.host.get()}")
+    implementation("com.isycat:toolkit-pictures:${libs.versions.editor.module.host.get()}")
     implementation(libs.kotlinx.coroutines.swing)
     // The registry, to tell whether this dittoCAD opens its files on a double click; compose-lib writes it with the same.
     implementation(libs.jna.platform)
@@ -43,7 +43,7 @@ dependencies {
     runtimeOnly(libs.skiko.macos.x64)
     runtimeOnly(libs.skiko.macos.arm64)
     // Native OS thumbnailer helpers (Windows COM IThumbnailProvider DLL, Linux thumbnailer ELF, macOS Quick Look extension).
-    runtimeOnly("com.isycat:toolkit-single-native:0.28.0")
+    runtimeOnly("com.isycat:toolkit-single-native:${libs.versions.editor.module.host.get()}")
     testImplementation(kotlin("test"))
     testImplementation(libs.compose.ui.test)
 }

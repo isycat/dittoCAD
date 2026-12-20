@@ -8,7 +8,7 @@ import dittocad.render.SurfaceView
 import dittocad.ui.FrameRate
 import dittocad.viewport.ModelFrame
 import dittocad.viewport.Smoothing
-import toolkit.lwjgl.SharedPictures
+import toolkit.pictures.SharedPictures
 import toolkit.ui.host.SharedView
 import toolkit.ui.host.showNewerPictures
 import java.util.IdentityHashMap

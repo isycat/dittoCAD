@@ -379,7 +379,6 @@ fun dittoProgram(id: String, icon: @Composable () -> Painter? = { null }, worksp
     id = id,
     name = APP_NAME,
     menuLetters = true,
-    undoSteps = true,
     // New, Ctrl+N and the tab bar's + make a new part at once.
     newMakesDocument = true,
     // Its documents share the one model surface its window draws: a tab pulled off the bar stays in the window.
