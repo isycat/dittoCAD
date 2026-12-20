@@ -13,6 +13,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import com.isycat.editormodule.extension.DocumentContext
 import com.isycat.editormodule.extension.DocumentSnapshot
 import com.isycat.editormodule.extension.EditorDocument
@@ -367,7 +372,18 @@ private fun untitledFile(context: DocumentContext, title: String): FilePath =
 
 private const val MODULE_ID = "dittocad"
 private const val TYPE_ID = "dittocad.document"
+private const val APP_NAME_PREFIX = "ditto"
+private const val APP_NAME_SUFFIX = "CAD"
 private val EXTENSION: String get() = FileForm.PART.extension
+
+/**
+ * dittoCAD's title bar wordmark: "ditto" in the text colour and "CAD" in dittoCAD's lavender accent, both bold,
+ * matching the opening card's split styling.
+ */
+val DittoTitleBarText: AnnotatedString = buildAnnotatedString {
+    withStyle(SpanStyle(color = DittoColorScheme.onSurface, fontWeight = FontWeight.Bold)) { append(APP_NAME_PREFIX) }
+    withStyle(SpanStyle(color = DittoColorScheme.primary, fontWeight = FontWeight.Bold)) { append(APP_NAME_SUFFIX) }
+}
 
 /**
  * dittoCAD as a program of the editor module host, kept as [id], showing [workspace] once it is made: its menu's rows take
@@ -387,6 +403,7 @@ fun dittoProgram(id: String, icon: @Composable () -> Painter? = { null }, worksp
     search = { found -> workspace().openPalette(found) },
     sideButton = { _, back -> true.also { workspace().stepBy(back) } },
     pages = { dittoPreferencesPages(workspace()) },
+    titleBar = { DittoTitleBarText },
 ) { DittoStart(workspace(), icon()) }
 
 /**

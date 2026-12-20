@@ -11,6 +11,8 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import com.isycat.editormodule.Command
 import com.isycat.editormodule.Log
 import com.isycat.editormodule.host.DesktopHost
@@ -298,5 +300,23 @@ class HostModuleTest {
         assertFalse(program.tearsOff, "a tab pulled off the bar stays in the window")
         documents.open(fileOf("bracket", "Bracket").filePath)
         assertTrue(assertIs<HostedDocument>(documents.front).keptComposed, "kept composed behind the start (PERF-18)")
+    }
+
+    @Test
+    @OptIn(ExperimentalTestApi::class)
+    fun itsTitleBarShowsBoldDittoAndLavenderCad() = uiTest {
+        val program = dittoProgram("dittocad") { workspace }
+        var shown: AnnotatedString? = null
+        setContent { shown = program.titleBar?.invoke(documents) }
+        waitForIdle()
+        val title = checkNotNull(shown)
+        assertEquals(APP_NAME, title.text)
+        val split = "ditto".length
+        val dittoSpan = title.spanStyles.first { it.start == 0 && it.end == split }
+        assertEquals(DittoColorScheme.onSurface, dittoSpan.item.color)
+        assertEquals(FontWeight.Bold, dittoSpan.item.fontWeight)
+        val cadSpan = title.spanStyles.first { it.start == split && it.end == APP_NAME.length }
+        assertEquals(DittoColorScheme.primary, cadSpan.item.color)
+        assertEquals(FontWeight.Bold, cadSpan.item.fontWeight)
     }
 }
