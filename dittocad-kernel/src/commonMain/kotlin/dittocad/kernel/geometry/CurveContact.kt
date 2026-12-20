@@ -162,7 +162,8 @@ private fun tracedRoots(curve: IntersectionCurve, start: Double, end: Double, su
 
 /** Where a contact curve meets [surface], by the same certified halving over spans of its proven curvature. */
 private fun contactRoots(curve: ContactCurve, start: Double, end: Double, surface: Surface, tolerance: Tolerance): List<Double> {
-    val pieces = curve.pieces()
+    val span = if (curve.period == null) minOf(start, end) to maxOf(start, end) else null
+    val pieces = curve.pieces(span)
     val period = curve.period
     val knots = pieces.map { it.first }.flatMap { knot -> period?.let { listOf(knot, knot + it, knot - it) } ?: listOf(knot) }
     val breaks = listOf(start) + knots.filter { it > start && it < end }.sorted() + end

@@ -3,20 +3,28 @@ package dittocad.kernel
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.Axis2
+import dittocad.kernel.construct.ConeCorner
+import dittocad.kernel.construct.FaceMoves
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.Vertex
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.tan
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 private const val FLAT = 6.5
 private const val HIGH = 6.5
@@ -94,7 +102,7 @@ class ChamferedNutTest {
     }
 
     /**
-     * One piece of the cone moved is the whole cone moved: its pieces meet only at the points where its circle touches
+     * While the chamfer remains, the pieces of the cone move together: its pieces meet only at the points where its circle touches
      * the flats, and one moved alone could meet the next nowhere, the two lying parallel. Out, the circle crosses the
      * flats and the top meets each along a short edge; in, it comes away from them and the pieces join round the top.
      * Each is the nut with the cone that much further out or in: along the top, by the move over the sine of its slope.
@@ -107,5 +115,61 @@ class ChamferedNutTest {
         assertEquals(emptyList(), BodyCheck.findings(moved).map { it.message }, "a piece of the cone moved $by: the check")
         val built = nut(HIGH, FLAT + by / sin(PI / CORNERS))
         assertNear(checkedProperties(built).volume, checkedProperties(moved).volume, what = "a piece of the cone moved $by")
+    }
+
+    @Test
+    fun aCornerReachingTheFlatsLeavesTheOtherCornersCut() {
+        val body = nut(HIGH)
+        val piece = body.faces.first { it.surface is Cone && it.edges.size == 3 }
+        val corner = FLAT / cos(PI / CORNERS)
+        val prism = CORNERS * FLAT * corner * sin(PI / CORNERS) * HIGH
+        val before = checkedProperties(body).volume
+        val moved = Shells.moveFace(body, piece.name, corner - FLAT).orThrow()
+        assertNear(before + (prism - before) / CORNERS, checkedProperties(moved).volume, what = "one restored corner")
+        assertEquals(body.faces.size - 1, moved.faces.size)
+    }
+
+    @Test
+    fun reachingTheCornerReadsOnlyItsThreeNeighbours() {
+        val body = nut(HIGH)
+        val piece = body.faces.first { it.surface is Cone && it.edges.size == 3 }
+        val reach = FLAT / cos(PI / CORNERS) - FLAT
+        fun reads(count: Int): Int {
+            val others = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (100.0 * it), "far$it").faces }
+            val group = Body(body.faces + others)
+            var seen = 0
+            val change = ConeCorner(group, Tolerance.DEFAULT) { edge -> group.facesOn(edge).also { seen++ } }
+            val made = assertNotNull(change.moved(piece, reach))
+            assertSame(others.last(), made.faceCalled(others.last().name))
+            return seen
+        }
+        assertEquals(3, reads(10))
+        assertEquals(3, reads(1000))
+    }
+
+    @Test
+    fun connectedConePiecesReadOnlyTheirOwnCorners() {
+        val stock = nut(HIGH)
+        val piece = stock.faces.first { it.surface is Cone }
+        val rings = stock.faces.filter { it.surface is Cone }.map { it.name }.toSet()
+        fun visits(count: Int): Int {
+            val others = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (100.0 * it), "far$it").faces }
+            val model = Body(stock.faces + others)
+            val index = model.facesAt
+            val wide = model.faces.flatMap { wall ->
+                wall.edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinct().map { it to wall }
+            }.groupBy({ it.first }, { it.second })
+            var read = 0
+            val counted = object : Map<Vertex, List<Face>> by index {
+                override fun get(key: Vertex) = index[key]?.also { read += it.size }
+            }
+            val picked = FaceMoves.piecesOf(model, piece, Tolerance.DEFAULT, counted)
+            assertEquals(rings, picked)
+            assertEquals(FaceMoves.piecesOf(model, piece, Tolerance.DEFAULT, wide).toList(), picked.toList())
+            return read
+        }
+        val small = visits(10)
+        assertTrue(small > 0)
+        assertEquals(small, visits(1000))
     }
 }

@@ -189,7 +189,7 @@ class Handle(
  * A handle held: [handle] as it was pressed, the size it sets now, and how that snaps; with the move handle's square,
  * the other arrow it moves [across] with it.
  */
-class LiveDrag(val handle: Handle, val length: Double, val snap: Snap, val across: LiveDrag? = null) {
+data class LiveDrag(val handle: Handle, val length: Double, val snap: Snap, val across: LiveDrag? = null) {
     /** Where the size is measured from: the face's place at no size, back along the handle from where it was pressed. */
     val base: Vec3 get() = handle.at - handle.direction * handle.length
 

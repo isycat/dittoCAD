@@ -51,8 +51,10 @@ object Heals {
             // A fillet off whose body is no whole solid, as one with a later fillet left standing over where it was, is
             // no delete: the later ones come off with it and go back ([relaid]).
             val laidBack = lazy { unrounded?.let { relaid(body, worked, underLaid) } }
+            val soundAlone = unrounded?.takeIf { sound(it, body, worked) }
+            val direct = whole?.takeIf { soundAlone != null }
             val healed =
-                (laidBackFirst(body, faces, tolerance, laidBack) ?: unrounded?.takeIf { sound(it, body, worked) })
+                (laidBackFirst(body, faces, tolerance, laidBack, direct) ?: soundAlone)
                     ?: outcomeOf {
                         // A chamfer cut along its side closes only once the run the cut left comes off.
                         filled(body, faces, worked) ?: outcomeOf { closed(body, faces, tolerance, worked) }.let { tried ->
@@ -75,8 +77,19 @@ object Heals {
      * round stopped in a flat end on an earlier one, would be left stopped where nothing stops it, so it goes back as if
      * put on without them. Null where none does, or it will not go back so.
      */
-    private fun laidBackFirst(body: Body, faces: Set<FaceName>, tolerance: Tolerance, laidBack: Lazy<Outcome<Body>?>): Outcome<Body>? =
-        if (Rounds.withLater(body, faces, tolerance).isEmpty()) null else laidBack.value?.takeIf { it is Outcome.Done }
+    private fun laidBackFirst(
+        body: Body,
+        faces: Set<FaceName>,
+        tolerance: Tolerance,
+        laidBack: Lazy<Outcome<Body>?>,
+        direct: Set<FaceName>?,
+    ): Outcome<Body>? {
+        if (direct != null) {
+            return removeDirectFromUnder(body, direct, tolerance)
+                ?.takeIf { it is Outcome.Done && BodyCheck.soundSince(it.value, listOf(body), tolerance.over(body)) }
+        }
+        return if (Rounds.withLater(body, faces, tolerance).isEmpty()) null else laidBack.value?.takeIf { it is Outcome.Done }
+    }
 
     /**
      * [body] without the fillets that will not come off alone for those laid over them after, as [underLaid] took them

@@ -473,6 +473,7 @@ internal class Resurfacing(
      */
     private fun regained(): Change =
         Change(UNMET, lost.keys.map { it.position }, lost.keys.flatMap { facesAt.getValue(it) }.map { it.name }.distinct()) {
+            GrooveEnds(body, tolerance).joined(move, lost.keys, facesAt::getValue)?.let { return@Change it }
             val (flips, merges) = closedUp()
             if (flips.isEmpty()) {
                 EdgeMerges(body, merges, tolerance).let { it.result() to it.made }
@@ -560,23 +561,19 @@ internal class Resurfacing(
         }
         // The faces kept stand where they stood, and what the body had looked up of them is carried ([carriedBody]).
         val laid = carriedBody(body, remade, emptyList())
-        val moved = rejoinedBefore.joining.let { at ->
-            if (at.isEmpty()) {
-                laid
-            } else {
-                Body(
-                    Simplifier(tolerance).joinEdges(laid.faces) {
-                        it in
-                            at
-                    },
-                )
-            }
-        }
+        val joining = rejoinedBefore.joining
+        val placed = if (joining.isEmpty()) laid else Body(Simplifier(tolerance).joinEdges(laid.faces, joining::contains))
         // Where every face moves as one, edges that cross are a change in how the faces meet, found for what it is.
-        if (!move.closing && !move.onItsWay) MovedCrossings(body, edges, facesOf, surfaces, tolerance).first()?.let(::refuseCrossed)
+        val landed = if (move.closing || move.onItsWay) {
+            placed
+        } else {
+            MovedCrossings(body, edges, facesOf, surfaces, tolerance, MEETS_ANEW).joined(placed)
+        }
         // A step on the way of a move made in steps may pass its faces' edges through each other; its last step may not.
         // What the body held before the move, a file's edge off its vertex, is carried over, not the move's fault.
-        val findings = BodyCheck.newFindings(moved, listOf(body), tolerance, onItsWay = move.onItsWay, carried = looseCarried(body, edges))
+        val (moved, findings) = GrooveEnds(landed, tolerance).checked(move) { candidate ->
+            BodyCheck.newFindings(candidate, listOf(body), tolerance, onItsWay = move.onItsWay, carried = looseCarried(body, edges))
+        }
         // A body turned inside out is one of the check's findings: its volume is not measured to tell.
         if (findings.isNotEmpty()) {
             // Two faces that have run into each other across a face that stays where it is, as one a shell is opened
@@ -612,18 +609,6 @@ internal class Resurfacing(
     /** Whether [rename] leaves [face]'s name and the names it answers to as they are. */
     private fun keepsNames(face: Face): Boolean =
         rename(face.name) == face.name && (face.origins.all { rename(it) == it } || face.origins.map(rename).toSet() == face.origins)
-
-    /** The refusal of a move that has carried an edge across another ([met]): which would cross which, and the three faces to show. */
-    private fun refuseCrossed(met: Crossed): Nothing {
-        val beside = facesOf.getValue(met.other).firstOrNull { it !== met.on }
-        val crossing = beside?.let { "the edge between ${met.on.name} and ${it.name}" } ?: "another edge of ${met.on.name}"
-        fail(
-            FailureKind.UNSUPPORTED_GEOMETRY,
-            "$MEETS_ANEW: the edge between ${met.on.name} and ${met.through.name} would cross $crossing",
-            listOf(met.at),
-            listOfNotNull(met.on.name, met.through.name, beside?.name).distinct(),
-        )
-    }
 
     /**
      * The edges that have closed up between corners that are [lost], no two sharing a corner: those to flip, each with
@@ -1468,20 +1453,52 @@ private class MovedCrossings(
     private val facesOf: Map<Edge, List<Face>>,
     private val surfaces: Map<Face, Surface>,
     private val tolerance: Tolerance,
+    private val message: String,
 ) {
+    fun joined(placed: Body): Body {
+        val met = first() ?: return placed
+        val beside = facesOf.getValue(met.other).singleOrNull { it !== met.on } ?: refuseCrossed(met)
+        val was = met.on.surface as? Cylinder ?: refuseCrossed(met)
+        val now = surfaces.getValue(met.on) as? Cylinder ?: refuseCrossed(met)
+        val coaxial = was.frame.offAxis(now.frame.origin) <= tolerance.linear && (was.frame.z cross now.frame.z).length <= tolerance.angular
+        val fixed = surfaces.getValue(met.through) == met.through.surface && surfaces.getValue(beside) == beside.surface
+        if (!coaxial || now.radius <= was.radius || !fixed) refuseCrossed(met)
+        val joined = outcomeOf {
+            GrooveEnds(placed, tolerance).grown(edges.getValue(met.edge), edges.getValue(met.other))
+        }.orNull() ?: refuseCrossed(met)
+        first(met)?.let(::refuseCrossed)
+        return joined
+    }
+
+    /** The refusal of a move that has carried an edge across another ([met]): which would cross which, and the three faces to show. */
+    private fun refuseCrossed(met: Crossed): Nothing {
+        val beside = facesOf.getValue(met.other).firstOrNull { it !== met.on }
+        val crossing = beside?.let { "the edge between ${met.on.name} and ${it.name}" } ?: "another edge of ${met.on.name}"
+        fail(
+            FailureKind.UNSUPPORTED_GEOMETRY,
+            "$message: the edge between ${met.on.name} and ${met.through.name} would cross $crossing",
+            listOf(met.at),
+            listOfNotNull(met.on.name, met.through.name, beside?.name).distinct(),
+        )
+    }
+
     /**
      * Where a moved edge is crossed by another edge of one of its faces that shares no corner with it: the face's
      * boundary would cross itself there, as a floor's does once raised past the low side of a slanted rim above it,
      * where no corner passes another to say so. The edge lies where its two faces meet at an angle, so an edge of one
      * that crosses it passes through the other's surface on it.
      */
-    fun first(): Crossed? = body.edges.asSequence().filter { edges.getValue(it) !== it }
+    private fun first(joined: Crossed? = null): Crossed? = body.edges.asSequence().filter { edges.getValue(it) !== it }
         .map { edge -> edge to facesOf.getValue(edge).let { it.first() to it.last() } }
         .filter { (edge, faces) -> faces.first !== faces.second && !smoothAlong(edge, faces.first, faces.second, tolerance) }
         .firstNotNullOfOrNull { (edge, faces) ->
             listOf(faces, faces.second to faces.first).firstNotNullOfOrNull { (on, through) ->
                 on.edges.firstNotNullOfOrNull { other ->
-                    crossingOf(other, edge, surfaces.getValue(through))?.let { Crossed(it, on, through, other) }
+                    if (joined?.between(edge, other) == true) {
+                        null
+                    } else {
+                        crossingOf(other, edge, surfaces.getValue(through))?.let { Crossed(it, on, through, other, edge) }
+                    }
                 }
             }
         }
@@ -1511,7 +1528,9 @@ private class MovedCrossings(
 private const val BESIDE = 1e3
 
 /** A moved edge, between [on] and [through], crossed at [at] by [other], an edge of [on] that shares no corner with it. */
-private class Crossed(val at: Vec3, val on: Face, val through: Face, val other: Edge)
+private class Crossed(val at: Vec3, val on: Face, val through: Face, val other: Edge, val edge: Edge) {
+    fun between(a: Edge, b: Edge): Boolean = (a === edge && b === other) || (a === other && b === edge)
+}
 
 /**
  * The change, said as [refusal] where it fails, that puts back the column of the first corner [finder] finds coming out

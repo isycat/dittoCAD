@@ -1,6 +1,7 @@
 package dittocad.kernel.blend
 
 import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.Axis2
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
@@ -36,6 +37,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.locate
+import dittocad.kernel.topology.over
 import dittocad.kernel.topology.renamed
 import dittocad.numbers.Message
 import kotlin.math.PI
@@ -345,7 +347,12 @@ internal class SectionCut private constructor(
             val clipped = chain.flatMap(::overrun).distinct().fold(cutter) { left, face ->
                 made(Booleans.intersect(left, sideOf(face, left, chain.first()), tolerance))
             }
-            less(clipped)
+            less(clipped).also { cut ->
+                val found = BodyCheck.newFindings(cut, listOf(this), tolerance.over(this))
+                if (found.isNotEmpty()) {
+                    fail(FailureKind.UNSUPPORTED_GEOMETRY, found.first().said, listOfNotNull(found.first().at), found.first().faces)
+                }
+            }
         }
     }
 
@@ -741,7 +748,6 @@ internal class SectionCut private constructor(
     private fun swept(body: Body, pieces: List<Wedge>, low: Double, high: Double): List<Body> {
         val wedge = pieces.first()
         val direction = (wedge.edge.curve as Line).direction
-        val along = { p: Vec3 -> (p - wedge.start) dot direction }
         // The section through the whole body, looked at for the lumps it holds, is not yet kept off the steps its
         // contact passes over ([passedOver]): that would part a lump beside the edge's end from the edge's own.
         val whole = prism(wedge, direction, low, high, passed = false)
@@ -750,31 +756,8 @@ internal class SectionCut private constructor(
         // cutter over the lump's own reach would, and has been cut from the body already.
         val free = pieces.none { piece -> listOf(piece.edge.startVertex, piece.edge.endVertex).any { stopsAt(piece, it) } }
         if (free && lumps.size == 1 && on.all { it == listOf(0) }) return listOf(passedOver(whole, wedge))
-        val spans = lumps.map { lump -> lump.bounds.corners.map(along).let { it.min() to it.max() } }
-        // A lump another of a corner's fillets runs through is that fillet's to cut, and may lie beside this one's.
-        val beside = besideCorner(pieces)
-        val others = lumps.indices.filter { index ->
-            on.none { index in it } && beside.any { lumps[index].bounds.contains(it, tolerance.linear) }
-        }
-        val order = spans.indices.filterNot { it in others }.sortedBy { spans[it].first }
-        val reaches = pieces.indices.flatMap { piece -> on[piece].map { pieces[piece] to it } }.map { (piece, index) ->
-            val (from, to) = spans[index]
-            val place = order.indexOf(index)
-            val before = order.getOrNull(place - 1)?.let { (from - spans[it].second) / 2 } ?: wedge.size
-            val after = order.getOrNull(place + 1)?.let { (spans[it].first - to) / 2 } ?: wedge.size
-            if (before <= 0.0 || after <= 0.0) {
-                fail(
-                    FailureKind.UNSUPPORTED_GEOMETRY,
-                    "a blend past pieces of the body that lie side by side along its edge is not built yet",
-                    listOf(wedge.edge.midpoint),
-                    listOf(wedge.first.name, wedge.second.name),
-                )
-            }
-            // Where the edge runs on into an arc blended with it, the arc's own cutter takes over at the edge's end.
-            val ends = listOf(piece.edge.startVertex, piece.edge.endVertex).sortedBy { along(it.position) }
-            val (first, last) = ends.map { end -> along(end.position).takeIf { stopsAt(piece, end) } }
-            (first ?: (from - minOf(before, wedge.size))) to (last ?: (to + minOf(after, wedge.size)))
-        }
+        val projection = StripProjection(wedge.start, direction, tolerance)
+        val reaches = projection.reaches(lumps, pieces, on, besideCorner(pieces), ::stopsAt)
         return reaches.distinct().map { (from, to) -> prism(wedge, direction, from, to) }
     }
 
@@ -882,10 +865,19 @@ internal class SectionCut private constructor(
 
     /** The section of [wedge] as a solid from [from] to [to] along its edge's line, measured from the edge's start. */
     private fun prism(wedge: Wedge, direction: Vec3, from: Double, to: Double, passed: Boolean = true): Body {
-        val frame = Frame.fromZ(wedge.start + direction * from, direction, wedge.onFirst - wedge.start)
-        val blend = blendName(wedge)
-        val swept = made(Solids.extrude(section(wedge, wedge.start, frame.x, frame.y), frame, to - from, blend.value, tolerance))
-        return within(swept.blendNamed(blend), wedge, passed)
+        fun solid(low: Double, high: Double): Body {
+            val frame = Frame.fromZ(wedge.start + direction * low, direction, wedge.onFirst - wedge.start)
+            val blend = blendName(wedge)
+            return made(Solids.extrude(section(wedge, wedge.start, frame.x, frame.y), frame, high - low, blend.value, tolerance))
+                .blendNamed(blend)
+        }
+
+        val tool = solid(from, to)
+        return within(tool, wedge, passed) { ends ->
+            axialEnds(wedge, tolerance, ends, direction, from..to)?.let { limits ->
+                if (limits.start == from && limits.endInclusive == to) tool else solid(limits.start, limits.endInclusive)
+            }
+        }
     }
 
     /**
@@ -1013,7 +1005,7 @@ internal class SectionCut private constructor(
      * ([overrun]). The blend keeps its surface there and ends on that face: what is added past an outside corner would
      * stand proud of the face round it, and what is cut away past an inside corner would be a slit down into it.
      */
-    private fun within(swept: Body, wedge: Wedge, passed: Boolean = true): Body {
+    private fun within(swept: Body, wedge: Wedge, passed: Boolean = true, clipped: ((List<HeldEnd>) -> Body?)? = null): Body {
         val ends = if (heldAtEnds) {
             val section = listOf(wedge.onFirst, wedge.onSecond).flatMap { on ->
                 stationsOf(wedge, on).flatMap { (at, contact) -> listOf(at, contact) }
@@ -1022,7 +1014,9 @@ internal class SectionCut private constructor(
         } else {
             emptyList()
         }
-        val past = overrun(wedge).fold(swept) { left, face -> made(Booleans.intersect(left, sideOf(face, left, wedge), tolerance)) }
+        val steps = overrun(wedge)
+        if (steps.isEmpty()) clipped?.invoke(ends)?.let { return if (passed) passedOver(it, wedge) else it }
+        val past = steps.fold(swept) { left, face -> made(Booleans.intersect(left, sideOf(face, left, wedge), tolerance)) }
         val kept = if (ends.size == 2 && turnsPastHalf(wedge)) {
             lessGap(past, ends, wedge)
         } else {
@@ -1463,4 +1457,36 @@ private fun stationsOf(wedge: Wedge, on: Vec3): List<Pair<Vec3, Vec3>> {
     val out = (on - circle.frame.origin).let { it - circle.frame.z * (it dot circle.frame.z) }
     val up = on - circle.frame.origin - out
     return stations.map { it to circle.frame.origin + (it - circle.frame.origin) * (out.length / circle.radius) + up }
+}
+
+// A plane square to the sweep constrains only its length. Intersect the intervals before making the solid.
+private fun axialEnds(
+    wedge: Wedge,
+    tolerance: Tolerance,
+    ends: List<HeldEnd>,
+    direction: Vec3,
+    span: ClosedFloatingPointRange<Double>,
+): ClosedFloatingPointRange<Double>? {
+    if (ends.isEmpty()) return null
+    val root = wedge.start
+    val rim = listOf(wedge.outside, wedge.onFirst, wedge.onSecond)
+    val circle = wedge.centre?.let {
+        it.distanceTo(root) + maxOf(it.distanceTo(wedge.onFirst), it.distanceTo(wedge.onSecond))
+    } ?: 0.0
+    val reach = maxOf(circle, rim.maxOf { root.distanceTo(it) })
+    val constraints = ends.mapNotNull { end ->
+        val plane = end.face.surface as? Plane ?: return@mapNotNull null
+        val into = if (end.front) outwardNormal(end.face) else -outwardNormal(end.face)
+        val slope = into dot direction
+        val skew = (into cross direction).length
+        if (skew > tolerance.angular || slope == 0.0) return@mapNotNull null
+        val at = ((plane.frame.origin - root) dot into) / slope
+        // Across the whole profile disk the plane's signed distance changes by at most skew times its radius.
+        val stray = abs(plane.signedDistance(root + direction * at)) + skew * reach
+        if (stray <= tolerance.linear * abs(slope)) at to (slope > 0) else null
+    }
+    if (constraints.size != ends.size) return null
+    val from = constraints.filter { it.second }.fold(span.start) { p, cut -> maxOf(p, cut.first) }
+    val to = constraints.filterNot { it.second }.fold(span.endInclusive) { p, cut -> minOf(p, cut.first) }
+    return (from..to).takeIf { to - from > tolerance.linear }
 }

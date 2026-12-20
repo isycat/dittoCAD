@@ -4,10 +4,12 @@ import dittocad.kernel.diagnostics.stillWanted
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.ChordSide
+import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.Framed
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
@@ -1176,6 +1178,8 @@ private fun Face.along(curve: Curve, a: Double, b: Double, areaAlone: Boolean, a
     return when {
         exact != null -> gauss(a, b, exact, f)
         curve is BSplineCurve -> settled(a, b, Check(agreed()), f = f)
+        surface is Sphere && curve is Circle -> polarArc(curve, curve.radius, a, b, f)
+        surface is Sphere && curve is Ellipse -> polarArc(curve, maxOf(curve.major, curve.minor), a, b, f)
         // Two blends' seam leaves its touching point flat and turns square to their paths' plane: no one rule fits it.
         curve is TubeSeam -> settled(a, b, Check(agreed()), f = f)
         curve is IntersectionCurve && inRuns(curve) -> curve.runs(a, b).fold(Integrals.ZERO) { sum, run ->
@@ -1193,6 +1197,31 @@ private fun Face.along(curve: Curve, a: Double, b: Double, areaAlone: Boolean, a
                 ((b - a) * PI * sin(PI * w) / 2)
         }
         else -> gauss(a, b, SIXTEEN_POINT, f)
+    }
+}
+
+// A conic in a plane containing the sphere's polar axis keeps constant longitude between poles.
+private fun meridianOn(sphere: Sphere, curve: Curve): Boolean {
+    val frame = when (curve) {
+        is Circle -> curve.frame
+        is Ellipse -> curve.frame
+        else -> return false
+    }
+    return abs(sphere.frame.z dot frame.z) <= Tolerance.DEFAULT.angular &&
+        abs((sphere.frame.origin - frame.origin) dot frame.z) <= Tolerance.DEFAULT.linear
+}
+
+// A projected arc in a disk of radius reach can turn in longitude by at most asin(reach / distance) from its middle.
+private fun Face.polarArc(curve: Curve, radius: Double, a: Double, b: Double, f: Integrand): Integrals {
+    val sphere = surface as Sphere
+    val half = (b - a) / 2.0
+    val mid = a + half
+    val reach = 2.0 * radius * sin(abs(half) / 2.0)
+    val distance = sphere.frame.offAxis(curve.point(mid))
+    return when {
+        meridianOn(sphere, curve) || reach <= distance * sin(MAX_PIECE_ANGLE) -> gauss(a, b, SIXTEEN_POINT, f)
+        reach <= Tolerance.DEFAULT.linear || mid == a || mid == b -> settled(a, b, Check(agreed()), f = f)
+        else -> polarArc(curve, radius, a, mid, f) + polarArc(curve, radius, mid, b, f)
     }
 }
 

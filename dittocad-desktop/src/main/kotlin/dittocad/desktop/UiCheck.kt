@@ -127,7 +127,13 @@ private const val SKETCH_REACH = 0.25
 private const val CIRCLE_REACH = 0.05
 private const val OFFSET_STEPS = 3
 private const val OFFSET_SHARE = 0.15
-private const val APART_FRAMES = 30
+private const val DEFAULT_MULTI_CLICK_MILLIS = 500L
+
+private fun apartFrames(): Int {
+    val interval = (Toolkit.getDefaultToolkit().getDesktopProperty("awt.multiClickInterval") as? Number)?.toLong()
+    val millis = maxOf(interval ?: DEFAULT_MULTI_CLICK_MILLIS, DEFAULT_MULTI_CLICK_MILLIS)
+    return (millis * NANOS_PER_MILLI / FRAME_NANOS).toInt() + 2
+}
 private const val DRAWN_PIXELS = 40
 private const val PICKED_TOLERANCE = 0.1f
 private const val NAME = "Name"
@@ -709,7 +715,7 @@ internal class UiRun(
             held()
             step("letting go of $what") { release(dragTo, button) }
         }
-        repeat(APART_FRAMES) { frame("the frame after the click on $what") }
+        repeat(apartFrames()) { frame("the frame after the click on $what") }
     }
 
     /**

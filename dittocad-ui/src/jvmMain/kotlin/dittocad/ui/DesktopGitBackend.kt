@@ -126,7 +126,9 @@ class DesktopGitBackend(private val git: String = "git") : GitBackend {
         }
     }
 
-    override fun watchRepo(repoRoot: String): Flow<Unit> = callbackFlow {
+    override fun watchRepo(repoRoot: String): Flow<Unit> = watchRepo(repoRoot) {}
+
+    internal fun watchRepo(repoRoot: String, onReady: () -> Unit): Flow<Unit> = callbackFlow {
         val gitDir = resolveGitDir(File(repoRoot)) ?: run {
             close()
             return@callbackFlow
@@ -134,6 +136,7 @@ class DesktopGitBackend(private val git: String = "git") : GitBackend {
         val service = FileSystems.getDefault().newWatchService()
         val registered = LinkedHashSet<Path>()
         registerGitTree(gitDir, service, registered)
+        onReady()
         // Standing background watcher: runs on Dispatchers.IO rather than offWindowFiles so OffWindow.awaitQuiet does not wait on it.
         val watching = launch(Dispatchers.IO) {
             var key = takeWatchKey(service)

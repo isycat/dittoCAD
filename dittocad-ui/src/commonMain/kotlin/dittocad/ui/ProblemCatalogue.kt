@@ -1445,4 +1445,22 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemACylinderFaceMovedPastItsAxis() },
     "the faces round it would meet so that the solid grows where the face goes in, or shrinks where it goes out" to
         { s, a -> s.problemTheSolidWouldGrowWhereTheFaceGoesIn() },
+    "the walls around {} do not reach the lip" to
+        { s, a -> s.problemTheWallsAroundDoNotReachTheLip(a[0]) },
+    "the corners of the opening at {} do not follow its walls" to
+        { s, a -> s.problemTheCornersOfTheOpeningDoNotFollow(a[0]) },
+    "the outward shell could not be made sound" to
+        { s, a -> s.problemTheOutwardShellCouldNotBeMadeSound() },
+    "the bores do not share one row of round lips" to
+        { s, a -> s.problemTheBoresDoNotShareOneRow() },
+    "the round does not follow both sides of the slot" to
+        { s, a -> s.problemTheRoundDoesNotFollowBothSides() },
+    "the slot has no common mitre" to
+        { s, a -> s.problemTheSlotHasNoCommonMitre() },
+    "a slot end is neither flat nor conical" to
+        { s, a -> s.problemASlotEndIsNeitherFlatNorConical() },
+    "the outside of the slot is not turned" to
+        { s, a -> s.problemTheOutsideOfTheSlotIsNotTurned() },
+    "the edges round the slot do not meet" to
+        { s, a -> s.problemTheEdgesRoundTheSlotDoNotMeet() },
 )

@@ -389,19 +389,25 @@ private fun bendOf(patch: SpanPatch, f: Array<DoubleArray>, rounding: Double): D
     val reach = hypot(r11 * hu + abs(r12) * hv, r22 * hv)
     val gradient = hypot(gu, gv)
     val taken = hessian * reach
-    val least = gradient - taken - gradientOff - (gradient + taken) * f.size * 1.0.ulp
+    val round = (gradient + taken) * f.size * f.first().size * 1.0.ulp
+    // Bound each slope over the parameter rectangle before applying the inverse transpose.
+    val drift = forms.uu * hu + forms.uv * hv + forms.uOff
+    val errorU = a * drift + round
+    val errorV = b * drift + c * (forms.uv * hu + forms.vv * hv + forms.vOff) + round
+    val isotropic = gradient - taken - gradientOff - round
+    val least = max(isotropic, hypot(max(0.0, abs(gu) - errorU), max(0.0, abs(gv) - errorV)))
     if (!(off < 1.0 && least > 0.0)) return Double.POSITIVE_INFINITY
     // |S_yy(t, t)| for the curve's unit tangent t in y, square to F's gradient there: (−g₂, g₁) over its length, each
     // part of the gradient within what it strays over the piece of the middle's. w = R⁻¹ t has |w_u| ≤ a |t₁| + b |t₂|
     // and |w_v| ≤ c |t₂|: a curve along a straight ruling bends by none of the surface's bend across it.
-    val stray = taken + gradientOff
-    val (t1, t2) = min(1.0, (abs(gv) + stray) / least) to min(1.0, (abs(gu) + stray) / least)
+    val stray = taken + gradientOff + round
+    val (t1, t2) = min(1.0, (abs(gv) + min(stray, errorV)) / least) to min(1.0, (abs(gu) + min(stray, errorU)) / least)
     val (wu, wv) = a * t1 + b * t2 to c * t2
     val second = m.of(2, 0) * wu * wu + 2 * m.of(1, 1) * wu * wv + m.of(0, 2) * wv * wv
     // The level curve bends by |t·H t| over the gradient, H taken along that same tangent alone.
     val along = min(hessian, uu * t1 * t1 + 2 * uv * t1 * t2 + vv * t2 * t2)
     val bend = ((1.0 + off) * along / least + second) / ((1.0 - off) * (1.0 - off))
-    return bend * (1.0 + f.size * f.first().size * 1.0.ulp)
+    return if (isotropic <= 0.0 && along >= hessian) Double.POSITIVE_INFINITY else bend * (1.0 + f.size * f.first().size * 1.0.ulp)
 }
 
 /**

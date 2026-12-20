@@ -25,6 +25,8 @@ class SectionAcross internal constructor(
 ) : Curve {
     override val period: Double? get() = null
 
+    private val spline = ((surface as? Ruled)?.first as? NormalFoot)?.takeIf { it.edge is BSplineCurve }
+
     private fun at(t: Double): Vec2 {
         val v = from + (to - from) * t
         return (outcomeOf { newton(v) }.orNull() ?: bracketed(v))?.let { Vec2(it, v) }
@@ -36,7 +38,7 @@ class SectionAcross internal constructor(
         val uv = Vec2(u, v)
         val p = surface.point(uv)
         val step = cutter.signedDistance(p) / (cutter.gradient(p) dot surface.derivatives(uv).first)
-        if (step.isFinite()) (u - step) to abs(step) else null
+        if (step.isFinite() && spline?.open?.contains(u - step) != false) (u - step) to abs(step) else null
     }.drop(1).take(STEPS).firstOrNull { (u, step) -> step <= SETTLED * (1.0 + abs(u)) }?.first
 
     /**
@@ -49,9 +51,21 @@ class SectionAcross internal constructor(
         val off = OfNumber { u -> outcomeOf { cutter.signedDistance(surface.point(Vec2(u, v))) }.orNull() ?: Double.NaN }
         val start = off(near)
         if (start == 0.0 || !start.isFinite()) return near.takeIf { start == 0.0 }
-        return generateSequence(abs(start)) { it * 2.0 }.take(STEPS).flatMap { sequenceOf(near - it, near + it) }
-            .firstOrNull { u -> off(u).let { it.isFinite() && (it <= 0.0) != (start <= 0.0) } }
+        return probes(abs(start))
+            .firstOrNull { u -> off(u).let { it.isFinite() && (it == 0.0 || (it < 0.0) != (start < 0.0)) } }
             ?.let { past -> monotoneRoot(off, minOf(near, past), maxOf(near, past)) }
+    }
+
+    // A spline's parameter is not a length. Search up to both ends of the contact, including the ends themselves.
+    private fun probes(distance: Double): Sequence<Double> {
+        val contact = spline
+        val span = contact?.open
+            ?: return generateSequence(distance) { it * 2.0 }.take(STEPS).flatMap { sequenceOf(near - it, near + it) }
+        val reach = maxOf(near - span.start, span.endInclusive - near)
+        val step = distance / contact.edge.derivative(near).length
+        return generateSequence(step) { it * 2.0 }.takeWhile { it > 0.0 && it < reach }
+            .flatMap { sequenceOf(near - it, near + it) }.filter { it in span }
+            .plus(sequenceOf(span.start, span.endInclusive))
     }
 
     override fun point(t: Double): Vec3 = surface.point(at(t))

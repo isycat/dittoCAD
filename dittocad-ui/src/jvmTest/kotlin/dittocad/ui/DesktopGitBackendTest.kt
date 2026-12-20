@@ -5,10 +5,11 @@ import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.ProjectFiles
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
@@ -219,15 +220,14 @@ class DesktopGitBackendTest {
         assertIs<GitActionResult.Ok>(backend.run(repo.toString(), GitOp.Stage(initial)))
         assertIs<GitActionResult.Ok>(backend.run(repo.toString(), GitOp.Commit("First")))
 
-        withTimeout(10_000) {
-            val trigger = launch {
-                kotlinx.coroutines.delay(250)
-                writeProject(repo, "12 mm")
-                git(repo, "add", "-A")
-                git(repo, "commit", "-m", "External commit")
-            }
-            backend.watchRepo(repo.toString()).first()
-            trigger.join()
+        val ready = CompletableDeferred<Unit>()
+        val trigger = launch(Dispatchers.IO) {
+            ready.await()
+            writeProject(repo, "12 mm")
+            git(repo, "add", "-A")
+            git(repo, "commit", "-m", "External commit")
         }
+        backend.watchRepo(repo.toString()) { ready.complete(Unit) }.first()
+        trigger.join()
     }
 }

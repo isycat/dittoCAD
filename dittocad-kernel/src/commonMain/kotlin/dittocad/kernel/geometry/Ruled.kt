@@ -747,3 +747,24 @@ internal fun Ruled.notCrossable(): Nothing = fail(
     "blends rolling across chamfers on curved edges are not built yet",
     listOf(first.point(0.0)),
 )
+
+/**
+ * [this] ruled surface from [from] to [to] along its curves, and [across] its rulings, as a B-spline over the same
+ * parameters, cubic along the curves and straight across: both curves fitted within [tolerance], cut at the same places,
+ * [breaks] among them, where the fit takes the curves' points and directions as they are, and joined point to point,
+ * each ruling carried on straight to the ends of [across].
+ */
+internal fun Ruled.asSpline(
+    from: Double,
+    to: Double,
+    tolerance: Double,
+    breaks: List<Double> = emptyList(),
+    across: ClosedFloatingPointRange<Double> = 0.0..1.0,
+): BSplineSurface {
+    val cubic = 3
+    val rails = listOf(first::point to first::derivative, second::point to second::derivative)
+    val (one, other) = hermitesThrough(rails, from, to, tolerance, breaks)
+    val (low, high) = across.start to across.endInclusive
+    val net = one.points.zip(other.points) { a, b -> listOf(a + (b - a) * low, a + (b - a) * high) }
+    return BSplineSurface(cubic, 1, one.knots, listOf(low, low, high, high), net)
+}

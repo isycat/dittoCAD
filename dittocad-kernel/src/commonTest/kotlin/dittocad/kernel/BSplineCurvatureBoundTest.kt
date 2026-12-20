@@ -3,6 +3,8 @@ package dittocad.kernel
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.curvature
 import dittocad.kernel.math.Vec3
+import kotlin.math.nextDown
+import kotlin.math.nextUp
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -27,6 +29,28 @@ class BSplineCurvatureBoundTest {
             assertTrue(bound >= mostBent(curve, from, to), "bound $bound over $from to $to")
         }
         assertTrue(curve.curvatureOver(0.6, 0.7).isFinite(), "a short stretch that runs one way has a bound")
+    }
+
+    @Test
+    fun aTrimOneRepresentableNumberFromAKnotKeepsABound() {
+        val curve = BSplineCurve(
+            3,
+            listOf(0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0),
+            listOf(Vec3(16.0, 0.0, 16.0), Vec3(17.0, 0.0, 16.0), Vec3(19.0, 0.0, 17.0), Vec3(21.0, 0.0, 20.0), Vec3(22.0, 0.0, 22.0)),
+        )
+        val left = 0.5.nextDown()
+        val right = 0.5.nextUp()
+        listOf(left to 0.75, 0.25 to right, left to right).forEach { (from, to) ->
+            val bound = curve.curvatureOver(from, to)
+            assertTrue(bound.isFinite() && bound >= mostBent(curve, from, to))
+            assertEquals(bound, curve.curvatureOver(to, from))
+        }
+    }
+
+    @Test
+    fun aTurnThatStopsAtTheMiddleStillHasNoBound() {
+        val curve = BSplineCurve(2, listOf(0.0, 0.0, 0.0, 1.0, 1.0, 1.0), listOf(Vec3.ZERO, Vec3.X, Vec3.ZERO))
+        assertEquals(Double.POSITIVE_INFINITY, curve.curvatureOver(0.0, 1.0))
     }
 
     @Test

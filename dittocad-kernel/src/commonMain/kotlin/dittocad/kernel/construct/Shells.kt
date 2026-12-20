@@ -3,6 +3,7 @@ package dittocad.kernel.construct
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.area
+import dittocad.kernel.diagnostics.DroppedException
 import dittocad.kernel.diagnostics.FailureException
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
@@ -21,6 +22,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.facesCalledAny
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.over
@@ -57,20 +59,40 @@ object Shells {
             if (angle <= 0.0 || angle >= PI / 2) {
                 fail(FailureKind.INVALID_INPUT, "a draft's angle lies between nothing and a right angle", remedy = "give it a few degrees")
             }
-            val missing = faces - body.faces.map { it.name }.toSet()
+            val selected = faces.singleOrNull()?.let { body.facesCalled(it).singleOrNull() }
+            if (selected != null) {
+                specialDraft(body, selected, angle, neutral, tolerance)?.let { return@outcomeOf it }
+            }
+            val missing = faces.filter { body.facesCalled(it).isEmpty() }
             if (missing.isNotEmpty()) {
                 fail(FailureKind.INVALID_INPUT, "the faces ${missing.joinToString()} to draft are not faces of the body")
             }
             val drafted = faces + body.roundsCarried(faces, neutral.z, tolerance)
-            try {
-                Resurfacing(body, DraftMove(drafted, angle, neutral, tolerance), tolerance).result()
-            } catch (refused: FailureException) {
-                filletsLaidBack(body, faces, tolerance) { sharp ->
-                    val bare = faces + sharp.roundsCarried(faces, neutral.z, tolerance)
-                    Resurfacing(sharp, DraftMove(bare, angle, neutral, tolerance), tolerance).result()
-                } ?: throw refused
-            }
+            runCatching { Resurfacing(body, DraftMove(drafted, angle, neutral, tolerance), tolerance).result() }
+                .onFailure { if (it is DroppedException) throw it }
+                .getOrElse { refused ->
+                    filletsLaidBack(body, faces, tolerance) { sharp ->
+                        draftResurfaced(sharp, faces, angle, neutral, tolerance)
+                    } ?: faces.singleOrNull()?.let { DraftBoolean.draftedOrNull(body, it, angle, neutral, tolerance) }
+                        ?: throw refused
+                }
         }
+
+    private fun specialDraft(body: Body, selected: Face, angle: Double, neutral: Frame, tolerance: Tolerance): Body? =
+        DraftOutlet(body, tolerance).drafted(selected, angle, neutral)
+            ?: DraftValley(body, tolerance).drafted(selected, angle, neutral)
+            ?: DraftCrest(body, tolerance).drafted(selected, angle, neutral)
+            ?: DraftSector(body, tolerance).drafted(selected, angle, neutral)
+
+    private fun draftResurfaced(body: Body, faces: Set<FaceName>, angle: Double, neutral: Frame, tolerance: Tolerance): Body {
+        val bare = faces + body.roundsCarried(faces, neutral.z, tolerance)
+        return runCatching { Resurfacing(body, DraftMove(bare, angle, neutral, tolerance), tolerance).result() }
+            .onFailure { if (it is DroppedException) throw it }
+            .getOrElse { inner ->
+                faces.singleOrNull()?.let { DraftBoolean.draftedOrNull(body, it, angle, neutral, tolerance) }
+                    ?: throw inner
+            }
+    }
 
     /**
      * [body] with its flat face [face] turned by [angle] radians, right-handed about [hinge], one of its straight edges
@@ -159,6 +181,28 @@ object Shells {
     /** What the blocks that keep a wall under a leaning face are named after, beside that face. */
     private const val KEPT = "kept"
 
+    private fun checkOpening(body: Body, thickness: Double, open: Set<FaceName>, tolerance: Tolerance) {
+        if (thickness <= tolerance.linear) {
+            fail(FailureKind.INVALID_INPUT, "a shell's walls need a thickness", remedy = "give the walls a thickness")
+        }
+        val missing = open.filter { body.faceCalled(it) == null }
+        if (missing.isNotEmpty()) {
+            fail(FailureKind.INVALID_INPUT, "the faces ${missing.joinToString()} to open are not faces of the body")
+        }
+    }
+
+    private fun hollowSection(body: Body, open: Set<FaceName>, thickness: Double, name: String, tolerance: Tolerance): Body? {
+        val face = open.singleOrNull() ?: return null
+        return DrilledPlate(body, thickness, tolerance).hollow(open, name)
+            ?: DrillWalls(body, thickness, tolerance).hollow(open, name)
+            ?: GrooveRing(body, thickness, tolerance).hollow(open, name)
+            ?: FluteWalls(body, tolerance).hollow(face, thickness, name)
+            ?: hollowUnderTeeth(body, face, thickness, name, tolerance)
+            ?: hollowUnderRidges(body, face, thickness, name, tolerance)
+            ?: hollowUnderGrooves(body, face, thickness, name, tolerance)
+            ?: hollowUnderFlange(body, face, thickness, name, tolerance)
+    }
+
     private fun <T> made(outcome: Outcome<T>): T = when (outcome) {
         is Outcome.Done -> outcome.value
         is Outcome.Failed -> throw FailureException(outcome.failure)
@@ -170,15 +214,39 @@ object Shells {
      * faces they lie behind. A fillet no larger than the walls are thick closes up in the hollow, whose faces meet
      * there in a sharp edge. Walls grown outward round the body are [OutwardShells]'.
      */
-    fun shell(body: Body, thickness: Double, open: Set<FaceName>, name: String, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
+    fun shell(body: Body, thickness: Double, open: Set<FaceName>, name: String, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> {
+        val valid = outcomeOf { checkOpening(body, thickness, open, tolerance) }
+        if (valid is Outcome.Failed) return valid
+        val tried = usualShell(body, thickness, open, name, tolerance)
+        if (tried !is Outcome.Failed) return tried
+        val recovered = if (tried.failure.kind == FailureKind.UNSUPPORTED_GEOMETRY) {
+            RoundOpening(body, thickness, tolerance).opened(open, name)
+                ?: DeMorganShell.collapsedRoundHollow(body, thickness, open, name, tolerance)
+                ?: DeMorganShell.closedCoreOpening(body, thickness, open, name, tolerance)
+        } else {
+            null
+        }
+        val allowSlabs = tried.failure.kind != FailureKind.INVALID_INPUT
+        val preferDeMorgan = body.faces.any { it.surface is BSplineSurface } || body.fit > LOOSEST_FIT
+        val fallback = recovered ?: if (!allowSlabs) {
+            null
+        } else if (preferDeMorgan) {
+            DeMorganShell.hollow(body, thickness, open, name, tolerance)
+                ?: faceSlabsOrNull(body, thickness, open, tolerance)
+        } else {
+            faceSlabsOrNull(body, thickness, open, tolerance)
+                ?: DeMorganShell.hollow(body, thickness, open, name, tolerance)
+        }
+        return fallback?.let { Outcome.Done(it) } ?: tried
+    }
+
+    private fun faceSlabsOrNull(body: Body, thickness: Double, open: Set<FaceName>, tolerance: Tolerance): Body? =
+        outcomeOf { FaceSlabs(thickness, tolerance.over(body)).hollow(body, open) }.orNull()
+
+    private fun usualShell(body: Body, thickness: Double, open: Set<FaceName>, name: String, tolerance: Tolerance): Outcome<Body> =
         outcomeOf {
-            if (thickness <= tolerance.linear) {
-                fail(FailureKind.INVALID_INPUT, "a shell's walls need a thickness", remedy = "give the walls a thickness")
-            }
-            val missing = open - body.faces.map { it.name }.toSet()
-            if (missing.isNotEmpty()) {
-                fail(FailureKind.INVALID_INPUT, "the faces ${missing.joinToString()} to open are not faces of the body")
-            }
+            checkOpening(body, thickness, open, tolerance)
+            hollowSection(body, open, thickness, name, tolerance)?.let { return@outcomeOf it }
             // A flat face to open stays where it is as the rest move in: the hollow ends on it, between the walls
             // beside it, each as thick there as everywhere whichever way it leans, and nothing is cut beyond it where
             // the body goes on past it. Where a face runs smoothly into it, as a fillet round it does, that face moved
@@ -189,10 +257,7 @@ object Shells {
             val walls = LeaningWalls(body, thickness, tolerance)
             val flat = body.facesCalledAny(open).filter { it.surface is Plane }
             // Beside a face that leans next to one opened straight, the hollow is cut back to that face's own offset.
-            // Where no such wall is built, the walls are laid face by face as the hollow's rule has them ([FaceSlabs]).
-            val straight = outcomeOf {
-                flat.filter(walls::smooth).associateWith { face -> walls.beside(face, { "${behind(it).value}.$KEPT" }, behind) }
-            }.orNull() ?: return@outcomeOf FaceSlabs(thickness, tolerance.over(body)).hollow(body, open)
+            val straight = flat.filter(walls::smooth).associateWith { face -> walls.beside(face, { "${behind(it).value}.$KEPT" }, behind) }
             val carried = straight.keys.map { it.name }.toSet()
             val stays = flat.map { it.name }.toSet() - carried
             val opening = open - carried
@@ -200,12 +265,14 @@ object Shells {
             val tried = outcomeOf {
                 VanishingFaces(thickness, tolerance).hollow(body, open) { from ->
                     val staying = flat.filter { it.name in stays }.mapNotNull { from.faceNamed(it.name) }
-                    ShellChecks(thickness, tolerance).hollow(from, staying, move, name)
+                    ShellChecks(thickness, tolerance).withCollars(from, staying, move, name, thickness, tolerance)
                 }
             }
             // Walls that leave no solid behind are no corner to build: that refusal stands.
             if (tried is Outcome.Failed && tried.failure.kind != FailureKind.INVALID_INPUT) {
-                return@outcomeOf FaceSlabs(thickness, tolerance.over(body)).hollow(body, open)
+                val special = ConeMouth(body, thickness, tolerance).opened(open, name)
+                    ?: RecessWalls(body, thickness, tolerance).opened(open, stays, tried.failure, name)
+                return@outcomeOf special ?: throw FailureException(tried.failure)
             }
             val movedIn = tried.orFail()
             // Where the leaning face's offset is still a face of the hollow, the hollow lies within it already.
@@ -272,9 +339,23 @@ fun Shells.shiftFaceWhile(
     }
 }
 
+private fun shiftedShoulder(body: Body, face: Face, by: Vec3, tolerance: Tolerance): Body? {
+    val plane = face.surface as? Plane ?: return null
+    if (face.loops.size != 1) return null
+    val normal = face.normalAt(plane.frame.origin)
+    if ((by cross normal).length > tolerance.linear) return null
+    val distance = by dot normal
+    return CrossedTeeth(body, tolerance).moved(face, distance)
+        ?: outcomeOf { CrossingStrips(body, face, tolerance).moved(distance) }.orNull()
+        ?: outcomeOf { TrimmedBevels(body, face, tolerance).moved(distance) }.orNull()
+        ?: TangentShoulder(body, tolerance).shifted(face, by)
+        ?: NotchedRim(body, tolerance).moved(face.name, distance)
+}
+
 /** [shifted] of [body] carried [by], by the first way that makes it. */
 private fun shiftedAny(body: Body, shifted: Face, by: Vec3, tolerance: Tolerance, going: () -> Boolean): Body {
     val face = shifted.name
+    shiftedShoulder(body, shifted, by, tolerance)?.let { return it }
     // A flat face with no blend beside it is stepped onto its walls first: the walls stay where they are.
     stepFirst(body, shifted, by, tolerance)?.let { return it }
     return try {
@@ -284,13 +365,22 @@ private fun shiftedAny(body: Body, shifted: Face, by: Vec3, tolerance: Tolerance
         // Fillets beside it come off and go back round it where it went; and where the faces round it then meet
         // differently, they meet anew as they then do ([Reimprint]).
         Bores.shifted(body, shifted, by, tolerance) ?: unroundedShift(body, face, by, tolerance, going)
-            ?: reimprinted(body, shifted, by, tolerance) ?: slabShifted(body, shifted, by, tolerance)
+            ?: outcomeOf { reimprinted(body, shifted, by, tolerance) }.orNull() ?: slabShifted(body, shifted, by, tolerance)
             ?: shifted.takeIf { it.surface is Plane }?.let {
                 SteppedPlane(body, it, tolerance).moved(by) ?: SlidingContacts(body, it, tolerance).moved(by, going)
                     ?: arranged(body, it, by, tolerance)
+                    ?: outcomeOf { SteppedPlane(body, it, tolerance).carried(by) }.orNull()
+                    ?: normalSlabShift(body, it, by, tolerance)
             }
             ?: throw refused
     }
+}
+
+private fun normalSlabShift(body: Body, face: Face, by: Vec3, tolerance: Tolerance): Body? {
+    val plane = face.surface as? Plane ?: return null
+    val normal = face.normalAt(plane.frame.origin)
+    if ((by cross normal).length > tolerance.over(body).linear) return null
+    return CurvedOffsetSlab.moved(body, face.name, by dot normal, tolerance)
 }
 
 /**

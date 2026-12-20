@@ -3,11 +3,13 @@ package dittocad.kernel.construct
 import dittocad.kernel.boolean.coincident
 import dittocad.kernel.diagnostics.tried
 import dittocad.kernel.geometry.BSplineCurve
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Touch
 import dittocad.kernel.geometry.branchNear
 import dittocad.kernel.geometry.gradient
 import dittocad.kernel.geometry.intersect
@@ -133,7 +135,7 @@ internal class TouchingCorners(
         // Two that only touch along a curve hold a point within the tolerance of both a long way off it, as the square
         // root of the tolerance times their bend: a corner on both lies beside the curve, and that curve is the one.
         val closed = met?.curves?.filter { it in met.touching || off(it) <= tolerance.linear }?.minByOrNull(off)
-        return closed ?: branchNear(a, b, at, region)
+        return closed ?: cornerBranch(a, b, at, region, tolerance)
     }
 
     /**
@@ -433,4 +435,13 @@ internal fun touchesAlong(curve: Curve, offsets: Pair<Surface, Surface>, at: Vec
     val normals = both.map { it.gradient(point) }
     if (normals.any { it.length == 0.0 }) return false
     return (normals[0].normalized() cross normals[1].normalized()).length <= tolerance.angular
+}
+
+// The two stationary sheets must meet through the corner itself. A definite difference in bends leaves no branch there.
+internal fun cornerBranch(a: Surface, b: Surface, at: Vec3, region: Aabb, tolerance: Tolerance): Curve? {
+    val isolated = (a is BSplineSurface || b is BSplineSurface) &&
+        abs(a.signedDistance(at)) <= tolerance.linear && abs(b.signedDistance(at)) <= tolerance.linear &&
+        (a.gradient(at) cross b.gradient(at)).length <= tolerance.angular &&
+        tried { Touch(a, b, at).directions.isEmpty() } == true
+    return if (isolated) null else branchNear(a, b, at, region)
 }

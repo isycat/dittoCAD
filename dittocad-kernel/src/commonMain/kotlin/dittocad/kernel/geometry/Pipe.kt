@@ -500,28 +500,32 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
      * a ball as large as the surface is sharp would not fit, as round a traced centre path, one through a point where
      * the faces' offsets touch, or a contact on a face lifted past its hollow, and its turn there has no bound.
      */
-    override fun extremes(axis: Vec3, from: Double, to: Double): List<Double> =
-        if (from < to) extremesOver(axis, pieces(from to to)).filter { it > from && it < to } else super.extremes(axis, from, to)
+    override fun extremes(axis: Vec3, from: Double, to: Double): List<Double> {
+        if (from == to) return emptyList()
+        val (low, high) = minOf(from, to) to maxOf(from, to)
+        return extremesOver(axis, pieces(low to high)).filter { it > low && it < high }
+    }
 
     /**
      * Along every axis over one stretch the search halves the same pieces at the same parameters, and a piece's end is
      * the next one's start: each tangent, a Newton search along a traced spine, is measured once for all of them.
      */
-    override fun extremes(axes: List<Vec3>, from: Double, to: Double): List<Double> = if (from < to) {
+    override fun extremes(axes: List<Vec3>, from: Double, to: Double): List<Double> {
+        if (from == to) return emptyList()
+        val (low, high) = minOf(from, to) to maxOf(from, to)
         val tangents = tangentsMeasured()
-        val pieces = pieces(from to to)
-        axes.flatMap { axis -> extremesOver(axis, pieces, tangents) }.filter { it > from && it < to }
-    } else {
-        super.extremes(axes, from, to)
+        val pieces = pieces(low to high)
+        return axes.flatMap { axis -> extremesOver(axis, pieces, tangents) }.filter { it > low && it < high }
     }
 
     /** Of its extremes over a stretch, those that may reach past every point of it found yet ([ContactReach]). */
-    override fun outermost(axes: List<Vec3>, from: Double, to: Double): List<Double> = if (from < to) {
-        val reach = ContactReach(::point, tangentsMeasured(), ::chordTurn)
-        val pieces = pieces(from to to)
-        axes.flatMap { reach.along(it, pieces) }.filter { it > from && it < to }
-    } else {
-        super.outermost(axes, from, to)
+    override fun outermost(axes: List<Vec3>, from: Double, to: Double): List<Double> {
+        if (from == to) return emptyList()
+        val (low, high) = minOf(from, to) to maxOf(from, to)
+        val reach by lazy { ContactReach(::point, tangentsMeasured(), ::chordTurn) }
+        val pieces by lazy { pieces(low to high) }
+        val direct = ContactProjection(surface, spine, low, high)
+        return axes.flatMap { axis -> direct.along(axis) ?: reach.along(axis, pieces) }.filter { it > low && it < high }
     }
 
     /**
@@ -568,8 +572,11 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
         }
 
     private fun halvedTill(stretch: Stretch): List<Stretch> {
-        if (stretch.bend <= PIECE_BEND || stretch.start.distanceTo(stretch.end) <= Tolerance.DEFAULT.linear) return listOf(stretch)
         val middle = (stretch.from + stretch.to) / 2
+        val done = stretch.bend <= PIECE_BEND || stretch.start.distanceTo(stretch.end) <= Tolerance.DEFAULT.linear
+        if (done || middle == stretch.from || middle == stretch.to) {
+            return listOf(stretch)
+        }
         val at = point(middle)
         return halvedTill(Stretch(stretch.from, middle, bendOver(stretch.from, middle), stretch.start, at)) +
             halvedTill(Stretch(middle, stretch.to, bendOver(middle, stretch.to), at, stretch.end))
@@ -635,6 +642,8 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
         ?: (spine as? IntersectionCurve)?.let { 0.0 to it.trace.lengths.last() }
         ?: (spine as? TouchingBranch)?.let { 0.0 to it.span }
         ?: (spine as? BSplineCurve)?.knots?.takeIf { spine.period == null }?.let { it.first() to it.last() }
+        ?: (spine as? ContactCurve)?.openSpan()
+        ?: (spine as? Parabola)?.let { 0.0 to 1.0 }
 
     /** [t] held where an open spine runs, as far as it says: past its ends the spine has no points to touch from. */
     internal fun held(t: Double): Double = if (spine.period != null) t else openSpan()?.let { (low, high) -> t.coerceIn(low, high) } ?: t
@@ -880,6 +889,13 @@ internal fun Curve.curvatureOver(from: Double, to: Double): Double = when (this)
     is TouchingBranch -> curvatureOver(from, to)
     is EasedSpine -> curvatureOver(from, to)
     is BSplineCurve -> curvatureOver(from, to)
+    is ContactCurve -> if (from == to) {
+        0.0
+    } else {
+        pieces(minOf(from, to) to maxOf(from, to)).maxOf { (a, b, bend) ->
+            bend / (point(a).distanceTo(point(b)) * ARC_PER_CHORD)
+        }
+    }
     else -> curvatureBound()
 }
 
@@ -888,13 +904,43 @@ internal fun Curve.curvatureOver(from: Double, to: Double): Double = when (this)
  * there, any other's its bound everywhere. A fillet round a traced edge that bends more sharply than the fillet's
  * radius somewhere along it bends without bound only there.
  */
-internal fun Curve.curvatureNear(p: Vec3, within: Double): Double =
-    (this as? IntersectionCurve)?.trace?.curvatureNear(p, within) ?: curvatureBound()
+internal fun Curve.curvatureNear(p: Vec3, within: Double): Double {
+    if (this !is IntersectionCurve) return curvatureBound()
+    val piece = trace.curvatureNear(p, within)
+    val torus = first as? Torus ?: second as? Torus
+    val sphere = first as? Sphere ?: second as? Sphere
+    return if (sphere != null && torus != null) minOf(piece, torus.crossingBend(sphere)) else piece
+}
+
+// In meridian angle, the spherical section has x = rho - delta and y squared = delta (2 rho - delta).
+internal fun Torus.crossingBend(sphere: Sphere): Double {
+    val v = sphere.frame.origin - frame.origin
+    val h = v dot frame.z
+    val d = frame.offAxis(sphere.frame.origin)
+    val gap = hypot(major - d, h)
+    if (d <= gap) return Double.POSITIVE_INFINITY
+    val mean = (sphere.radius * sphere.radius - minor * minor - gap * gap) / (2.0 * d)
+    val swing = minor * gap / d
+    val low = mean - swing
+    val high = mean + swing
+    val other = 2.0 * (major - minor) - high
+    if (low <= 0.0 || other <= 0.0) return Double.POSITIVE_INFINITY
+    val floor = sqrt(low * other)
+    // Both derivatives of delta are bounded by its amplitude. The x,z velocity has length at least minor - swing.
+    val product = swing * (major + minor) + high * minor
+    val sideRate = product / floor
+    val sideBend = (product + swing * (2.0 * minor + swing) + sideRate * sideRate) / floor
+    val speed = minor - swing
+    return hypot(minor + swing, sideBend) / (speed * speed)
+}
 
 /** A bound on the arc length from [from] to [to]: the chords between its pieces' ends, lengthened as their bends allow. */
 internal fun ContactCurve.contactLength(from: Double, to: Double): Double {
+    if (from == to) return 0.0
+    val (low, high) = minOf(from, to) to maxOf(from, to)
     val period = period
-    val ends = pieces().map { it.first }.flatMap { end -> period?.let { listOf(end - it, end, end + it) } ?: listOf(end) }
-    val inner = ends.filter { it > minOf(from, to) && it < maxOf(from, to) }.sorted()
-    return (listOf(minOf(from, to)) + inner + maxOf(from, to)).zipWithNext { a, b -> point(a).distanceTo(point(b)) }.sum() * ARC_PER_CHORD
+    val span = if (period == null) low to high else null
+    val ends = pieces(span).map { it.first }.flatMap { end -> period?.let { listOf(end - it, end, end + it) } ?: listOf(end) }
+    val inner = ends.filter { it > low && it < high }.sorted()
+    return (listOf(low) + inner + high).zipWithNext { a, b -> point(a).distanceTo(point(b)) }.sum() * ARC_PER_CHORD
 }

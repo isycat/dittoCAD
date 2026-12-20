@@ -34,7 +34,9 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.facesCalledAny
+import dittocad.kernel.topology.facesMeeting
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.over
 import kotlin.math.PI
@@ -66,6 +68,7 @@ internal class Reimprint(
     private val shuffled: Int = 0,
     private val smoothly: (Edge, Face, Face) -> Curve? = { _, _, _ -> null },
     private val touchingFirst: Boolean = false,
+    private val scope: JunctionScope = JunctionScope(body),
 ) {
     private val mixer = kotlin.random.Random(shuffled)
 
@@ -130,10 +133,7 @@ internal class Reimprint(
     /** Every face sharing a vertex with a moved face, the moved faces among them. */
     private fun ring(): Set<Face> {
         val corners = moved.flatMapTo(LinkedHashSet()) { face -> face.edges.flatMap { listOf(it.startVertex, it.endVertex) } }
-        return body.faces.filterTo(LinkedHashSet()) { face ->
-            face in moved ||
-                face.edges.any { it.startVertex in corners || it.endVertex in corners }
-        }
+        return (scope.touching(corners) + moved).sortedWith(body.inBodyOrder).toCollection(LinkedHashSet())
     }
 
     /** Whether [p] lies within the volume a moved face's surface sweeps, or on its ends. */
@@ -180,7 +180,7 @@ internal class Reimprint(
     /** The faces outside [cluster] the move sweeps over: those of a rim edge or a corner the swept volume holds. */
     private fun crossedOutside(cluster: Set<Face>): Set<Face> {
         val box = cluster.map { it.bounds }.reduce(Aabb::union).grown(reach())
-        return body.faces.filterTo(LinkedHashSet()) { face ->
+        return scope.crossing(box).filterTo(LinkedHashSet()) { face ->
             face !in cluster && face.bounds.overlaps(box) && face.edges.any { edge -> samplesOf(edge).any(::swept) }
         }
     }
@@ -207,7 +207,7 @@ internal class Reimprint(
         val nearCorners = cluster.associateWith(cornersOf)
         val clusterCorners = nearCorners.values.flatMapTo(LinkedHashSet()) { it }
         val reachedAt = LinkedHashMap<Vertex, Boolean>()
-        return body.faces.filterTo(LinkedHashSet()) { face ->
+        return scope.touching(clusterCorners).sortedWith(body.inBodyOrder).filterTo(LinkedHashSet()) { face ->
             // A face with no edges, as a bearing's ball, has no corner to touch the cluster by, nor an edge to judge it at.
             face !in cluster && face.edges.isNotEmpty() && cluster.any { near ->
                 flush(newSurface(near), near.forward, face.surface, face.forward, face.edges.first().midpoint) &&
@@ -225,7 +225,7 @@ internal class Reimprint(
      */
     private fun landedOn(cluster: Set<Face>): Set<Face> {
         val box = cluster.map { it.bounds }.reduce(Aabb::union).grown(reach())
-        return body.faces.filterTo(LinkedHashSet()) { face ->
+        return scope.crossing(box).filterTo(LinkedHashSet()) { face ->
             face !in cluster && face.bounds.overlaps(box) && moved.any { m ->
                 face.edges.isNotEmpty() && newSurface(m).coincidesWith(face.surface, tolerance, face.edges.first().midpoint) &&
                     face.edges.all { abs(newSurface(m).signedDistance(it.midpoint)) <= tol }
@@ -778,7 +778,7 @@ internal class Reimprint(
             // Every piece is no edge, or one used by two faces the opposite ways, or inside one face.
             if (pieces.any { piece -> usesOf(piece).let { it.size != 0 && (it.size != 2 || !fine(it)) } }) return null
             val faces = sheets.map { sheet -> facesMade(sheet) ?: return null }.flatten()
-            return Body(body.faces.filter { it !in cluster } + faces)
+            return carriedBody(body, cluster.associateWith { emptyList() }, faces)
         }
 
         /** The faces [sheet]'s chosen cells make; null where they do not close or are not named. */
@@ -844,11 +844,12 @@ internal class Reimprint(
                 face.interior.firstOrNull()?.let { p -> probe.locate(sheet.surface.point(sheet.surface.parameters(p)), tolerance) } ==
                     Containment.INSIDE
             }
-            val rimmed = body.faces.filter { it in sheet.faces && it.edges.any(rims::contains) }
+            val local = sheet.faces.sortedWith(body.inBodyOrder)
+            val rimmed = local.filterTo(mutableSetOf()) { it.edges.any(rims::contains) }
             val holding = if (rimmed.isEmpty()) {
-                body.faces.filter { it in sheet.faces && it in moved }
+                local.filter { it in moved }
             } else {
-                body.faces.filter { it in rimmed || (it in sheet.faces && it in moved && within(it)) }
+                local.filter { it in rimmed || (it in moved && within(it)) }
             }
             holding.sortedBy { if (it in moved) 0 else 1 }
         }
@@ -1101,15 +1102,16 @@ internal fun reimprinted(body: Body, face: Face, by: Vec3, tolerance: Tolerance)
     // A face in pieces on one surface, as a flank cut where two roots cross, moves whole: every piece touching it goes too.
     val anew = carried.anew.mapTo(LinkedHashSet()) { it.face }
     val pieces = LinkedHashSet(listOf(face) + carried.whole)
-    var grew = true
-    while (grew) {
-        val corners = pieces.flatMapTo(LinkedHashSet()) { piece -> piece.edges.flatMap { listOf(it.startVertex, it.endVertex) } }
-        grew = pieces.addAll(
-            body.faces.filter { other ->
-                other.forward == face.forward && other.edges.any { it.startVertex in corners || it.endVertex in corners } &&
-                    other.edges.firstOrNull()?.let { face.surface.coincidesWith(other.surface, worked, it.midpoint) } == true
-            },
-        )
+    val scope = JunctionScope(body)
+    var added: Collection<Face> = pieces
+    val seen = mutableSetOf<Vertex>()
+    while (added.isNotEmpty()) {
+        val corners = added.flatMap { it.edges }.flatMap { listOf(it.startVertex, it.endVertex) }.filter(seen::add)
+        added = scope.touching(corners).filter { other ->
+            other !in pieces && other.forward == face.forward &&
+                other.edges.firstOrNull()?.let { face.surface.coincidesWith(other.surface, worked, it.midpoint) } == true
+        }.sortedWith(body.inBodyOrder)
+        pieces.addAll(added)
     }
     // A face that stays and runs smoothly into one carried, but not along the way it goes, would be parted from it.
     val along = by.normalized() * body.bounds.size.length
@@ -1164,4 +1166,12 @@ internal object ReimprintWork {
 
     /** The times a corner was asked whether the move reaches it. */
     var reachedAsked: Long = 0L
+}
+
+internal class JunctionScope(
+    body: Body,
+    private val at: (Vertex) -> List<Face> = { body.facesAt[it].orEmpty() },
+    val crossing: (Aabb) -> List<Face> = { body.facesMeeting(it, 0.0) },
+) {
+    fun touching(corners: Collection<Vertex>): Set<Face> = corners.flatMapTo(mutableSetOf(), at)
 }

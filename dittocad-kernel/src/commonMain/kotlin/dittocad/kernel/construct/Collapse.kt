@@ -12,6 +12,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.isWhole
 import dittocad.kernel.topology.withLoops
 import kotlin.math.abs
 
@@ -99,6 +100,7 @@ internal class Collapse(
         val placed = LinkedHashMap<Edge, Edge>()
         val standing = { edge: Edge -> placed.getOrPut(edge) { between(edge) } }
         val faces = body.faces.filterNot { it in closing }.mapNotNull { face ->
+            if (face.isWhole) return@mapNotNull face
             val loops = face.loops.flatMap { loop ->
                 val left = loop.coedges.filterNot { it.edge in shrunk }.flatMap { coedge ->
                     val rail = rails[coedge.edge]

@@ -1,12 +1,19 @@
 package dittocad.kernel.construct
 
+import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.boolean.Simplifier
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.check.MassProperties
 import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.asSpline
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
@@ -22,7 +29,12 @@ import dittocad.kernel.topology.over
 import dittocad.kernel.topology.withLoops
 import kotlin.math.abs
 
-internal class SteppedPlane(private val body: Body, private val face: Face, asked: Tolerance) {
+internal class SteppedPlane(
+    private val body: Body,
+    private val face: Face,
+    asked: Tolerance,
+    private val neighbours: (Edge) -> List<Face> = body::facesOn,
+) {
     private val tolerance = asked.over(body)
     private val normal = face.normalAt(face.edges.first().midpoint)
 
@@ -32,12 +44,156 @@ internal class SteppedPlane(private val body: Body, private val face: Face, aske
         if ((by - normal * distance).length > tolerance.linear || abs(distance) <= tolerance.linear) return null
         val sides = sides(uses, distance) ?: return null
         val strips = if (sides.all { it.flat }) flat(sides, distance) else curved(sides, distance)
-        return strips?.let { joined(it, normal * distance) }
+        return strips?.let { joined(listOf(it), normal * distance) }
+    }
+
+    // When the walls cannot follow the move, carry the outline and continue only the walls parallel to the move.
+    fun carried(by: Vec3): Body? {
+        val distance = normal dot by
+        val invalid = !distance.isFinite() || abs(distance) <= tolerance.linear || (by - normal * distance).length > tolerance.linear
+        if (invalid) return null
+        val delta = normal * distance
+        return carriedAligned(distance, delta) ?: liftedRings(delta)?.let { joined(it, delta) }
+    }
+
+    private fun liftedRings(delta: Vec3): List<List<Strip>>? = face.loops.map { loop -> liftedLoop(loop, delta) ?: return null }
+
+    private data class CandidateSide(val use: Coedge, val other: Face, val held: Boolean, val lean: Double)
+
+    private fun carriedAligned(distance: Double, delta: Vec3): Body? {
+        val rawSides = face.loops.singleOrNull()?.let(::candidateSides) ?: return null
+        val allLeaning = rawSides.indices.filter { rawSides[it].lean.let { l -> l > tolerance.angular && l < 0.99 } }
+        val laidPair = allLeaning.takeIf { it.isNotEmpty() }
+            ?.let { Prisms.of(face, distance, face.name.value, tolerance).orNull() }
+            ?.let { prism -> leaningSubsets(rawSides, allLeaning).firstNotNullOfOrNull { layOntoWalls(prism, rawSides, it) } }
+            ?: return null
+        val (laid, laidIdx) = laidPair
+        val sides = rawSides.mapIndexed { i, side -> Side(side.use, side.other.takeIf { side.held || i in laidIdx }) }
+        return stripsOn(laid, sides, distance > 0.0)?.let { joined(listOf(it), delta) } ?: applyLaidVolume(laid, distance)
+    }
+
+    private fun candidateSides(loop: Loop): List<CandidateSide>? = loop.coedges.map { use ->
+        val other = neighbours(use.edge).singleOrNull { it !== face } ?: return null
+        val held = continues(other)
+        val generator = other.surface is Cylinder && use.edge.curve is Line
+        if (!held && generator && abs(other.normalAtMiddleOf(use.edge) dot normal) <= tolerance.angular) return null
+        val lean = if (!held && !smoothAlong(use.edge, face, other, tolerance)) {
+            abs(face.normalAtMiddleOf(use.edge) dot other.normalAtMiddleOf(use.edge))
+        } else {
+            0.0
+        }
+        CandidateSide(use, other, held, lean)
+    }
+
+    private fun leaningSubsets(rawSides: List<CandidateSide>, allLeaning: List<Int>): List<List<Int>> {
+        val shallow = allLeaning.filter { rawSides[it].lean < 0.5 }
+        val nonGenCyl = shallow.filterNot { i ->
+            val side = rawSides[i]
+            side.other.surface is Cylinder && side.use.edge.curve is Line
+        }
+        return listOf(allLeaning, shallow, nonGenCyl).distinct().filter { it.isNotEmpty() }
+    }
+
+    private fun layOntoWalls(prism: Body, rawSides: List<CandidateSide>, subset: List<Int>): Pair<Body, Set<Int>>? {
+        val onto = subset.mapNotNull { i ->
+            val side = rawSides[i]
+            val panel = prism.faceCalled(panelName(i)) ?: return null
+            val held = (side.other.normalAtMiddleOf(side.use.edge) dot panel.normalAtMiddleOf(side.use.edge)) > 0.0
+            panel.name to (side.other.surface to (side.other.forward == held))
+        }.toMap()
+        val laid = outcomeOf { Resurfacing(prism, OntoWalls(onto, tolerance), tolerance).result() }.orNull() ?: return null
+        return (laid to subset.toSet()).takeIf { BodyCheck.findings(laid, tolerance).isEmpty() }
+    }
+
+    private fun applyLaidVolume(laid: Body, distance: Double): Body? {
+        val made = (if (distance > 0.0) Booleans.union(body, laid, tolerance) else Booleans.subtract(body, laid, tolerance)).orNull()
+            ?: return null
+        val endRole = FaceName("${face.name.value}.${if (distance > 0.0) ExtrusionRoles.TOP else ExtrusionRoles.BOTTOM}")
+        val named = Body(
+            made.faces.map { f ->
+                if (endRole in f.origins) {
+                    Face(f.surface, f.forward, f.loops, face.name, f.origins - endRole + face.origins + face.name)
+                } else {
+                    f
+                }
+            },
+        )
+        val had = body.faces.toCollection(LinkedHashSet())
+        val near = named.faces.filterNot(had::contains).map { it.bounds }.reduceOrNull(Aabb::union) ?: face.bounds
+        val dv = -MassProperties.taken(body, named, near)
+        val minVol = tolerance.linear * tolerance.linear * tolerance.linear
+        val valid = named.faceNamed(face.name) != null && dv * distance > 0.0 && abs(dv) > minVol
+        return named.takeIf { valid && BodyCheck.soundSince(it, listOf(body), tolerance) }
+    }
+
+    private fun liftedLoop(loop: Loop, delta: Vec3): List<Strip>? {
+        val sides = loop.coedges.map { use ->
+            val other = neighbours(use.edge).singleOrNull { it !== face } ?: return null
+            val held = continues(other)
+            // A plane through a bore axis cannot detach a step tangent to the bore along a generator.
+            val generator = other.surface is Cylinder && use.edge.curve is Line
+            if (!held && generator && abs(other.normalAtMiddleOf(use.edge) dot normal) <= tolerance.angular) return null
+            Side(use, other.takeIf { held })
+        }
+        return lifted(sides, delta)
+    }
+
+    private fun continues(wall: Face) = when (val surface = wall.surface) {
+        is Plane -> abs(surface.frame.z dot normal) <= tolerance.angular
+        is Cylinder -> (surface.frame.z cross normal).length <= tolerance.angular
+        else -> false
+    }
+
+    private fun round(side: Side, delta: Vec3): Strip? {
+        val use = side.use
+        val edge = use.edge
+        val arc = edge.curve as? Circle ?: return null
+        if (!edge.isClosed || (arc.frame.z cross normal).length > tolerance.angular) return null
+        val moved = arc.copy(frame = arc.frame.copy(origin = arc.frame.origin + delta))
+        val tip = Vertex(moved.point(edge.start))
+        val top = Coedge(Edge(moved, edge.start, edge.end, tip, tip), use.forward)
+        val out = ((arc.frame.z dot delta) > 0) == use.forward
+        return Strip(side, top, Cylinder(arc.frame, arc.radius), out, listOf(top.reversed()))
+    }
+
+    private fun lifted(sides: List<Side>, delta: Vec3): List<Strip>? {
+        sides.singleOrNull()?.let { return round(it, delta)?.let(::listOf) }
+        val rails = sides.map { side ->
+            val corner = side.use.startVertex
+            Coedge(line(corner, Vertex(corner.position + delta)), true)
+        }
+        val shift = Transform.translation(delta)
+        return sides.mapIndexed { i, side ->
+            val a = rails[i]
+            val b = rails[(i + 1) % rails.size]
+            val edge = side.use.edge
+            val follows = side.use.forward
+            val from = if (follows) a.endVertex else b.endVertex
+            val to = if (follows) b.endVertex else a.endVertex
+            val top = Edge(edge.curve.transformed(shift), edge.start, edge.end, from, to)
+            val (surface, positive) = swept(edge, delta) ?: return null
+            Strip(side, a, b, Coedge(top, follows), surface, follows == positive)
+        }
+    }
+
+    private fun swept(edge: Edge, delta: Vec3): Pair<Surface, Boolean>? = when (val curve = edge.curve) {
+        is Line -> Plane(Frame.fromZ(edge.midpoint, curve.direction cross delta)) to true
+        is Circle -> if ((curve.frame.z cross normal).length > tolerance.angular) {
+            null
+        } else {
+            Cylinder(curve.frame, curve.radius) to ((curve.frame.z dot delta) > 0.0)
+        }
+        else -> {
+            val rail = curve.asSpline(edge.start, edge.end, tolerance.linear)
+            val net = rail.points.map { listOf(it, it + delta) }
+            val weights = rail.weights?.map { listOf(it, it) }
+            BSplineSurface(rail.degree, 1, rail.knots, listOf(0.0, 0.0, 1.0, 1.0), net, weights) to true
+        }
     }
 
     private fun sides(uses: List<Coedge>, distance: Double): List<Side>? {
         val sides = uses.map { use ->
-            val other = body.facesOn(use.edge).singleOrNull { it !== face } ?: return null
+            val other = neighbours(use.edge).singleOrNull { it !== face } ?: return null
             Side(use, other.takeUnless { smoothAlong(use.edge, face, other, tolerance) })
         }
         val kept = if (distance > 0.0 && sides.all { it.flat }) acrossGaps(sides) else sides
@@ -64,10 +220,11 @@ internal class SteppedPlane(private val body: Body, private val face: Face, aske
         return sides.mapIndexed { i, side -> continued[i]?.let { Side(side.use, null, it) } ?: side }
     }
 
-    private fun joined(strips: List<Strip>, by: Vec3): Body? {
-        val rim = Loop(strips.map { it.top })
-        val cap = Face(face.surface.transformed(Transform.translation(by)), face.forward, listOf(rim), face.name, face.origins)
-        val shortened = shortened(strips)
+    private fun joined(rings: List<List<Strip>>, by: Vec3): Body? {
+        val strips = rings.flatten()
+        val rims = rings.map { parts -> Loop(parts.map { it.top }) }
+        val cap = Face(face.surface.transformed(Transform.translation(by)), face.forward, rims, face.name, face.origins)
+        val shortened = shortened(rings)
         val changed = strips.filter { it.side.wall != null }.groupBy { checkNotNull(it.side.wall) }.mapValues { (wall, parts) ->
             val edges = parts.associateBy { it.side.use.edge }
             val loops = wall.loops.map { loop ->
@@ -90,17 +247,17 @@ internal class SteppedPlane(private val body: Body, private val face: Face, aske
         return CrossingWalls(body, face, tolerance).join(listOf(cap), added, changed, (normal dot by) > 0.0)
     }
 
-    private fun shortened(strips: List<Strip>): Map<Edge, List<Coedge>> {
-        val walls = strips.mapNotNull { it.side.wall }.distinct()
-        val shared = walls.flatMap { it.edges }.groupingBy { it }.eachCount().filterValues { it == 2 }.keys
-        val at = shared.flatMap { listOf(it.startVertex to it, it.endVertex to it) }.groupBy({ it.first }, { it.second })
-        return buildMap {
-            strips.forEachIndexed { index, strip ->
-                val previous = strips[(index + strips.lastIndex) % strips.size]
+    private fun shortened(rings: List<List<Strip>>): Map<Edge, List<Coedge>> = buildMap {
+        rings.filter { it.size > 1 }.forEach { ring ->
+            ring.forEachIndexed { index, strip ->
+                val before = ring[(index + ring.lastIndex) % ring.size].side.wall ?: return@forEachIndexed
+                val after = strip.side.wall ?: return@forEachIndexed
+                if (before === after) return@forEachIndexed
                 val corner = strip.side.use.startVertex
-                val edge = at[corner]?.singleOrNull() ?: return@forEachIndexed
-                val beside = body.facesOn(edge)
-                if (previous.side.wall !in beside || strip.side.wall !in beside) return@forEachIndexed
+                val edge = body.edgesEnding(corner).singleOrNull {
+                    val pair = neighbours(it)
+                    before in pair && after in pair
+                } ?: return@forEachIndexed
                 val rail = strip.back.last().edge
                 if (edge.curve is Line && rail.curve is Line) {
                     val moved = continued(edge, corner, strip.top.startVertex) ?: return@forEachIndexed
@@ -211,12 +368,15 @@ internal class SteppedPlane(private val body: Body, private val face: Face, aske
         val out get() = continued ?: wall?.normalAtMiddleOf(use.edge) ?: (along cross normal)
     }
 
-    private class Strip(val side: Side, start: Coedge, end: Coedge, val top: Coedge, val surface: Surface, val forward: Boolean) {
-        val back = listOf(end, top.reversed(), start.reversed())
+    private class Strip(val side: Side, val top: Coedge, val surface: Surface, val forward: Boolean, val back: List<Coedge>) {
+        constructor(side: Side, start: Coedge, end: Coedge, top: Coedge, surface: Surface, forward: Boolean) :
+            this(side, top, surface, forward, listOf(end, top.reversed(), start.reversed()))
 
         fun step(name: FaceName, index: Int): Face? {
             if (side.wall != null) return null
-            return Face(surface, forward, listOf(Loop(listOf(side.use) + back)), FaceName("${name.value}~step$index"))
+            val base = listOf(side.use)
+            val loops = if (side.use.edge.isClosed) listOf(Loop(base), Loop(back)) else listOf(Loop(base + back))
+            return Face(surface, forward, loops, FaceName("${name.value}~step$index"))
         }
     }
 

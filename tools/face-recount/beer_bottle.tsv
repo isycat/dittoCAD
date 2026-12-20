@@ -31,7 +31,7 @@ solid 15.face21	0.05	OK	100
 solid 15.face22	-0.05	OK	600
 solid 15.face22	0.05	OK	1400
 solid 15.face23	-0.05	OK	100
-solid 15.face23	0.05	NO	0
+solid 15.face23	0.05	OK	0
 solid 15.face24	-0.05	OK	100
 solid 15.face24	0.05	OK	300
 solid 15.face25	-0.05	OK	100
@@ -67,7 +67,7 @@ solid 15.face38	0.05	NO	0
 solid 15.face39	-0.05	OK	300
 solid 15.face39	0.05	NO	100
 solid 15.face4	-0.05	NO	100
-solid 15.face4	0.05	NO	100
+solid 15.face4	0.05	OK	100
 solid 15.face5	-0.05	OK	100
 solid 15.face5	0.05	OK	100
 solid 15.face6	-0.05	OK	1000

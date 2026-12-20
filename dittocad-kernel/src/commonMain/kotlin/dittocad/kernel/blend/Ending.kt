@@ -85,13 +85,15 @@ internal val VaryingRim.ending: Ending get() = Ending(edge, plane, wall, ::conta
 internal fun Corners.cutEnd(vertex: Vertex, ending: Ending, turns: List<Turn>, faces: List<Face>): Joint = closedUp(vertex, ending)
     ?: runOnStop(vertex, ending, turns, faces)
     ?: if (faces.size > CORNER_FACES && turns.size == faces.size) {
-        fannedEnd(vertex, ending, turns, tolerance)
+        fannedEnd(vertex, ending, turns)
     } else {
         // A contact that crosses the third face only past the far end of its edge with it runs on over that edge, as a
         // drafted boss's rim round does over a facet cut a degree lower than its top, on to the face beyond.
         when (val made = outcomeOf { thirdFaceEnd(vertex, ending, turns, faces) }) {
             is Outcome.Done -> made.value
-            is Outcome.Failed -> overShortEdge(vertex, ending, turns, faces) ?: throw FailureException(made.failure)
+            is Outcome.Failed -> overShortEdge(vertex, ending, turns, faces)
+                ?: made.failure.takeIf { it.kind == FailureKind.UNSUPPORTED_GEOMETRY }?.let { seamStop(vertex, ending, turns, faces) }
+                ?: throw FailureException(made.failure)
         }
     }
 
@@ -152,8 +154,7 @@ private fun Corners.thirdFaceEnd(vertex: Vertex, ending: Ending, turns: List<Tur
     val past = smooth?.let {
         when (val found = outcomeOf { onwardPast(vertex, ending, checkNotNull(other), z, between(other, z)) }) {
             is Outcome.Done -> found.value
-            is Outcome.Failed -> return faded(vertex, turns, edgesAt(turns), faces)
-                ?: stoppedEnd(vertex, ending, z, between(ending.first, z), between(ending.second, z))
+            is Outcome.Failed -> return smoothFallback(vertex, ending, turns, faces, z)
                 ?: throw FailureException(found.failure)
         }
     }
@@ -172,6 +173,11 @@ private fun Corners.thirdFaceEnd(vertex: Vertex, ending: Ending, turns: List<Tur
         blendEnds = mapOf(ending.edge to listOf(cap)),
     )
 }
+
+private fun Corners.smoothFallback(vertex: Vertex, ending: Ending, turns: List<Turn>, faces: List<Face>, z: Face): Joint? =
+    faded(vertex, turns, edgesAt(turns), faces)
+        ?: grooveEnd(vertex, ending, turns, faces)
+        ?: stoppedEnd(vertex, ending, z, between(turns, ending.first, z), between(turns, ending.second, z))
 
 /**
  * A fillet that runs on smoothly into a round [z] no wider than itself, turning the way the round does, cannot end there:
@@ -349,21 +355,38 @@ private fun outward(edge: Edge, at: Vertex): Vec3 =
  * vertex, from the face beside its first to the face beside its second, each cut ending where the surface crosses the
  * edge to the next face, as a straight blend's end fans ([fanEnd]).
  */
-private fun fannedEnd(vertex: Vertex, ending: Ending, turns: List<Turn>, tolerance: Tolerance): Joint {
+private fun fanOrder(vertex: Vertex, ending: Ending, turns: List<Turn>): Triple<Edge, List<Pair<Face, Edge>>, Edge> {
     val beyond = { face: Face, edge: Edge ->
-        turns.single { it.face !== face && (it.arriving.edge === edge || it.leaving.edge === edge) }.face
+        turns.singleOrNull { it.face !== face && (it.arriving.edge === edge || it.leaving.edge === edge) }?.face
+            ?: fail(
+                FailureKind.UNSUPPORTED_GEOMETRY,
+                "a blend end where faces do not fan cleanly round the corner is not built yet",
+                listOf(vertex.position),
+            )
     }
     val leaving = { face: Face, from: Edge ->
-        turns.single { it.face === face }.let { if (it.arriving.edge === from) it.leaving.edge else it.arriving.edge }
+        turns.singleOrNull { it.face === face && (it.arriving.edge === from || it.leaving.edge === from) }
+            ?.let { if (it.arriving.edge === from) it.leaving.edge else it.arriving.edge }
+            ?: fail(
+                FailureKind.UNSUPPORTED_GEOMETRY,
+                "a blend end where a face meets the corner more than once is not built yet",
+                listOf(vertex.position),
+            )
     }
     val start = leaving(ending.first, ending.edge)
+    val visited = LinkedHashSet<Face>()
     val fan = generateSequence(beyond(ending.first, start) to start) { (face, entered) ->
+        if (!visited.add(face)) return@generateSequence null
         val next = leaving(face, entered)
         beyond(face, next).takeIf { it !== ending.second }?.let { it to next }
     }.toList()
+    return Triple(start, fan, leaving(fan.last().first, fan.last().second))
+}
+
+private fun Corners.fannedEnd(vertex: Vertex, ending: Ending, turns: List<Turn>): Joint {
+    val (start, fan, last) = fanOrder(vertex, ending, turns)
     val near = vertex.position
     val crossings = fan.zipWithNext { _, (_, between) -> between }
-    val last = leaving(fan.last().first, fan.last().second)
     val ends = listOf(start) + crossings + last
     // The edge between two further faces is crossed within its own span: a traced seam holds nothing past it.
     val middles = crossings.map { edge ->
@@ -371,8 +394,10 @@ private fun fannedEnd(vertex: Vertex, ending: Ending, turns: List<Turn>, toleran
             .minByOrNull { it.distanceTo(near) }
     }
     if (middles.any { it == null }) {
-        return heldEnd(vertex, ending, fan.first().first to start, ending.first to ending.second, tolerance)
-            ?: heldEnd(vertex, ending, fan.last().first to last, ending.second to ending.first, tolerance)
+        return SplitRimEnd(vertex, ending, this).made(fan, last)
+            ?: heldEnd(vertex, ending, fan.first().first to start, ending.first to ending.second)
+            ?: heldEnd(vertex, ending, fan.last().first to last, ending.second to ending.first)
+            ?: stoppedOnPair(vertex, ending, fan, last)
             ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, "a blend end that misses an edge at its corner is not built yet", listOf(near))
     }
     val points = (
@@ -407,7 +432,7 @@ private fun fannedEnd(vertex: Vertex, ending: Ending, turns: List<Turn>, toleran
  * of its [own] two to its contact on the
  * far one, and the far face and the cutter meet from the vertex up to there. Null where they do not.
  */
-private fun heldEnd(vertex: Vertex, ending: Ending, cut: Pair<Face, Edge>, own: Pair<Face, Face>, tolerance: Tolerance): Joint? {
+private fun Corners.heldEnd(vertex: Vertex, ending: Ending, cut: Pair<Face, Edge>, own: Pair<Face, Face>): Joint? {
     val (cutter, edge) = cut
     val (nearFace, farFace) = own
     val at = vertex.position
@@ -416,7 +441,8 @@ private fun heldEnd(vertex: Vertex, ending: Ending, cut: Pair<Face, Edge>, own: 
         val onFar = Vertex(crossingNear(ending.contactOn(farFace), cutter.surface, at, ending.size, tolerance))
         val meeting = sectionNear(cutter.surface, farFace.surface, at, ending.size, tolerance, listOf(at, onFar.position))
         val apart = listOf(onNear, onFar).all { it.position.distanceTo(at) > tolerance.linear }
-        val through = listOf(at, onFar.position).all { meeting.point(meeting.parameter(it)).distanceTo(it) <= tolerance.linear }
+        val through = meeting.point(meeting.parameter(onFar.position)).distanceTo(onFar.position) <= tolerance.linear &&
+            reachesCorner(meeting, at, cutter.surface, ending)
         if (apart && through) {
             val cap = along(capCurve(ending, cutter, onNear.position to onFar.position, tolerance), onNear, onFar, at)
             val side = along(meeting, vertex, onFar, at)
@@ -431,6 +457,15 @@ private fun heldEnd(vertex: Vertex, ending: Ending, cut: Pair<Face, Edge>, own: 
         }
     }
     return (made as? Outcome.Done)?.value
+}
+
+// A straight bevel can inherit the old vertex error. A rolling ball must still meet its contacts.
+private fun Corners.reachesCorner(meeting: Curve, at: Vec3, cutter: Surface, ending: Ending): Boolean {
+    val gap = at.distanceTo(meeting.point(meeting.parameter(at)))
+    if (gap <= tolerance.linear) return true
+    if (!ending.flat || gap > fit.linear) return false
+    val inherited = at.distanceTo(cutter.point(cutter.parameters(at)))
+    return gap <= inherited + tolerance.linear
 }
 
 /**

@@ -58,9 +58,7 @@ internal sealed interface Seen {
         private val what: String,
         private val took: Set<BodyId>,
         private val passed: Map<BodyId, String?>,
-        private val has: (BodyId, Body) -> Boolean,
-        // Whether what it looks for is read of each volume's solid where it stands, as no motion changes it.
-        private val standing: Boolean = false,
+        private val has: (BodyId, Volume) -> Boolean,
     ) : Seen {
         // What it looks for is read of the volume as it was read when it was looked for: laid out in the part, or standing.
         override fun holds(bodies: Map<BodyId, Volume>, identities: Map<BodyId, String>, linear: Double) =
@@ -70,7 +68,7 @@ internal sealed interface Seen {
             changed.all { id -> bodies[id]?.let { passes(id, it, identities) } != false }
 
         private fun passes(id: BodyId, volume: Volume, identities: Map<BodyId, String>) =
-            id in took || (id in passed && identities[id] == passed[id]) || !has(id, if (standing) volume.solid else volume.laidOut())
+            id in took || (id in passed && identities[id] == passed[id]) || !has(id, volume)
 
         // What names a result in the cache: the bodies passed by are no part of it, since they are no part of the result.
         override fun toString() = "Only($what, $took)"
@@ -187,7 +185,9 @@ internal class Watched(
     fun having(what: String, has: (BodyId, Body) -> Boolean): Map<BodyId, Body> {
         val took = bodies.mapNotNull { (id, volume) -> volume.laidOut().takeIf { has(id, it) }?.let { id to it } }.toMap()
         took.keys.forEach { seen += Seen.Is(it, identities[it]) }
-        seen += Seen.Only(what, took.keys.toSet(), (bodies.keys - took.keys).associateWith { identities[it] }, has)
+        seen += Seen.Only(what, took.keys.toSet(), (bodies.keys - took.keys).associateWith { identities[it] }) { id, volume ->
+            has(id, volume.laidOut())
+        }
         return took
     }
 
@@ -195,10 +195,13 @@ internal class Watched(
      * The volumes that have what [has] looks for, read of each solid where it stands: for what no rigid motion changes,
      * as names, how faces meet and sizes. Noted as [having] notes it, and nothing laid out.
      */
-    fun havingStanding(what: String, has: (BodyId, Body) -> Boolean): Map<BodyId, Volume> {
-        val took = bodies.filter { (id, volume) -> has(id, volume.solid) }
+    fun havingStanding(what: String, has: (BodyId, Body) -> Boolean): Map<BodyId, Volume> =
+        havingVolumes(what) { id, volume -> has(id, volume.solid) }
+
+    fun havingVolumes(what: String, has: (BodyId, Volume) -> Boolean): Map<BodyId, Volume> {
+        val took = bodies.filter { (id, volume) -> has(id, volume) }
         took.keys.forEach { seen += Seen.Is(it, identities[it]) }
-        seen += Seen.Only(what, took.keys.toSet(), (bodies.keys - took.keys).associateWith { identities[it] }, has, standing = true)
+        seen += Seen.Only(what, took.keys.toSet(), (bodies.keys - took.keys).associateWith { identities[it] }, has)
         return took
     }
 

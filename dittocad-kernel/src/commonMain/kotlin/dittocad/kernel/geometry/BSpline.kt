@@ -726,8 +726,15 @@ class BSplineCurve(val degree: Int, givenKnots: List<Double>, givenPoints: List<
             corners(low, high).isNotEmpty() -> Double.POSITIVE_INFINITY
             degree < 2 -> if (inner.isEmpty() && ws == null) 0.0 else Double.POSITIVE_INFINITY
             high <= low -> 0.0
-            else -> stretchBound(low, high)
+            else -> stretchBound(low, high).takeIf { it.isFinite() } ?: spanCurvature(low, high)
         }
+    }
+
+    // Cutting beside a knot can round adjacent controls to one point. The enclosing spans also bound the subarc.
+    private fun spanCurvature(low: Double, high: Double): Double {
+        val start = basis.knots.last { it <= low }
+        val end = basis.knots.first { it >= high }
+        return if (low == start && high == end) Double.POSITIVE_INFINITY else stretchBound(start, end)
     }
 
     /** The knots strictly between [from] and [to] where the curve turns a corner wider than the angular tolerance. */
@@ -749,7 +756,9 @@ class BSplineCurve(val degree: Int, givenKnots: List<Double>, givenPoints: List<
         val furthest = moved.indices.maxOf { (moved[it] / weights[it]).length }
         val first = rates(knots, moved, weights, degree)
         val second = rates(knots.drop(1), first.first, first.second, degree - 1)
-        val along = derivative((low + high) / 2).normalized()
+        val velocity = derivative((low + high) / 2)
+        if (velocity.length == 0.0) return Double.POSITIVE_INFINITY
+        val along = velocity.normalized()
         val leastWeight = weights.min()
         val runs = first.second.maxOf { abs(it) }
         val speed = (first.first.minOf { it dot along } - furthest * runs) / weights.max()

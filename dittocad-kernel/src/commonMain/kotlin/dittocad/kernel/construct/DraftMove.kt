@@ -2,6 +2,7 @@ package dittocad.kernel.construct
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
@@ -9,10 +10,14 @@ import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.gradient
+import dittocad.kernel.geometry.hermitesThrough
+import dittocad.kernel.geometry.intersect
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
@@ -21,6 +26,8 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.interiorPoints
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tan
@@ -47,8 +54,10 @@ internal class DraftMove(
     // A tilt moves a face along its normal by nothing at the neutral plane: corners start where they were.
     override fun distanceOf(face: Face): Double = 0.0
 
-    // A face set at a new angle may part the four faces of a corner: it splits in two ([CornerSplits]).
+    // A face set at a new angle may close a face up, part a four-face corner, or merge a closing edge.
+    override val closing: Boolean get() = true
     override val flips: Boolean get() = true
+    override val merges: Boolean get() = true
 
     override fun surfaceOf(face: Face): Surface = if (face.name in drafted) slopeOf(face).first else face.surface
 
@@ -63,10 +72,10 @@ internal class DraftMove(
                     surface.radius
                 }
                 abs(surface.frame.z dot pull) <= tolerance.angular -> flattened(face, surface, within) to true
-                else -> notBuilt(face, "drafting a cylinder leaning to the pull is not built yet")
+                else -> ruledDraft(face, within) ?: notBuilt(face, "drafting a cylinder leaning to the pull is not built yet")
             }
             is Cone -> if ((surface.frame.z cross pull).length > tolerance.angular) {
-                notBuilt(face, "drafting a cone leaning to the pull is not built yet")
+                ruledDraft(face, within) ?: notBuilt(face, "drafting a cone leaning to the pull is not built yet")
             } else {
                 coned(face, surface.frame.origin, within, surface.frame.x) { height ->
                     abs(surface.radius + surface.slope * height * (surface.frame.z dot pull))
@@ -76,7 +85,7 @@ internal class DraftMove(
                 sqrt((surface.radius * surface.radius - height * height).coerceAtLeast(0.0))
             }
             is Torus -> if ((surface.frame.z cross pull).length > tolerance.angular) {
-                notBuilt(face, "drafting a torus leaning to the pull is not built yet")
+                ruledDraft(face, within) ?: notBuilt(face, "drafting a torus leaning to the pull is not built yet")
             } else {
                 val reach = (within - surface.frame.origin).let { (it - pull * (it dot pull)).length }
                 coned(face, surface.frame.origin, within, surface.frame.x) { height ->
@@ -84,9 +93,16 @@ internal class DraftMove(
                     if (reach >= surface.major) surface.major + half else surface.major - half
                 }
             }
-            else -> notBuilt(face, "drafting a ${surface::class.simpleName} face is not built yet")
+            else -> ruledDraft(face, within) ?: notBuilt(face, "drafting a ${surface::class.simpleName} face is not built yet")
         }
     }
+
+    /**
+     * Exact developable ruled constant-draft [BSplineSurface] through the neutral curve where [face] crosses [neutral]:
+     * S(s, h) = N(s) + h * (pull - tan(angle) * u(s)), where u(s) is the unit horizontal outward normal to N(s).
+     */
+    private fun ruledDraft(face: Face, within: Vec3): Pair<Surface, Boolean>? =
+        RuledDraftSurface(neutral, angle, tolerance).build(face, within)
 
     private fun notBuilt(face: Face, said: String): Nothing = fail(FailureKind.UNSUPPORTED_GEOMETRY, said, faces = listOf(face.name))
 
@@ -216,4 +232,152 @@ internal fun Body.roundsCarried(drafted: Set<FaceName>, pull: Vec3, tolerance: T
         carried += more.map { it.name }
     } while (more.isNotEmpty())
     return carried
+}
+
+private class RuledDraftSurface(private val neutral: Frame, private val angle: Double, private val tolerance: Tolerance) {
+    private val pull = neutral.z
+
+    private class NeutralCurve(val curve: Curve, val sFrom: Double, val sTo: Double, val closed: Boolean)
+
+    private class RulingContext(
+        val nc: NeutralCurve,
+        val sign: Double,
+        val slope: Double,
+        val hs: List<Double>,
+        val h0: Double,
+        val h1: Double,
+    ) {
+        val span: Double = nc.sTo - nc.sFrom
+        val sMid: Double = (nc.sFrom + nc.sTo) * 0.5
+        val sPad: Double = if (nc.closed) 0.0 else span * 0.5
+        val low: Double = nc.sFrom - sPad
+        val high: Double = nc.sTo + sPad
+        val tStart: Vec3 = nc.curve.derivative(nc.sFrom)
+        val tEnd: Vec3 = nc.curve.derivative(nc.sTo)
+        val pStart: Vec3 = nc.curve.point(nc.sFrom)
+        val pEnd: Vec3 = nc.curve.point(nc.sTo)
+    }
+
+    fun build(face: Face, within: Vec3): Pair<Surface, Boolean>? {
+        val nc = neutralCurve(face, within) ?: return null
+        val sign = outwardSign(face, within, nc) ?: return null
+        val ctx = contextFor(face, nc, sign)
+        return buildSurface(ctx)
+    }
+
+    private fun above(p: Vec3): Double = (p - neutral.origin) dot pull
+
+    private fun level(v: Vec3): Vec3 = v - pull * (v dot pull)
+
+    private fun leaned(out: Vec3): Vec3 = out * cos(angle) + pull * sin(angle)
+
+    private fun neutralCurve(face: Face, within: Vec3): NeutralCurve? {
+        val neutralEdge = face.edges.firstOrNull { edge ->
+            abs(above(edge.startVertex.position)) <= tolerance.linear &&
+                abs(above(edge.midpoint)) <= tolerance.linear &&
+                abs(above(edge.endVertex.position)) <= tolerance.linear
+        }
+        val found = if (neutralEdge != null) {
+            NeutralCurve(
+                neutralEdge.curve,
+                min(neutralEdge.start, neutralEdge.end),
+                max(neutralEdge.start, neutralEdge.end),
+                neutralEdge.isClosed,
+            )
+        } else {
+            intersectedNeutralCurve(face, within)
+        }
+        return found?.takeIf { it.sTo - it.sFrom > tolerance.linear }
+    }
+
+    private fun intersectedNeutralCurve(face: Face, within: Vec3): NeutralCurve? {
+        val box = face.bounds.grown(face.bounds.size.length)
+        val meeting = intersect(face.surface, Plane(neutral), tolerance, box) as? SurfaceIntersection.Curves ?: return null
+        val projected = within - pull * above(within)
+        val curve = meeting.curves.minByOrNull { c -> c.point(c.parameter(projected)).distanceTo(projected) } ?: return null
+        val period = curve.period
+        return if (period != null) {
+            NeutralCurve(curve, 0.0, period, true)
+        } else {
+            val ps = face.edges.flatMap { listOf(it.startVertex.position, it.midpoint) }
+                .map { p -> curve.parameter(p - pull * above(p)) }
+            NeutralCurve(curve, ps.min(), ps.max(), false)
+        }
+    }
+
+    private fun outwardSign(face: Face, within: Vec3, nc: NeutralCurve): Double? {
+        val sMid = (nc.sFrom + nc.sTo) * 0.5
+        val rawUMid = nc.curve.derivative(sMid).takeIf { it.length > tolerance.linear }
+            ?.let { (it.normalized() cross pull).takeIf { u -> u.length > tolerance.angular }?.normalized() }
+        val refOut = level(face.normalAt(nc.curve.point(sMid))).takeIf { it.length > tolerance.angular }
+            ?: level(face.normalAt(within)).takeIf { it.length > tolerance.angular }
+        return if (rawUMid != null && refOut != null) if ((rawUMid dot refOut) >= 0.0) 1.0 else -1.0 else null
+    }
+
+    private fun contextFor(face: Face, nc: NeutralCurve, sign: Double): RulingContext {
+        val half = 0.5
+        val hs = face.edges.flatMap { listOf(it.startVertex.position, it.midpoint) }.map(::above)
+        val hSpan = max(hs.max() - hs.min(), face.bounds.size.length * half)
+        val hPad = hSpan * half
+        return RulingContext(nc, sign, tan(angle), hs, min(hs.min(), 0.0) - hPad, max(hs.max(), 0.0) + hPad)
+    }
+
+    private fun uAt(curve: Curve, sign: Double, s: Double): Vec3 {
+        val t = curve.derivative(s)
+        val flat = t - pull * (t dot pull)
+        return ((flat.normalized() cross pull) * sign).normalized()
+    }
+
+    private fun rAt(ctx: RulingContext, s: Double): Vec3 = pull - uAt(ctx.nc.curve, ctx.sign, s) * ctx.slope
+
+    private fun buildSurface(ctx: RulingContext): Pair<Surface, Boolean>? {
+        val rStart = rAt(ctx, ctx.nc.sFrom)
+        val rEnd = rAt(ctx, ctx.nc.sTo)
+        val pointAt = { s: Double, h: Double ->
+            when {
+                !ctx.nc.closed && s < ctx.nc.sFrom -> ctx.pStart + ctx.tStart * (s - ctx.nc.sFrom) + rStart * h
+                !ctx.nc.closed && s > ctx.nc.sTo -> ctx.pEnd + ctx.tEnd * (s - ctx.nc.sTo) + rEnd * h
+                else -> ctx.nc.curve.point(s) + rAt(ctx, s) * h
+            }
+        }
+        val step = ctx.span * sqrt(tolerance.linear / max(ctx.span, 1.0)).coerceIn(1e-6, 1e-3)
+        val derivAt = { s: Double, h: Double ->
+            when {
+                !ctx.nc.closed && s < ctx.nc.sFrom -> ctx.tStart
+                !ctx.nc.closed && s > ctx.nc.sTo -> ctx.tEnd
+                else -> {
+                    val a = if (ctx.nc.closed) s - step else max(ctx.nc.sFrom, s - step)
+                    val b = if (ctx.nc.closed) s + step else min(ctx.nc.sTo, s + step)
+                    (pointAt(b, h) - pointAt(a, h)) / (b - a)
+                }
+            }
+        }
+        if (foldsPastEvolute(ctx, derivAt)) return null
+        val breaks = if (ctx.nc.closed) emptyList() else listOf(ctx.nc.sFrom, ctx.nc.sTo).filter { it > ctx.low && it < ctx.high }
+        val (c0, c1) = hermitesThrough(
+            listOf(
+                { s: Double -> pointAt(s, ctx.h0) } to { s: Double -> derivAt(s, ctx.h0) },
+                { s: Double -> pointAt(s, ctx.h1) } to { s: Double -> derivAt(s, ctx.h1) },
+            ),
+            ctx.low,
+            ctx.high,
+            tolerance.linear,
+            breaks,
+        )
+        val cubic = 3
+        val net = c0.points.zip(c1.points) { a, b -> listOf(a, b) }
+        val surface = BSplineSurface(cubic, 1, c0.knots, listOf(0.0, 0.0, 1.0, 1.0), net)
+        val vMid = (((ctx.hs.min() + ctx.hs.max()) * 0.5) - ctx.h0) / (ctx.h1 - ctx.h0)
+        val forward = (surface.normal(Vec2(ctx.sMid, vMid.coerceIn(0.0, 1.0))) dot leaned(uAt(ctx.nc.curve, ctx.sign, ctx.sMid))) > 0.0
+        return surface to forward
+    }
+
+    private fun foldsPastEvolute(ctx: RulingContext, derivAt: (Double, Double) -> Vec3): Boolean {
+        val half = 0.5
+        val checkS = listOf(ctx.nc.sFrom, (ctx.nc.sFrom + ctx.sMid) * half, ctx.sMid, (ctx.sMid + ctx.nc.sTo) * half, ctx.nc.sTo)
+        return checkS.any { s ->
+            val tUnit = ctx.nc.curve.derivative(s).takeIf { it.length > tolerance.linear }?.normalized() ?: return true
+            (derivAt(s, ctx.h0) dot tUnit) <= tolerance.linear || (derivAt(s, ctx.h1) dot tUnit) <= tolerance.linear
+        }
+    }
 }

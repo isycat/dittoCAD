@@ -425,14 +425,22 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
             .firstOrNull { it != Containment.BOUNDARY } == Containment.INSIDE
     }
 
-    /** Points of [edge] between its middle and its ends, each round halving the step, while a step spans the tolerance. */
+    /** Points of [edge] spread across its interior, as many halvings as span the tolerance. */
     private fun between(edge: Edge): Sequence<Vec3> {
         val span = edge.end - edge.start
         val first = edge.curve.point(edge.start)
-        return generateSequence(2) { it * 2 }.drop(1)
-            .takeWhile { parts -> first.distanceTo(edge.curve.point(edge.start + span / parts)) > tolerance.linear }
-            .flatMap { parts -> (1 until parts step 2).asSequence().map { edge.curve.point(edge.start + span * it / parts) } }
+        val halvings = generateSequence(HALF * HALF) { it * HALF }
+            .takeWhile { step ->
+                val at = edge.start + span * step
+                at != edge.start && first.distanceTo(edge.curve.point(at)) > tolerance.linear
+            }
+            .count()
+        return (2 until 2 + 2 * halvings).asSequence().map { n -> edge.curve.point(edge.start + span * vanDerCorput(n)) }
     }
+
+    private fun vanDerCorput(n: Int): Double = generateSequence(n to HALF) { (v, b) -> (v ushr 1) to b * HALF }
+        .takeWhile { (v, _) -> v > 0 }
+        .sumOf { (v, b) -> if (v and 1 != 0) b else 0.0 }
 
     private companion object {
         const val REACH = 0.01

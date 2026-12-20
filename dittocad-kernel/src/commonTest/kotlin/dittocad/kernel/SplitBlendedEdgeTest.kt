@@ -21,6 +21,31 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
+/** This body with [edge] split at each of [fractions] along it. */
+internal fun Body.splitAt(edge: Edge, fractions: List<Double>): Body {
+    val at = fractions.map { edge.start + (edge.end - edge.start) * it }
+    val vertices = listOf(edge.startVertex) + at.map { Vertex(edge.curve.point(it)) } + edge.endVertex
+    val bounds = listOf(edge.start) + at + edge.end
+    val pieces = bounds.indices.drop(1).map { i -> Edge(edge.curve, bounds[i - 1], bounds[i], vertices[i - 1], vertices[i]) }
+    return Body(
+        faces.map { face ->
+            face.withLoops(
+                face.loops.map { loop ->
+                    Loop(
+                        loop.coedges.flatMap { use ->
+                            when {
+                                use.edge !== edge -> listOf(use)
+                                use.forward -> pieces.map { Coedge(it, true) }
+                                else -> pieces.asReversed().map { Coedge(it, false) }
+                            }
+                        },
+                    )
+                },
+            )
+        },
+    )
+}
+
 /**
  * An edge a file splits in two where nothing else meets it, as STEP files split a round rim into halves: only the edge's
  * own two faces meet at the split, so it is no corner. A fillet or chamfer of both pieces runs on through the split as
@@ -95,31 +120,6 @@ class SplitBlendedEdgeTest {
     }
 
     private fun <T> searched(work: () -> T): Pair<T, Long> = TracingWork.cells.let { before -> work() to TracingWork.cells - before }
-
-    /** This body with [edge] split at each of [fractions] along it. */
-    private fun Body.splitAt(edge: Edge, fractions: List<Double>): Body {
-        val at = fractions.map { edge.start + (edge.end - edge.start) * it }
-        val vertices = listOf(edge.startVertex) + at.map { Vertex(edge.curve.point(it)) } + edge.endVertex
-        val bounds = listOf(edge.start) + at + edge.end
-        val pieces = bounds.indices.drop(1).map { i -> Edge(edge.curve, bounds[i - 1], bounds[i], vertices[i - 1], vertices[i]) }
-        return Body(
-            faces.map { face ->
-                face.withLoops(
-                    face.loops.map { loop ->
-                        Loop(
-                            loop.coedges.flatMap { use ->
-                                when {
-                                    use.edge !== edge -> listOf(use)
-                                    use.forward -> pieces.map { Coedge(it, true) }
-                                    else -> pieces.asReversed().map { Coedge(it, false) }
-                                }
-                            },
-                        )
-                    },
-                )
-            },
-        )
-    }
 
     private val block = box(40.0, 20.0, 10.0)
     private val blockTop = { body: Body ->

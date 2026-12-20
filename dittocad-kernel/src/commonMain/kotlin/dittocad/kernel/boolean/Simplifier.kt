@@ -25,6 +25,7 @@ import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.chained
 import dittocad.kernel.topology.closesWhole
 import dittocad.kernel.topology.goesRoundTheTube
+import dittocad.kernel.topology.holds
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.parameterPolyline
 import dittocad.kernel.topology.poledClear
@@ -47,7 +48,12 @@ internal class Simplifier(
 ) {
     fun run(faces: List<Face>): List<Face> = joinEdges(mergeFaces(faces))
 
-    private fun mergeFaces(faces: List<Face>): List<Face> {
+    fun run(faces: List<Face>, changes: BoundaryChanges): List<Face> = joinEdges(mergeFaces(faces, changes), { true }, changes)
+
+    fun mergeFaces(faces: List<Face>): List<Face> = mergeFaces(faces, null)
+
+    private fun mergeFaces(faces: List<Face>, changes: BoundaryChanges?): List<Face> {
+        fun kept(face: Face) = changes?.kept(face) ?: (face in untouched)
         val groups = UnionFind(faces.size)
         val index = faces.withIndex().associate { (i, face) -> face to i }
         // The anchors each group answers to: two groups that answer to different ones stay apart.
@@ -55,13 +61,15 @@ internal class Simplifier(
         usesOf(faces).filterValues { it.size == 2 }.forEach { (edge, users) ->
             val (a, b) = users.map { it.first }
             val (first, second) = groups.find(index.getValue(a)) to groups.find(index.getValue(b))
-            val joins = first != second && !(a in untouched && b in untouched) && !apart(from[first], from[second]) && across(a, b)
+            val joins = first != second && !(kept(a) && kept(b)) && !apart(from[first], from[second]) && across(a, b)
             if (joins && sameSide(a, b, edge)) {
                 groups.union(first, second)
                 from[groups.find(first)] = (from[first] + from[second]).toCollection(LinkedHashSet())
             }
         }
-        return faces.indices.groupBy(groups::find).values.flatMap { members -> merged(members.map(faces::get)) }
+        return faces.indices.groupBy(groups::find).values.flatMap { members ->
+            merged(members.map(faces::get)).also { made -> changes?.record(made) }
+        }
     }
 
     /** Whether two groups answer to anchors and to none in common. */
@@ -158,12 +166,14 @@ internal class Simplifier(
      * A chamfer's Boolean that leaves a few hundred such vertices joins them in a few passes, not one pass each (report
      * 404). Each join takes one use of an edge away, so it stops within as many. Only vertices [at] allows are joined.
      */
-    internal fun joinEdges(faces: List<Face>, at: (Vertex) -> Boolean = { true }): List<Face> {
+    internal fun joinEdges(faces: List<Face>, at: (Vertex) -> Boolean = { true }): List<Face> = joinEdges(faces, at, null)
+
+    private fun joinEdges(faces: List<Face>, at: (Vertex) -> Boolean, changes: BoundaryChanges?): List<Face> {
         val uses = faces.sumOf { face -> face.loops.sumOf { it.coedges.size } }
         var current = faces
         repeat(uses + 1) {
             SimplifierWork.count()
-            val (next, joined) = joinPass(current, at)
+            val (next, joined) = joinPass(current, at, changes)
             if (joined == 0) return next
             current = next
         }
@@ -175,7 +185,7 @@ internal class Simplifier(
      * many. The joins are found first and each face is rebuilt once with all of its own: rebuilt a join at a time, the
      * faces along a long edge in many pieces were looked over once for each piece, each pass.
      */
-    private fun joinPass(faces: List<Face>, at: (Vertex) -> Boolean): Pair<List<Face>, Int> {
+    private fun joinPass(faces: List<Face>, at: (Vertex) -> Boolean, changes: BoundaryChanges?): Pair<List<Face>, Int> {
         val uses = usesOf(faces)
         val edgesAt = uses.keys
             .flatMap { edge -> listOf(edge.startVertex to edge, edge.endVertex to edge) }
@@ -202,6 +212,7 @@ internal class Simplifier(
             }
         }
         if (joins.isEmpty()) return faces to 0
+        changes?.joined(replaced, joins.values)
         val rebuilt = faces.map { face ->
             val loops = face.loops.map { rejoined(it, joins) }
             if (loops.indices.all {
@@ -367,6 +378,24 @@ fun Body.withSeamsMerged(tolerance: Tolerance): Body {
 
 internal fun usesOf(faces: List<Face>): Map<Edge, List<Pair<Face, Coedge>>> =
     faces.flatMap { face -> face.loops.flatMap { loop -> loop.coedges.map { face to it } } }.groupBy { it.second.edge }
+
+internal class BoundaryChanges(private val before: Body) {
+    private val fresh = linkedSetOf<Edge>()
+    val edges: Set<Edge> get() = fresh
+
+    fun kept(face: Face) = before.holds(face)
+
+    fun record(faces: List<Face>) {
+        faces.forEach { face ->
+            if (!kept(face)) face.edges.filterNotTo(fresh) { before.holds(it) }
+        }
+    }
+
+    fun joined(replaced: Set<Edge>, made: Collection<Edge>) {
+        fresh.removeAll(replaced)
+        fresh.addAll(made)
+    }
+}
 
 internal class UnionFind(size: Int) {
     private val parent = IntArray(size) { it }

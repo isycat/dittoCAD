@@ -31,6 +31,7 @@ import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.check.area
 import dittocad.kernel.construct.Axis2
+import dittocad.kernel.construct.Heals
 import dittocad.kernel.construct.OutwardShells
 import dittocad.kernel.construct.Prisms
 import dittocad.kernel.construct.Profile
@@ -1489,7 +1490,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         val parts = listOf(
             feature.id, definition, feature.apart, read, sketched, feature.faceRotations, feature.faceLocations,
             run.datumKeyOf(feature),
-            repeated, around, placed, standingOf(feature), joined,
+            repeated, around, placed, standingOf(feature), joined, feature.definition is BlendFeature && run.driven(feature),
         )
         return fronts.stepKeys.written(feature.id, parts)
     }
@@ -1577,7 +1578,9 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
          * This with the turns of faces folded into the feature made, as it is made (regression case 616), each where its
          * solid stands; then standing where the feature's location and rotation put what it makes.
          */
-        private fun Computed.turned(): Computed = withStanding { solids, own -> turning.folded(feature, solids, tolerance, own) }
+        private fun Computed.turned(): Computed = withStanding(feature, tolerance) { solids, own ->
+            turning.folded(feature, solids, tolerance, own)
+        }
             .let { folded ->
                 if (!feature.moved) {
                     folded
@@ -1754,6 +1757,11 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 .reduce { sum, next -> kernel(Booleans.union(sum, next, tolerance)) }
         }
 
+        private fun rimBlend(standing: Map<BodyId, Volume>, definition: BlendFeature, sizeAt: (FaceReference?) -> BlendSizes): Computed? {
+            val entry = standing.entries.singleOrNull() ?: return null
+            return applyRimBlend(entry, definition, named to tolerance, sizeAt, ::kernel)
+        }
+
         /** Rounds or bevels the edges the feature names, those round the faces it names and those of its volumes. */
         private fun blend(definition: BlendFeature): Computed {
             // Acting on nothing, as while its tool is open with every pick taken out, it changes nothing: no failure.
@@ -1768,12 +1776,26 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             // A full round the row asks at the file's own size follows its walls where an edit moved them.
             val files = { run.part.fileSolidsNamedBy(definition) { stepFiles.solidsOf(it) } }
             val heldIn = HeldBlends(definition, tolerance, run.part.blendRows { length(it, word) }, files)
-            val standing = bodies.havingStanding("edges or held blends of $definition") { id, body ->
-                blendedEdges(definition, id, body).isNotEmpty() || heldIn.of(body).isNotEmpty()
+            val standing = bodies.havingVolumes("edges or held blends of $definition") { id, volume ->
+                blendedEdges(definition, id, volume.solid).isNotEmpty() || heldIn.of(volume.solid).isNotEmpty() ||
+                    volume.closed?.appliesTo(volume.solid, id, definition) == true
             }
+            return rimBlend(standing, definition, sizeAt) ?: blendEdges(standing, definition, heldIn, sizeAt)
+        }
+
+        private fun blendEdges(
+            standing: Map<BodyId, Volume>,
+            definition: BlendFeature,
+            heldIn: HeldBlends,
+            sizeAt: (FaceReference?) -> BlendSizes,
+        ): Computed {
             val touched = standing.mapValues { it.value.solid }
             val on = sizeAt(null).let { size ->
-                touched.mapValues { (_, body) -> kernel(heldIn.offWhereResized(body, size.first, size.second)) }
+                val driven = run.driven(feature)
+                touched.mapValues { (id, body) ->
+                    val moved = if (driven) null else standing.getValue(id).rolled
+                    kernel(heldIn.offWhereResized(body, size.first, size.second, moved))
+                }
             }
             // Where a file's solid holds the row's blends, an edge between the same faces that the file left sharp is no
             // edge of the row's: the file's solid stands as the file has it, and only what a resize takes off is made anew.
@@ -1794,7 +1816,14 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             val held = on.filterKeys { it !in blending }.filterValues { body -> heldIn.of(body).isNotEmpty() }
             // The file's own blends the row holds at the file's size: their faces are the row's to size.
             val heldFaces = on.values.flatMap { body -> heldIn.of(body).flatMap { blend -> blend.besides(body) } }.toMap()
-            if (blending.isEmpty()) return unblended(definition, held.standingAs(standing), heldFaces, filed.values.any { it.isNotEmpty() })
+            if (blending.isEmpty()) {
+                return unblended(
+                    definition,
+                    held.standingAs(standing),
+                    heldFaces,
+                    filed.values.any { it.isNotEmpty() } || (held.isEmpty() && heldIn.heldOnAnyFile()),
+                )
+            }
             val results = blending.keys.associateWith { id ->
                 val body = on.getValue(id)
                 connected(id, body, blending.getValue(id), sizeAt(null).first)
@@ -2805,10 +2834,22 @@ private inline fun Computed.withSolids(making: (Map<BodyId, Body>) -> Map<BodyId
  * the part, and kept under that motion; itself where it gives them back.
  */
 @OptIn(RawPlacing::class)
-private inline fun Computed.withStanding(making: (Map<BodyId, Body>, (BodyId) -> Transform?) -> Map<BodyId, Body>): Computed {
+private inline fun Computed.withStanding(
+    feature: Feature,
+    tolerance: Tolerance,
+    making: (Map<BodyId, Body>, (BodyId) -> Transform?) -> Map<BodyId, Body>,
+): Computed {
     val solids = bodies.mapValues { it.value.solid }
     val made = making(solids) { bodies[it]?.own }
-    return if (made === solids) this else withBodies(made.mapValues { (id, body) -> bodies[id]?.withSolid(body) ?: Volume.of(body) })
+    if (made === solids) return this
+    val shift = feature.faceLocations.singleOrNull()?.takeIf { feature.faceRotations.isEmpty() }
+    return withBodies(
+        made.mapValues { (id, body) ->
+            val before = bodies[id] ?: return@mapValues Volume.of(body)
+            val result = before.withSolid(body)
+            if (shift == null || (shift.body != null && shift.body != id)) result else result.afterShift(before.solid, shift, tolerance)
+        },
+    )
 }
 
 /**
@@ -2885,11 +2926,12 @@ private fun modifiedVolumes(results: Map<BodyId, Volume>) =
 
 /** The volumes [definition] moves faces of, each worked where its solid stands, [turning] carrying in what it reads in the part. */
 private fun Watched.facesMoved(part: Part, definition: FaceMoveFeature, distance: Double, turning: Turning, tolerance: Tolerance) =
-    carrying(
-        part.movedFaces(definition, distance, standing, tolerance) { throw FeatureFailure(it) }.let { moved ->
-            turning.rotated(definition.rotations, turning.located(definition.locations, moved, tolerance, ::ownOf), tolerance, ::ownOf)
-        },
-    )
+    part.movedFaces(definition, distance, standing, tolerance) { throw FeatureFailure(it) }.let { moved ->
+        turning.rotated(definition.rotations, turning.located(definition.locations, moved, tolerance, ::ownOf), tolerance, ::ownOf)
+    }.mapValues { (id, solid) ->
+        val before = standing.getValue(id)
+        Volume.of(solid, ownOf(id)).afterMove(before, definition, distance, tolerance).afterLip(before, definition, distance, tolerance)
+    }
 
 /** The volumes [definition] holds a face of [size] from another, worked where the solid with the face it moves stands. */
 private fun Watched.held(part: Part, definition: FaceConstraintFeature, size: Double, tolerance: Tolerance): Map<BodyId, Volume> {
@@ -4215,6 +4257,53 @@ private fun forkedBlend(
     return result
 }
 
+private fun applyRimBlend(
+    entry: Map.Entry<BodyId, Volume>,
+    definition: BlendFeature,
+    context: Pair<String, Tolerance>,
+    sizeAt: (FaceReference?) -> BlendSizes,
+    kernel: (Outcome<Body>) -> Body,
+): Computed? {
+    val (id, volume) = entry
+    val (named, tolerance) = context
+    val rim = volume.closed ?: return null
+    val rounded = rim.rounded(volume.solid, id, definition, named) { sizeAt(null).first }
+    return when {
+        rounded != null -> modifiedVolumes(mapOf(id to volume.withSolid(rounded)))
+        rim.consumed(id, definition) -> {
+            val next = rim.crossed(definition, sizeAt(null).first)
+            if (next == null) {
+                NOTHING_MADE
+            } else {
+                val deleted = kernel(Heals.deleteFaces(volume.solid, setOf(next), tolerance))
+                modifiedVolumes(mapOf(id to volume.withSolid(deleted)))
+            }
+        }
+        else -> rim.continuedOn(volume.solid, id, definition)?.let { edges ->
+            val made = blendContinuedRim(volume.solid, edges, definition to sizeAt(null), named to tolerance, kernel)
+            modifiedVolumes(mapOf(id to volume.withSolid(made)))
+        }
+    }
+}
+
+private fun blendContinuedRim(
+    solid: Body,
+    edges: List<Edge>,
+    blend: Pair<BlendFeature, BlendSizes>,
+    context: Pair<String, Tolerance>,
+    kernel: (Outcome<Body>) -> Body,
+): Body {
+    val (definition, sizes) = blend
+    val (named, tolerance) = context
+    val direct = definition.blendOf(solid, edges, sizes, named, tolerance)
+    if (direct is Outcome.Done || edges.size <= 1) return kernel(direct)
+    val split = edges.fold(solid) { cur, edge ->
+        val next = definition.blendOf(cur, listOf(edge), sizes, named, tolerance)
+        (next as? Outcome.Done)?.value ?: cur
+    }
+    return if (split !== solid) split else kernel(direct)
+}
+
 /** [body] with [edges] rounded or bevelled as this blend does, [size] wide, its faces named after [name]. */
 private fun BlendFeature.blendOf(body: Body, edges: List<Edge>, size: BlendSizes, name: String, tolerance: Tolerance): Outcome<Body> =
     when (shape) {
@@ -4594,3 +4683,6 @@ private fun PartEvaluator.Run.freePath(curves: PathReference.Curves, frame: Fram
 private const val UP_TO_GONE = "bring the face back, or run up to another"
 private const val UP_TO_FLAT = "run up to a flat face"
 private const val CURVED_UP_TO = "running up to a curved face is not built yet"
+
+private fun PartEvaluator.Run.driven(feature: Feature): Boolean =
+    feature.link != null || feature.id in links || feature.id in solving.links || feature.id in solving.anew

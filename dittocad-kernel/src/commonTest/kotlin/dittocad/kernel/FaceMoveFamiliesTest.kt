@@ -61,13 +61,10 @@ class FaceMoveFamiliesTest {
     private companion object {
         /**
          * An U whose one wall leans in, dragged up to where that wall reaches the notch: the top lies where it was sent,
-         * but not under its own name. Dragged far past every change of shape with leans of both signs, its outline crosses
-         * itself and the drag is refused.
+         * but not under its own name.
          */
         val LEANING = listOf(
             "misplaced 1 | leaning walls | the face dragged is not where it was sent | e.g. leaning walls: U -0000000, by 19.8564",
-            "refused 1 | leaning walls | an offset that closes faces up or turns them inside out is not built yet: with its faces " +
-                "moved, the boundary of prism.top crosses itself | e.g. leaning walls: U --0-+00+, by 96.9615",
         )
         const val LEANING_DRAGS = 209
         val BLENDS = emptyList<String>()

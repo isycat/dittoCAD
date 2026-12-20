@@ -224,9 +224,8 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, val section: 
     }
 
     /** How far up the wall from the circle [this] edge's points lie, at its ends and its extremes along the axis. */
-    private fun Edge.heights(): List<Double> =
-        (listOf(startVertex.position, endVertex.position) + withinSpan(curve.extremes(axis)).map(curve::point))
-            .map { (it - centre) dot axis * up }
+    private fun Edge.heights(): List<Double> = (listOf(startVertex.position, endVertex.position) + extremes(axis).map(curve::point))
+        .map { (it - centre) dot axis * up }
 
     companion object {
         private const val SAMPLES = 64

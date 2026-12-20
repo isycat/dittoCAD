@@ -34,7 +34,7 @@ internal fun Body.continuedEnds(edges: List<Edge>, radius: Double): Body? {
     return changed.takeIf { it.isNotEmpty() }?.let { carriedBody(this, it, emptyList()) }
 }
 
-private fun BSplineSurface.continued(us: List<Double>, vs: List<Double>, radius: Double): BSplineSurface? {
+internal fun BSplineSurface.continued(us: List<Double>, vs: List<Double>, radius: Double): BSplineSurface? {
     if (weights != null || periodU != null || periodV != null) return null
     val columns = net.first().indices.map { j -> BSplineCurve(degreeU, knotsU, net.map { it[j] }) }
     val along = columns.past(us, radius)

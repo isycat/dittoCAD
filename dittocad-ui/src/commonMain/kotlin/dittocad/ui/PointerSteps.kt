@@ -187,6 +187,9 @@ private class StepReader(
     private var heldStill = false
     private var dragged = false
     private var lastAt = 0L
+    private var lastPosition: Offset? = null
+    private var lastButtons = PointerButtons()
+    private var lastModifiers = PointerKeyboardModifiers()
 
     /**
      * How long to wait for the next event before the press under way counts as held still; null to wait for it. A press
@@ -208,6 +211,18 @@ private class StepReader(
     fun read(event: PointerEvent) {
         val change = event.changes.first()
         lastAt = change.uptimeMillis
+        val sameMove = event.type == PointerEventType.Move && unchangedMove(event)
+        if (event.type == PointerEventType.Exit) {
+            lastPosition = null
+        } else {
+            lastPosition = change.position
+            lastButtons = event.buttons
+            lastModifiers = event.keyboardModifiers
+        }
+        if (sameMove) {
+            if (steps.claimed || steps.takesMoves) event.changes.forEach { it.consume() }
+            return
+        }
         if (event.type == PointerEventType.Move) draggedPast(event)
         when (event.type) {
             PointerEventType.Move -> kept(event, steps.claimed || steps.takesMoves, wheel = false)
@@ -215,6 +230,13 @@ private class StepReader(
             PointerEventType.Enter, PointerEventType.Exit -> crossed(event)
             else -> now(event)
         }
+    }
+
+    // Compose sends synthetic zero-delta moves on layout updates; forwarding them causes feedback loops.
+    private fun unchangedMove(event: PointerEvent): Boolean {
+        val change = event.changes.first()
+        val samePlace = change.position == lastPosition && change.position == change.previousPosition
+        return samePlace && event.buttons == lastButtons && event.keyboardModifiers == lastModifiers
     }
 
     /** Keeps a move or wheel turn for the frame, merged into its kind's step, taken from what is around this where [takes]. */

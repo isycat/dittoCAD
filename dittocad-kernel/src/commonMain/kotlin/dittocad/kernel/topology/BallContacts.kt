@@ -1,13 +1,18 @@
 package dittocad.kernel.topology
 
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.IntersectionCurve
+import dittocad.kernel.geometry.OffsetSurface
 import dittocad.kernel.geometry.Pipe
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
+import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.offset
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Vec3
@@ -27,10 +32,17 @@ private fun Face.ballContact(other: Face): SurfaceIntersection.Curves? {
 
 private fun Pipe.rollsOn(support: Surface): Boolean {
     val path = spine as? IntersectionCurve ?: return false
-    if (support !is Cylinder && support !is Cone) return false
     val offsets = listOf(path.first, path.second)
-    return support.offset(radius) in offsets ||
-        ((support !is Cylinder || support.radius > radius) && support.offset(-radius) in offsets)
+    return when (support) {
+        is Cylinder -> support.offset(radius) in offsets || (support.radius > radius && support.offset(-radius) in offsets)
+        is Cone, is Plane -> support.offset(radius) in offsets || support.offset(-radius) in offsets
+        is Sphere -> support.offset(radius) in offsets || (support.radius > radius && support.offset(-radius) in offsets)
+        is Torus -> support.offset(radius) in offsets || (support.minor > radius && support.offset(-radius) in offsets)
+        is BSplineSurface -> OffsetSurface(support, radius) in offsets || OffsetSurface(support, -radius) in offsets
+        is OffsetSurface -> OffsetSurface(support.base, support.distance + radius) in offsets ||
+            OffsetSurface(support.base, support.distance - radius) in offsets
+        else -> false
+    }
 }
 
 internal fun Face.inBallSection(p: Vec3, parameter: Double, pipe: Pipe): Boolean? {

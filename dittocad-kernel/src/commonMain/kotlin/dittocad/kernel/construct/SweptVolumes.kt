@@ -193,11 +193,9 @@ internal object SweptVolumes {
             // Pushed in, a hole whose walls lie the way the face goes is empty all along them, and filled where they end.
             val kept = moved.loops.filter { it !== outer && (out || !it.coedges.all { use -> into(use.edge) }) }
             val walls = outer.coedges.associate { it.edge to wallOf.getValue(it.edge) }
-            val laid = outcomeOf {
-                // A piece of its own plane meeting it at a corner is one face with it to whoever picks it.
-                if (pieced) notOneFace(moved.name, FailureKind.UNSUPPORTED_GEOMETRY)
-                withHoles(laid(outer, OUTER), kept)
-            }
+            // A piece of its own plane meeting it at a corner is one face with it to whoever picks it.
+            if (pieced) notOneFace(moved.name, FailureKind.UNSUPPORTED_GEOMETRY)
+            val laid = outcomeOf { withHoles(laid(outer, OUTER), kept) }
             val swept = laid.orNull()?.takeIf { it.swallowed || it.body.facesAnswering(it.end).isNotEmpty() }
             return when {
                 swept != null -> swept

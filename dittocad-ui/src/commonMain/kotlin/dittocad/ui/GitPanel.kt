@@ -990,7 +990,7 @@ private fun CommitGraphItem(row: GraphRow, selected: Boolean, onClick: () -> Uni
                 Text(
                     compactDate(row.commit.dateIso),
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                    color = colors.outline,
+                    color = colors.onSurfaceVariant,
                     maxLines = 1,
                 )
             }

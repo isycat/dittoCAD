@@ -44,6 +44,7 @@ internal fun splineQuadricBranches(a: Surface, b: Surface, region: Aabb, past: D
 
 /** How many pairs were traced in a spline's parameters ([splineQuadricBranches]) and how many were left to be traced in space: counted work. */
 internal object SplineQuadricWork {
+    var knots = 0L
     var settled = 0L
     var unsettled = 0L
 }
@@ -91,8 +92,22 @@ private class InParameters(
         bends.letGoOfHalves()
     }
 
+    private enum class Pass { TRACE, CHECK_REST, TRACE_ALL }
+
+    private var pass = Pass.TRACE
+
+    // A trace that needs the spatial search discards every knot. A second pass recomputes the splits without keeping their grids.
+    private fun settled(spans: List<CrossingPiece>): Boolean {
+        if (!spans.all(::settled)) return false
+        if (pass == Pass.TRACE) return true
+        arcs.clear()
+        stops.clear()
+        pass = Pass.TRACE_ALL
+        return spans.all(::settled)
+    }
+
     private fun traced(): SurfaceIntersection.Curves? {
-        val branches = pieces()?.takeIf { it.all(::settled) }?.let { Joined(arcs, spline, ::mayEnd).branches() }?.map(::ended)
+        val branches = pieces()?.takeIf(::settled)?.let { Joined(arcs, spline, ::mayEnd).branches() }?.map(::ended)
         val found = branches?.map(::runs)?.takeIf { null !in it }?.flatMap { it.orEmpty() } ?: return null
         val reached = branches.flatMap { listOf(it.knots.first().point, it.knots.last().point) }
         return SurfaceIntersection.Curves(
@@ -284,7 +299,7 @@ private class InParameters(
             // quadric, as from a side the two touch along, and holds no curve that crosses the border; a search in
             // space leaves a cell past a border level with the other the same way.
             piece.oneSided && !spline.spanHolds(piece.patch.span.let { Vec2(it.middleU, it.middleV) }) -> true
-            monotone != null && piece.bend.isFinite() && !worthHalving(piece) -> arcsOf(piece, monotone) || stopsAt(piece) ||
+            monotone != null && resolvable(piece) && !worthHalving(piece) -> arcsOf(piece, monotone) || stopsAt(piece) ||
                 // At a corner the spline touches the quadric along a side from, the side and the curve beside it may
                 // both come to the corner, and no sign of either side is told there: it is halved towards the corner.
                 (piece.size > smallest && sideCorners.any { piece.box.contains(it.second, 0.0) } && piece.halves()?.all(::settled) == true)
@@ -292,6 +307,8 @@ private class InParameters(
             else -> stopsAt(piece)
         }.also { piece.letGoOfHalves() }
     }
+
+    private fun resolvable(piece: CrossingPiece): Boolean = piece.bend.isFinite() && piece.bend * smallest * ARC_PER_CHORD <= PIECE_BEND
 
     /** Whether the knots [piece] needs are more than its halves need together, and the one between them. */
     private fun worthHalving(piece: CrossingPiece): Boolean {
@@ -309,11 +326,44 @@ private class InParameters(
      */
     private fun arcsOf(piece: CrossingPiece, alongU: Boolean): Boolean {
         val c = if (alongU) transposed(piece.f) else piece.f
-        val found = stretchesAcross(c, piece.rounding, smallest / piece.size)?.map { (start, end) -> arc(piece, c, alongU, start, end) }
-        return found?.takeIf { null !in it }?.let {
+        val stretches = stretchesAcross(c, piece.rounding, smallest / piece.size) ?: return false
+        if (stretches.isEmpty() || deferKnots(piece)) return true
+        val found = stretches.map { (start, end) -> arc(piece, c, alongU, start, end) }
+        return found.takeIf { null !in it }?.let {
             arcs += it.filterNotNull()
             true
         } ?: false
+    }
+
+    // When the estimated knot count exceeds the coefficient count, check the remaining spans before sampling the arc.
+    private fun deferKnots(piece: CrossingPiece): Boolean {
+        if (pass == Pass.TRACE && knotsNeeded(piece) > piece.f.size * piece.f.first().size) pass = Pass.CHECK_REST
+        return pass == Pass.CHECK_REST
+    }
+
+    // Splitting only the free parameter keeps the arc's two ends and its root polynomial unchanged.
+    private fun spansOf(piece: CrossingPiece, alongU: Boolean, from: Double, to: Double): List<Pair<Double, Double>> {
+        val width = bounds.size.length
+        if (piece.size <= width) return listOf(Pair(from, to))
+        val spans = ArrayList<Pair<Double, Double>>()
+        fun visit(patch: SpanPatch, low: Double, high: Double) {
+            if (low >= to || high <= from || !patch.hull().overlaps(bounds)) return
+            val middle = (low + high) / 2
+            val (u, v) = patch.netLengths()
+            val length = if (alongU) v else u
+            if (length <= width || middle <= low || middle >= high) {
+                val start = maxOf(low, from)
+                val end = minOf(high, to)
+                val previous = spans.lastOrNull()
+                if (previous?.second == start) spans[spans.lastIndex] = previous.first to end else spans += start to end
+            } else {
+                val (first, last) = patch.halved(!alongU)
+                visit(first, low, middle)
+                visit(last, middle, high)
+            }
+        }
+        visit(piece.patch, 0.0, 1.0)
+        return spans
     }
 
     /**
@@ -342,14 +392,22 @@ private class InParameters(
         }
         val (first, last) = knotOn(from, start.side, null) to knotOn(to, end.side, null)
         knots += first
-        fill(from, first, to, last)
+        for ((low, high) in spansOf(piece, alongU, from, to)) {
+            val a = if (low == from) first else knotOn(low, null, null).also { knots += it }
+            val b = if (high == to) last else knotOn(high, null, null)
+            fill(low, a, high, b)
+            if (high != to) knots += b
+        }
         knots += last
-        if (failed || knots.any { it.across.length == 0.0 }) return null
-        return Arc(knots, piece.bend)
+        return completedArc(knots, piece.bend, failed)
     }
+
+    private fun completedArc(knots: List<ArcKnot>, bend: Double, failed: Boolean): Arc? =
+        if (failed || knots.any { it.across.length == 0.0 }) null else Arc(knots, bend)
 
     /** The knot at [s] along [piece]'s free parameter and [t] along its monotone one. */
     private fun knotAt(piece: CrossingPiece, alongU: Boolean, s: Double, t: Double): ArcKnot {
+        SplineQuadricWork.knots++
         val span = piece.patch.span
         val (x, y) = if (alongU) t to s else s to t
         val uv = Vec2(span.fromU + x * (span.toU - span.fromU), span.fromV + y * (span.toV - span.fromV))

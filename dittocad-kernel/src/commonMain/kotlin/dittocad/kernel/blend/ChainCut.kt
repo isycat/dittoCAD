@@ -2,13 +2,18 @@ package dittocad.kernel.blend
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.geometry.BSplineCurve
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.OffsetSurface
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.hermitesThrough
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
@@ -345,18 +350,38 @@ internal class ChainCut(
         across: Pair<List<Edge>, List<Edge>>,
     ): List<Face> {
         val (from, to) = span
-        val long = (0 until CURVES).map { k -> edgeAlong(curves[k], from, to, sections.first[k], sections.second[k]) }
+        val low = minOf(from, to)
+        val high = maxOf(from, to)
+        val fitted = fittedRails(stretch, curves, low, high)
+        val used = fitted ?: curves
+        val long = (0 until CURVES).map { k -> edgeAlong(used[k], from, to, sections.first[k], sections.second[k]) }
         val middle = (from + to) / 2
-        val inside = (midOfBlend(stretch, curves, middle) + (curves[1].point(middle) + curves[2].point(middle)) * HALF) * HALF
+        val inside = (midOfBlend(stretch, used, middle) + (used[1].point(middle) + used[2].point(middle)) * HALF) * HALF
         val sides = (0 until SIDES).map { k ->
-            val surface = between(curves[k], curves[k + 1], minOf(from, to)..maxOf(from, to))
-            val at = (curves[k].point(middle) + curves[k + 1].point(middle)) * HALF
+            val surface = fitted?.let { ruledSpline(it[k], it[k + 1]) } ?: between(used[k], used[k + 1], low..high)
+            val at = (used[k].point(middle) + used[k + 1].point(middle)) * HALF
             val bounds = listOf(long[k], long[k + 1], across.first[k], across.second[k])
             face(surface, at, inside, bounds, FaceName("${stretch.name.value}.${SIDE_NAMES[k]}"))
         }
         val bounds = listOf(long.first(), long.last(), across.first[SIDES], across.second[SIDES])
-        return sides + face(stretch.piece.surface, midOfBlend(stretch, curves, middle), inside, bounds, stretch.name)
+        val blendSurface = fitted?.let { ruledSpline(it.first(), it.last()) } ?: stretch.piece.surface
+        return sides + face(blendSurface, midOfBlend(stretch, used, middle), inside, bounds, stretch.name)
     }
+
+    private fun fittedRails(stretch: Stretch, curves: List<Curve>, low: Double, high: Double): List<BSplineCurve>? {
+        val piece = stretch.piece
+        val slow = piece.first.surface.let { it is BSplineSurface || it is OffsetSurface } ||
+            piece.second.surface.let { it is BSplineSurface || it is OffsetSurface }
+        val eligible = piece.radius == null && piece.surface is Ruled && high > low && (!closed || stretches.size > 1) && slow
+        return if (!eligible) {
+            null
+        } else {
+            outcomeOf { hermitesThrough(curves.map { c -> c::point to c::derivative }, low, high, tolerance.linear) }.orNull()
+        }
+    }
+
+    private fun ruledSpline(one: BSplineCurve, other: BSplineCurve): BSplineSurface =
+        BSplineSurface(one.degree, 1, one.knots, listOf(0.0, 0.0, 1.0, 1.0), one.points.zip(other.points) { p, q -> listOf(p, q) })
 
     /** The edge along [curve] between its points at [from] and [to], ending at [enter] and [leave]. */
     private fun edgeAlong(curve: Curve, from: Double, to: Double, enter: Vertex, leave: Vertex): Edge =

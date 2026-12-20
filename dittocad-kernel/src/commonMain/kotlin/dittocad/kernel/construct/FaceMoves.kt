@@ -12,10 +12,12 @@ import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.diagnostics.refusingFaults
 import dittocad.kernel.diagnostics.whileWanted
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
@@ -23,7 +25,9 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.over
+import dittocad.kernel.topology.reachable
 import dittocad.numbers.Message
 import kotlin.math.abs
 
@@ -37,6 +41,7 @@ internal object FaceMoves {
     fun moved(body: Body, face: FaceName, distance: Double, tolerance: Tolerance, ready: Ready = Ready(), going: () -> Boolean): Body =
         try {
             refusingFaults(face) {
+                movedLand(body, face, distance, tolerance)?.let { return@refusingFaults it }
                 val reach = body.runOnReach(distance)
                 val laid = ready.laid(body, reach) { body.withWallsRunOnBeside(face, tolerance, reach) }
                 // A round that fills the whole way between two walls moves with them ([slotRound]).
@@ -47,30 +52,139 @@ internal object FaceMoves {
                 }
             }
         } catch (refused: FailureException) {
-            val unsupported = refused.failure.kind == FailureKind.UNSUPPORTED_GEOMETRY && refused.failure.trace == null
-            if (unsupported && body.faceCalled(face)?.surface is Plane) {
-                whileWanted(going)
-                stepped(body, face, distance, tolerance)?.let { return it }
-                ClosingPlanes(body, tolerance).moved(face, distance)?.let { return it }
-            }
-            arranged(Move(body, face, distance, tolerance, going), refused)?.let { return it }
-            // A cylinder that is no fillet, refused every other way, is stepped where it leaves the faces it ran smoothly into.
-            steppedCylinder(body, face, distance, tolerance, unsupported)?.let { return it }
-            // A face of a loop where the surface crosses itself, or one meeting another in a knife edge, is refused as
-            // that, whatever gave way first but a fault of the kernel's own, kept with where it was (decisions 12 and 21).
-            val cause = refused.failure.takeIf { it.kind != FailureKind.INVALID_INPUT && it.trace == null }
-                ?.let { body.crossingRefusal(face, tolerance) ?: body.knifeEdgeRefusal(face) }
-            throw cause?.let(::FailureException) ?: refused
+            recoverMove(Move(body, face, distance, tolerance, going), refused, ready)
         }
 
-    // A cylinder that is no fillet, whose every sharp wall is a plane its step leaves put (across its axis or through
-    // it), stepped once every other way has refused it as unsupported; null for any other face, or where it cannot be.
-    private fun steppedCylinder(body: Body, name: FaceName, distance: Double, tolerance: Tolerance, unsupported: Boolean): Body? =
-        if (unsupported && plainCylinder(body, name, tolerance)) {
-            outcomeOf { stepped(body, name, distance, tolerance) }.orNull()
+    private fun recoverMove(move: Move, refused: FailureException, ready: Ready): Body = with(move) {
+        val unsupported = refused.failure.kind == FailureKind.UNSUPPORTED_GEOMETRY && refused.failure.trace == null
+        preBoundaryMove(move, refused, unsupported)?.let { return it }
+        knifeEdgeAtBoundary(move, refused)?.let { throw FailureException(it) }
+        val recovered = atBoundary(refused, ready) ?: if (ready.originalOutline) curvedSlab(refused) else null
+        if (recovered != null) return recovered
+        // A face of a loop where the surface crosses itself, or one meeting another in a knife edge, is refused as
+        // that, whatever gave way first but a fault of the kernel's own, kept with where it was (decisions 12 and 21).
+        val cause = refused.failure.takeIf { it.kind != FailureKind.INVALID_INPUT && it.trace == null }
+            ?.let { body.crossingRefusal(face, tolerance) ?: body.knifeEdgeRefusal(face) }
+        throw cause?.let(::FailureException) ?: refused
+    }
+
+    private fun knifeEdgeAtBoundary(move: Move, refused: FailureException) =
+        if (move.distance > 0.0 && refused.failure.kind != FailureKind.INVALID_INPUT && refused.failure.trace == null) {
+            move.body.knifeEdgeRefusal(move.face)
         } else {
             null
         }
+
+    private fun preBoundaryMove(move: Move, refused: FailureException, unsupported: Boolean): Body? = with(move) {
+        steppedPlane(unsupported)
+            ?: arranged(move, refused)
+            ?: steppedRound(unsupported)
+            ?: sector(refused)
+    }
+
+    // Removing rounds or filling holes changes the outline a step would sweep.
+    private fun Move.atBoundary(refused: FailureException, ready: Ready): Body? =
+        closedBall(refused) ?: if (ready.originalOutline) carried(refused) else null
+
+    private fun Move.carried(refused: FailureException): Body? {
+        if (refused.failure.trace != null || refused.failure.kind == FailureKind.INVALID_INPUT) return null
+        val picked = body.faceCalled(face) ?: return null
+        whileWanted(going)
+        return outcomeOf {
+            when (picked.surface) {
+                is Cylinder -> RadialStep(body, picked, tolerance).carried(distance)
+                    ?: ProjectedBands(body, picked, tolerance).moved(distance)
+                is Plane -> SteppedPlane(body, picked, tolerance).carried(picked.normalAt(picked.edges.first().midpoint) * distance)
+                else -> null
+            }
+        }.orNull()
+    }
+
+    private fun Move.closedBall(refused: FailureException): Body? {
+        if (refused.failure.trace != null) return null
+        val picked = body.faceCalled(face)?.takeIf { it.surface is Sphere } ?: return null
+        return outcomeOf { RoundCorner(body, tolerance).joined(picked, distance) }.orNull()
+    }
+
+    private fun Move.curvedSlab(refused: FailureException): Body? {
+        val picked = body.faceCalled(face) ?: return null
+        if (!allowsCurvedSlab(picked, refused)) return null
+        whileWanted(going)
+        return CurvedOffsetSlab.moved(body, face, distance, tolerance)
+    }
+
+    private fun Move.allowsCurvedSlab(picked: Face, refused: FailureException): Boolean {
+        val failure = refused.failure
+        val blockedMessage = failure.message.startsWith(FACE_CLOSES) || "opens a hole through the solid" in failure.message
+        if (failure.trace != null || picked.ofNoArea() || blockedMessage) return false
+        if (failure.kind == FailureKind.INVALID_INPUT && picked.surface !is BSplineSurface) return false
+        return Rounds.roundOf(body, face, tolerance.over(body))?.takeUnless { it.arc.sweep.isNaN() } == null
+    }
+
+    private fun Move.steppedPlane(unsupported: Boolean): Body? {
+        if (!unsupported || body.faceCalled(face)?.surface !is Plane) return null
+        whileWanted(going)
+        return stepped(body, face, distance, tolerance) ?: ClosingPlanes(body, tolerance).moved(face, distance)
+    }
+
+    private fun movedLand(body: Body, face: FaceName, distance: Double, tolerance: Tolerance): Body? {
+        val picked = body.faceCalled(face) ?: return null
+        if (picked.loops.isEmpty()) return ClosedSurface(body, tolerance).moved(picked, distance)
+        fun meridian() = outcomeOf { MeridianSteps(body, tolerance).moved(face, distance) }.orNull()
+        fun projected() = outcomeOf { ProjectedBands(body, picked, tolerance).moved(distance) }.orNull()
+        return when (picked.surface) {
+            is Plane -> CrossedTeeth(body, tolerance).moved(picked, distance)
+                ?: outcomeOf { CrossingStrips(body, picked, tolerance).moved(distance) }.orNull()
+                ?: outcomeOf { TrimmedBevels(body, picked, tolerance).moved(distance) }.orNull()
+            is Cylinder -> meridian() ?: cylindricalLand(body, picked, distance, tolerance)
+            is Cone -> outcomeOf { ChamferSector(body, tolerance).closed(picked, distance) }.orNull()
+                ?: outcomeOf { ConeCorner(body, tolerance).moved(picked, distance) }.orNull() ?: meridian() ?: projected()
+            is Torus -> projected()
+            else -> null
+        }
+    }
+
+    private fun cylindricalLand(body: Body, picked: Face, distance: Double, tolerance: Tolerance): Body? {
+        val face = picked.name
+        val direct = turnedEnd(body, picked, distance, tolerance)
+            ?: CrestLand(body, tolerance).moved(picked, distance)
+            ?: SlotEnd(body, tolerance).moved(picked, distance)
+            ?: LoweredTip(body, tolerance).moved(picked, distance)
+            ?: CrossedRidges(body, tolerance).moved(face, distance)
+        if (direct != null) return direct
+        if (distance <= tolerance.linear) return null
+        return SplineFlanks(body, tolerance).raised(face, distance) ?: TangentLand(body, tolerance).raised(face, distance)
+            ?: openMitre(body, face, distance, tolerance)
+    }
+
+    private fun turnedEnd(body: Body, picked: Face, distance: Double, tolerance: Tolerance): Body? {
+        if (distance >= 0.0 || picked.loops.size != 2) return null
+        return outcomeOf {
+            val fit = tolerance.over(body)
+            if (picked.forward) TurnedEnds(body, picked, fit).moved(distance) else CrossBore(body, picked, fit).widened(distance)
+        }.orNull()
+    }
+
+    private fun Move.sector(refused: FailureException): Body? {
+        if (refused.failure.kind != FailureKind.INVALID_INPUT || refused.failure.trace != null) return null
+        whileWanted(going)
+        return body.raisedSector(face, distance, tolerance)
+    }
+
+    private fun Move.steppedRound(unsupported: Boolean): Body? {
+        if (!unsupported) return null
+        whileWanted(going)
+        val picked = body.faceCalled(face) ?: return null
+        val direct = when {
+            picked.surface is BSplineSurface -> outcomeOf { ExtrudedSteps(body, picked, tolerance).moved(distance) }.orNull()
+            picked.surface is Cone -> outcomeOf { SlidCorners(body, picked, tolerance).moved(distance) }.orNull()
+            plainCylinder(body, face, tolerance) -> outcomeOf { RadialStep(body, picked, tolerance).moved(distance) }.orNull()
+            picked.surface is Cylinder -> outcomeOf { RadialStep(body, picked, tolerance).pastGrooves(distance) }.orNull()
+            else -> null
+        }
+        return direct ?: outcomeOf { NormalSteps(body, picked, tolerance).moved(distance) }.orNull()
+            ?: outcomeOf { RimSections(body, picked, tolerance).moved(distance) }.orNull()
+    }
 
     private fun plainCylinder(body: Body, name: FaceName, tolerance: Tolerance): Boolean {
         val face = body.faceCalled(name) ?: return false
@@ -91,7 +205,7 @@ internal object FaceMoves {
         val face = body.faceCalled(name) ?: return null
         val edge = face.edges.firstOrNull() ?: return null
         return when (face.surface) {
-            is Cylinder -> RadialStep(body, face, tolerance).moved(distance)
+            is Cylinder -> RadialStep(body, face, tolerance).moved(distance) ?: RimSections(body, face, tolerance).moved(distance)
             is Plane -> SteppedPlane(body, face, tolerance).moved(face.normalAt(edge.midpoint) * distance)
             else -> null
         }
@@ -101,7 +215,7 @@ internal object FaceMoves {
      * What a move of one face of one body makes ready whatever its distance, kept from one trial move to the next: the
      * body with the fillets beside the face off, and with the holes beside it filled, each with what its own moves keep.
      */
-    class Ready {
+    class Ready(val originalOutline: Boolean = true) {
         private var bare: Lazy<Outcome<Rounds.Sharp>>? = null
         private var plugged: Lazy<Bores.Filled?>? = null
         private var rounds: Lazy<Boolean>? = null
@@ -110,10 +224,10 @@ internal object FaceMoves {
         private val run = LinkedHashMap<Double, Body>()
 
         // Each way of preparing the body keeps its own moves.
-        val under: Ready by lazy { Ready() }
-        val ridden: Ready by lazy { Ready() }
-        val within: Ready by lazy { Ready() }
-        val pinned: Ready by lazy { Ready() }
+        val under: Ready by lazy { Ready(false) }
+        val ridden: Ready by lazy { Ready(false) }
+        val within: Ready by lazy { Ready(false) }
+        val pinned: Ready by lazy { Ready(false) }
 
         fun sharp(make: () -> Outcome<Rounds.Sharp>): Outcome<Rounds.Sharp> = (bare ?: lazyOf(make()).also { bare = it }).value
 
@@ -189,8 +303,10 @@ internal object FaceMoves {
 
     private fun movedSo(move: Move, ready: Ready): Body = with(move) {
         movable(body, face)
+        if (body.faceCalled(face)?.surface is Cylinder) RoundLand(body, tolerance).moved(face, distance)?.let { return it }
         ClosingBores(body, tolerance).moved(face, distance) ?: outcomeOf { movedOpen(move, ready) }.let { made ->
             made.orNull() ?: vanished(move) ?: WidenedBoss.moved(move.body, move.face, move.distance, move.tolerance)
+                ?: BoreTeeth(move.body, move.tolerance).moved(move.face, move.distance)
                 ?: DeepenedGrooves.moved(move.body, move.face, move.distance, move.tolerance) ?: made.orFail()
         }
     }
@@ -211,9 +327,30 @@ internal object FaceMoves {
         Rounds.roundOf(body, face, tolerance.over(body))?.takeUnless { it.arc.sweep.isNaN() }?.let { round ->
             val radius = round.radiusMovedBy(distance)
             if (radius <= tolerance.linear) return closed(body, round, tolerance)
-            return grown(body, round, radius, Rounds.resize(body, setOf(face), radius, tolerance))
+            joinedGroove(move, round, radius)?.let { return it }
+            BoreRow(body, radius, tolerance.over(body)).grown(round)?.let { return grown(body, round, radius, Outcome.Done(it)) }
+            val resized = Rounds.resize(body, setOf(face), radius, tolerance)
+            val chosen = if (resized is Outcome.Done || round.chain.none { it != round.face }) {
+                resized
+            } else {
+                Rounds.resize(body, setOf(face), radius, tolerance, alone = true).takeIf { it is Outcome.Done } ?: resized
+            }
+            return grown(body, round, radius, chosen)
         }
         ClosingRings(body, tolerance).moved(face, distance) ?: alongWalls(move, ready)
+    }
+
+    private fun joinedGroove(move: Move, round: Round, radius: Double): Body? = with(move) {
+        if (radius <= round.radius || round.chain.any { it != round.face }) return null
+        val picked = body.faceCalled(face) ?: return null
+        outcomeOf {
+            val fit = tolerance.over(body)
+            when (picked.surface) {
+                is Torus -> WiderRing(body, picked, fit).grown(radius)
+                is Cylinder -> PairedGroove(body, fit).moved(picked, distance)
+                else -> null
+            }
+        }.orNull()
     }
 
     private fun alongWalls(move: Move, ready: Ready): Body = with(move) {
@@ -458,10 +595,9 @@ internal object FaceMoves {
      * Pieces that meet only at a corner are one face as well, as a nut's chamfer where its circle touches each flat:
      * moved alone, one would lie parallel to the next and meet it nowhere.
      */
-    private fun piecesOf(body: Body, face: Face, tolerance: Tolerance): Set<FaceName> {
+    fun piecesOf(body: Body, face: Face, tolerance: Tolerance, atCorner: Map<Vertex, List<Face>> = body.facesAt): Set<FaceName> {
         val facesOf = facesOfEdges(body)
         val cornersOf = { of: Face -> of.edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinct() }
-        val atCorner = body.faces.flatMap { other -> cornersOf(other).map { it to other } }.groupBy({ it.first }, { it.second })
         val joined = { piece: Face ->
             val across = piece.edges.flatMap { edge ->
                 facesOf.getValue(edge).filter { other ->
@@ -476,10 +612,7 @@ internal object FaceMoves {
                 }
             }
         }
-        val pieces = generateSequence(setOf(face) to setOf(face)) { (known, fresh) ->
-            (fresh.flatMap(joined).toSet() - known).takeIf { it.isNotEmpty() }?.let { (known + it) to it }
-        }.last().first
-        return pieces.mapTo(LinkedHashSet()) { it.name }
+        return reachable(face, joined).mapTo(LinkedHashSet()) { it.name }
     }
 
     /**

@@ -1,5 +1,8 @@
 package dittocad.kernel.construct
 
+import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.geometry.BSplineCurve
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
@@ -10,10 +13,12 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.branchNear
+import dittocad.kernel.geometry.hermitesThrough
 import dittocad.kernel.geometry.meetingThrough
 import dittocad.kernel.geometry.nearest
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
@@ -23,6 +28,9 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
 
 /**
  * The wall a shell keeps at an edge where two kept faces meet hollow-side in, for an edge across which no plane cuts
@@ -40,13 +48,153 @@ internal class CornerFills(private val thickness: Double, private val tolerance:
 
     /** The wedge at [e] between [a] and [b], or null where their surfaces do not meet beside it. */
     fun fill(e: Edge, a: Side, b: Side, name: String): Body? {
-        val reach = reachOf(e, a, b) ?: return null
-        val meet = curveThrough(a.surface, b.surface, reach.region, listOf(reach.through)) ?: return null
-        val at = reach.ends.map { e.curve.point(it) }
-        val caps = reach.ends.indices.mapNotNull { k -> across(at[k], toward(e, a, k), toward(e, b, k), e.curve.derivative(reach.ends[k])) }
-        val meetAt = caps.indices.mapNotNull { k -> crossing(meet, caps[k], reach.guesses[k])?.let(::Vertex) }
-        val meeting = meetAt.takeIf { it.size == 2 && caps.size == 2 }?.let { between(meet, it[0], it[1]) } ?: return null
-        return built(e, Corner(a, b, reach, caps, meetAt, meeting), name)
+        val exact = reachOf(e, a, b)?.let { reach ->
+            val meet = curveThrough(a.surface, b.surface, reach.region, listOf(reach.through)) ?: return@let null
+            val at = reach.ends.map { e.curve.point(it) }
+            val caps = reach.ends.indices.mapNotNull { k ->
+                across(at[k], toward(e, a, k), toward(e, b, k), e.curve.derivative(reach.ends[k]))
+            }
+            val meetAt = caps.indices.mapNotNull { k -> crossing(meet, caps[k], reach.guesses[k])?.let(::Vertex) }
+            val meeting = meetAt.takeIf { it.size == 2 && caps.size == 2 }?.let { between(meet, it[0], it[1]) } ?: return@let null
+            built(e, Corner(a, b, reach, caps, meetAt, meeting), name)
+        }
+        return exact ?: sweptFill(e, a, b, name)
+    }
+
+    /** Direct 3- or 4-rail ruled [BSplineSurface] corner wedge marched along [e] by 3x3 Newton when tracing fails. */
+    private fun sweptFill(e: Edge, a: Side, b: Side, name: String): Body? {
+        if (e.isClosed || (a.bottom == null && b.bottom == null)) return null
+        val from = min(e.start, e.end)
+        val to = max(e.start, e.end)
+        if (to - from <= tolerance.linear) return null
+        return SweptFill(e, a, b, from..to, name).build()
+    }
+
+    private inner class SweptFill(
+        private val e: Edge,
+        private val a: Side,
+        private val b: Side,
+        spanRange: ClosedFloatingPointRange<Double>,
+        private val name: String,
+    ) {
+        private val from = spanRange.start
+        private val to = spanRange.endInclusive
+        private val span = to - from
+        private val midU = (from + to) * 0.5
+        private val stepH = span * sqrt(tolerance.linear / max(span, 1.0)).coerceIn(1e-6, 1e-3)
+
+        fun build(): Body? {
+            val s0 = sectionAt(from) ?: return null
+            val sMid = sectionAt(midU) ?: return null
+            val checkShares = listOf(0.25, 0.75, 1.0)
+            if (checkShares.any { sectionAt(from + span * it) == null }) return null
+            val midT = e.curve.derivative(midU)
+            val flip = ((sMid[1] - sMid[0]) cross (sMid.last() - sMid[0])) dot midT < 0.0
+            val rails = fitRails(s0, flip)
+            return assembleBody(rails)
+        }
+
+        private fun sectionAt(t: Double): List<Vec3>? {
+            val p = e.curve.point(t)
+            val along = e.curve.derivative(t).takeIf { it.length > tolerance.linear }?.normalized()
+            val q = along?.let { dir -> guess(e, a, b, t)?.let { convergeMeeting(p, dir, it) } } ?: return null
+            val pts = buildList {
+                add(p)
+                a.bottom?.let { add(it.point(t)) }
+                add(q)
+                b.bottom?.let { add(it.point(t)) }
+            }
+            return pts.takeUnless { list -> list.indices.any { i -> list[i].distanceTo(list[(i + 1) % list.size]) <= tolerance.linear } }
+        }
+
+        private fun convergeMeeting(p: Vec3, along: Vec3, seed: Vec3): Vec3? {
+            val surfA = a.surface
+            val surfB = b.surface
+            var q = seed
+            val maxSteps = 10
+            var step = 0
+            while (step < maxSteps) {
+                val f1 = surfA.signedDistance(q)
+                val f2 = surfB.signedDistance(q)
+                val f3 = (q - p) dot along
+                if (abs(f1) <= tolerance.linear && abs(f2) <= tolerance.linear && abs(f3) <= tolerance.linear) break
+                val na = surfA.normal(surfA.parameters(q))
+                val nb = surfB.normal(surfB.parameters(q))
+                val c1 = nb cross along
+                val det = na dot c1
+                if (abs(det) <= tolerance.angular) return null
+                q -= (c1 * f1 + (along cross na) * f2 + (na cross nb) * f3) / det
+                step++
+            }
+            val maxErr = tolerance.linear * 4.0
+            return q.takeIf { abs(surfA.signedDistance(it)) <= maxErr && abs(surfB.signedDistance(it)) <= maxErr }
+        }
+
+        private fun fitRails(s0: List<Vec3>, flip: Boolean) = hermitesThrough(
+            (0 until s0.size).map { idx ->
+                val eval = { t: Double ->
+                    val raw = sectionAt(t) ?: s0
+                    val ordered = if (!flip) raw else listOf(raw[0]) + raw.drop(1).asReversed()
+                    ordered[idx]
+                }
+                val deriv = { t: Double ->
+                    val lo = max(from, t - stepH)
+                    val hi = min(to, t + stepH)
+                    (eval(hi) - eval(lo)) / (hi - lo)
+                }
+                eval to deriv
+            },
+            from,
+            to,
+            tolerance.linear,
+        )
+
+        private fun assembleBody(rails: List<BSplineCurve>): Body? {
+            val kCount = rails.size
+            val vStart = rails.map { Vertex(it.point(from)) }
+            val vEnd = rails.map { Vertex(it.point(to)) }
+            val longEdges = (0 until kCount).map { i -> Edge(rails[i], from, to, vStart[i], vEnd[i]) }
+            val startCaps = (0 until kCount).map { i -> segment(vStart[i], vStart[(i + 1) % kCount]) }
+            val endCaps = (0 until kCount).map { i -> segment(vEnd[i], vEnd[(i + 1) % kCount]) }
+            val center = rails.fold(Vec3.ZERO) { acc, r -> acc + r.point(midU) } / kCount.toDouble()
+            val sides = (0 until kCount).map { i ->
+                val j = (i + 1) % kCount
+                val net = rails[i].points.zip(rails[j].points) { u, v -> listOf(u, v) }
+                val cubicDegree = 3
+                val surf = BSplineSurface(cubicDegree, 1, rails[i].knots, listOf(0.0, 0.0, 1.0, 1.0), net)
+                val mp = surf.point(Vec2(midU, 0.5))
+                val fwd = (surf.normal(Vec2(midU, 0.5)) dot (mp - center)) > 0.0
+                val coedges = listOf(
+                    Coedge(longEdges[i], true),
+                    Coedge(endCaps[i], true),
+                    Coedge(longEdges[j], false),
+                    Coedge(startCaps[i], false),
+                )
+                val loop = Loop(coedges)
+                Face(surf, fwd, listOf(if (fwd) loop else loop.reversed()), FaceName("$name.s$i"))
+            }
+            val nLow = ((vStart[1].position - vStart[0].position) cross (vStart.last().position - vStart[0].position)).normalized()
+            val lowCap = Face(
+                Plane(Frame.fromZ(vStart[0].position, -nLow)),
+                true,
+                listOf(Loop(startCaps.map { Coedge(it, true) }).reversed()),
+                FaceName("$name.low"),
+            )
+            val nHigh = ((vEnd[1].position - vEnd[0].position) cross (vEnd.last().position - vEnd[0].position)).normalized()
+            val highCap = Face(
+                Plane(Frame.fromZ(vEnd[0].position, nHigh)),
+                true,
+                listOf(Loop(endCaps.map { Coedge(it, true) })),
+                FaceName("$name.high"),
+            )
+            val made = Body(listOf(lowCap, highCap) + sides)
+            return made.takeIf { BodyCheck.findings(it, tolerance).isEmpty() }
+        }
+
+        private fun segment(u: Vertex, v: Vertex): Edge {
+            val d = v.position - u.position
+            return Edge(Line(u.position, d.normalized()), 0.0, d.length, u, v)
+        }
     }
 
     /** Where a wedge's corner is guessed and searched for, and the plane at each end of the edge it is cut off by. */

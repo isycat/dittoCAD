@@ -20,9 +20,9 @@ import kotlin.math.abs
  * of its loops one edge on a line that starts and ends at one corner. It touches its body at those corners alone, and
  * takes no part in where they are: the faces round each place it, and the face goes with them, still of no area.
  */
-internal fun Face.ofNoArea(): Boolean = loops.all { loop ->
-    loop.coedges.singleOrNull()?.edge?.let { it.isClosed && it.curve is Line } ==
-        true
+internal fun Face.ofNoArea(): Boolean = loops.isNotEmpty() && loops.all { loop ->
+    val point = loop.coedges.singleOrNull()?.edge
+    point != null && point.isClosed && point.curve is Line
 }
 
 /**

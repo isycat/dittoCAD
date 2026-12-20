@@ -1,5 +1,6 @@
 package dittocad.kernel
 
+import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.EdgeCrossings
@@ -8,6 +9,7 @@ import dittocad.kernel.construct.Shells
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -43,6 +45,31 @@ class EdgeCrossingsTest {
         val loop = narrow.faceNamed(FaceName("box.top"))!!.loops.single { loop -> loop.coedges.all { it.edge.curve is Circle } }
         val both = Face(top.surface, top.forward, top.loops + loop, top.name)
         return Body(wide.faces.map { if (it === top) both else it } + narrow.faces.single { it.surface is Cylinder })
+    }
+
+    @Test
+    fun circularTrimsCanCrossWhereBothWallsAreTangentToThePlane() {
+        fun rounded(x: Double, radius: Double, name: String): Body {
+            val body = holed(x, radius, name)
+            val mouth = body.faceNamed(FaceName("box.top"))!!.edges.single { it.curve is Circle }
+            return Blends.fillet(body, listOf(mouth), 0.8, name + "rim").orThrow()
+        }
+        val wide = rounded(20.0, 7.0, "wide")
+        val top = wide.faceNamed(FaceName("box.top"))!!
+        fun crossing(gap: Double, count: Int): Pair<Boolean, Long> {
+            val narrow = rounded(20.0 + 7.8 + 3.8 + gap, 3.0, "narrow")
+            val small = narrow.faceNamed(top.name)!!.loops.single { it.coedges.all { use -> use.edge.curve is Circle } }
+            val both = Face(top.surface, top.forward, top.loops + small, top.name)
+            val far = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (100.0 * it), "far$it").faces }
+            val combined = Body((wide.faces - top) + both + narrow.faces.single { it.surface is Torus } + far)
+            val check = EdgeCrossings(tolerance)
+            return (check.of(combined, listOf(both)) != null) to check.asked
+        }
+        val hit = crossing(-0.1, 10)
+        assertTrue(hit.first)
+        assertEquals(hit, crossing(-0.1, 1000))
+        assertTrue(!crossing(0.0, 10).first)
+        assertTrue(!crossing(0.1, 10).first)
     }
 
     private fun said(body: Body) = BodyCheck.findings(body, tolerance).map { it.message }

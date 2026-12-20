@@ -104,7 +104,7 @@ base.face14	-0.05	OK	0
 base.face14	0.05	OK	0
 base.face15	-0.05	OK	0
 base.face15	0.05	OK	0
-base.face16	-0.05	NO	0
+base.face16	-0.05	OK	0
 base.face16	0.05	OK	100
 base.face17	-0.05	OK	0
 base.face17	0.05	OK	0
@@ -160,7 +160,7 @@ base.face4	-0.05	OK	0
 base.face4	0.05	OK	0
 base.face40	-0.05	OK	0
 base.face40	0.05	OK	0
-base.face41	-0.05	NO	0
+base.face41	-0.05	OK	0
 base.face41	0.05	OK	0
 base.face42	-0.05	OK	0
 base.face42	0.05	OK	0

@@ -15,37 +15,24 @@ import dittocad.kernel.topology.Vertex
  */
 internal fun tangentChains(body: Body, edges: List<Edge>, joins: (Edge) -> Boolean = { true }): List<Edge> {
     if (edges.isEmpty()) return edges
-    val links = Links(body)
     val chained = LinkedHashSet(edges)
     val waiting = ArrayDeque(edges.filterNot(Edge::isClosed))
     while (waiting.isNotEmpty()) {
         val edge = waiting.removeFirst()
-        listOf(edge.startVertex, edge.endVertex).mapNotNull { links.next(edge, it) }.filter { joins(it) && chained.add(it) }
+        listOf(edge.startVertex, edge.endVertex).mapNotNull { body.continuation(edge, it) }
+            .filter { joins(it) && chained.add(it) }
             .forEach(waiting::add)
     }
     return chained.toList()
 }
 
-/** The edges and faces of [body] round each vertex and edge, to find what an edge runs on into. */
-private class Links(body: Body) {
-    private val facesOf = LinkedHashMap<Edge, MutableList<Face>>().apply {
-        body.faces.forEach { face -> face.edges.forEach { getOrPut(it, ::ArrayList) += face } }
-    }
-    private val atVertex = LinkedHashMap<Vertex, MutableList<Edge>>().apply {
-        body.edges.forEach { edge ->
-            getOrPut(edge.startVertex, ::ArrayList) += edge
-            if (!edge.isClosed) getOrPut(edge.endVertex, ::ArrayList) += edge
-        }
-    }
-
-    /** The one edge [edge] runs on into at [vertex], its faces going on too; null where none does, or more than one. */
-    fun next(edge: Edge, vertex: Vertex): Edge? {
-        val out = leaving(edge, vertex)
-        val sides = facesOf[edge].orEmpty()
-        return atVertex[vertex].orEmpty().filter {
-            it !== edge && !it.isClosed && runsOn(out, leaving(it, vertex)) && continues(sides, facesOf[it].orEmpty(), vertex)
-        }.singleOrNull()
-    }
+// A branch stops the chain even when only one of its continuations is selected.
+private fun Body.continuation(edge: Edge, vertex: Vertex): Edge? {
+    val out = leaving(edge, vertex)
+    val sides = facesOn(edge)
+    return edgesEnding(vertex).filter {
+        it !== edge && !it.isClosed && runsOn(out, leaving(it, vertex)) && continues(sides, facesOn(it), vertex)
+    }.singleOrNull()
 }
 
 /** Whether an edge leaving a vertex [out] runs on into one leaving it [other]: they leave it in opposite directions. */

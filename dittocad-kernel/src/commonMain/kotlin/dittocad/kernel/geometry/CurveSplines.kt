@@ -178,7 +178,7 @@ internal fun hermiteThrough(
  * of it, its direction there at each, all cut at the same places: a span halved until each lies within [tolerance] of
  * its curve at the span's middle and quarters, or it is [SMALLEST_SPAN] of the whole long.
  */
-private fun hermitesThrough(
+internal fun hermitesThrough(
     curves: List<Pair<(Double) -> Vec3, (Double) -> Vec3>>,
     from: Double,
     to: Double,
@@ -213,26 +213,6 @@ private fun hermitesThrough(
     return curves.map { curve ->
         BSplineCurve(CUBIC, knots, listOf(curve.first(from)) + cuts.zipWithNext { a, b -> piece(curve, a, b) }.flatten())
     }
-}
-
-/**
- * [this] ruled surface from [from] to [to] along its curves, and [across] its rulings, as a B-spline over the same
- * parameters, cubic along the curves and straight across: both curves fitted within [tolerance], cut at the same places,
- * [breaks] among them, where the fit takes the curves' points and directions as they are, and joined point to point,
- * each ruling carried on straight to the ends of [across].
- */
-internal fun Ruled.asSpline(
-    from: Double,
-    to: Double,
-    tolerance: Double,
-    breaks: List<Double> = emptyList(),
-    across: ClosedFloatingPointRange<Double> = 0.0..1.0,
-): BSplineSurface {
-    val rails = listOf(first::point to first::derivative, second::point to second::derivative)
-    val (one, other) = hermitesThrough(rails, from, to, tolerance, breaks)
-    val (low, high) = across.start to across.endInclusive
-    val net = one.points.zip(other.points) { a, b -> listOf(a + (b - a) * low, a + (b - a) * high) }
-    return BSplineSurface(CUBIC, 1, one.knots, listOf(low, low, high, high), net)
 }
 
 // The weighed coordinates of a control point, and where its weight is among them.

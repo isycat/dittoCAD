@@ -2,6 +2,7 @@ package dittocad.kernel.check
 
 import dittocad.kernel.Tasks
 import dittocad.kernel.boolean.overlapping
+import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
@@ -169,7 +170,7 @@ internal class EdgeCrossings(private val tolerance: Tolerance) {
                     // A crossing lies on the surface within a tolerance, and within [ON] tolerances of the box the edges share.
                     if (misses(it.surface, first.box, second.box, tolerance.linear * (ON + 1.0))) return@let null
                     sought++
-                    crossing(first, second, it)
+                    crossing(first, second, it) ?: if (face.surface is Plane) circularCrossing(first, second, tolerance) else null
                 }?.let { Crossing(it, face, first, second, listOfNotNull(walls[i], wall)) }
                     ?.takeUnless { met -> known.crossedBefore(met.at, met.walls).also { carried = carried || it } }
             }
@@ -257,4 +258,28 @@ internal fun misses(surface: Surface, a: Aabb, b: Aabb, margin: Double): Boolean
     val dy = my - hy
     val dz = mz - hz
     return abs(surface.signedDistance(mx, my, mz)) > sqrt(dx * dx + dy * dy + dz * dz) + margin
+}
+
+// At a tangent wall the two arcs can cross without either changing sides of the other wall.
+private fun circularCrossing(first: Edge, second: Edge, tolerance: Tolerance): Vec3? {
+    val a = first.curve as? Circle ?: return null
+    val b = second.curve as? Circle ?: return null
+    val delta = b.frame.origin - a.frame.origin
+    val axis = a.frame.z
+    if ((axis cross b.frame.z).length > tolerance.angular || abs(delta dot axis) > tolerance.linear) return null
+    val across = delta - axis * (delta dot axis)
+    val d = across.length
+    val reach = a.radius + b.radius
+    val inside = abs(a.radius - b.radius)
+    if (d >= reach - tolerance.linear || d <= inside + tolerance.linear) return null
+    val along = across / d
+    val middle = a.frame.origin + along * ((d + reach * ((a.radius - b.radius) / d)) / 2)
+    val height = sqrt((reach - d) * (reach + d) * (d - inside) * (d + inside)) / (2 * d)
+    val offset = (axis cross along) * height
+    fun insideArc(edge: Edge, p: Vec3): Boolean {
+        val on = edge.distanceTo(p) <= tolerance.linear
+        val away = min(edge.startVertex.position.distanceTo(p), edge.endVertex.position.distanceTo(p)) > tolerance.linear
+        return on && (edge.isClosed || away)
+    }
+    return listOf(middle + offset, middle - offset).firstOrNull { insideArc(first, it) && insideArc(second, it) }
 }

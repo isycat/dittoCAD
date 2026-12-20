@@ -6,8 +6,8 @@ import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
-import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
@@ -48,7 +48,7 @@ class CurvedEdgeChamferTest {
         }
         assertEquals(1, rim.size, "one rim where the post meets its cap")
         val chamfered = Blends.chamfer(capped, rim, distance, "c").orThrow()
-        assertTrue(chamfered.faces.any { it.surface is Ruled }, "the chamfer rules straight between its contacts")
+        assertTrue(chamfered.faces.any { it.surface is Cone }, "the chamfer rules straight between its contacts as a cone")
         // On the cylinder the contact lies the distance down the post; on the ball, the distance from the rim, a chord
         // of the ball's meridian. Between them the solid is a frustum; above, a cap of the ball; below, the post.
         val onBall = atan2(height - centre, radius) + 2 * asin(distance / (2 * ball))

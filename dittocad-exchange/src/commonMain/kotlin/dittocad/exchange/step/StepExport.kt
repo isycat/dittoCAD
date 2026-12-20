@@ -427,7 +427,7 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
         is Circle -> w.add("CIRCLE", "''", placement(curve.frame), real(curve.radius))
         is Ellipse -> w.add("ELLIPSE", "''", placement(curve.frame), real(curve.major), real(curve.minor))
         is BSplineCurve -> exact(curve)
-        else -> bSpline(cubicFit(curve, edge.start, edge.end, tolerance.linear / 2))
+        else -> bSpline(cubicFit(curve, edge.start, edge.end, maxOf(tolerance.linear, fit, held) / 2))
     }
 
     private fun bSpline(fit: CubicFit): String = w.add(

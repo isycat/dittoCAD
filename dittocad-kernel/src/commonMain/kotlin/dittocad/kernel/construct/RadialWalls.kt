@@ -35,7 +35,7 @@ internal class RadialWalls(
 
     private fun replace(wall: Face, edge: Edge, path: List<Coedge>): Boolean {
         val rim = wall.loops.map { loop -> Loop(loop.coedges.flatMap { if (it.edge === edge) path else listOf(it) }) }
-        val rail = path[1].edge
+        val rail = path[path.size / 2].edge
         val old = across(wall, rail)
         return if (old == null) {
             changed[wall] = listOf(wall.withLoops(rim))

@@ -323,6 +323,15 @@ internal class HeldBlends(
         }
     }
 
+    /** Whether the row holds blends on any solid its part's [files] hold, as the file has it. */
+    fun heldOnAnyFile(): Boolean = files().any { (scope, solid) ->
+        heldByScope.getOrPut(scope) {
+            val own = definition.unscoped(scope)
+            own.edges.isNotEmpty() &&
+                HeldBlends(own, tolerance, rows.map { SizedRow(it.definition.unscoped(scope), it.size) }).of(solid.body).isNotEmpty()
+        }
+    }
+
     private val heldByScope = LinkedHashMap<String, Boolean>()
 
     /** The key a row's blends are kept with on a body by. */
@@ -339,14 +348,17 @@ internal class HeldBlends(
      * of its [files] have it ([filedAt]), it follows its walls wherever they were moved, as a wall dragged lands where it
      * was dragged; only a size set in the row moves the walls.
      */
-    fun offWhereResized(body: Body, size: Double, second: Double): Outcome<Body> {
+    fun offWhereResized(body: Body, size: Double, second: Double, moved: MovedLip? = null): Outcome<Body> {
         val near = maxOf(TOUCHING, body.fit)
         val differing = of(body).filter { abs(it.size - size) > near || abs(it.second - second) > near }
         val isFull = { blend: HeldBlend ->
             definition.shape == BlendShape.FILLET && blend.faces.any { FullRounds.isFull(body, it, tolerance) }
         }
         val filed by lazy { filedAt(size, second) }
-        val resized = differing.filterNot { blend -> isFull(blend) && filed.containsAll(blend.faces) }
+        val resized = differing.filterNot { blend ->
+            moved?.follows(definition, blend, near, filed) { name -> body.faceCalled(name)?.origins.orEmpty() } == true ||
+                (isFull(blend) && filed.containsAll(blend.faces))
+        }
         if (resized.isEmpty()) return Outcome.Done(body)
         // A full round has no radius apart from its walls: they move with it, the wall it rounds twice its radius thick.
         val (full, rest) = resized.partition(isFull)
@@ -359,15 +371,23 @@ internal class HeldBlends(
         return if (trimmed != null) {
             Outcome.Done(trimmed)
         } else if (fillet && Rounds.withLater(body, faces, tolerance).isNotEmpty()) {
-            body.keptOrCarried(ResizedUnder(faces, size, tolerance)) {
-                Rounds.resize(body, faces, size, tolerance, alone = true) to
-                    body.faces.toSet()
-            }
+            resizeUnder(body, faces, size)
         } else {
-            body.keptOrCarried(TakenOff(definition.shape, faces, tolerance)) {
-                takenOff(definition.shape, body, faces, tolerance) to body.faces.toSet()
-            }
+            offOrResizedUnder(body, faces, size, fillet)
         }
+    }
+
+    private fun resizeUnder(body: Body, faces: Set<FaceName>, size: Double): Outcome<Body> =
+        body.keptOrCarried(ResizedUnder(faces, size, tolerance)) {
+            Rounds.resize(body, faces, size, tolerance, alone = true) to body.faces.toSet()
+        }
+
+    private fun offOrResizedUnder(body: Body, faces: Set<FaceName>, size: Double, fillet: Boolean): Outcome<Body> {
+        val off = body.keptOrCarried(TakenOff(definition.shape, faces, tolerance)) {
+            takenOff(definition.shape, body, faces, tolerance) to body.faces.toSet()
+        }
+        val canResize = fillet && size.isFinite() && size > 0.0
+        return if (off is Outcome.Done || !canResize) off else resizeUnder(body, faces, size).takeIf { it is Outcome.Done } ?: off
     }
 
     /**

@@ -30,7 +30,9 @@ fun Rounds.resizedAtTrims(body: Body, faces: Set<FaceName>, radius: Double, tole
         val face = current.faceCalled(name)?.takeIf {
             it.surface is Cylinder && roundOf(current, name, worked)?.chain?.all(faces::contains) == true
         } ?: return null
-        outcomeOf { RoundEnd(current, face, worked).resized(radius) }.orNull() ?: return null
+        outcomeOf {
+            RadiusSections(current, face, worked).resized(radius) ?: RoundEnd(current, face, worked).resized(radius)
+        }.orNull() ?: return null
     }
     return result.takeIf { BodyCheck.soundSince(it, listOf(body), worked) }
 }

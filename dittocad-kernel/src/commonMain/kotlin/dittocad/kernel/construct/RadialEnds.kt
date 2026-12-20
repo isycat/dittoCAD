@@ -45,12 +45,23 @@ internal class RadialEnds(
     private fun ring(use: Coedge): Loop? {
         val edge = use.edge
         val circle = edge.curve as? Circle ?: return null
-        if (!edge.isClosed || edge in walls || !parallel(circle.frame.z)) return null
+        if (!edge.isClosed || !parallel(circle.frame.z) || landing.frame.offAxis(circle.frame.origin) > tolerance.linear) return null
         val moved = circle.copy(radius = radius)
         val corner = Vertex(moved.point(edge.start))
         val top = Coedge(Edge(moved, edge.start, edge.end, corner, corner), use.forward)
-        val loops = listOf(Loop(listOf(use)), Loop(listOf(top.reversed())))
-        panel(use, if (change > 0) loops.asReversed() else loops)
+        return if (edge in walls) {
+            carriedRing(edge, top)
+        } else {
+            val loops = listOf(Loop(listOf(use)), Loop(listOf(top.reversed())))
+            panel(use, if (change > 0) loops.asReversed() else loops)
+            Loop(listOf(top))
+        }
+    }
+
+    private fun carriedRing(edge: Edge, top: Coedge): Loop? {
+        val plane = walls.getValue(edge).surface as? Plane ?: return null
+        if (!parallel(plane.frame.z)) return null
+        paths[edge] = listOf(top.reversed())
         return Loop(listOf(top))
     }
 

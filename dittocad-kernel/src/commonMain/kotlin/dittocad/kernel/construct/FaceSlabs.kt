@@ -16,6 +16,7 @@ import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.hermiteThrough
 import dittocad.kernel.geometry.offset
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
@@ -27,6 +28,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.withLoops
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -210,15 +212,24 @@ internal class FaceSlabs(private val thickness: Double, private val tolerance: T
     /** The slab under [face], its faces named after [name]. */
     fun of(face: Face, name: String): Body {
         if (face.surface is Plane) return Prisms.of(face, -thickness, name, tolerance).orFail()
-        turned(face, name)?.let { return it }
-        if (face.loops.flatMap { it.coedges }.groupingBy { it.edge }.eachCount().values.any { it > 1 }) {
-            fail(
-                FailureKind.UNSUPPORTED_GEOMETRY,
-                "a slab under a face with a seam it runs along twice is not built yet",
-                faces = listOf(face.name),
-            )
+        val trimmed = boundaryOf(face)
+        return turned(trimmed, name) ?: spread(listOf(trimmed), name)
+    }
+
+    // Both banks of a seam sweep the same side in opposite directions, leaving only the rings and holes to carry.
+    private fun boundaryOf(face: Face): Face {
+        val uses = face.loops.flatMap { it.coedges }.groupBy { it.edge }.values
+        if (uses.all { it.size == 1 }) return face
+        val paired = uses.all { it.size == 1 || (it.size == 2 && it.first().forward != it.last().forward) }
+        val rim = uses.mapNotNull { it.singleOrNull() }
+        if (paired && rim.isNotEmpty()) {
+            chainedLoops(rim, emptyList())?.let { return face.withLoops(it) }
         }
-        return spread(listOf(face), name)
+        fail(
+            FailureKind.UNSUPPORTED_GEOMETRY,
+            "the edges beside the seam of ${face.name} do not form separate closed rims",
+            faces = listOf(face.name),
+        )
     }
 
     /**
@@ -238,7 +249,25 @@ internal class FaceSlabs(private val thickness: Double, private val tolerance: T
             }
             else -> null
         }
-        return made?.takeIf { m -> ts.all { t -> m.point(t).distanceTo(moved(t)) <= tolerance.linear } } ?: ContactCurve(e.curve, inner)
+        val direct = made?.takeIf { m -> ts.all { t -> m.point(t).distanceTo(moved(t)) <= tolerance.linear } }
+        if (direct != null) return direct
+        val from = minOf(e.start, e.end)
+        val to = maxOf(e.start, e.end)
+        val span = to - from
+        if (span > tolerance.linear) {
+            val step = span * sqrt(tolerance.linear / maxOf(span, 1.0)).coerceIn(1e-6, 1e-3)
+            val deriv = { t: Double ->
+                val a = maxOf(from, t - step)
+                val b = minOf(to, t + step)
+                (moved(b) - moved(a)) / (b - a)
+            }
+            val fitMargin = tolerance.linear * 4.0
+            val fitted = outcomeOf { hermiteThrough(moved, deriv, from, to, tolerance.linear) }.orNull()
+            if (fitted != null && ts.all { t -> abs(inner.signedDistance(fitted.point(t))) <= fitMargin }) {
+                return fitted
+            }
+        }
+        return ContactCurve(e.curve, inner)
     }
 
     /**

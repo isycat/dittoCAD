@@ -7,30 +7,44 @@ import dittocad.kernel.math.Vec3
 class CubicFit(val points: List<Vec3>, val knots: List<Double>, val multiplicities: List<Int>)
 
 /**
- * A cubic B-spline through [curve] from [from] to [to] within [tolerance]: Hermite pieces, each the cubic with the curve's
- * points and tangents at its ends, written as Bézier pieces joined by triple knots. A piece's error falls as the fourth
- * power of its length, so pieces are halved until a sample between every two knots lies within the tolerance; the knots
+ * A cubic B-spline through [curve] from [from] to [to] within [tolerance]: adaptive Hermite pieces, each the cubic with
+ * the curve's points and tangents at its ends, written as Bézier pieces joined by triple knots. Only spans whose samples
+ * stray past [tolerance] are halved, so knots gather where the curve bends sharply and stay sparse elsewhere; the knots
  * are the curve's own parameters.
  */
 fun cubicFit(curve: Curve, from: Double, to: Double, tolerance: Double): CubicFit {
-    var pieces = 1
-    while (true) {
-        val knots = List(pieces + 1) { from + (to - from) * it / pieces }
-        val beziers = knots.zipWithNext { a, b -> hermite(curve, a, b) }
-        val within = beziers.zip(knots.zipWithNext()).all { (control, span) ->
-            SAMPLES.all { share ->
-                bezier(control, share).distanceTo(curve.point(span.first + (span.second - span.first) * share)) <=
-                    tolerance
-            }
+    val pieces = ArrayList<Pair<Double, List<Vec3>>>()
+    fun fitSpan(a: Double, b: Double) {
+        val control = hermite(curve, a, b)
+        val targets = SAMPLES.map { share -> curve.point(a + (b - a) * share) }
+        val within = SAMPLES.indices.all { i -> bezier(control, SAMPLES[i]).distanceTo(targets[i]) <= tolerance }
+        if (within) {
+            pieces += b to control
+            return
         }
-        if (within || pieces >= MAX_PIECES) {
-            check(within) { "a curve could not be fitted within $tolerance mm by $MAX_PIECES cubic pieces" }
-            val points = beziers.flatMapIndexed { index, control -> if (index == 0) control else control.drop(1) }
-            val multiplicities = listOf(DEGREE + 1) + List(pieces - 1) { DEGREE } + (DEGREE + 1)
-            return CubicFit(points, knots, multiplicities)
+        val mid = (a + b) * 0.5
+        val linear = chord(control.first(), control.last())
+        val chordFits = SAMPLES.indices.all { i -> bezier(linear, SAMPLES[i]).distanceTo(targets[i]) <= tolerance }
+        if (chordFits || mid == a || mid == b) {
+            check(chordFits) { "a curve could not be fitted within $tolerance mm by $MAX_PIECES cubic pieces" }
+            pieces += b to linear
+            return
         }
-        pieces *= 2
+        check(pieces.size + 1 < MAX_PIECES) { "a curve could not be fitted within $tolerance mm by $MAX_PIECES cubic pieces" }
+        fitSpan(a, mid)
+        fitSpan(mid, b)
     }
+    fitSpan(from, to)
+    val knots = listOf(from) + pieces.map { it.first }
+    val points = pieces.flatMapIndexed { index, (_, control) -> if (index == 0) control else control.drop(1) }
+    val multiplicities = listOf(DEGREE + 1) + List(pieces.size - 1) { DEGREE } + (DEGREE + 1)
+    return CubicFit(points, knots, multiplicities)
+}
+
+/** A cubic Bézier straight from [start] to [end], used where a tiny span crosses a sharp tangent jump. */
+private fun chord(start: Vec3, end: Vec3): List<Vec3> {
+    val step = (end - start) / DEGREE.toDouble()
+    return listOf(start, start + step, end - step, end)
 }
 
 /** The Bézier control points of the cubic with [curve]'s points and tangents at parameters [a] and [b]. */

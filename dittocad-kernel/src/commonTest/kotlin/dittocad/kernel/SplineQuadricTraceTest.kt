@@ -10,6 +10,7 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.RegionTraces
 import dittocad.kernel.geometry.SpanPatchWork
 import dittocad.kernel.geometry.SplineQuadricBends
+import dittocad.kernel.geometry.SplineQuadricWork
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
@@ -43,6 +44,53 @@ private const val TWISTED_LEAN = 1.5
  * of space covered.
  */
 class SplineQuadricTraceTest {
+    @Test
+    fun aLongRulingIsTracedIndependentlyOfHowSharplyTheSheetBendsAcrossIt() {
+        val u = listOf(0.0, 0.0, 0.0, 1.0, 1.0, 1.0)
+        val v = listOf(0.0, 0.0, 1.0, 1.0)
+        val box = Aabb(Vec3(-1.0, -1.0, -1.0), Vec3(1.0, 1.0, 1.0))
+        val plane = Plane(Frame.WORLD)
+        fun work(length: Double, scale: Double): Pair<Long, Long> {
+            val w = 1.0 / scale
+            // The sheet has z = x + x² / (4w), so only the straight line x = 0 lies in the plane.
+            val net = listOf(-w to (-w * 3 / 4), 0.0 to (-w / 4), w to (w * 5 / 4)).map { (x, z) ->
+                listOf(-length, length).map { y -> Vec3(x, y, z) }
+            }
+            val sheet = BSplineSurface(2, 1, u, v, net)
+            val before = SplineQuadricWork.knots
+            val pieces = TracingWork.pieces
+            val curves = assertNotNull(splineQuadricBranches(sheet, plane, box)).curves
+            val points = (curves.single() as IntersectionCurve).trace.points
+            assertTrue(points.minOf { it.y } <= box.min.y && points.maxOf { it.y } >= box.max.y)
+            assertTrue(points.all { abs(it.x) + abs(it.z) <= Tolerance.DEFAULT.linear })
+            return (SplineQuadricWork.knots - before) to (TracingWork.pieces - pieces)
+        }
+        val count = work(10.0, 10.0)
+        assertTrue(count.first > 0 && count.second > 0)
+        assertEquals(count, work(10.0, 1000.0))
+        assertEquals(count, work(1000.0, 10.0))
+        assertEquals(count, work(1000.0, 1000.0))
+    }
+
+    @Test
+    fun aLongSheetTracesOnlyWhereItsControlHullCanMeetTheBox() {
+        val knots = listOf(0.0, 0.0, 1.0, 1.0)
+        val plane = Plane(Frame.fromZ(Vec3.ZERO, Vec3.Y))
+        val box = Aabb(Vec3(-1.0, -1.0, -1.0), Vec3(1.0, 1.0, 1.0))
+        val counts = listOf(10.0, 1000.0, 1073741824.0).map { length ->
+            val net = listOf(-length, length).map { x -> listOf(-4.0, 4.0).map { y -> Vec3(x, y, 0.0) } }
+            val strip = BSplineSurface(1, 1, knots, knots, net)
+            val before = SplineQuadricWork.knots
+            val curves = assertNotNull(splineQuadricBranches(strip, plane, box)).curves
+            val points = (curves.single() as IntersectionCurve).trace.points
+            assertTrue(points.minOf { it.x } <= box.min.x && points.maxOf { it.x } >= box.max.x)
+            assertTrue(points.all { it.y == 0.0 && it.z == 0.0 })
+            SplineQuadricWork.knots - before
+        }
+        assertTrue(counts.first() > 0)
+        assertEquals(1, counts.distinct().size)
+    }
+
     /** A wavy sheet of [SPANS] by [SPANS] cubic spans over a square [SIDE] wide, rising and falling by a unit. */
     private val sheet = BSplineSurface(
         3,
@@ -233,6 +281,23 @@ class SplineQuadricTraceTest {
             "a curve across the seam",
         )
         sameBranches(found.filterIsInstance<IntersectionCurve>(), walked, pin, bore, box)
+    }
+
+    @Test
+    fun aLaterTangencyLeavesNoDenseArcToDiscard() {
+        val u = listOf(0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 2.0)
+        val v = listOf(0.0, 0.0, 0.0, 1.0, 1.0, 1.0)
+        // The first span crosses z = 0 on x + y² + 1/4 = 0. The next touches it at (1/2, 0, 0).
+        val net = listOf(-0.75, -0.25, 0.25, -0.25, 0.25).mapIndexed { i, z ->
+            listOf(-1.0, 0.0, 1.0).map { y -> Vec3((i - 2) / 2.0, y, z + if (y == 0.0) -1.0 else 1.0) }
+        }
+        for (size in listOf(10.0, 1000.0)) {
+            val spline = BSplineSurface(2, 2, u, v, net)
+            val bounds = Aabb(Vec3(-size, -size, -size), Vec3(size, size, size))
+            val before = SplineQuadricWork.knots
+            assertNull(splineQuadricBranches(spline, Plane(Frame.WORLD), bounds, 0.0))
+            assertEquals(0L, SplineQuadricWork.knots - before)
+        }
     }
 
     /** A plane resting on the sheet's crest, touching it at a point, is left to the search in space, which tells touching. */

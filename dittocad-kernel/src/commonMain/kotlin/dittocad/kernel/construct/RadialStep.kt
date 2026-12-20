@@ -2,6 +2,7 @@ package dittocad.kernel.construct
 
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
@@ -17,16 +18,66 @@ import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.over
 import kotlin.math.abs
 
-internal class RadialStep(private val body: Body, private val face: Face, asked: Tolerance) {
+internal class RadialStep(
+    private val body: Body,
+    private val face: Face,
+    asked: Tolerance,
+    private val neighbours: (Edge) -> List<Face> = body::facesOn,
+) {
     private val tolerance = asked.over(body)
 
     fun moved(distance: Double): Body? {
         val surface = face.surface as? Cylinder ?: return null
         val radius = surface.radius + if (face.forward) distance else -distance
         if (abs(distance) <= tolerance.linear || radius <= tolerance.linear) return null
-        val walls = face.edges.associateWith { edge -> body.facesOn(edge).singleOrNull { it !== face } ?: return null }
+        val walls = face.edges.associateWith { edge -> neighbours(edge).singleOrNull { it !== face } ?: return null }
         val sharp = walls.filterNot { (edge, wall) -> smoothAlong(edge, face, wall, tolerance) }
         return if (sharp.size == walls.size) null else offset(surface, distance, radius, sharp)
+    }
+
+    // Keep the end planes and supply the sides where the other walls cannot reach the new radius.
+    fun carried(distance: Double): Body? {
+        val surface = face.surface as? Cylinder ?: return null
+        val radius = surface.radius + if (face.forward) distance else -distance
+        if (!radius.isFinite() || radius <= tolerance.linear || abs(distance) <= tolerance.linear) return null
+        val ends = face.edges.mapNotNull { edge ->
+            val other = neighbours(edge).singleOrNull { it !== face } ?: return null
+            val plane = other.surface as? Plane ?: return@mapNotNull null
+            (edge to other).takeIf { (plane.frame.z cross surface.frame.z).length <= tolerance.angular }
+        }.toMap()
+        val walls = RadialWalls(body, face, ends, tolerance)
+        return if (ends.isEmpty()) null else RadialEnds(face, surface.copy(radius = radius), ends, tolerance).moved(walls::join)
+    }
+
+    // Beyond the radial reach of both side walls the moved patch has to supply its own sides.
+    fun pastGrooves(distance: Double): Body? {
+        val surface = face.surface as? Cylinder ?: return null
+        if (!face.forward || !distance.isFinite() || distance <= tolerance.linear) return null
+        val radius = surface.radius + distance
+        val uses = face.loops.singleOrNull()?.coedges ?: return null
+        return if (betweenGrooves(uses, surface.frame, radius)) swept(uses, distance, surface, radius) else null
+    }
+
+    private fun betweenGrooves(uses: List<Coedge>, axis: Frame, radius: Double): Boolean {
+        val sides = uses.filter { it.edge.curve is Line }
+        val ends = uses.filter { it.edge.curve is Circle }
+        return sides.size == 2 && ends.size == 2 && uses.size == sides.size + ends.size &&
+            sides.all { beyond(it.edge, axis, radius) } && ends.all { bevelled(it.edge, axis) }
+    }
+
+    private fun beyond(edge: Edge, axis: Frame, radius: Double): Boolean {
+        val neighbour = neighbours(edge).singleOrNull { it !== face } ?: return false
+        val groove = neighbour.surface as? Cylinder ?: return false
+        val centre = axis.offAxis(groove.frame.origin)
+        return !neighbour.forward && (groove.frame.z cross axis.z).length <= tolerance.angular &&
+            radius > centre + groove.radius + tolerance.linear
+    }
+
+    private fun bevelled(edge: Edge, axis: Frame): Boolean {
+        val neighbour = neighbours(edge).singleOrNull { it !== face } ?: return false
+        val end = neighbour.surface as? Cone ?: return false
+        return neighbour.forward && (end.frame.z cross axis.z).length <= tolerance.angular &&
+            axis.offAxis(end.frame.origin) <= tolerance.linear
     }
 
     private fun offset(surface: Cylinder, distance: Double, radius: Double, sharp: Map<Edge, Face>): Body? {

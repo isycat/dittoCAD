@@ -487,7 +487,7 @@ class IntersectionCurve internal constructor(
         val starts = generateSequence(0) { start ->
             (start + 1 until met.lastIndex).firstOrNull { (met[it].rate dot met[start].rate) < RUN_COSINE }
         }.toList()
-        return (starts + met.lastIndex).zipWithNext { start, end -> Run(meeting, met.subList(start, end + 1)) }
+        return (starts + met.lastIndex).zipWithNext { start, end -> Run(this, meeting, met.subList(start, end + 1)) }
     }
 
     private fun passing(t: Double, sense: Double): Passing = derivative(t).let { Passing(t, point(t), it.normalized() * sense) }
@@ -759,7 +759,7 @@ internal class Passing(val t: Double, val point: Vec3, val rate: Vec3, val own: 
  * passes. A point of it is told by its mark, how far along that way it lies from the first: the curve is as smooth in
  * that measure as its surfaces are, where its own parameter has a joint at each knot of its trace.
  */
-internal class Run(private val meeting: Meeting, val knots: List<Passing>) {
+internal class Run(private val curve: IntersectionCurve, private val meeting: Meeting, val knots: List<Passing>) {
     private val direction = knots.first().rate
 
     /** The mark of each knot. */
@@ -770,9 +770,20 @@ internal class Run(private val meeting: Meeting, val knots: List<Passing>) {
         val index = marks.binarySearch(mark).let { if (it >= 0) it else -it - 2 }.coerceIn(0, marks.size - 2)
         val (from, to) = knots[index] to knots[index + 1]
         val share = (marks[index + 1] - marks[index]).let { if (it == 0.0) 0.0 else (mark - marks[index]) / it }
-        val p = meeting.projectOnto(from.point + (to.point - from.point) * share, direction, from.point)
+        val near = from.point + (to.point - from.point) * share
+        val p = meeting.projection(near, direction, from.point) ?: return onCurve(index, mark)
         val tangent = meeting.tangentAt(p, direction)
         return Passing(from.t + (to.t - from.t) * share, p, tangent / (tangent dot direction))
+    }
+
+    // The trace turns less than a right angle along a run, so its projected mark brackets exactly one parameter.
+    private fun onCurve(index: Int, mark: Double): Passing {
+        val a = knots[index].t
+        val b = knots[index + 1].t
+        val error = OfNumber { ((curve.point(it) - knots.first().point) dot direction) - mark }
+        val t = monotoneRoot(error, a, b, marks[index] - mark, marks[index + 1] - mark)
+        val rate = curve.derivative(t)
+        return Passing(t, curve.point(t), rate / (rate dot direction))
     }
 }
 

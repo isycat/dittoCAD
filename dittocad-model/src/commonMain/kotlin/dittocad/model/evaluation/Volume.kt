@@ -26,7 +26,13 @@ class Volume private constructor(
      */
     @property:RawPlacing
     val own: Transform?,
+    internal val closed: ClosedRim? = null,
+    internal val rolled: MovedLip? = null,
 ) {
+    internal fun afterClosure(rim: ClosedRim): Volume = Volume(solid, own, rim, rolled)
+
+    internal fun afterRoll(lip: MovedLip): Volume = Volume(solid, own, closed, lip)
+
     private val laid: Body by lazy { solid.transformed(checkNotNull(own)) }
 
     /**
@@ -53,10 +59,13 @@ class Volume private constructor(
     }
 
     /** [solid] standing where this one's solid stands, under the same motion: what an operation worked there makes. */
-    fun withSolid(solid: Body): Volume = Volume(solid, own)
+    fun withSolid(solid: Body): Volume = if (solid === this.solid) this else Volume(solid, own)
 
     /** It carried on by [motion], which may reflect: the same solid under [motion] after [own], nothing laid out. */
-    fun carriedBy(motion: Transform): Volume = of(solid, own?.let { motion after it } ?: motion)
+    fun carriedBy(motion: Transform): Volume {
+        val placed = own?.let { motion after it } ?: motion
+        return Volume(solid, placed.takeUnless { it == Transform.IDENTITY }, closed, rolled)
+    }
 
     /** Whether [own] reflects: the volume is a mirror image of its solid. */
     val reflects: Boolean get() = own?.reflects == true
@@ -76,9 +85,10 @@ class Volume private constructor(
     /** The motion carrying [solidRead] to where it is in the part. */
     fun movedBy(): Transform = own?.let { it after solid.movedBy() } ?: solid.movedBy()
 
-    override fun equals(other: Any?): Boolean = other is Volume && other.solid === solid && other.own == own
+    override fun equals(other: Any?): Boolean = other is Volume && other.solid === solid && other.own == own &&
+        other.closed == closed && other.rolled == rolled
 
-    override fun hashCode(): Int = solid.hashCode() xor own.hashCode()
+    override fun hashCode(): Int = solid.hashCode() xor own.hashCode() xor closed.hashCode() xor rolled.hashCode()
 
     override fun toString(): String = "Volume($solid, own=$own)"
 
