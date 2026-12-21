@@ -55,6 +55,10 @@ object MoveWork {
     var edgesRefused: Long = 0L
         internal set
 
+    /** How many times where three faces of a corner that splits meet has been searched for. */
+    var splitMeetings: Long = 0L
+        internal set
+
     /** How many times a moved edge has been sought along another for where it passes through a moved surface. */
     var contacts: Long = 0L
         internal set

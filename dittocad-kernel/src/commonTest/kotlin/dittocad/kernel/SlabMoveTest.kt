@@ -130,7 +130,10 @@ class SlabMoveTest {
         assertEquals(1, moved.faces.count { it.surface is Cone }, "lip bevel pinched away leaving only the outer cone")
     }
 
-    /** A chamfered through-bore with a cross-hole widened past its end chamfers cuts cleanly through them in one shell. */
+    /**
+     * A chamfered through-bore with a cross-hole widened by more than its end chamfers are wide: the chamfers ride along at
+     * their width (owner, 2026-12-03), in one shell.
+     */
     @Test
     fun aChamferedBoreWithACrossHoleWidensCleanlyPastItsChamfers() {
         val revFrame = Frame(Vec3.ZERO, Vec3.X, Vec3.Z)
@@ -144,13 +147,10 @@ class SlabMoveTest {
         val bore = body.faces.single { it.surface is Cylinder && !it.forward && (it.surface as Cylinder).radius > 0.9 }
         val moved = Shells.moveFace(body, bore.name, -0.5).orThrow()
         assertEquals(1, moved.shells.size, "no detached chamfer skin left behind")
-        val widened = Booleans.subtract(
-            Booleans.subtract(
-                Solids.cylinder(4.0, 5.8, "outer", Frame(Vec3(0.0, 0.0, -2.9), Vec3.X, Vec3.Y)).orThrow(),
-                Solids.cylinder(1.5, 8.0, "wide", Frame(Vec3(0.0, 0.0, -4.0), Vec3.X, Vec3.Y)).orThrow(),
-            ).orThrow(),
-            cross,
-        ).orThrow()
+        val widenedProfile = Profile.polygon(
+            listOf(Vec2(1.5, -2.5), Vec2(1.9, -2.9), Vec2(4.0, -2.9), Vec2(4.0, 2.9), Vec2(1.9, 2.9), Vec2(1.5, 2.5)),
+        )
+        val widened = Booleans.subtract(Solids.revolve(widenedProfile, revFrame, axis, 2.0 * PI, "wide").orThrow(), cross).orThrow()
         assertNear(checkedProperties(widened).volume, checkedProperties(moved).volume, relative = 1e-6)
     }
 

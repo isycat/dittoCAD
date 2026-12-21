@@ -22,6 +22,7 @@ import dittocad.kernel.diagnostics.tried
 import dittocad.kernel.exact.Predicates
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Ellipse
@@ -112,13 +113,16 @@ object Blends {
         }
     }
 
+    /**
+     * The chamfer cut away as the wedge between its faces' surfaces, carried past its free ends ([CarriedChamfer]). Its
+     * edge on a face narrower than its distance runs on across the faces beyond, however narrow, as the plane of a
+     * chamfer cuts through them, so long as the cut meets only faces about the two beside its edge ([staysBy]).
+     */
     private fun carriedChamfer(body: Body, picked: List<Edge>, section: Section.Flat, name: String, tolerance: Tolerance): Body? {
-        if (pastItsFaces(body, picked, section, allowBeyond = true) != null || tightCorner(body, picked, section, tolerance) != null) {
-            return null
-        }
+        if (tightCorner(body, picked, section, tolerance) != null) return null
         val fit = tolerance.over(body)
         return CarriedChamfer.of(body, picked, section, name, fit)
-            ?.takeIf { staysInside(body, it, fit) && pastItsFaces(body, picked, section, it) == null }
+            ?.takeIf { staysInside(body, it, fit) && pastItsFaces(body, picked, section, it, Beyond.ANY_FACE_STAYING) == null }
     }
 
     private fun acrossStrips(body: Body, picked: List<Edge>, radius: Double, name: String, tolerance: Tolerance): Body? {
@@ -192,6 +196,9 @@ object Blends {
             // otherwise, the round is made again with it, the fillet easing into it.
             if (made is Outcome.Done) return@outcomeOf made.value
             acrossStrips(body, picked, radius, name, tolerance)?.let { return@outcomeOf it }
+            if ((made as Outcome.Failed).failure.kind == FailureKind.UNSUPPORTED_GEOMETRY) {
+                closedRing(body, picked, radius, name, tolerance)?.let { return@outcomeOf it }
+            }
             overTighterRounds(body, picked, radius, name, tolerance)?.let { return@outcomeOf it }
             return@outcomeOf made.retryAtEnds(body, picked, radius) { grown ->
                 inside(grown, picked, Section.Round(radius), tolerance) { blended(grown, picked, it, name, tolerance) }
@@ -221,11 +228,27 @@ object Blends {
         val made = rolled(body, picked, radius, name, tolerance)
         if (made is Outcome.Done) return@outcomeOf made.value
         val section = Section.Round(radius)
-        if (pastItsFaces(body, picked, section, allowBeyond = true) != null) return@outcomeOf made.orFail()
+        if (pastItsFaces(body, picked, section, beyond = Beyond.WIDE_FACE) != null) return@outcomeOf made.orFail()
         outcomeOf { CarriedCut.of(body, picked, section, name, fit) }.orNull()
             ?.takeIf { staysInside(body, it, fit) && pastItsFaces(body, picked, section, it) == null }
             ?.let { return@outcomeOf it }
         made.orFail()
+    }
+
+    private fun closedRing(body: Body, picked: List<Edge>, radius: Double, name: String, tolerance: Tolerance): Body? {
+        val edge = picked.singleOrNull()?.takeIf { it.isClosed && it.curve is Circle } ?: return null
+        val uses = body.usesOf[edge].orEmpty().takeIf { it.size == 2 } ?: return null
+        if (uses.any { (face, _) -> face.surface !is Plane && face.surface !is Cylinder && face.surface !is Cone }) return null
+        val section = Section.Round(radius)
+        if (pastItsFaces(body, picked, section, beyond = Beyond.WIDE_FACE) != null) return null
+        val fit = tolerance.over(body)
+        val ball = tried { RollingBall(edge, uses, section, name, fit) } ?: return null
+        val blendName = FaceName(uses.map { it.first.name.value }.sorted().joinToString("|", "$name[", "]"))
+        return CarriedRevolvedRing(ball, blendName, fit).build(body)?.takeIf {
+            staysInside(body, it, fit) &&
+                pastItsFaces(body, picked, section, it) == null &&
+                !CarriedCut.hasNewShallowAngle(body, it)
+        }
     }
 
     /**
@@ -506,10 +529,27 @@ object Blends {
      * whole of: the contact on a face lies the [section]'s setback from the edge across it, and a face no wider than that
      * holds none of it. Null where every contact may lie on its face.
      */
-    private fun pastItsFaces(body: Body, edges: List<Edge>, section: Section, made: Body? = null, allowBeyond: Boolean = false): Failure? =
-        edges.firstNotNullOfOrNull { pastEdge(body, it, section, made, allowBeyond) }
+    private fun pastItsFaces(
+        body: Body,
+        edges: List<Edge>,
+        section: Section,
+        made: Body? = null,
+        beyond: Beyond = Beyond.WIDE_FACE_STAYING,
+    ): Failure? = edges.firstNotNullOfOrNull { pastEdge(body, it, section, made, beyond) }
 
-    private fun pastEdge(body: Body, edge: Edge, section: Section, made: Body?, allowBeyond: Boolean): Failure? {
+    /** Where a blend's edge past the whole of a face may lie instead ([pastItsFaces]). */
+    private enum class Beyond {
+        /** On a face beyond it at least as wide ([restsBeyond]). */
+        WIDE_FACE,
+
+        /** On a face beyond it at least as wide, the blend made staying by the edge's two faces ([staysBy]). */
+        WIDE_FACE_STAYING,
+
+        /** On any face beyond it, the blend made staying by the edge's two faces. */
+        ANY_FACE_STAYING,
+    }
+
+    private fun pastEdge(body: Body, edge: Edge, section: Section, made: Body?, beyond: Beyond): Failure? {
         val uses = body.usesOf[edge].orEmpty()
         val first = uses.singleOrNull { it.second.forward }?.first
         val second = uses.singleOrNull { !it.second.forward }?.first
@@ -522,7 +562,8 @@ object Blends {
             is Section.Flat -> minOf(section.distance, section.second)
         }
         val passes = { face: Face ->
-            restsBeyond(body, edge, face, setback) && (allowBeyond || (made != null && staysBy(body, made, first, second)))
+            (beyond == Beyond.ANY_FACE_STAYING || restsBeyond(body, edge, face, setback)) &&
+                (beyond == Beyond.WIDE_FACE || (made != null && staysBy(body, made, first, second)))
         }
         return listOf(first, second).firstOrNull { setback > it.bounds.size.length && !passes(it) }?.let { face ->
             Failure(
@@ -1329,10 +1370,28 @@ private class BlendBuild(
         val segments = rings.flatMapIndexed { ring, points ->
             points.indices.map { index -> Triple(ring, index, points[index] to points[(index + 1) % points.size]) }
         }
-        val owners by lazy { face.loops.map { loop -> loop.coedges.flatMap { use -> List(steps(use)) { use.edge } } } }
+        val owners by lazy {
+            face.loops.map { loop ->
+                loop.coedges.flatMap { use ->
+                    val count = steps(use)
+                    val edge = use.edge
+                    (0 until count).map { step ->
+                        val f0 = step.toDouble() / count
+                        val f1 = (step + 1).toDouble() / count
+                        val span = if (use.forward) {
+                            (edge.start + (edge.end - edge.start) * f0) to (edge.start + (edge.end - edge.start) * f1)
+                        } else {
+                            (edge.end - (edge.end - edge.start) * f0) to (edge.end - (edge.end - edge.start) * f1)
+                        }
+                        edge to span
+                    }
+                }
+            }
+        }
         fun arc(i: Int): RoundChord {
             val (ring, index, line) = segments[i]
-            return RoundChord(owners[ring][index], line, ARC_STEPS)
+            val (edge, span) = owners[ring][index]
+            return RoundChord(edge, line, ARC_STEPS, span)
         }
 
         val crossing = boxesMeeting(segments.map { it.third }).any { (i, j) ->

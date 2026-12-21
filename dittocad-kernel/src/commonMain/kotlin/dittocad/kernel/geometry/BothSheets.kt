@@ -85,8 +85,8 @@ private class BothSheets(val one: BSplineSurface, val other: BSplineSurface, val
         val within = settled * (1.0 + p.largestComponent)
         return OnSheets(p, onOne, onOther).takeIf { p.distanceTo(other.point(onOther)) <= within }?.also {
             // The point's parameters are these: its normals, asked for next, are not searched for.
-            one.parametersNear(p, onOne, within)
-            other.parametersNear(p, onOther, within)
+            one.knownAt(p, onOne)
+            other.knownAt(p, onOther)
         }
     }
 

@@ -66,13 +66,16 @@ private class LineOnSpline(
     fun piece(low: Vec2, high: Vec2): List<Double>? =
         patch(Patch(low, high, listOf(low, Vec2(high.x, low.y), Vec2(low.x, high.y), high).map(base::point)))
 
-    private fun patch(patch: Patch): List<Double>? {
+    /** A curvature bound proven over a ball of [radius] around [centre] that child patches inside it can reuse. */
+    private class InheritedBend(val centre: Vec3, val radius: Double, val bend: Double)
+
+    private fun patch(patch: Patch, inherited: InheritedBend? = null): List<Double>? {
         val middle = (patch.low + patch.high) * HALF
         val baseCentre = base.point(middle)
         val reach = patch.corners.maxOf { it.distanceTo(baseCentre) }
         val centre = if (apart == 0.0) baseCentre else baseCentre + base.normal(middle) * (surface as OffsetSurface).distance
         val clear = centre.distanceTo(origin + along * ((centre - origin) dot along).coerceIn(0.0, length))
-        val (bend, radius) = bounded(baseCentre, reach, clear)
+        val (bend, radius, nextInherited) = bounded(baseCentre, reach, clear, inherited)
         asked += 1
         return when {
             clear > radius -> emptyList()
@@ -80,7 +83,7 @@ private class LineOnSpline(
                 crossing(middle, patch.low, patch.high)
             asked > MOST || reach <= least -> null
             else -> halves(patch).takeIf { parted -> parted.none { it.low == patch.low && it.high == patch.high } }
-                ?.flatMap { patch(it) ?: return null }
+                ?.flatMap { patch(it, nextInherited) ?: return null }
         }
     }
 
@@ -89,14 +92,30 @@ private class LineOnSpline(
      * base's middle, [baseCentre], may reach: the base's reach carried out by its bend where that is small, else twice it; on a wall
      * set off from the base, more by the wall's distance times how far the base's normal may turn over that, and the
      * wall's bend the base's over one less the distance times it, nothing bounding it where that comes to nothing. Not
-     * asked where the line passes [clear] of it further than that.
+     * asked where the line passes [clear] of it further than that, or where an [inherited] ball bound already settles
+     * or tightly bounds this child ball.
      */
-    private fun bounded(baseCentre: Vec3, reach: Double, clear: Double): Pair<Double, Double> {
-        val bend = if (clear > reach * FAR + apart * 2) Double.POSITIVE_INFINITY else base.curvatureBound(baseCentre, reach)
-        val baseRadius = if (bend * reach <= TRUSTED) reach * (1.0 + bend * reach) else reach * FAR
-        if (apart == 0.0) return bend to baseRadius
-        val wall = (1.0 - apart * bend).let { if (it > 0.0) bend / it else Double.POSITIVE_INFINITY }
-        return wall to baseRadius + apart * minOf(2.0, bend * baseRadius)
+    private fun bounded(baseCentre: Vec3, reach: Double, clear: Double, inherited: InheritedBend?): Triple<Double, Double, InheritedBend?> {
+        if (clear > reach * FAR + apart * 2) return Triple(Double.POSITIVE_INFINITY, reach * FAR + apart * 2, inherited)
+        val covering = inherited?.takeIf { baseCentre.distanceTo(it.centre) + reach <= it.radius }
+        if (covering != null) {
+            val (wall, radius) = wallBounds(covering.bend, reach)
+            if (clear > radius || (wall.isFinite() && covering.bend * reach <= TRUSTED)) {
+                return Triple(wall, radius, covering)
+            }
+        }
+        val measured = base.curvatureBound(baseCentre, reach)
+        val baseBend = if (covering != null) minOf(covering.bend, measured) else measured
+        val keep = if (baseBend.isFinite()) InheritedBend(baseCentre, reach, baseBend) else covering
+        val (wall, radius) = wallBounds(baseBend, reach)
+        return Triple(wall, radius, keep)
+    }
+
+    private fun wallBounds(baseBend: Double, reach: Double): Pair<Double, Double> {
+        val baseRadius = if (baseBend * reach <= TRUSTED) reach * (1.0 + baseBend * reach) else reach * FAR
+        if (apart == 0.0) return baseBend to baseRadius
+        val wall = (1.0 - apart * baseBend).let { if (it > 0.0) baseBend / it else Double.POSITIVE_INFINITY }
+        return wall to baseRadius + apart * minOf(2.0, baseBend * baseRadius)
     }
 
     /**

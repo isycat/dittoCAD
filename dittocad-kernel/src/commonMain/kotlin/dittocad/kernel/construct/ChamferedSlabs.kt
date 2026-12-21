@@ -2,6 +2,7 @@ package dittocad.kernel.construct
 
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.check.boundsClearlyMoreThan
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.topology.Body
@@ -23,9 +24,31 @@ internal object ChamferedSlabs {
      * its rim, a chamfer does not come off, the face does not go by its slab without them, or they are not cut again
      * into a whole solid.
      */
-    fun moved(body: Body, face: FaceName, distance: Double, tolerance: Tolerance): Body? {
-        val moved = body.facesCalled(face).singleOrNull()?.takeIf { it.surface is Plane }
-        val chamfers = moved?.let { rimChamfers(body, it, tolerance) } ?: return null
+    fun moved(body: Body, face: FaceName, distance: Double, tolerance: Tolerance): Body? =
+        body.facesCalled(face).singleOrNull()?.takeIf { it.surface is Plane }?.let {
+            laidBack(body, face, tolerance, healed = true) { sharp -> SweptVolumes.movedOrNull(sharp, face, distance, tolerance) }
+        }
+
+    /**
+     * [body] with the chamfers round [face]'s rim, all of one width, taken off, the sharp body [moved], and the chamfers cut
+     * again along the same walls at that width under their own names; null where any step is not made. Each chamfer closes
+     * back to its sharp edge, or where [healed] they come off together as faces healed over. Where [kept], the body the face
+     * moved without them, does not read each as a chamfer still, or has a face the ride does not, they do not ride.
+     */
+    fun laidBack(
+        body: Body,
+        face: FaceName,
+        tolerance: Tolerance,
+        healed: Boolean = false,
+        kept: Body? = null,
+        moved: (Body) -> Body?,
+    ): Body? {
+        // A move without them that made faces of its own, as a step beside a nut's knurl, is not the move the sharp body
+        // makes: the ride, which keeps every face that move has, is not made, and its Booleans are not begun.
+        if (kept != null && madeFaces(body, kept)) return null
+        val chamfers = body.facesCalled(face).singleOrNull()?.let { rimChamfers(body, it, tolerance) } ?: return null
+        // A face read as a chamfer that the move leaves standing as something else, as a nut's flat beside one moved in, is none.
+        if (kept != null && chamfers.any { chamfer -> chamfer.faces.any { other(kept, it, tolerance) } }) return null
         val fine = tolerance.over(body)
         val size = evenWidth(chamfers, fine) ?: return null
         // The wall each chamfer ran along, and the name it goes back under there.
@@ -33,10 +56,41 @@ internal object ChamferedSlabs {
             val wallSide = if (face in chamfer.first) chamfer.second else chamfer.first
             wallSide.map { it to chamfer.faces.first() }
         }.toMap()
-        val cut = Heals.deleteFaces(body, chamfers.flatMapTo(LinkedHashSet()) { it.faces }, tolerance).orNull()
-            ?.let { sharp -> SweptVolumes.movedOrNull(sharp, face, distance, tolerance) }
+        val sharp = if (healed) {
+            Heals.deleteFaces(body, chamfers.flatMapTo(LinkedHashSet()) { it.faces }, tolerance).orNull()
+        } else {
+            closed(body, chamfers, tolerance)
+        }
+        val cut = sharp
+            ?.let(moved)
             ?.let { slab -> cutAgain(slab, face, walls.keys, size, tolerance) }
-        return cut?.let { named(it, walls) }?.takeIf { BodyCheck.soundSince(it, listOf(body), fine) }
+        return cut?.let {
+            named(it, walls)
+        }?.takeIf { kept == null || keepsAll(kept, it) }?.takeIf { BodyCheck.soundSince(it, listOf(body), fine) }
+    }
+
+    /** Whether [kept] has a face under a name [body] has none of. */
+    private fun madeFaces(body: Body, kept: Body): Boolean {
+        val names = body.faces.mapTo(LinkedHashSet()) { it.name }
+        return kept.faces.any { it.name !in names }
+    }
+
+    /** Whether [ridden] has every face [kept] has, as many times: a chamfer closed further than it is cut again loses some. */
+    private fun keepsAll(kept: Body, ridden: Body): Boolean {
+        val had = ridden.faces.groupingBy { it.name }.eachCount()
+        return kept.faces.groupingBy { it.name }.eachCount().all { (name, count) -> (had[name] ?: 0) >= count }
+    }
+
+    /** Whether [name] stands in [body] with width across it, and is read there as no chamfer. */
+    private fun other(body: Body, name: FaceName, tolerance: Tolerance): Boolean {
+        val face = body.faceCalled(name) ?: return false
+        val size = (face.bounds.max - face.bounds.min).length
+        return face.boundsClearlyMoreThan(size * tolerance.linear) && ChamferMoves.stretchOf(body, name, tolerance) == null
+    }
+
+    /** [body] with each of [chamfers] closed back to the sharp edge it was cut from; null where one does not close. */
+    private fun closed(body: Body, chamfers: List<Chamfer>, tolerance: Tolerance): Body? = chamfers.fold(body) { sharp, chamfer ->
+        ChamferMoves.moved(sharp, chamfer, chamfer.closesAt, tolerance).orNull() ?: return null
     }
 
     /** The one width every chamfer of [chamfers] has both ways; null where they differ. */

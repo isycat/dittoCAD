@@ -269,24 +269,40 @@ internal class ChainCut(
 
     /** Equal lifts keep the far side parallel to the chord unless a tight hollow folds a side back. */
     private fun lift(): Pair<Double, Double> {
-        val lift = stretches.maxOf { stretch -> samples(stretch).maxOf { t -> reach(stretch, t) } }.coerceAtLeast(pieces.maxOf { it.size })
-        val leaves = lift.isFinite() && stretches.all { stretch ->
-            val lifted = stretch.piece.lifted(lift, stretch.low..stretch.high)
-            samples(stretch).all { t -> leaves(stretch, t, lifted) }
-        }
-        if (leaves) return lift to lift
-        val separate = lift.takeIf { it.isFinite() && pieces.all { piece -> piece.radius != null } }?.let(::separateLifts)
-        return separate?.takeIf { heights ->
-            stretches.all { stretch ->
-                val lifted = lifted(stretch, heights)
-                samples(stretch).all { t -> leaves(stretch, t, lifted) }
+        val needed = stretches.maxOf { stretch -> samples(stretch).maxOf { t -> reach(stretch, t) } }
+        val preferred = needed.coerceAtLeast(pieces.maxOf { it.size })
+        val candidates = sequence {
+            yield(preferred to preferred)
+            if (needed < preferred) yield(needed to needed)
+            if (needed.isFinite()) trimmedLift()?.let { yield(it to it) }
+            if (preferred.isFinite() && pieces.all { it.radius != null }) {
+                separateLifts(preferred)?.let { yield(it) }
+                if (needed < preferred) separateLifts(needed)?.let { yield(it) }
             }
-        } ?: fail(
+        }
+        return candidates.firstOrNull(::leavesAll) ?: fail(
             FailureKind.UNSUPPORTED_GEOMETRY,
             "the faces beside the edges turn so far towards each other that the $kind's section cannot be carried along them",
             pieces.map { it.edge.midpoint },
             pieces.flatMap { listOf(it.first.name, it.second.name) }.distinct(),
         )
+    }
+
+    private fun leavesAll(heights: Pair<Double, Double>): Boolean =
+        heights.first.isFinite() && heights.second.isFinite() && stretches.all { stretch ->
+            val lifted = lifted(stretch, heights)
+            samples(stretch).all { t -> leaves(stretch, t, lifted) }
+        }
+
+    private fun trimmedLift(): Double? {
+        val floor = stretches.maxOf { stretch -> samples(stretch).maxOf { t -> cornerHeight(stretch, t) } }
+        if (!floor.isFinite()) return null
+        val ceiling = stretches.minOf { stretch ->
+            val sides = curves(stretch, stretch.piece.lifted(1.0, stretch.low..stretch.high))
+            val span = samples(stretch)
+            minOf(span.minOf { foldAt(sides.first(), sides[1], it) }, span.minOf { foldAt(sides.last(), sides[2], it) })
+        }
+        return ((floor + ceiling) * HALF).takeIf { ceiling.isFinite() && floor < ceiling }
     }
 
     private fun lifted(stretch: Stretch, heights: Pair<Double, Double>): Pair<Curve, Curve> {
@@ -323,7 +339,10 @@ internal class ChainCut(
      * How far out from the chord, square to it, the section's far side must lie at [t] to pass beyond the corner the
      * faces' tangents make there by a quarter of the blend's size; infinite where the tangents do not cross ahead of it.
      */
-    private fun reach(stretch: Stretch, t: Double): Double {
+    private fun reach(stretch: Stretch, t: Double): Double =
+        cornerHeight(stretch, t).let { if (it.isFinite()) it + stretch.piece.size * CLEARANCE else it }
+
+    private fun cornerHeight(stretch: Stretch, t: Double): Double {
         val piece = stretch.piece
         val (one, other) = piece.onFirst.point(t) to piece.onSecond.point(t)
         val (normal, otherNormal) = piece.first.normalAt(one).normalized() to piece.second.normalAt(other).normalized()
@@ -332,7 +351,7 @@ internal class ChainCut(
         val along = (piece.path.derivative(t).normalized() cross normal).normalized()
         val rate = (along dot otherNormal).takeIf { abs(it) > FOLDED } ?: return Double.POSITIVE_INFINITY
         val corner = one + along * (((other - one) dot otherNormal) / rate)
-        return ((corner - one) dot out).takeIf { it > 0.0 }?.let { it + piece.size * CLEARANCE } ?: Double.POSITIVE_INFINITY
+        return ((corner - one) dot out).takeIf { it > 0.0 } ?: Double.POSITIVE_INFINITY
     }
 
     /**

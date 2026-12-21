@@ -110,8 +110,9 @@ internal object SweptVolumes {
         val distance = sweep.distance
         val made = (if (sweep.out) Booleans.union(body, volume.body, worked) else Booleans.subtract(body, volume.body, worked)).orFail()
         if (made.isEmpty) rightThrough(face, distance)
-        val named = named(made, face, volume.end)
-        if (sweep.out && !volume.swallowed && named.facesAnswering(face).isEmpty()) {
+        // Closed up whole going out, the end stops a hair short of the far flank's edge: the hair it leaves there goes.
+        val named = named(made, face, volume.end).let { if (sweep.out && volume.swallowed) unhaired(it, body, worked) else it }
+        if (sweep.out && !volume.swallowed && named?.facesAnswering(face)?.isEmpty() == true) {
             fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
                 Message.say(
@@ -121,7 +122,7 @@ internal object SweptVolumes {
                 faces = listOf(face),
             )
         }
-        if (!BodyCheck.soundSince(named, listOf(body), worked)) {
+        if (named == null || !BodyCheck.soundSince(named, listOf(body), worked)) {
             fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
                 Message.say("moved {} by the volume it sweeps, the body made is not sound", Message.Size.Length(distance)),
@@ -428,12 +429,8 @@ internal object SweptVolumes {
             val along = top.edges.maxBy { it.startVertex.position.distanceTo(it.endVertex.position) }
             val onBody = !out || body.locate(along.midpoint, tolerance) == Containment.BOUNDARY
             // The steps stop where the end, any thinner, would be thinner than the tolerance: a hair over it.
-            return width(top) <= 2.0 * tolerance.linear && onBody
+            return widthOf(top) <= 2.0 * tolerance.linear && onBody
         }
-
-        /** How wide [face] is across its longest edges: twice its area over the length round it. */
-        private fun width(face: Face): Double =
-            2.0 * face.boundedArea() / face.edges.sumOf { it.startVertex.position.distanceTo(it.endVertex.position) }
 
         /** [stretch] with its far end, closed up whole, taken out, its sides met where it closed. */
         private fun closedUp(stretch: Swept): Swept {
@@ -570,4 +567,18 @@ internal object SweptVolumes {
 
     /** What a side the volume adds past a wall's end is named after, following the face's own name. */
     private const val PAST = "~out"
+}
+
+/** How wide [face] is across its longest edges: twice its area over the length round it. */
+private fun widthOf(face: Face): Double =
+    2.0 * face.boundedArea() / face.edges.sumOf { it.startVertex.position.distanceTo(it.endVertex.position) }
+
+/**
+ * [made] less the faces a sweep closed up a hair short of [before]'s edge left no wider than two tolerances, where
+ * they were wider in [before], healed shut; [made] itself where there are none, null where they do not heal.
+ */
+private fun unhaired(made: Body, before: Body, worked: Tolerance): Body? {
+    val hair = 2.0 * worked.linear
+    val hairs = made.faces.filter { face -> widthOf(face) <= hair && before.faceCalled(face.name)?.let { widthOf(it) > hair } != false }
+    return if (hairs.isEmpty()) made else Heals.deleteFaces(made, hairs.mapTo(LinkedHashSet()) { it.name }, worked).orNull()
 }

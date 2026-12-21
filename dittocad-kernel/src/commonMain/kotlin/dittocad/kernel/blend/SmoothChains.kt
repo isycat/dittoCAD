@@ -2,6 +2,7 @@ package dittocad.kernel.blend
 
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -103,15 +104,28 @@ internal fun varyingStations(wedge: Wedge, on: Vec3): List<Pair<Vec3, Vec3>>? = 
  * of the same kind, whose cut ends on the same plane, or [runsOut] of the body there, where its cut is carried on
  * into the open.
  */
-internal fun varyingFit(wedges: List<Wedge>, runsOut: (Wedge, Vertex) -> Boolean): Boolean =
+internal fun varyingFit(wedges: List<Wedge>, endFits: (Wedge, Vertex) -> Boolean): Boolean =
     wedges.filter { it.varying != null }.all { wedge ->
         wedge.edge.isClosed || listOf(wedge.edge.startVertex, wedge.edge.endVertex).all { end ->
-            runsOut(wedge, end) || wedges.any { other ->
+            endFits(wedge, end) || wedges.any { other ->
                 other !== wedge && !other.concave && (other.edge.curve is Line || other.varying != null) &&
                     runOnAt(wedge.edge, other.edge, end)
             }
         }
     }
+
+/** The inward-facing planar walls of [body] that [wedge]'s open edge ends against at [end], with no smooth edge continuing it. */
+internal fun endWalls(body: Body, wedge: Wedge, end: Vertex, tolerance: Tolerance): List<Face> {
+    val edge = wedge.edge
+    if (edge.isClosed) return emptyList()
+    val beside = (wedge.first.edges + wedge.second.edges).filter { it !== edge && (it.startVertex === end || it.endVertex === end) }
+    if (beside.any { runOnAt(edge, it, end) }) return emptyList()
+    val last = end === edge.endVertex
+    val way = edge.curve.derivative(if (last) edge.end else edge.start).normalized() * if (last) 1.0 else -1.0
+    return body.facesAt[end].orEmpty().filter {
+        it !== wedge.first && it !== wedge.second && it.surface is Plane && (it.normalAt(end.position) dot way) < -tolerance.angular
+    }
+}
 
 /**
  * Whether [wedge]'s edge runs out of [body] at [end]: carried on past there the way it goes, by the blend's size, it

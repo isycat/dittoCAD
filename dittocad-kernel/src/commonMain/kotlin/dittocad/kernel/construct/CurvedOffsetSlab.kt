@@ -50,6 +50,7 @@ import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.over
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.acos
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -816,6 +817,56 @@ private class AnalyticCylConeSlab(private val body: Body, private val fit: Toler
         }
         return trimmed ?: buildSectorCylinderTool(seed, axial, span, distance, advance)
             ?.let { verifyMoved(body, applyTool(body, it, distance, fit), targets, distance, fit) }
+            ?: if (!closing && distance < 0.0 && !seed.forward) {
+                expandedConcaveSectorMove(seed, axial, span, distance to advance, targets)
+            } else {
+                null
+            }
+    }
+
+    /**
+     * Expands a concave partial-sector cylinder into its open angular gap (as a bore opening into a parallel-walled
+     * slot whose side planes' half-spaces do not intersect): pads the sector into the gap where both radial ends lie in
+     * empty air and checks that no artificial planar cap of the tool survives into the subtracted result.
+     */
+    private fun expandedConcaveSectorMove(
+        seed: Face,
+        axial: AxialGroup,
+        span: Pair<Double, Double>,
+        steps: Pair<Double, Double>,
+        targets: List<Pair<Face, Surface>>,
+    ): Body? {
+        val (distance, advance) = steps
+        val cyl = seed.surface as Cylinder
+        val newR = cyl.radius + advance
+        val quarter = 0.25
+        val pad = min(acos(cyl.radius / newR), (TWO_PI - span.second) * quarter)
+        val useStart = span.first - pad
+        val useSweep = span.second + pad * 2.0
+        val midZ = (axial.zRange.first + axial.zRange.second) * 0.5
+        val inAir = pad > fit.angular && listOf(useStart, useStart + useSweep).all { angle ->
+            val radial = cyl.frame.x * cos(angle) + cyl.frame.y * sin(angle)
+            body.locate(cyl.frame.origin + cyl.frame.z * midZ + radial * newR, fit) == Containment.OUTSIDE
+        }
+        val back = min(abs(distance) * quarter, cyl.radius * quarter)
+        val axialPad = max(abs(advance), back) + abs(distance)
+        val midAngle = span.first + span.second * 0.5
+        val midRadial = cyl.frame.x * cos(midAngle) + cyl.frame.y * sin(midAngle)
+        val padLow = body.locate(cyl.frame.origin + cyl.frame.z * (axial.zRange.first - axialPad) + midRadial * newR, fit) ==
+            Containment.OUTSIDE
+        val padHigh = body.locate(cyl.frame.origin + cyl.frame.z * (axial.zRange.second + axialPad) + midRadial * newR, fit) ==
+            Containment.OUTSIDE
+        val zSpan = (axial.zRange.first - if (padLow) axialPad else 0.0) to (axial.zRange.second + if (padHigh) axialPad else 0.0)
+        return if (inAir) {
+            revolvedCylinderSectorTool(seed, cyl, useStart to useSweep, Triple(advance, back, zSpan)) { false }
+                ?.let { tool ->
+                    applyTool(body, tool, distance, fit)
+                        ?.takeIf { applied -> tool.faces.all { f -> f.surface !is Plane || applied.facesAnswering(f.name).isEmpty() } }
+                        ?.let { verifyMoved(body, it, targets, distance, fit) }
+                }
+        } else {
+            null
+        }
     }
 
     /**

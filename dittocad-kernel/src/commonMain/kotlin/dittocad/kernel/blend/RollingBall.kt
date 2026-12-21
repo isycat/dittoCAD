@@ -303,9 +303,12 @@ internal class RollingBall(
             kept(intersect(asked.copy(within = key), Wanted(key, { false }, from = Seed(seed, ends, past))) { true })
         }.orEmpty()
         val searched = followed.ifEmpty { if (drawnPath != null) emptyList() else kept(intersect(asked, null) { true }) }
-        val unsearched = maxOf(firstOffset.beyond(nearCentre), secondOffset.beyond(nearCentre)) > region.size.length * PAST_BORDER
+        val centreOut = maxOf(firstOffset.beyond(nearCentre), secondOffset.beyond(nearCentre))
+        val unsearched = centreOut > region.size.length * PAST_BORDER
         searched.minByOrNull { it.point(it.parameter(nearCentre)).distanceTo(nearCentre) }?.let(::betweenEnds)
-            ?: nearCentre.takeIf { unsearched && onBoth(it) }?.let { branchNear(firstOffset, secondOffset, it, region, tangentEnds, past) }
+            ?: nearCentre.takeIf { unsearched && onBoth(it) }?.let {
+                branchNear(firstOffset, secondOffset, it, region, tangentEnds, maxOf(past, centreOut + size))
+            }
             ?: fail(
                 FailureKind.INVALID_INPUT,
                 "the fillet's ball does not fit between ${first.name} and ${second.name} all along the edge",

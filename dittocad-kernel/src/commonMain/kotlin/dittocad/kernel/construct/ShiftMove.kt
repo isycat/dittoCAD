@@ -237,6 +237,7 @@ internal class ShiftMove(
         // A face carried along one that stays and runs on along the shift meets it along the line carried: no search finds it sooner.
         val slides = staying.none { it.name in rounds } && staying.all { it.surface.runsAlong(along, tolerance, edge.midpoint) }
         return edge.curve.transformed(shift).takeIf { carried.isNotEmpty() && slides }
+            ?: splineSeamOrCoaxial(edge, a to b, carried to staying, by, tolerance)
     }
 
     /**
@@ -596,3 +597,29 @@ private fun oneRound(a: Face, b: Face, tolerance: Tolerance): Boolean = listOf(a
 
 /** How near a file's round written as a B-spline lies to what it stands for. */
 private fun fit(tolerance: Tolerance): Double = maxOf(tolerance.linear, LOOSEST_FIT)
+
+/** Carried curve along a fixed B-spline seam or a coaxial circle where a normal-shifted flat face meets a fixed B-spline face. */
+private fun splineSeamOrCoaxial(
+    edge: Edge,
+    faces: Pair<Face, Face>,
+    split: Pair<List<Face>, List<Face>>,
+    by: Vec3,
+    tolerance: Tolerance,
+): Curve? {
+    val (a, b) = faces
+    val (carried, staying) = split
+    return when {
+        a === b && carried.isEmpty() -> OffsetMove({ 0.0 }, tolerance).curveCarried(edge, a, b)
+        carried.size == 1 && staying.size == 1 && carried.single().surface is Plane && staying.single().surface is BSplineSurface -> {
+            val planeFace = carried.single()
+            val normal = planeFace.normalAt((planeFace.surface as Plane).frame.origin)
+            val dist = by dot normal
+            if ((by - normal * dist).length <= tolerance.linear) {
+                OffsetMove({ if (it === planeFace) dist else 0.0 }, tolerance).curveCarried(edge, a, b)
+            } else {
+                null
+            }
+        }
+        else -> null
+    }
+}

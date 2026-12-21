@@ -2,6 +2,7 @@ package dittocad.kernel.blend
 
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
@@ -31,20 +32,48 @@ internal class SplitThrough(
     private val across = a.edge.curve.derivative(a.edge.parameterOf(at)).normalized()
 
     /** The joint, or null where the blends are not alike or do not meet each other on one cut through the split. */
-    fun joint(): Joint? {
+    fun joint(seam: Pair<Edge, Face>? = null): Joint? {
         val alike = a.flat == b.flat && abs(a.size - b.size) <= tolerance.linear &&
             setOf(a.first, a.second) == setOf(b.first, b.second)
-        val onFirst = crossing(a.contactOn(a.first)).takeIf { alike } ?: return null
-        val cut = if (a.flat) straightAcross(onFirst) else roundAcross(onFirst)
+        if (!alike) return null
+        val cut = if (a.flat) {
+            crossing(a.contactOn(a.first))?.let(::straightAcross)
+        } else {
+            pipeAcross() ?: crossing(a.contactOn(a.first))?.let(::roundAcross)
+        }
         return cut?.takeIf { (_, ends) ->
-            ends.all { (face, end) -> listOf(a, b).all { reaches(it.contactOn(face), end.position) } }
+            ends.all { (face, end) -> listOf(a, b).all { reaches(it.contactOn(face), end.position) } } &&
+                (seam == null || reaches(seam.first.curve, ends.getValue(seam.second).position))
         }?.let { (edge, ends) ->
+            val loose = ends.mapValues { (face, end) ->
+                val seamGap = if (seam != null && face === seam.second) missed(seam.first.curve, end) else 0.0
+                maxOf(missed(a.contactOn(face), end), missed(b.contactOn(face), end), seamGap)
+            }.values.zip(ends.values).associate { (gap, end) -> end to gap }.filterValues { it > tolerance.linear }
             Joint(
+                ends = seam?.let { (seamEdge, seamFace) -> mapOf(seamEdge to ends.getValue(seamFace)) }.orEmpty(),
                 contacts = ends.flatMap { (face, end) -> listOf((a.edge to face) to end, (b.edge to face) to end) }.toMap(),
                 blendEnds = mapOf(a.edge to listOf(edge), b.edge to listOf(edge)),
+                loose = loose,
+                looseEdges = loose.values.maxOrNull()?.let { mapOf(edge to it) }.orEmpty(),
             )
         }
     }
+
+    private fun pipeAcross(): Pair<Edge, Map<Face, Vertex>>? {
+        val pipe = a.surface as? Pipe ?: return null
+        val t = pipe.spine.parameter(at)
+        val centre = pipe.spine.point(t)
+        val onFirst = a.contactOn(a.first).point(t)
+        val onSecond = a.contactOn(a.second).point(t)
+        if (abs(onFirst.distanceTo(centre) - a.size) > near || abs(onSecond.distanceTo(centre) - a.size) > near) return null
+        val square = (onFirst - centre) cross (onSecond - centre)
+        if (square.length <= tolerance.linear * a.size) return null
+        val ends = mapOf(a.first to Vertex(onFirst), a.second to Vertex(onSecond))
+        val circle = Circle(Frame.fromZ(centre, square, onFirst - centre), a.size)
+        return along(circle, ends.getValue(a.first), ends.getValue(a.second), at) to ends
+    }
+
+    private fun missed(curve: Curve, end: Vertex) = curve.point(curve.parameter(end.position)).distanceTo(end.position)
 
     /** A chamfer's line across the edge's normal plane from its cut in the first face to its cut in the second. */
     private fun straightAcross(onFirst: Vec3): Pair<Edge, Map<Face, Vertex>>? {

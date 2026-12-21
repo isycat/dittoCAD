@@ -10,6 +10,7 @@ import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Ellipse
@@ -409,5 +410,36 @@ class LoftsTest {
         assertEquals(emptyList(), BodyCheck.findings(lofted, tol))
         assertTrue(MassProperties.of(lofted).volume > 1000.0)
         assertEquals(emptyList(), creasesIn(lofted), "expected monotone skinning to prevent grazing cap flare")
+    }
+
+    @Test
+    fun threeSectionMixedSplineAndArcLoftKeepsBoundaryEdgesOnSkinnedSurfaces() {
+        val hexCurveLoop = ProfileLoop.Path(
+            Vec2(10.0, 0.0),
+            (0 until 6).map { k ->
+                val a0 = k * PI / 3.0
+                val a1 = (k + 1) * PI / 3.0
+                val p0 = Vec3(10.0 * cos(a0), 7.0 * sin(a0), 0.0)
+                val p3 = Vec3(10.0 * cos(a1), 7.0 * sin(a1), 0.0)
+                val t0 = Vec3(-10.0 * sin(a0), 7.0 * cos(a0), 0.0) * (PI / 9.0)
+                val t1 = Vec3(-10.0 * sin(a1), 7.0 * cos(a1), 0.0) * (PI / 9.0)
+                val curve = BSplineCurve(
+                    3,
+                    listOf(0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0),
+                    listOf(p0, p0 + t0, p3 - t1, p3),
+                )
+                Segment.CurveTo(Vec2(p3.x, p3.y), curve)
+            },
+        )
+        val lofted = Solids.loft(
+            listOf(
+                LoftSection.Planar(Profile(hexCurveLoop), frameAt(0.0)),
+                LoftSection.Planar(slotProfile(18.0, 10.0), frameAt(8.0)),
+                LoftSection.Planar(Profile.circle(6.0), frameAt(16.0)),
+            ),
+            "mixed_spline_arc",
+        ).orThrow()
+        assertEquals(emptyList(), BodyCheck.findings(lofted, tol))
+        assertTrue(MassProperties.of(lofted).volume > 1000.0)
     }
 }

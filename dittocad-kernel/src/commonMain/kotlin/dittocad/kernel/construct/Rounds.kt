@@ -520,7 +520,7 @@ private object RoundRemoval {
      * [Rounds.withLater], those that end on a fillet laid over [faces] taken with them only where [endingOnLater]: a fillet
      * laid back as it was where it met them stays as it was where it ends on others too, and those need not come off.
      */
-    fun withLater(body: Body, faces: Set<FaceName>, tolerance: Tolerance, endingOnLater: Boolean): Set<FaceName> {
+    fun withLater(body: Body, faces: Set<FaceName>, tolerance: Tolerance, endingOnLater: Boolean = true): Set<FaceName> {
         val all = Rounds.withSwept(body, tolerance)
         val asked = all.filter { round -> faces.any { it == round.face || it in round.chain } }
         if (faces.any { name -> asked.none { name == it.face || name in it.chain } }) return emptySet()
@@ -530,11 +530,12 @@ private object RoundRemoval {
             val chained = rounds.flatMapTo(LinkedHashSet()) { it.chain }
             all.filter { round -> round.face in named || round.face in chained || round.chain.any(named::contains) }
         }
-        val grown = generateSequence(whole(asked)) { held ->
-            val ending = endingOn(body, all, if (endingOnLater) held else whole(asked))
+        val base = whole(asked)
+        val grown = generateSequence(base) { held ->
+            val ending = endingOn(body, all, if (endingOnLater) held else base)
             whole(held + laterThan(all, held) + ending).takeIf { it.size > held.size }
         }.last()
-        return if (grown.size > whole(asked).size) grown.flatMapTo(LinkedHashSet()) { it.chain + it.face } else emptySet()
+        return if (grown.size > base.size) grown.flatMapTo(LinkedHashSet()) { it.chain + it.face } else emptySet()
     }
 
     /** [Rounds.removeFromUnder] taking off only fillets laid over [faces] or ending directly on [faces], never cascading across unrelated runs. */
@@ -576,7 +577,63 @@ private object RoundRemoval {
         // Those ending on a fillet laid over [faces] come off with it first; where that fails, they stay as they are.
         val tried = listOf(true, false).map { withLater(body, faces, tolerance, endingOnLater = it) }.filter { it.isNotEmpty() }.distinct()
         val made = tried.map { both -> lazy { removeFromUnder(body, faces, both, tolerance, laidBack, mode) } }.ifEmpty { return null }
-        return made.firstOrNull { it.value is Outcome.Done }?.value ?: made.first().value
+        return made.firstOrNull { it.value is Outcome.Done }?.value
+            ?: (if (laidBack) removeDirectOver(body, faces, tried, tolerance) else null)
+            ?: made.first().value
+    }
+
+    /**
+     * [body] with [faces]'s chains and only the individual strictly smaller later fillet faces whose own sides lie on
+     * them taken off together, keeping unrelated faces of those later chains intact where they run on cleanly to
+     * staying walls and leave no unrounded sharp edge between the staying wall and the removed chain's walls.
+     */
+    private fun removeDirectOver(body: Body, faces: Set<FaceName>, tried: List<Set<FaceName>>, tolerance: Tolerance): Outcome<Body>? {
+        val all = Rounds.withSwept(body, tolerance)
+        val asked = all.filter { round -> faces.any { it == round.face || it in round.chain } }
+        if (faces.any { name -> asked.none { name == it.face || name in it.chain } }) return null
+        val named = asked.mapTo(LinkedHashSet()) { it.face }
+        val chained = asked.flatMapTo(LinkedHashSet()) { it.chain }
+        val base = all.filter { it.face in named || it.face in chained || it.chain.any(named::contains) }
+        val direct = directOver(all, base, chained)
+        val closing = direct.mapTo(LinkedHashSet()) { it.face } + chained
+        if (direct.size <= base.size || closing in tried) return null
+        val rails = direct.flatMapTo(LinkedHashSet()) { it.rails }
+        val wider = widenedBeside(body, direct, closing)
+        val worked = tolerance.over(body)
+        val over = direct.filter { it !in base }
+        val baseWalls = base.flatMapTo(LinkedHashSet()) { it.sides.first + it.sides.second } - closing
+        return outcomeOf { Resurfacing(wider, Unrounding(closing, rails), tolerance).result().also { leftStopped(body, it) } }
+            .takeIf { made ->
+                made is Outcome.Done &&
+                    noExposedWallEdge(body, made.value, over, closing, baseWalls) &&
+                    BodyCheck.soundSince(made.value, listOf(body), worked)
+            }
+    }
+
+    private fun directOver(all: List<Round>, base: List<Round>, chained: Set<FaceName>): List<Round> = generateSequence(base) { held ->
+        val radiusOf = held.associate { it.face to it.radius }
+        val over = all.filter { round ->
+            round.face !in radiusOf && round.face !in chained &&
+                (round.sides.first + round.sides.second).any { side ->
+                    radiusOf[side]?.let { round.radius < it * (1.0 - Rounds.RADII) } == true
+                }
+        }
+        if (over.isEmpty()) null else held + over
+    }.last()
+
+    private fun noExposedWallEdge(
+        before: Body,
+        after: Body,
+        over: List<Round>,
+        closing: Set<FaceName>,
+        baseWalls: Set<FaceName>,
+    ): Boolean = over.all { round ->
+        ((round.sides.first + round.sides.second) - closing).all { stay ->
+            val oldFace = before.faceOfName(stay) ?: return@all true
+            val newFace = after.faceOfName(stay) ?: return@all true
+            val oldBeside = before.facesBeside(oldFace).mapTo(LinkedHashSet()) { it.name }
+            after.facesBeside(newFace).none { it.name in baseWalls && it.name !in oldBeside }
+        }
     }
 
     fun removed(body: Body, rounds: List<Round>, tolerance: Tolerance, mode: Mode = Mode.NORMAL): Body {
@@ -722,7 +779,7 @@ private object RoundRemoval {
         val opened = hasOpenedLoop(body, closing, rails, mode.topological)
         // A full round leaves a flat end at its far point, never its walls run on to wherever they would meet: where its
         // wedge cannot be filled, that is what is said.
-        if (Wedges.anyFull(body, rounds) || (opened && !mode.topological)) return Wedges.removed(body, rounds, tolerance)
+        if (Wedges.anyFull(body, rounds)) return Wedges.removed(body, rounds, tolerance)
         return if (opened) outcomeOf { Wedges.removed(body, rounds, tolerance) }.orNull() else null
     }
 

@@ -7,6 +7,7 @@ import dittocad.kernel.construct.FaceMoves
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.construct.SweptVolumes
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
@@ -65,6 +66,19 @@ class TickFilledTest {
         }
     }
 
+    @Test
+    fun theVolumeSweptPastTheFlankAcrossLeavesNoHairWhereItClosedUp() {
+        val body = ring(MARKS)
+        val face = flank(body)
+        val filled = ring(MARKS - 0)
+        PAST.forEach { by ->
+            val made = SweptVolumes.moved(body, face.name, by, Tolerance.DEFAULT)
+            assertEquals(emptyList(), BodyCheck.findingsSince(made, listOf(body), Tolerance.DEFAULT).map { it.message }, "$by sound")
+            assertNear(filled.properties.volume, made.properties.volume, 1e-12, "$by:")
+            assertEquals(filled.faces.size, made.faces.size, "$by: the other marks alone, ${made.faces.map { it.name.value }}")
+        }
+    }
+
     private companion object {
         const val RADIUS = 15.0
         const val FOOT = 0.5
@@ -78,6 +92,10 @@ class TickFilledTest {
 
         /** Further than the flank across stands from the moved one at the wall, half the width over root two. */
         const val BY = 0.5
+
+        /** Other moves past the flank across, where the volume swept closes up whole before the far flank. */
+        val PAST = listOf(0.48, 0.52, 0.6)
+
         val MARKS = listOf(-2, -1, 0, 1, 2)
     }
 }

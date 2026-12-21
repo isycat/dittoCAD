@@ -1,7 +1,9 @@
 package dittocad.kernel.geometry
 
+import dittocad.kernel.diagnostics.stillWanted
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -14,7 +16,7 @@ import kotlin.math.ulp
  */
 
 /** A box of parameters, [fromU] to [toU] along u and [fromV] to [toV] along v. */
-internal class ParameterSpan(val fromU: Double, val toU: Double, val fromV: Double, val toV: Double) {
+internal data class ParameterSpan(val fromU: Double, val toU: Double, val fromV: Double, val toV: Double) {
     val middleU: Double get() = (fromU + toU) * HALF
     val middleV: Double get() = (fromV + toV) * HALF
 
@@ -282,6 +284,84 @@ internal class SpanPatch(val degreeU: Int, val degreeV: Int, val span: Parameter
 
 /** Each order (a, b) of derivative up to [highest] all told, the lower orders all told first. */
 private fun orders(highest: Int): List<Pair<Int, Int>> = (0..highest).flatMap { order -> (0..order).map { it to order - it } }
+
+/** A patch's point and first derivatives along u and v at a parameter pair. */
+internal class PatchFirstOrder(val point: Vec3, val du: Vec3, val dv: Vec3)
+
+/** This patch's point and first derivatives at [u], [v] without computing second derivatives. */
+internal fun SpanPatch.pointAndSlopes(u: Double, v: Double): PatchFirstOrder {
+    val duSpan = span.toU - span.fromU
+    val dvSpan = span.toV - span.fromV
+    val alongU = basisFirstOrder(degreeU, (u - span.fromU) / duSpan, duSpan)
+    val alongV = basisFirstOrder(degreeV, (v - span.fromV) / dvSpan, dvSpan)
+    val across = degreeV + 1
+    val nU = degreeU + 1
+    val rows = DoubleArray(2 * HOMOGENEOUS)
+    val h = DoubleArray(AXES * HOMOGENEOUS)
+    for (i in 0..degreeU) {
+        rows.fill(0.0)
+        val rowBase = i * across * HOMOGENEOUS
+        for (j in 0 until across) {
+            val from = rowBase + j * HOMOGENEOUS
+            val b0 = alongV[j]
+            val b1 = alongV[across + j]
+            for (c in 0 until HOMOGENEOUS) {
+                val value = weighted[from + c]
+                rows[c] += b0 * value
+                rows[HOMOGENEOUS + c] += b1 * value
+            }
+        }
+        val a0 = alongU[i]
+        val a1 = alongU[nU + i]
+        for (c in 0 until HOMOGENEOUS) {
+            val r0 = rows[c]
+            h[c] += a0 * r0
+            h[HOMOGENEOUS + c] += a0 * rows[HOMOGENEOUS + c]
+            h[2 * HOMOGENEOUS + c] += a1 * r0
+        }
+    }
+    val w = h[AXES]
+    val wv = h[HOMOGENEOUS + AXES]
+    val wu = h[2 * HOMOGENEOUS + AXES]
+    val px = h[0] / w
+    val py = h[1] / w
+    val pz = h[2] / w
+    return PatchFirstOrder(
+        Vec3(px, py, pz),
+        Vec3((h[2 * HOMOGENEOUS] - px * wu) / w, (h[2 * HOMOGENEOUS + 1] - py * wu) / w, (h[2 * HOMOGENEOUS + 2] - pz * wu) / w),
+        Vec3((h[HOMOGENEOUS] - px * wv) / w, (h[HOMOGENEOUS + 1] - py * wv) / w, (h[HOMOGENEOUS + 2] - pz * wv) / w),
+    )
+}
+
+/** Bernstein's polynomials of [degree] at [s] over [width] and their first derivatives: value at [0..degree], slope at [n..2n-1]. */
+private fun basisFirstOrder(degree: Int, s: Double, width: Double): DoubleArray {
+    val n = degree + 1
+    val out = DoubleArray(2 * n)
+    if (degree == 0) {
+        out[0] = 1.0
+        return out
+    }
+    var prev = DoubleArray(n)
+    var cur = DoubleArray(n)
+    prev[0] = 1.0
+    val oneMinus = 1.0 - s
+    for (d in 1 until degree) {
+        cur[0] = oneMinus * prev[0]
+        for (i in 1 until d) cur[i] = oneMinus * prev[i] + s * prev[i - 1]
+        cur[d] = s * prev[d - 1]
+        val swap = prev
+        prev = cur
+        cur = swap
+    }
+    out[0] = oneMinus * prev[0]
+    for (i in 1 until degree) out[i] = oneMinus * prev[i] + s * prev[i - 1]
+    out[degree] = s * prev[degree - 1]
+    val scale = degree.toDouble() / width
+    out[n] = -scale * prev[0]
+    for (i in 1 until degree) out[n + i] = scale * (prev[i - 1] - prev[i])
+    out[n + degree] = scale * prev[degree - 1]
+    return out
+}
 
 /**
  * Bernstein's polynomials of [degree] at [s] of a span [width] wide, and their first and second derivatives along the
@@ -558,23 +638,38 @@ internal fun SpanPatch.reachAlong(axis: Vec3): Pair<Double, Double> {
 internal fun BSplineSurface.highestAlong(axis: Vec3, within: Double): Vec3 {
     val middle = { patch: SpanPatch -> patch.point(patch.span.middleU, patch.span.middleV) }
     var best = spans.map(middle).maxBy { it dot axis }
-    val open = spans.mapTo(ArrayList()) { it to it.reachAlong(axis).second }
+    var bestAlong = best dot axis
+    val domainU = spanU.endInclusive - spanU.start
+    val domainV = spanV.endInclusive - spanV.start
+    val open = spans.mapNotNullTo(ArrayList()) { patch ->
+        val reach = patch.reachAlong(axis).second
+        (patch to reach).takeIf { reach > bestAlong + within }
+    }
     while (open.isNotEmpty()) {
+        stillWanted()
         val top = open.indices.maxBy { open[it].second }
         val (patch, reach) = open.removeAt(top)
-        if (reach - (best dot axis) <= within) break
+        if (reach - bestAlong <= within) break
         val (alongU, alongV) = patch.netLengths()
         val span = patch.span
         // Halved no further than its parameters part: a span a parameter's last digit wide holds one point.
         val longer = alongU >= alongV
         val width = if (longer) span.toU - span.fromU else span.toV - span.fromV
-        if (width <= (if (longer) span.fromU else span.fromV).ulp * 2) continue
+        val scale = if (longer) maxOf(abs(span.fromU), abs(span.toU), domainU) else maxOf(abs(span.fromV), abs(span.toV), domainV)
+        if (width <= scale.ulp * 2) continue
+        var improved = false
         patch.halved(longer).toList().forEach { half ->
             val at = middle(half)
-            if ((at dot axis) > (best dot axis)) best = at
-            open += half to half.reachAlong(axis).second
+            val along = at dot axis
+            if (along > bestAlong) {
+                best = at
+                bestAlong = along
+                improved = true
+            }
+            val halfReach = half.reachAlong(axis).second
+            if (halfReach > bestAlong + within) open += half to halfReach
         }
-        open.removeAll { it.second <= (best dot axis) }
+        if (improved) open.removeAll { it.second <= bestAlong + within }
     }
     return best
 }

@@ -34,7 +34,7 @@ internal object CarriedChamfer {
         val fit = asked.over(body)
         val ends = edges.filterNot(Edge::isClosed).flatMap { listOf(it.startVertex, it.endVertex) }
         val joints = ends.filterTo(LinkedHashSet()) { vertex -> ends.count { it === vertex } > 1 }
-        val ask = ChamferAsk(body, joints, section, name, fit)
+        val ask = ChamferAsk(body, edges, joints, section, name, fit)
         return outcomeOf {
             var current = body
             for (edge in edges) {
@@ -46,7 +46,33 @@ internal object CarriedChamfer {
     }
 }
 
-internal class ChamferAsk(val body: Body, val joints: Set<Vertex>, val section: Section.Flat, val name: String, val fit: Tolerance)
+internal class ChamferAsk(
+    val body: Body,
+    private val edges: List<Edge>,
+    val joints: Set<Vertex>,
+    val section: Section.Flat,
+    val name: String,
+    val fit: Tolerance,
+) {
+    /**
+     * The unit normal of the plane two picked edges that run smoothly on into each other at [joint] both end their wedges
+     * on: square to the way they run, halving the turn between them where a file's two curves meet as a little apart as
+     * it holds its edges ([Body.fit]), the section turning by no more across the chamfer's width. Null where they do
+     * not meet there as two, or turn by more: a corner, where each wedge ends on its own section.
+     */
+    fun across(joint: Vertex): Vec3? = edges.filter { it.startVertex === joint || it.endVertex === joint }
+        .takeIf { it.size == 2 }
+        ?.map { it.awayFrom(joint) }
+        ?.takeIf { (one, other) -> (one + other).length * max(section.distance, section.second) <= max(fit.linear, body.fit) }
+        ?.let { (one, other) -> (one - other).normalized() }
+
+    /** The unit tangent of this edge where it leaves [end], one of its vertices. */
+    private fun Edge.awayFrom(end: Vertex): Vec3 {
+        val ahead = if (end === startVertex) 1.0 else -1.0
+        val forward = if (end === startVertex) start else this.end
+        return curve.derivative(forward).normalized() * (ahead * (if (this.end >= start) 1.0 else -1.0))
+    }
+}
 
 internal class CarriedChamferContext(val ask: ChamferAsk, val edge: Edge, faces: List<Face>) {
     val body: Body get() = ask.body

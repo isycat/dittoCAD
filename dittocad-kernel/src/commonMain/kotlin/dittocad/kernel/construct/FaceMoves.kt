@@ -42,22 +42,39 @@ internal object FaceMoves {
      * on the way, as a far trial move may drive its geometry into, is a move refused and said as that: whoever asks how
      * far a face goes is told it does not go there, and is not stopped.
      */
-    fun moved(body: Body, face: FaceName, distance: Double, tolerance: Tolerance, ready: Ready = Ready(), going: () -> Boolean): Body =
-        try {
-            refusingFaults(face) {
-                movedLand(body, face, distance, tolerance)?.let { return@refusingFaults it }
-                val reach = body.runOnReach(distance)
-                val laid = ready.laid(body, reach) { body.withWallsRunOnBeside(face, tolerance, reach) }
-                // A round that fills the whole way between two walls moves with them ([slotRound]).
-                if (slotRound(laid, face, tolerance.over(laid))) {
-                    movedSlot(Move(laid, face, distance, tolerance, going), ready)
-                } else {
-                    movedSo(Move(laid, face, distance, tolerance, going), ready)
-                }
-            }
-        } catch (refused: FailureException) {
-            recoverMove(Move(body, face, distance, tolerance, going), refused, ready)
+    fun moved(body: Body, face: FaceName, distance: Double, tolerance: Tolerance, ready: Ready = Ready(), going: () -> Boolean): Body {
+        val made = unchamfered(body, face, distance, tolerance, ready, going)
+        // The chamfers round the face's rim ride along at their width, as a fillet does (owner, 2026-12-03): taken off, the
+        // face moved on the sharp body, and cut again. Tried once the face is known to move at all, so that a move refused
+        // costs no second try, and only where the move without them leaves them chamfers still.
+        val ridden = ChamferedSlabs.laidBack(body, face, tolerance, kept = made) { sharp ->
+            outcomeOf { unchamfered(sharp, face, distance, tolerance) { going() } }.orNull()
         }
+        return ridden ?: made
+    }
+
+    private fun unchamfered(
+        body: Body,
+        face: FaceName,
+        distance: Double,
+        tolerance: Tolerance,
+        ready: Ready = Ready(),
+        going: () -> Boolean,
+    ): Body = try {
+        refusingFaults(face) {
+            movedLand(body, face, distance, tolerance)?.let { return@refusingFaults it }
+            val reach = body.runOnReach(distance)
+            val laid = ready.laid(body, reach) { body.withWallsRunOnBeside(face, tolerance, reach) }
+            // A round that fills the whole way between two walls moves with them ([slotRound]).
+            if (slotRound(laid, face, tolerance.over(laid))) {
+                movedSlot(Move(laid, face, distance, tolerance, going), ready)
+            } else {
+                movedSo(Move(laid, face, distance, tolerance, going), ready)
+            }
+        }
+    } catch (refused: FailureException) {
+        recoverMove(Move(body, face, distance, tolerance, going), refused, ready)
+    }
 
     private fun recoverMove(move: Move, refused: FailureException, ready: Ready): Body = with(move) {
         val unsupported = refused.failure.kind == FailureKind.UNSUPPORTED_GEOMETRY && refused.failure.trace == null
@@ -125,7 +142,10 @@ internal object FaceMoves {
         if (blockedFault || picked.ofNoArea() || blockedMessage) return false
         if (failure.kind == FailureKind.INVALID_INPUT && (picked.surface is Plane || AROUND in failure.message)) return false
         val round = Rounds.roundOf(body, face, tolerance.over(body))?.takeUnless { it.arc.sweep.isNaN() }
-        return round == null || failure.kind == FailureKind.UNSUPPORTED_GEOMETRY || emptyInterior
+        val allowedRoundFailure = failure.kind == FailureKind.UNSUPPORTED_GEOMETRY ||
+            failure.kind == FailureKind.UNCLASSIFIABLE_REGION ||
+            emptyInterior
+        return round == null || allowedRoundFailure
     }
 
     private fun Failure.isEmptyInteriorFault(): Boolean = trace != null &&

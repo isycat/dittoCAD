@@ -522,9 +522,40 @@ private class Cover(
      * border the surface is its border's points carried straight on across it, as far as curves are sought there: a
      * patch out there is one of a border's parameter and the distance past it.
      */
+    private fun BSplineSurface.hasPositiveWeights(): Boolean = weights == null || weights.all { row -> row.all { it > 0.0 } }
+
+    private fun coverBox(formed: Surface): Aabb? {
+        val hull = when (formed) {
+            is BSplineSurface -> formed.hull.takeIf { formed.hasPositiveWeights() }
+            is OffsetSurface -> formed.hull.takeIf { formed.base.hasPositiveWeights() }
+            else -> null
+        } ?: return region
+        val clipped = region.intersection(hull.grown(soughtPast + smallest + Tolerance.DEFAULT.linear))
+        return clipped.takeIf { it.minX <= it.maxX && it.minY <= it.maxY && it.minZ <= it.maxZ }
+    }
+
+    private fun spanMask(base: BSplineSurface, count: Int, box: Aabb, margin: Double): BooleanArray {
+        val mask = BooleanArray(count)
+        for (index in base.pieceTree.overlapping(box, margin)) mask[index] = true
+        return mask
+    }
+
     private fun overParameters(formed: Surface, surface: Surface): List<Found> {
         val base = checkNotNull(surface.splineBase)
+        val searchBox = coverBox(formed) ?: return emptyList()
         val (alongU, alongV) = stretches(base.breaksU, base.degreeU) to stretches(base.breaksV, base.degreeV)
+        val eachU = maxOf(base.degreeU, 2)
+        val eachV = maxOf(base.degreeV, 2)
+        val spansU = base.breaksU.size - 1
+        val spansV = base.breaksV.size - 1
+        val apart = (surface as? OffsetSurface)?.distance?.let(::abs) ?: 0.0
+        val positive = base.hasPositiveWeights()
+        val insideMask = if (positive) spanMask(base, spansU * spansV, searchBox, apart + smallest + Tolerance.DEFAULT.linear) else null
+        val outsideMask = if (positive) {
+            spanMask(base, spansU * spansV, searchBox, apart + soughtPast + smallest + Tolerance.DEFAULT.linear)
+        } else {
+            null
+        }
         val seed = { from: Vec2, radius: Double -> seeded(formed, surface, from, radius) }
         val within = Sheet(surface::point, surface::normal, bendFrom(surface), seed)
         // Each patch's corners are mostly its neighbours' too: the surface is asked once at each, kept by its place each way.
@@ -535,7 +566,9 @@ private class Cover(
         fun corner(k: Int, l: Int): Vec3 =
             net[k * endsV.count + l] ?: surface.point(Vec2(endsU[k], endsV[l])).also { net[k * endsV.count + l] = it }
         val inside = alongU.indices.flatMap { a ->
+            val spanU = a / eachU
             alongV.indices.flatMap { b ->
+                if (insideMask != null && !insideMask[spanU * spansV + b / eachV]) return@flatMap emptyList()
                 val fromU = endsU.from[a]
                 val toU = endsU.to[a]
                 val fromV = endsV.from[b]
@@ -544,22 +577,41 @@ private class Cover(
                 patch(formed, surface, within, Vec2(endsU[fromU], endsV[fromV]) to Vec2(endsU[toU], endsV[toV]), corners)
             }
         }
+        val outside = borderPatches(formed, surface, base, alongU to alongV, outsideMask)
+        return inside + outside
+    }
+
+    private fun borderPatches(
+        formed: Surface,
+        surface: Surface,
+        base: BSplineSurface,
+        along: Pair<List<Pair<Double, Double>>, List<Pair<Double, Double>>>,
+        outsideMask: BooleanArray?,
+    ): List<Found> {
+        val (alongU, alongV) = along
+        val eachU = maxOf(base.degreeU, 2)
+        val eachV = maxOf(base.degreeV, 2)
+        val spansU = base.breaksU.size - 1
+        val spansV = base.breaksV.size - 1
         val borders = listOfNotNull(
-            alongV.takeIf { base.periodU == null }?.let { along ->
-                listOf(base.spanU.start to -1.0, base.spanU.endInclusive to 1.0).map { (u, way) ->
-                    along to past(formed, surface, { v -> Vec2(u, v) }) { (du, dv) -> du * way to dv }
+            alongV.takeIf { base.periodU == null }?.let { alongSide ->
+                listOf(Triple(base.spanU.start, -1.0, 0), Triple(base.spanU.endInclusive, 1.0, spansU - 1)).map { (u, way, spanU) ->
+                    val keep = { idx: Int -> outsideMask == null || outsideMask[spanU * spansV + idx / eachV] }
+                    Triple(alongSide, keep, past(formed, surface, { v -> Vec2(u, v) }) { (du, dv) -> du * way to dv })
                 }
             },
-            alongU.takeIf { base.periodV == null }?.let { along ->
-                listOf(base.spanV.start to -1.0, base.spanV.endInclusive to 1.0).map { (v, way) ->
-                    along to past(formed, surface, { u -> Vec2(u, v) }) { (du, dv) -> dv * way to du }
+            alongU.takeIf { base.periodV == null }?.let { alongSide ->
+                listOf(Triple(base.spanV.start, -1.0, 0), Triple(base.spanV.endInclusive, 1.0, spansV - 1)).map { (v, way, spanV) ->
+                    val keep = { idx: Int -> outsideMask == null || outsideMask[(idx / eachU) * spansV + spanV] }
+                    Triple(alongSide, keep, past(formed, surface, { u -> Vec2(u, v) }) { (du, dv) -> dv * way to du })
                 }
             },
         ).flatten()
-        val outside = borders.flatMap { (along, sheet) ->
-            along.flatMap { (from, to) -> patch(formed, surface, sheet, Vec2(from, 0.0) to Vec2(to, soughtPast)) }
+        return borders.flatMap { (alongSide, keep, sheet) ->
+            alongSide.flatMapIndexed { idx, (from, to) ->
+                if (!keep(idx)) emptyList() else patch(formed, surface, sheet, Vec2(from, 0.0) to Vec2(to, soughtPast))
+            }
         }
-        return inside + outside
     }
 
     /**
@@ -676,9 +728,11 @@ private class Cover(
      */
     private class FormedHint(val centre: Vec3, val uv: Vec2, val dist: Double)
 
+    private class BendBall(val centre: Vec3, val radius: Double, val bend: Double)
+
     private class FormedRead(val signed: Double, val beyond: Double, val hint: FormedHint?)
 
-    private class PatchAt(val middle: Vec2, val centre: Vec3, val reach: Double, val hint: FormedHint?)
+    private class PatchAt(val middle: Vec2, val centre: Vec3, val reach: Double, val hint: FormedHint?, val ownBend: BendBall?)
 
     private fun patch(
         formed: Surface,
@@ -688,13 +742,14 @@ private class Cover(
         known: Corners? = null,
         sought: Double = Double.POSITIVE_INFINITY,
         hint: FormedHint? = null,
+        ownBend: BendBall? = null,
     ): List<Found> {
         val (low, high) = corners
         val middle = (low + high) * HALF
         val at = known ?: cornersOf(sheet, low, high)
         val centre = at?.let { sheet.point(middle) }
         val check = if (at != null && centre != null) {
-            checkPatch(formed, surface, sheet, PatchAt(middle, centre, at.furthestFrom(centre), hint))
+            checkPatch(formed, surface, sheet, PatchAt(middle, centre, at.furthestFrom(centre), hint, ownBend))
         } else {
             null
         }
@@ -712,14 +767,30 @@ private class Cover(
             check.bounds.reach <= smallest -> unresolved(sheet, check.bounds.centre)
             else -> halved(sheet, low, high, at, middle to check.bounds.centre).takeIf { halves -> halves.none { it.first == corners } }
                 ?.flatMap { (half, its) ->
-                    patch(formed, surface, sheet, half, its, soughtBelow(levelDrawn, check.bounds.reach, sought), check.bounds.hint)
+                    patch(
+                        formed,
+                        surface,
+                        sheet,
+                        half,
+                        its,
+                        soughtBelow(levelDrawn, check.bounds.reach, sought),
+                        check.bounds.hint,
+                        check.bounds.ownBend,
+                    )
                 }
                 ?: unresolved(sheet, check.bounds.centre)
         }
     }
 
-    /** A patch's midpoint, its 3D centre, its corner reach, its curvature-adjusted radius, and its formed-surface hint. */
-    private class PatchBounds(val middle: Vec2, val centre: Vec3, val reach: Double, val radius: Double, val hint: FormedHint? = null)
+    /** A patch's midpoint, its 3D centre, its corner reach, its curvature-adjusted radius, and inherited search bounds. */
+    private class PatchBounds(
+        val middle: Vec2,
+        val centre: Vec3,
+        val reach: Double,
+        val radius: Double,
+        val hint: FormedHint? = null,
+        val ownBend: BendBall? = null,
+    )
 
     /** Geometry of a patch that survived box, distance and face-exclusion pruning; null if proved empty. */
     private class PatchCheck(
@@ -730,14 +801,28 @@ private class Cover(
         val level: Boolean,
     )
 
-    private fun readFormed(formed: Surface, centre: Vec3, far: Double, hint: FormedHint?): FormedRead? {
-        if (formed !is BSplineSurface) {
+    private fun readFormed(formed: Surface, centre: Vec3, far: Double, hint: FormedHint?): FormedRead? = when (formed) {
+        is BSplineSurface -> readFormedSpline(formed, centre, far, hint)
+        is OffsetSurface -> readFormedOffset(formed, centre, far, hint)
+        else -> {
             val signed = formed.signedDistance(centre)
-            return FormedRead(signed, if (abs(signed) > far) 0.0 else formed.beyond(centre), null)
+            FormedRead(signed, if (abs(signed) > far) 0.0 else formed.beyond(centre), null)
         }
+    }
+
+    private fun readFormedSpline(formed: BSplineSurface, centre: Vec3, far: Double, hint: FormedHint?): FormedRead? {
         val maxDist = hypot(far, far + soughtPast) + Tolerance.DEFAULT.linear
         if (hint != null && hint.dist - centre.distanceTo(hint.centre) > maxDist) return null
         val uv = formed.parametersWithin(centre, maxDist, hint?.uv) ?: return null
+        val delta = centre - formed.point(uv)
+        return FormedRead(delta dot formed.normal(uv), formed.beyond(centre, uv), FormedHint(centre, uv, delta.length))
+    }
+
+    private fun readFormedOffset(formed: OffsetSurface, centre: Vec3, far: Double, hint: FormedHint?): FormedRead? {
+        val maxDist = hypot(far, far + soughtPast) + Tolerance.DEFAULT.linear
+        if (hint != null && hint.dist - centre.distanceTo(hint.centre) > maxDist) return null
+        if (formed.base.pieceTree.holding(centre, maxDist + abs(formed.distance)).isEmpty()) return null
+        val uv = formed.parameters(centre)
         val delta = centre - formed.point(uv)
         return FormedRead(delta dot formed.normal(uv), formed.beyond(centre, uv), FormedHint(centre, uv, delta.length))
     }
@@ -751,17 +836,27 @@ private class Cover(
         val read = readFormed(formed, centre, far, at.hint) ?: return null
         val gap = abs(read.signed)
         val clear = if (gap > far) gap else maxOf(gap, out, read.beyond - soughtPast)
+        return resolvePatchBend(surface, sheet, at, clear)?.let { (bend, radius, nextBend) ->
+            finishPatchCheck(formed, surface, sheet, PatchBounds(middle, centre, reach, radius, read.hint, nextBend), bend to gap)
+        }
+    }
+
+    private fun resolvePatchBend(surface: Surface, sheet: Sheet, at: PatchAt, clear: Double): Triple<Double, Double, BendBall?>? {
+        val (middle, centre, reach) = Triple(at.middle, at.centre, at.reach)
+        val far = reach * FAR
+        val covering = at.ownBend?.takeIf { centre.distanceTo(it.centre) + reach <= it.radius }
+        val quickRadius = covering?.let { if (it.bend * reach <= TRUSTED) reach * (1.0 + it.bend * reach) else far }
+        if (quickRadius != null && clear > quickRadius) return null
         val bend = if (clear > far) {
             Double.POSITIVE_INFINITY
         } else {
-            sheet.bend?.invoke(centre, middle, reach) ?: surface.curvatureBound(centre, reach)
+            val fresh = sheet.bend?.invoke(centre, middle, reach) ?: surface.curvatureBound(centre, reach)
+            if (covering != null) minOf(covering.bend, fresh) else fresh
         }
         val radius = if (bend * reach <= TRUSTED) reach * (1.0 + bend * reach) else far
-        return if (clear > radius) {
-            null
-        } else {
-            finishPatchCheck(formed, surface, sheet, PatchBounds(middle, centre, reach, radius, read.hint), bend to gap)
-        }
+        if (clear > radius) return null
+        val nextBend = if (bend.isFinite()) BendBall(centre, reach, bend) else covering
+        return Triple(bend, radius, nextBend)
     }
 
     private fun finishPatchCheck(
@@ -775,7 +870,7 @@ private class Cover(
         val (middle, centre, radius) = Triple(bounds.middle, bounds.centre, bounds.radius)
         val normalSurface = sheet.normal(middle)
         val formedBend = formed.bendAbout(centre, radius)
-        val normalFormed = formed.gradient(centre)
+        val normalFormed = formedGradientAt(formed, centre, bounds.hint?.uv)
         val turn = bend + formedBend
         val spread = PI * turn * radius
         val angle = acos((normalSurface dot normalFormed).coerceIn(-1.0, 1.0))
@@ -789,6 +884,19 @@ private class Cover(
             flatCrossing = radius * turn <= FLAT && angle > spread && angle < PI - spread,
             level = gap + change <= smallest * LEVEL_WITH,
         )
+    }
+
+    private fun formedGradientAt(formed: Surface, centre: Vec3, uv: Vec2?): Vec3 = when {
+        uv == null -> formed.gradient(centre)
+        formed is BSplineSurface -> {
+            TracingWork.gradients++
+            formed.distanceGradient(centre, uv = uv)
+        }
+        formed is OffsetSurface -> {
+            TracingWork.gradients++
+            formed.normal(uv)
+        }
+        else -> formed.gradient(centre)
     }
 
     private fun wantedClear(centre: Vec3, far: Double, surface: Surface, formed: Surface): Boolean = wanted != null && (
@@ -1552,6 +1660,7 @@ internal class Marcher(
         var length = first
         var last = false
         while (length > above) {
+            stillWanted()
             if (length <= least || length <= shortest) {
                 if (shortest <= 0.0 || last) break
                 length = shortest
@@ -1589,10 +1698,12 @@ internal class Marcher(
     private fun shortEnough(here: Vec3, length: Double, from: StepFrom): Boolean {
         val sine = from.sine
         // The step's proof reads the curve within its chord of the step's middle, so within half as much again of here.
+        val together = together(length, from)
+        if (together == true) return true
         val wanted = PIECE_BEND / (length * ARC_PER_CHORD)
         val quadric =
             sine < NEARLY_TOUCHING && meeting.splineQuadric?.let { it.bend(here, here, length + length / 2, wanted) <= wanted } == true
-        return quadric || (together(length, from) ?: (sharpestFit(here, length, from) || alongFits(length, from)))
+        return quadric || (together ?: (sharpestFit(here, length, from) || alongFits(length, from)))
     }
 
     /**

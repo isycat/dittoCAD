@@ -703,6 +703,8 @@ internal fun Curve.boxOver(range: ClosedFloatingPointRange<Double>): Aabb? = whe
         box.grown(offset + box.min.distanceTo(box.max)).takeIf { offset.isFinite() }
     }
     is IntersectionCurve -> boxOver(range)
+    is BSplineCurve -> takeIf { range.start >= from && range.endInclusive <= to && weights?.all { it > 0.0 } != false }
+        ?.let { Aabb.of(points) }
     else -> null
 }
 

@@ -1,10 +1,12 @@
 package dittocad.kernel.construct
 
+import dittocad.kernel.boolean.coincident
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
@@ -94,34 +96,92 @@ internal class Collapse(
      */
     private val crossings = LinkedHashSet<Edge>()
 
+    /** Coplanar or coincident faces of one wall that a cut parted, joined back into one face once the closing face goes. */
+    private val mergedWalls = LinkedHashMap<Face, Face>()
+
     fun result(): Body {
         if (closing.isEmpty()) return body
         closing.forEach(::close)
         val placed = LinkedHashMap<Edge, Edge>()
         val standing = { edge: Edge -> placed.getOrPut(edge) { between(edge) } }
-        val faces = body.faces.filterNot { it in closing }.mapNotNull { face ->
-            if (face.isWhole) return@mapNotNull face
-            val loops = face.loops.flatMap { loop ->
-                val left = loop.coedges.filterNot { it.edge in shrunk }.flatMap { coedge ->
-                    val rail = rails[coedge.edge]
-                    val cut = cuts[coedge.edge].orEmpty().map { Coedge(standing(it.edge), it.forward) }
-                    when {
-                        coedge.edge in spared -> cut
-                        // Kept as it was until the side it lies on is put back ([SidesBetween]).
-                        coedge.edge in between -> cut + coedge
-                        rail == null -> cut + Coedge(standing(coedge.edge), coedge.forward)
-                        else -> cut + rail.let { (kept, given) ->
-                            if (coedge.forward != given.forward) kept else kept.reversed().map { Coedge(it.edge, !it.forward) }
-                        }.map { Coedge(standing(it.edge), it.forward) }
-                    }
-                }
-                if (loop.coedges.any { it.edge in spared || it.edge in cuts }) cycles(left) else listOf(Loop(left))
+        val kept = body.faces.filterNot { it in closing }
+        val rebuilt = kept.associateWith { face -> rebuiltLoops(face, standing) }
+        val byWall = kept.groupBy(::wallOf)
+        val faces = kept.filter { wallOf(it) === it }.mapNotNull { wall ->
+            if (wall.isWhole) return@mapNotNull wall
+            val group = byWall.getValue(wall)
+            val loops = if (group.size == 1) {
+                rebuilt.getValue(wall).flatMap { (split, left) -> if (split) cycles(left) else listOf(Loop(left)) }
+            } else {
+                stitched(group.flatMap { rebuilt.getValue(it).map(Pair<Boolean, List<Coedge>>::second) })
             }.filter { it.coedges.isNotEmpty() }
-            if (loops.isEmpty()) null else face.withLoops(loops)
+            if (loops.isEmpty()) {
+                null
+            } else if (group.size == 1) {
+                wall.withLoops(loops)
+            } else {
+                Face(wall.surface, wall.forward, loops, wall.name, group.flatMapTo(LinkedHashSet()) { it.origins })
+            }
         }
         if (between.isEmpty() && crossings.isEmpty()) return Body(faces)
         val crossed = closing.filter { face -> face.edges.any { it in crossings } }
         return Body(SidesBetween(faces, between, RibRun(crossings, crossed), shrunk, standing).result())
+    }
+
+    private fun rebuiltLoops(face: Face, standing: (Edge) -> Edge): List<Pair<Boolean, List<Coedge>>> = face.loops.map { loop ->
+        val left = loop.coedges.filterNot { it.edge in shrunk }.flatMap { coedge ->
+            val rail = rails[coedge.edge]
+            val cut = cuts[coedge.edge].orEmpty().map { Coedge(standing(it.edge), it.forward) }
+            when {
+                coedge.edge in spared -> cut
+                // Kept as it was until the side it lies on is put back ([SidesBetween]).
+                coedge.edge in between -> cut + coedge
+                rail == null -> cut + Coedge(standing(coedge.edge), coedge.forward)
+                else -> cut + rail.let { (kept, given) ->
+                    if (coedge.forward != given.forward) kept else kept.reversed().map { Coedge(it.edge, !it.forward) }
+                }.map { Coedge(standing(it.edge), it.forward) }
+            }
+        }
+        loop.coedges.any { it.edge in spared || it.edge in cuts } to left
+    }
+
+    private fun stitched(lists: List<List<Coedge>>): List<Loop> {
+        val chains = lists.filter { it.isNotEmpty() }.flatMap(::splitChains)
+        val (closed, open) = chains.partition { it.first().startVertex === it.last().endVertex }
+        val pool = open.toMutableList()
+        val combined = closed.toMutableList()
+        while (pool.isNotEmpty()) {
+            var current = pool.removeAt(0)
+            while (current.first().startVertex !== current.last().endVertex) {
+                val next = pool.indexOfFirst { it.first().startVertex === current.last().endVertex }
+                if (next < 0) break
+                current = current + pool.removeAt(next)
+            }
+            combined += current
+        }
+        return combined.flatMap(::cycles)
+    }
+
+    private fun splitChains(coedges: List<Coedge>): List<List<Coedge>> {
+        val n = coedges.size
+        val firstBreak = (0 until n).firstOrNull { coedges[it].endVertex !== coedges[(it + 1) % n].startVertex } ?: return listOf(coedges)
+        val rotated = coedges.drop(firstBreak + 1) + coedges.take(firstBreak + 1)
+        val result = ArrayList<List<Coedge>>()
+        var start = 0
+        for (i in 0 until n) {
+            if (i == n - 1 || rotated[i].endVertex !== rotated[i + 1].startVertex) {
+                result += rotated.subList(start, i + 1)
+                start = i + 1
+            }
+        }
+        return result
+    }
+
+    private fun wallOf(face: Face): Face = generateSequence(face) { mergedWalls[it] }.last()
+
+    private fun joinWalls(a: Face, b: Face) {
+        val (first, second) = wallOf(a) to wallOf(b)
+        if (first !== second) mergedWalls[second] = first
     }
 
     /** [coedges] as the loops they close into: each stretch that comes back to the corner it left is cut out as its own. */
@@ -190,6 +250,10 @@ internal class Collapse(
         rails[given.first().edge] = sides.after + kept + sides.before to given.first()
         spared += given.drop(1).map { it.edge }
         sides.cuts.forEach { (piece, stretch) -> cuts[piece.edge] = stretch }
+        if (sides.cuts.isNotEmpty()) {
+            val acrossGiven = given.mapNotNull { rail -> facesOf.getValue(rail.edge).firstOrNull { it !in closing } }.distinct()
+            acrossGiven.drop(1).forEach { joinWalls(acrossGiven.first(), it) }
+        }
         // Rails in one loop are joined end to end by what closes between them; a rail in a loop of its own, where the other's pieces meet.
         if (sides.apart) {
             (given + given.first()).zipWithNext().filter { (piece, _) -> piece !in sides.cuts }.forEach { (piece, _) ->
@@ -366,10 +430,13 @@ internal class Collapse(
     /** The [Sides] of [face], whose rails are [along]: the two of a fillet, or one and the pieces of the other. Null where they are neither. */
     private fun sides(face: Face, along: List<Coedge>): Sides? {
         val across = { rail: Coedge -> facesOf.getValue(rail.edge).firstOrNull { it !== face } }
-        val cuts = face.loops.flatMap { loop -> cutsOf(loop, along, across) }.toMap()
+        val cuts = face.loops.flatMap { loop -> cutsOf(face, loop, along, across) }.toMap()
         if (cuts.isEmpty()) return Sides(along.take(1), along.drop(1), cuts, false).takeIf { along.size == 2 } ?: inPieces(face, along)
-        val bySide = along.groupBy(across)
-        val uncut = bySide.values.singleOrNull { side -> side.none { it in cuts } }
+        val bySide = along.fold(emptyList<List<Coedge>>()) { found, rail ->
+            val hit = found.indexOfFirst { sameSide(it.first(), rail, across) }
+            if (hit < 0) found + listOf(listOf(rail)) else found.mapIndexed { i, group -> if (i == hit) group + rail else group }
+        }
+        val uncut = bySide.singleOrNull { side -> side.none { it in cuts } }
         val kept = uncut?.singleOrNull()?.takeIf { bySide.size == 2 } ?: return null
         val loop = face.loops.single { loop -> cuts.keys.first() in loop.coedges }.coedges
         val from = loop.indexOf(kept)
@@ -397,17 +464,28 @@ internal class Collapse(
         return if (runs.size == 2 && one.size == 1 && pieces.size == 1) Sides(pieces.single(), one.single(), emptyMap(), false) else null
     }
 
+    private fun sameSide(a: Coedge, b: Coedge, across: (Coedge) -> Face?): Boolean {
+        val (first, second) = (across(a) ?: return false) to (across(b) ?: return false)
+        if (first === second) return true
+        return coincident(first, second, Tolerance(within, SMOOTH)) &&
+            (first.normalAt(a.edge.midpoint) dot second.normalAt(b.edge.midpoint)) > 0.0
+    }
+
     /**
      * What a face beside cut into the closing one in [loop], by the rail before each cut: a stretch of the loop that is
-     * no rail, between two rails on the one face, or from a rail round to itself. What lies between rails on two faces
-     * is the closing face's end.
+     * no rail, between two rails on the one face (or two coincident pieces of one wall separated by a staying cut), or
+     * from a rail round to itself. What lies between rails on two faces is the closing face's end.
      */
-    private fun cutsOf(loop: Loop, along: List<Coedge>, across: (Coedge) -> Face?): List<Pair<Coedge, List<Coedge>>> {
+    private fun cutsOf(face: Face, loop: Loop, along: List<Coedge>, across: (Coedge) -> Face?): List<Pair<Coedge, List<Coedge>>> {
         val uses = loop.coedges
         val rails = uses.indices.filter { uses[it] in along }
         return (rails + rails.take(1).map { it + uses.size }).zipWithNext().mapNotNull { (before, after) ->
             val stretch = (before + 1 until after).map { uses[it % uses.size] }
-            (uses[before] to stretch).takeIf { stretch.isNotEmpty() && across(uses[before]) === across(uses[after % uses.size]) }
+            val (first, second) = uses[before] to uses[after % uses.size]
+            val sameFace = across(first) === across(second)
+            val mergedCut = !sameFace && sameSide(first, second, across) &&
+                stretch.all { coedge -> facesOf.getValue(coedge.edge).none { it !== face && it in closing } }
+            (first to stretch).takeIf { stretch.isNotEmpty() && (sameFace || mergedCut) }
         }
     }
 

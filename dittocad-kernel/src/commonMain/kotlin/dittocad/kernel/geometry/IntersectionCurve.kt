@@ -109,35 +109,53 @@ class IntersectionCurve internal constructor(
      */
     private val found = arrayOfNulls<Found>(1 shl FOUND_SLOT_BITS)
 
-    /** A point found at [t]: one object, where a pair and the parameter boxed were two for every point a trace found. */
-    private class Found(val t: Double, val point: Vec3)
+    /** A point found at [t] with any surface parameters settled there: one object in a fixed-size slot table. */
+    private class Found(val t: Double, val point: Vec3, val firstUv: Vec2? = null, val secondUv: Vec2? = null)
 
     /** The curve's point in the plane through the guide's point at [at], square to the guide there. */
-    private fun onCurve(t: Double, at: Double, piece: TracePiece): Vec3 {
+    private fun onCurve(t: Double, at: Double, piece: TracePiece): Vec3 = onCurveSheets(t, at, piece).point
+
+    private fun onCurveSheets(t: Double, at: Double, piece: TracePiece): Found {
         val slot = slotFor(t.hashCode(), FOUND_SLOT_BITS)
-        found[slot]?.takeIf { it.t == t }?.let { return it.point }
+        found[slot]?.takeIf { it.t == t }?.let { return it }
         val knot = searched(trace.numbers.along, t, trace.numbers.count).takeIf { it >= 0 }
-        knot?.let { atKnots[it] ?: touchingEnd(it) }?.let { return it }
+        knot?.let { atKnots[it] ?: touchingEnd(it) }?.let { point ->
+            return Found(t, point, knotUv(first, knot, point), knotUv(second, knot, point)).also { found[slot] = it }
+        }
         TracingWork.curvePoints += 1
         val near = piece.position(at)
-        val point = if (intoTouchingEnd(piece, near)) {
-            near
+        val sheets = if (intoTouchingEnd(piece, near)) {
+            OnSheets(near)
         } else {
             overBothFrom(near, at, piece)
-                ?: foundSheetsAt(piece.index)?.let { found ->
+                ?: foundSheetsAt(piece.index)?.let { sheet ->
                     meeting.projectionOnSheets(
                         near,
                         piece.velocity(at),
-                        OnSheets(trace.points[piece.index], found.first, found.second),
-                    )?.point
+                        OnSheets(trace.points[piece.index], sheet.first, sheet.second),
+                    )
                 }
-                ?: meeting.projectOnto(near, piece.velocity(at), trace.points[piece.index], startOf(piece.index))
+                ?: projectFromStart(near, at, piece)
         }
-        return point
-            .also { point ->
-                found[slot] = Found(t, point)
-                knot?.let { atKnots[it] = point }
-            }
+        return Found(t, sheets.point, sheets.first, sheets.second).also { entry ->
+            found[slot] = entry
+            knot?.let { atKnots[it] = entry.point }
+        }
+    }
+
+    private fun projectFromStart(near: Vec3, at: Double, piece: TracePiece): OnSheets {
+        val start = startOf(piece.index)
+        val drawn = meeting.drawn?.second
+        return meeting.projectionOnSheets(
+            near,
+            piece.velocity(at),
+            OnSheets(trace.points[piece.index], start.takeIf { drawn === first }, start.takeIf { drawn === second }),
+        ) ?: OnSheets(meeting.projectOnto(near, piece.velocity(at), trace.points[piece.index], start))
+    }
+
+    private fun knotUv(surface: Surface, knot: Int, point: Vec3): Vec2? {
+        if (point != trace.points[knot]) return null
+        return keptOn(surface)?.invoke(knot)
     }
 
     /**
@@ -233,11 +251,11 @@ class IntersectionCurve internal constructor(
      * parameters from those the trace kept at the knot [piece] begins at ([sheetsAt]), with neither spline searched for
      * its nearest point. Null where the trace keeps no such pair, or the steps settle on none.
      */
-    private fun overBothFrom(near: Vec3, at: Double, piece: TracePiece): Vec3? {
+    private fun overBothFrom(near: Vec3, at: Double, piece: TracePiece): OnSheets? {
         // From the knot it ends at where the one it begins at has none kept, as the seed a walk set out from has not.
         val from = listOf(piece.index, trace.numbers.next(piece.index)).firstOrNull { sheetsAt(it) != null } ?: return null
         val (onFirst, onSecond) = sheetsAt(from) ?: return null
-        return meeting.projectionOnSheets(near, piece.velocity(at), OnSheets(trace.points[from], onFirst, onSecond))?.point
+        return meeting.projectionOnSheets(near, piece.velocity(at), OnSheets(trace.points[from], onFirst, onSecond))
     }
 
     /** Knot [index]'s parameters on [first] and on [second], where the trace keeps both ([Trace.twin]). */
@@ -282,8 +300,9 @@ class IntersectionCurve internal constructor(
     fun curvatureAt(t: Double): Vec3 {
         val at = trace.within(t)
         val piece = trace.pieceAt(at)
-        val p = onCurve(t, at, piece)
-        val (na, nb) = first.gradient(p) to second.gradient(p)
+        val found = onCurveSheets(t, at, piece)
+        val p = found.point
+        val (na, nb) = first.gradientAt(p, found.firstUv) to second.gradientAt(p, found.secondUv)
         return if ((na cross nb).length <= TOUCHING_SINE * na.length * nb.length) {
             bending(piece.velocity(at), piece.acceleration(at))
         } else {
@@ -293,8 +312,9 @@ class IntersectionCurve internal constructor(
 
     /** [derivative] at [t], [at] within the trace on its [piece]. */
     private fun derivativeOn(t: Double, at: Double, piece: TracePiece): Vec3 {
-        val p = onCurve(t, at, piece)
-        return velocityOn(at, piece, p, first.gradient(p), second.gradient(p))
+        val found = onCurveSheets(t, at, piece)
+        val p = found.point
+        return velocityOn(at, piece, p, first.gradientAt(p, found.firstUv), second.gradientAt(p, found.secondUv))
     }
 
     /** [derivative] at the curve's point [p], [at] within the trace on its [piece], where the surfaces' gradients are [na] and [nb]. */
@@ -365,7 +385,7 @@ class IntersectionCurve internal constructor(
     }
 
     private fun nearestTo(p: Vec3): Double {
-        var t = trace.nearest(p)
+        var t = cubicFoot(p, trace.nearest(p))
         // Newton's steps on the distance, each judged by what it closes: where the curve bends away from the point, a
         // step towards the root of the offset along the curve, taken if that offset shrinks; elsewhere, past the curve's
         // own centre of bending or where the surfaces touch and the bending is not told, a step down the distance, taken
@@ -394,12 +414,38 @@ class IntersectionCurve internal constructor(
                 else -> {
                     before = step
                     least = least.with(step)
-                    done = abs(step.next - t) * step.speed <= SETTLED || step.next == t
+                    val moved = abs(step.next - t) * step.speed
+                    done = moved <= SETTLED || step.next == t
                     t = step.next
                 }
             }
         }
         return trace.period?.let { wrapped(t, 0.0, it) } ?: t
+    }
+
+    /**
+     * Where [p]'s foot lies on the trace's own cubics, from [t]: Newton's steps on them find no point on the surfaces,
+     * and leave the steps on the curve itself as near its foot as the cubics lie to the curve. Each step is kept only
+     * while it is shorter than the one before, so the steps end, where they settle or stop closing in.
+     */
+    private fun cubicFoot(p: Vec3, t: Double): Double = generateSequence(cubicStep(p, t, Double.POSITIVE_INFINITY)) { (at, moved) ->
+        cubicStep(p, at, moved).takeIf { moved > SETTLED }
+    }.last().first.takeIf { onCubics(it).distanceTo(p) <= onCubics(t).distanceTo(p) } ?: t
+
+    private fun onCubics(t: Double): Vec3 = trace.within(t).let { trace.pieceAt(it).position(it) }
+
+    /** The Newton step on the cubics from [at], as where it leads and how far, or [at] kept where it would not be shorter than [before]. */
+    private fun cubicStep(p: Vec3, at: Double, before: Double): Pair<Double, Double> {
+        val within = trace.within(at)
+        val piece = trace.pieceAt(within)
+        val velocity = piece.velocity(within)
+        val speed = velocity dot velocity
+        val slope = speed - piece.offAlongAcceleration(within, p)
+        val change = ((piece.position(within) - p) dot velocity) / (if (slope > 0.0) slope else speed)
+        val stepped = at - change.coerceIn(-piece.length, piece.length)
+        val next = if (trace.closed) stepped else stepped.coerceIn(0.0, trace.lengths.last())
+        val moved = abs(next - at) * sqrt(speed)
+        return if (speed > SETTLED && moved < before && moved.isFinite()) next to moved else at to 0.0
     }
 
     /** The step [nearestTo] takes from [t] towards the foot of [p]; null where the curve has no way to go. */
@@ -408,10 +454,11 @@ class IntersectionCurve internal constructor(
         val within = trace.within(t)
         val piece = trace.pieceAt(within)
         // The surfaces' gradients found once a step, for the tangent and for how the curve bends.
-        val at = onCurve(t, within, piece)
+        val found = onCurveSheets(t, within, piece)
+        val at = found.point
         val off = at - p
-        val na = first.gradient(at)
-        val nb = second.gradient(at)
+        val na = first.gradientAt(at, found.firstUv)
+        val nb = second.gradientAt(at, found.secondUv)
         val velocity = velocityOn(within, piece, at, na, nb)
         if (!velocity.isFinite || velocity.length <= SETTLED) return null
         val bent = 1.0 + bentToward(at, na, nb, velocity, off)
@@ -504,8 +551,12 @@ class IntersectionCurve internal constructor(
      * no edge follows it and its tangent's share along an axis may be next to nothing all along: no bend proves such a
      * stretch free of extremes until it is halved a thousand times.
      */
-    override fun extremes(axis: Vec3, from: Double, to: Double): List<Double> =
-        if (trace.closed) super.extremes(axis, from, to) else extremesWithin(axis, from, to).filter { it > from && it < to }
+    override fun extremes(axis: Vec3, from: Double, to: Double): List<Double> = when {
+        from >= to -> emptyList()
+        !from.isFinite() || !to.isFinite() ->
+            if (trace.closed) super.extremes(axis, from, to) else extremesWithin(axis, from, to).filter { it > from && it < to }
+        else -> extremesWithin(axis, from, to).filter { it > from && it < to }
+    }
 
     /**
      * The extremes along an axis over a stretch, each in a slot by both: an edge on the curve asks along the same few axes,
@@ -522,19 +573,37 @@ class IntersectionCurve internal constructor(
 
     private fun extremesAlong(axis: Vec3, from: Double, to: Double): List<Double> {
         TracingWork.extremeSearches++
-        val along = listOf(first, second).filterIsInstance<Plane>().minOfOrNull { (it.frame.z cross axis).length / axis.length } ?: 1.0
+        val along = shareInPlane(axis)
         if (along == 0.0) return emptyList()
         val rate = OfNumber { t -> derivative(t).normalized() dot axis }
         val whole = wholePieces(axis)
-        return trace.pieces.filter { it.to > from && it.from < to }.flatMap { piece ->
-            val low = if (from > piece.from) from to rate(from) else piece.from to (piece.start.tangent dot axis)
-            val high = if (to < piece.to) to to rate(to) else piece.to to (piece.end.tangent dot axis)
-            val share = (high.first - low.first) / piece.length
-            val asked = { rootsOfRate(low, high, piece.bend * along * share, piece.length * share * ARC_PER_CHORD, rate = rate) }
-            when {
-                whole == null || from > piece.from || to < piece.to -> asked()
-                else -> whole[piece.index] ?: asked().also { whole[piece.index] = it }
+        val stretches = if (trace.closed && from.isFinite() && to.isFinite()) {
+            stretchesOf(from, to)
+        } else {
+            trace.pieces.filter { it.to > from && it.from < to }.map { piece ->
+                Triple(piece, 0.0, maxOf(piece.from, from) to minOf(piece.to, to))
             }
+        }
+        return stretches.flatMap { extremesOnStretch(it, axis, along, rate, whole) }
+    }
+
+    private fun extremesOnStretch(
+        stretch: Triple<TracePiece, Double, Pair<Double, Double>>,
+        axis: Vec3,
+        along: Double,
+        rate: OfNumber,
+        whole: Array<List<Double>?>?,
+    ): List<Double> {
+        val (piece, shift, ends) = stretch
+        val (start, end) = ends
+        val isWhole = start == piece.from + shift && end == piece.to + shift
+        val cached = if (whole != null && isWhole) whole[piece.index] else null
+        if (cached != null) return cached.map { it + shift }
+        val low = if (start > piece.from + shift) start to rate(start) else start to (piece.start.tangent dot axis)
+        val high = if (end < piece.to + shift) end to rate(end) else end to (piece.end.tangent dot axis)
+        val share = (end - start) / piece.length
+        return rootsOfRate(low, high, piece.bend * along * share, piece.length * share * ARC_PER_CHORD, rate = rate).also { roots ->
+            if (whole != null && isWhole) whole[piece.index] = roots.map { it - shift }
         }
     }
 
@@ -557,7 +626,7 @@ class IntersectionCurve internal constructor(
     private fun outermostAlong(axis: Vec3, from: Double, to: Double): List<Double> {
         val asked = Triple(axis, from, to)
         val slot = slotFor(asked.hashCode(), EXTREMES_SLOT_BITS)
-        extremesKnown[slot]?.takeIf { !trace.closed && it.first == asked }?.let { (_, all) -> return all.filter { it > from && it < to } }
+        extremesKnown[slot]?.takeIf { it.first == asked }?.let { (_, all) -> return all.filter { it > from && it < to } }
         val along = shareInPlane(axis)
         if (along == 0.0) return emptyList()
         val search = Outermost(axis)
@@ -570,7 +639,7 @@ class IntersectionCurve internal constructor(
             }
         }
         // Where no stretch was left unsearched, these are all the extremes there, as [extremes] would find them.
-        if (search.whole && !trace.closed) extremesKnown[slot] = asked to found
+        if (search.whole) extremesKnown[slot] = asked to found
         return found.filter { it > from && it < to }
     }
 
@@ -728,6 +797,20 @@ class IntersectionCurve internal constructor(
     }
 }
 
+/** [gradient] at [p], reading from [uv] where the point's parameters on a B-spline or its offset are known. */
+private fun Surface.gradientAt(p: Vec3, uv: Vec2?): Vec3 = when {
+    uv == null -> gradient(p)
+    this is BSplineSurface -> {
+        TracingWork.gradients++
+        distanceGradient(p, uv = uv)
+    }
+    this is OffsetSurface -> {
+        TracingWork.gradients++
+        normal(uv)
+    }
+    else -> gradient(p)
+}
+
 /**
  * Whether [other] is this very curve, or one that runs through the same points at the same parameters: a copy moved as
  * this one was, as a moved body's pipe and the edge along it each move their own copy of one spine. Its knots and
@@ -833,8 +916,9 @@ internal fun rootsOfRate(
         else -> {
             stillWanted()
             val middle = (from.first + to.first) / 2
+            if (middle <= from.first || middle >= to.first) return if (changes) listOf(middle) else emptyList()
             val atMiddle = middle to rate(middle)
-            if (listOf(from, atMiddle, to).all { abs(it.second) <= FLAT_RATE }) {
+            if (abs(from.second) <= FLAT_RATE && abs(atMiddle.second) <= FLAT_RATE && abs(to.second) <= FLAT_RATE) {
                 listOf(middle)
             } else {
                 val half = { a: Double, b: Double ->

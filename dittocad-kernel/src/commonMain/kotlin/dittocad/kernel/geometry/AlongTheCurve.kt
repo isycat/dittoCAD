@@ -1,5 +1,6 @@
 package dittocad.kernel.geometry
 
+import dittocad.kernel.diagnostics.stillWanted
 import dittocad.kernel.math.Vec3
 import kotlin.math.PI
 import kotlin.math.abs
@@ -92,6 +93,7 @@ internal fun Meeting.turnAlong(ends: List<Vec3>, middle: OnSheets, reach: Double
     var m = 0.0
     var next = turn(m)
     while (next <= PIECE_BEND && next > m) {
+        stillWanted()
         val past = next + (next - m)
         val proven = turn(past)
         if (proven < past) return proven.takeIf { it <= PIECE_BEND }

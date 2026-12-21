@@ -63,13 +63,52 @@ private fun effectivePast(region: Aabb, past: Double?): Double? {
     return minOf(margin, maxOf(past, margin * NEAR_JUMP))
 }
 
+/** How far past a surface's border a search in [region] looks when asked for [past]. */
+private fun actualReach(region: Aabb, past: Double?): Double {
+    val margin = region.size.length * PAST_BORDER
+    return if (past == null) margin else minOf(margin, maxOf(past, margin * NEAR_JUMP))
+}
+
+/** Whether [surface] meets a plane in closed form, without tracing over a region. */
+private fun closedFormWithPlane(surface: Surface): Boolean =
+    surface is Plane || surface is Cylinder || surface is Sphere || surface is Torus
+
+/** Whether [asked] is eligible for whole-region caching across face pairs. */
+private fun cachesWholeRegion(asked: Meet): Boolean = asked.region != null &&
+    asked.ends.isEmpty() &&
+    asked.followedPast == 0.0 &&
+    !(asked.a is Plane && closedFormWithPlane(asked.b)) &&
+    !(asked.b is Plane && closedFormWithPlane(asked.a))
+
+/** Whether [asked] may reuse a wider covering trace across sub-regions: spline/offset pairs without 3D-cell-scaled pipes. */
+private fun cachesCoveringRegion(asked: Meet): Boolean = cachesWholeRegion(asked) &&
+    (asked.a is BSplineSurface || asked.a is OffsetSurface || asked.b is BSplineSurface || asked.b is OffsetSurface) &&
+    asked.a !is Pipe &&
+    asked.b !is Pipe
+
 /**
  * The face-independent ask for [asked] when its search did not depend on which faces it was asked on: skips
- * face-specific plane paths and keeps the clamped reach [effectivePast] that traces actually use.
+ * closed-form plane pairs and keeps the clamped reach [effectivePast] that traces actually use.
  */
-private fun wholeAsk(asked: Meet): Meet? = when {
-    asked.within == null || asked.region == null || asked.a is Plane || asked.b is Plane -> null
-    else -> asked.copy(within = null, past = effectivePast(asked.region, asked.past))
+private fun wholeAsk(asked: Meet): Meet? {
+    val region = asked.region ?: return null
+    return if (asked.within == null || !cachesWholeRegion(asked)) {
+        null
+    } else {
+        asked.copy(within = null, past = effectivePast(region, asked.past))
+    }
+}
+
+private fun cachedMeeting(asked: Meet, whole: Meet?, unrestricted: Boolean): SurfaceIntersection? {
+    val memory = meetings.get()
+    return memory[asked] ?: whole?.let(memory::get) ?: if (unrestricted && cachesCoveringRegion(asked)) coveringMeeting(asked) else null
+}
+
+private fun storeMeeting(asked: Meet, whole: Meet?, restricted: Boolean, result: SurfaceIntersection) {
+    val shareWhole = !restricted && (result is SurfaceIntersection.Curves || result is SurfaceIntersection.Coincident)
+    if (shareWhole && cachesCoveringRegion(asked)) rememberCovering(asked, result)
+    val memory = meetings.get()
+    memory[if (whole != null && shareWhole) whole else asked] = result
 }
 
 /**
@@ -77,20 +116,13 @@ private fun wholeAsk(asked: Meet): Meet? = when {
  * on: a curve of the surfaces that keeps off those faces is not found.
  */
 internal fun intersect(asked: Meet, wanted: Wanted?, going: () -> Boolean): SurfaceIntersection {
-    val memory = meetings.get()
-    memory[asked]?.let { return it }
-    val whole = if (wanted?.through == null && wanted?.from == null) wholeAsk(asked) else null
-    whole?.let(memory::get)?.let { return it }
+    val unrestricted = wanted?.through == null && wanted?.from == null
+    val whole = if (unrestricted) wholeAsk(asked) else null
+    cachedMeeting(asked, whole, unrestricted)?.let { return it }
     TracingWork.meetings += 1
-    var restricted = whole == null
+    var restricted = !unrestricted
     val result = worked(asked, going, wanted) { restricted = true }
-    if (going()) {
-        if (whole != null && !restricted && result is SurfaceIntersection.Curves) {
-            memory[whole] = result
-        } else {
-            memory[asked] = result
-        }
-    }
+    if (going()) storeMeeting(asked, whole, restricted, result)
     return result
 }
 
@@ -126,11 +158,13 @@ internal fun SurfaceIntersection.onto(a: Surface, b: Surface, asA: Surface, asB:
 
 /** What this thread kept of [intersect] asked so ([remember]), if it kept it: the answer asked here would give. */
 internal fun remembered(asked: Meet): SurfaceIntersection? = meetings.get().let { memory ->
-    memory[asked] ?: wholeAsk(asked)?.let(memory::get)
+    memory[asked] ?: wholeAsk(asked)?.let(memory::get) ?: if (cachesCoveringRegion(asked)) coveringMeeting(asked) else null
 }
 
 /** Keeps [meeting] as this thread's answer to [intersect] asked so, where it was worked out on another thread's copies of [a] and [b]. */
 internal fun remember(asked: Meet, meeting: SurfaceIntersection) {
+    val shareable = meeting is SurfaceIntersection.Curves || meeting is SurfaceIntersection.Coincident
+    if (asked.within == null && shareable && cachesCoveringRegion(asked)) rememberCovering(asked, meeting)
     meetings.get()[asked] = meeting
 }
 
@@ -203,12 +237,71 @@ internal class Cell(val centre: Vec3, val radius: Double, val surface: Surface, 
 /** The intersections each thread worked out lately: an edit's every step meets again the surfaces it left alone. */
 private val meetings = perThread { Recent<Meet, SurfaceIntersection>(MEETINGS_KEPT) { _, meeting -> knotsHeld(meeting) } }
 
+private data class SurfacePairKey(val a: Surface, val b: Surface, val tolerance: Tolerance)
+
+private class RegionMeeting(val region: Aabb, val reach: Double, val past: Double?, val meeting: SurfaceIntersection) {
+    fun covers(asked: Meet, askRegion: Aabb, askReach: Double): Boolean {
+        if (!containsBox(region, askRegion)) return false
+        return when (meeting) {
+            is SurfaceIntersection.Coincident -> past == null || (asked.past != null && past >= asked.past)
+            is SurfaceIntersection.Curves ->
+                reach >= askReach && (asked.within != null || (meeting.curves.isEmpty() && meeting.crossings.isEmpty()))
+            is SurfaceIntersection.Unsupported -> false
+        }
+    }
+}
+
+/** Up to two unrestricted whole-region intersections kept for one surface pair: the largest region and a recent disjoint one. */
+private class KeptRegionMeetings(val widest: RegionMeeting, val recent: RegionMeeting? = null) {
+    fun covering(asked: Meet, askRegion: Aabb, askReach: Double): SurfaceIntersection? = when {
+        widest.covers(asked, askRegion, askReach) -> widest.meeting
+        recent != null && recent.covers(asked, askRegion, askReach) -> recent.meeting
+        else -> null
+    }
+
+    fun with(added: RegionMeeting): KeptRegionMeetings = when {
+        containsBox(added.region, widest.region) && added.reach >= widest.reach ->
+            KeptRegionMeetings(added, recent?.takeUnless { containsBox(added.region, it.region) && added.reach >= it.reach })
+        added.region.size.length > widest.region.size.length -> KeptRegionMeetings(added, widest)
+        else -> KeptRegionMeetings(widest, added)
+    }
+
+    fun knots(): Long = knotsHeld(widest.meeting) + (recent?.let { knotsHeld(it.meeting) } ?: 0L)
+}
+
+private fun containsBox(outer: Aabb, inner: Aabb): Boolean = outer.minX <= inner.minX &&
+    outer.maxX >= inner.maxX &&
+    outer.minY <= inner.minY &&
+    outer.maxY >= inner.maxY &&
+    outer.minZ <= inner.minZ &&
+    outer.maxZ >= inner.maxZ
+
+/** Unrestricted whole-region intersections kept per surface pair so sub-regions reuse a wider trace. */
+private val coveringMeetings = perThread { Recent<SurfacePairKey, KeptRegionMeetings>(MEETINGS_KEPT) { _, kept -> kept.knots() } }
+
+private fun coveringMeeting(asked: Meet): SurfaceIntersection? {
+    val region = asked.region ?: return null
+    val reach = actualReach(region, asked.past)
+    val table = coveringMeetings.get()
+    return table[SurfacePairKey(asked.a, asked.b, asked.tolerance)]?.covering(asked, region, reach)
+        ?: table[SurfacePairKey(asked.b, asked.a, asked.tolerance)]?.covering(asked, region, reach)
+}
+
+private fun rememberCovering(asked: Meet, meeting: SurfaceIntersection) {
+    val region = asked.region ?: return
+    val entry = RegionMeeting(region, actualReach(region, asked.past), asked.past, meeting)
+    val table = coveringMeetings.get()
+    val key = SurfacePairKey(asked.a, asked.b, asked.tolerance)
+    val existing = table[key]
+    table[key] = existing?.with(entry) ?: KeptRegionMeetings(entry)
+}
+
 internal const val MEETINGS_KEPT = 512
 
 private fun worked(asked: Meet, going: () -> Boolean, wanted: Wanted?, onRestricted: () -> Unit = {}): SurfaceIntersection = with(asked) {
     when {
         b is Plane && a !is Plane -> worked(copy(a = b, b = a), going, wanted, onRestricted)
-        a is Plane -> sweepAcross(a, b, tolerance) ?: withPlane(a, b, tolerance, region, going, past, wanted).also { onRestricted() }
+        a is Plane -> sweepAcross(a, b, tolerance) ?: withPlane(a, b, tolerance, region, going, past, wanted, onRestricted)
         a is Cylinder && b is Cylinder -> cylinderCylinder(a, b, tolerance)
         a is Sphere && b is Sphere -> sphereSphere(a, b, tolerance)
         a is Sphere && b is Cylinder -> cylinderSphere(b, a, tolerance)
@@ -429,8 +522,14 @@ private fun traced(
     a.coincidesWith(b, tolerance, region.center) ||
         proven(past, tolerance) { a.liesOnQuadric(b, tolerance, it) || b.liesOnQuadric(a, tolerance, it) } ->
         SurfaceIntersection.Coincident
-    proven(past, tolerance) { apartIn(a, b, tolerance, it, region) } ->
-        (grazingSaddle(a, b, tolerance, region, wanted) ?: NO_CURVES).also { onRestricted() }
+    proven(past, tolerance) { apartIn(a, b, tolerance, it, region) } -> {
+        val saddle = grazingSaddle(a, b, tolerance, region, wanted)
+        val planePair = planeAndSmoothSpline(a, b)
+        val hullClear = planePair != null &&
+            proven(past, tolerance) { hullClearOfPlane(planePair.second.hull, planePair.first, it, tolerance) }
+        if (saddle != null || (planePair != null && !hullClear)) onRestricted()
+        saddle ?: NO_CURVES
+    }
     else -> tracedInRegion(a, b, tolerance, region, going, past, wanted, ends, followedPast, onRestricted)
 }
 
@@ -455,7 +554,11 @@ private fun tracedInRegion(
                     ?: tracedBranches(one, other, within, going, past, wanted, ends, followedPast, onRestricted)
             }
     }
-    return if (found is SurfaceIntersection.Unsupported) saddleBranches(a, b, tolerance, region, wanted) ?: found else found
+    return if (found is SurfaceIntersection.Unsupported) {
+        saddleBranches(a, b, tolerance, region, wanted)?.also { onRestricted() } ?: found
+    } else {
+        found
+    }
 }
 
 /**
@@ -557,6 +660,7 @@ private fun withPlane(
     going: () -> Boolean,
     past: Double? = null,
     wanted: Wanted? = null,
+    onRestricted: () -> Unit = {},
 ): SurfaceIntersection = when (other) {
     is Plane -> planePlane(plane, other, tolerance)
     is Cylinder -> planeCylinder(plane, other, tolerance)
@@ -566,12 +670,14 @@ private fun withPlane(
         square(plane, other.frame.z, tolerance) -> planeCone(plane, other, tolerance)
         throughApex(plane, other, tolerance) -> apexLines(plane, other, tolerance)
         else -> coneEllipse(plane, other, tolerance) ?: region?.let { coneParabola(plane, other, tolerance, it) }
-            ?: traced(plane, other, tolerance, region, going, past, wanted)
+            ?: traced(plane, other, tolerance, region, going, past, wanted, onRestricted = onRestricted)
     }
     is Pipe -> pipeClear(plane, other, tolerance) ?: pipeOnSurface(plane, other, tolerance, region)
-        ?: traced(plane, other, tolerance, region, going, past, wanted)
-    is Ruled -> alongARail(plane, other, tolerance) ?: traced(plane, other, tolerance, region, going, past, wanted)
-    is SetbackPatch, is BSplineSurface, is OffsetSurface -> traced(plane, other, tolerance, region, going, past, wanted)
+        ?: traced(plane, other, tolerance, region, going, past, wanted, onRestricted = onRestricted)
+    is Ruled -> alongARail(plane, other, tolerance)
+        ?: traced(plane, other, tolerance, region, going, past, wanted, onRestricted = onRestricted)
+    is SetbackPatch, is BSplineSurface, is OffsetSurface ->
+        traced(plane, other, tolerance, region, going, past, wanted, onRestricted = onRestricted)
 }
 
 /**

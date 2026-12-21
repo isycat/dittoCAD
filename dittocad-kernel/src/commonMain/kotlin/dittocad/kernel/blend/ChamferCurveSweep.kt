@@ -12,6 +12,7 @@ import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.hermitesThrough
+import dittocad.kernel.geometry.runOnPastBorders
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -225,11 +226,11 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
         }
     }
 
-    private fun generalWedgeBuilder(curve: Curve, sp: CurveSpan): ((Double, Double) -> Body?)? {
-        val startSec = chamferSection(curve, sp.span, sp.from, tight = false) ?: return null
-        val endSec = chamferSection(curve, sp.span, sp.to, tight = false) ?: return null
-        val midSec = chamferSection(curve, sp.span, (sp.from + sp.to) * half, tight = false) ?: return null
-        if (innerChecks.any { chamferSection(curve, sp.span, sp.from + sp.span * it, tight = false) == null }) return null
+    private fun generalWedgeBuilder(curve: Curve, sp: CurveSpan, ease: JointEase? = easeOf(curve, sp)): ((Double, Double) -> Body?)? {
+        val startSec = chamferSection(curve, sp.span, sp.from, tight = false, ease) ?: return null
+        val endSec = chamferSection(curve, sp.span, sp.to, tight = false, ease) ?: return null
+        val midSec = chamferSection(curve, sp.span, (sp.from + sp.to) * half, tight = false, ease) ?: return null
+        if (innerChecks.any { chamferSection(curve, sp.span, sp.from + sp.span * it, tight = false, ease) == null }) return null
         val midDeriv = curve.derivative((sp.from + sp.to) * half)
         val flipOrder = (((midSec.second - midSec.first) cross (midSec.third - midSec.first)) dot midDeriv) < 0.0
         val order = { s: Triple<Vec3, Vec3, Vec3> -> if (flipOrder) Triple(s.second, s.first, s.third) else s }
@@ -241,7 +242,7 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
             when {
                 t <= sp.from -> (tangentStart * (t - sp.from)).let { d -> Triple(s0.first + d, s0.second + d, s0.third + d) }
                 t >= sp.to -> (tangentEnd * (t - sp.to)).let { d -> Triple(s1.first + d, s1.second + d, s1.third + d) }
-                else -> order(chamferSection(curve, sp.span, t, tight = false) ?: startSec)
+                else -> order(chamferSection(curve, sp.span, t, tight = false, ease) ?: startSec)
             }
         }
         val h = sp.span * sqrt(fit.linear / max(sp.span * sp.speedMid, 1.0)).coerceIn(stepMin, stepMax)
@@ -282,16 +283,16 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
     )
 
     /** Tight-overhang stopped chamfer wedge for narrow teeth/knurls where a full-size overhang grazes adjacent teeth. */
-    private fun applyTightGeneralCurve(on: Body, curve: Curve, sp: CurveSpan): Body? {
-        val midSec = chamferSection(curve, sp.span, (sp.from + sp.to) * half, tight = true) ?: return null
-        val rawStart = chamferSection(curve, sp.span, sp.from, tight = true) ?: return null
-        if (fullChecks.any { chamferSection(curve, sp.span, sp.from + sp.span * it, tight = true) == null }) return null
+    private fun applyTightGeneralCurve(on: Body, curve: Curve, sp: CurveSpan, ease: JointEase? = easeOf(curve, sp)): Body? {
+        val midSec = chamferSection(curve, sp.span, (sp.from + sp.to) * half, tight = true, ease) ?: return null
+        val rawStart = chamferSection(curve, sp.span, sp.from, tight = true, ease) ?: return null
+        if (fullChecks.any { chamferSection(curve, sp.span, sp.from + sp.span * it, tight = true, ease) == null }) return null
         val midDeriv = curve.derivative((sp.from + sp.to) * half)
         val flipOrder = (((midSec.second - midSec.first) cross (midSec.third - midSec.first)) dot midDeriv) < 0.0
         val order = { s: Triple<Vec3, Vec3, Vec3> -> if (flipOrder) Triple(s.second, s.first, s.third) else s }
         val startSec = order(rawStart)
         val h = sp.span * sqrt(fit.linear / max(sp.span * sp.speedMid, 1.0)).coerceIn(stepMin, stepMax)
-        val evalAt = { t: Double -> order(chamferSection(curve, sp.span, t, tight = true) ?: startSec) }
+        val evalAt = { t: Double -> order(chamferSection(curve, sp.span, t, tight = true, ease) ?: startSec) }
         val derivAt = { t: Double, pick: (Triple<Vec3, Vec3, Vec3>) -> Vec3 ->
             val a = max(sp.from, t - h)
             val b = min(sp.to, t + h)
@@ -382,11 +383,25 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
         else -> size * quarter
     }
 
-    private fun chamferSection(curve: Curve, span: Double, t: Double, tight: Boolean): Triple<Vec3, Vec3, Vec3>? {
-        val p = curve.point(t)
+    /**
+     * How the sections of [sp] are eased onto the sections its ends share with the picked edges they meet there
+     * ([ChamferAsk.across]); null where neither end meets one.
+     */
+    private fun easeOf(curve: Curve, sp: CurveSpan): JointEase? {
+        val ends = listOf(sp.from to sp.startV, sp.to to sp.endV).map { (t, vertex) ->
+            vertex.takeIf { it in ctx.joints }?.let(ctx.ask::across)?.let { across ->
+                val tangent = curve.derivative(t).normalized()
+                (vertex.position - curve.point(t)) to ((if ((across dot tangent) < 0.0) -across else across) - tangent)
+            }
+        }
+        return JointEase(sp.from, sp.to, ends[0], ends[1]).takeIf { ends.any { it != null } }
+    }
+
+    private fun chamferSection(curve: Curve, span: Double, t: Double, tight: Boolean, ease: JointEase? = null): Triple<Vec3, Vec3, Vec3>? {
         val rawT = curve.derivative(t)
         if (rawT.length * span <= fit.linear) return null
-        val travel = rawT.normalized()
+        val p = ease?.point(t, curve.point(t)) ?: curve.point(t)
+        val travel = ease?.travel(t, rawT.normalized()) ?: rawT.normalized()
         val intoA = (ctx.first.normalAt(p) cross travel).takeIf { it.length > fit.angular }?.normalized()
         val intoB = (travel cross ctx.second.normalAt(p)).takeIf { it.length > fit.angular }?.normalized()
         return if (intoA == null || intoB == null) {
@@ -416,11 +431,14 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
         return Triple(pA - dir * ext, pB + dir * ext, p + nOut * (depth + ext))
     }
 
-    /** Point on [face]'s surface at exact distance [dist] from [p] along [into] in the plane normal to [travel]. */
-    private fun offsetOnSurface(face: Face, p: Vec3, travel: Vec3, into: Vec3, dist: Double): Vec3 {
+    /**
+     * Point on [face]'s surface, run on past its borders ([ranOn]), at exact distance [dist] from [p] along [into] in the
+     * plane normal to [travel].
+     */
+    internal fun offsetOnSurface(face: Face, p: Vec3, travel: Vec3, into: Vec3, dist: Double): Vec3 {
         val fallback = p + into * dist
         if (face.surface is Plane) return fallback
-        val surface = face.surface
+        val surface = ranOn(face, dist)
         val solved = iterateNewtonOffset(surface, fallback, p, travel, dist) ?: return fallback
         val errS = surface.point(surface.parameters(solved)).distanceTo(solved)
         val errT = abs((solved - p) dot travel)
@@ -428,6 +446,15 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
         val limit = fit.linear * four
         return solved.takeIf { errS <= limit && errT <= limit && errD <= limit } ?: fallback
     }
+
+    /**
+     * [face]'s surface, a B-spline run on past its borders ([runOnPastBorders]) as far as a point [dist] from its edge
+     * can lie past them: where the face is narrower than the chamfer's distance, the point is found on the surface carried
+     * on, as at every other point along the edge, and not on a straight line from the edge, a step between the two that the
+     * rails' fit would follow down to the smallest spans.
+     */
+    private fun ranOn(face: Face, dist: Double): Surface =
+        (face.surface as? BSplineSurface)?.runOnPastBorders(dist * two, fit) ?: face.surface
 
     private fun iterateNewtonOffset(surface: Surface, seed: Vec3, p: Vec3, travel: Vec3, dist: Double): Vec3? {
         var q = seed
@@ -539,4 +566,21 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
         val area2 = (pts[1].x - pts[0].x) * (pts[2].y - pts[0].y) - (pts[1].y - pts[0].y) * (pts[2].x - pts[0].x)
         return if (area2 > 0.0) pts else pts.asReversed()
     }
+}
+
+/**
+ * The sections of a span from [from] to [to] moved onto those its ends share with the edges they meet ([low], [high]: how
+ * far the shared section's point and way lie from the curve's own there), each move falling off evenly to nothing at
+ * the span's other end: the shared section is met with no step, and the curve's own sections are kept between.
+ */
+private class JointEase(val from: Double, val to: Double, val low: Pair<Vec3, Vec3>?, val high: Pair<Vec3, Vec3>?) {
+    private fun weights(t: Double): Pair<Double, Double> = ((t - from) / (to - from)).coerceIn(0.0, 1.0).let { (1.0 - it) to it }
+
+    private fun moved(t: Double, own: Vec3, by: (Pair<Vec3, Vec3>) -> Vec3): Vec3 = weights(t).let { (atLow, atHigh) ->
+        own + (low?.let(by)?.let { it * atLow } ?: Vec3.ZERO) + (high?.let(by)?.let { it * atHigh } ?: Vec3.ZERO)
+    }
+
+    fun point(t: Double, own: Vec3): Vec3 = moved(t, own) { it.first }
+
+    fun travel(t: Double, own: Vec3): Vec3 = moved(t, own) { it.second }.normalized()
 }

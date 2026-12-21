@@ -201,7 +201,12 @@ private class InParameters(
         if (spline.weights != null) return null
         val made = slopeStrips(spline, spans.map { it.patch }, borderSides, outTo) ?: return null
         strips = made
-        return made.patches.map(bends::pieceOf).map(::besideTouching)
+        val unitQuadric = quadric is Plane || quadric is Cylinder || quadric is Sphere || quadric is Torus
+        return made.patches.filter { strip ->
+            val hull = strip.hull()
+            hull.overlaps(bounds) &&
+                (!unitQuadric || abs(quadric.signedDistance(hull.center)) <= hull.size.length / 2 + Tolerance.DEFAULT.linear)
+        }.map(bends::pieceOf).map(::besideTouching)
     }
 
     /**
@@ -443,15 +448,15 @@ private class InParameters(
         val span = piece.patch.span
         val (x, y) = if (alongU) t to s else s to t
         val uv = Vec2(span.fromU + x * (span.toU - span.fromU), span.fromV + y * (span.toV - span.fromV))
-        val d = piece.patch.derivatives(uv.x, uv.y)
-        val point = d[0][0]
+        val d = piece.patch.pointAndSlopes(uv.x, uv.y)
+        val point = d.point
         // Beside a side the two touch along their normals come together, and their cross with them: the way along the
         // curve is F's own level's there, from the slopes of F over the square of the distance to the side, which keep apart.
         val across = if (piece.touching) {
             val (alongX, alongY) = slopesAt(piece.f, x, y)
-            d[0][1] * (alongX / (span.toU - span.fromU)) - d[1][0] * (alongY / (span.toV - span.fromV))
+            d.dv * (alongX / (span.toU - span.fromU)) - d.du * (alongY / (span.toV - span.fromV))
         } else {
-            (d[1][0] cross d[0][1]) cross quadric.gradient(point)
+            (d.du cross d.dv) cross quadric.gradient(point)
         }
         return ArcKnot(uv, point, across, t)
     }
@@ -706,20 +711,25 @@ private fun bothHalves(halves: Pair<DoubleArray, DoubleArray>, r: Double, shorte
  */
 private fun signChange(b: DoubleArray, near: Double? = null): Double {
     val work = DoubleArray(b.size)
-    var (low, high) = 0.0 to 1.0
+    var low = 0.0
+    var high = 1.0
     val lowNegative = b.first() < 0.0
     var x = near?.takeIf { it > low && it < high } ?: ((low + high) / 2)
-    var (step, before) = (high - low) to (high - low)
+    var step = high - low
+    var before = step
     while (true) {
         stillWanted()
         valueAndSlope(b, x, work)
-        val (value, slope) = work[0] to work[1]
+        val value = work[0]
+        val slope = work[1]
         if (!value.isFinite() || value == 0.0) return x
-        val (prevLow, prevHigh) = low to high
+        val prevLow = low
+        val prevHigh = high
         if ((value < 0.0) == lowNegative) low = x else high = x
         val middle = (low + high) / 2
         if (bracketDone(low, high, prevLow, prevHigh, middle)) return x
-        val next = rtsafeStep(low to high, x, value to slope, before, middle)
+        val newton = x - value / slope
+        val next = if (newton > low && newton < high && abs(2 * value) <= abs(before * slope)) newton else middle
         before = step
         step = abs(next - x)
         if (!next.isFinite() || next == x) return x
@@ -729,14 +739,6 @@ private fun signChange(b: DoubleArray, near: Double? = null): Double {
 
 private fun bracketDone(low: Double, high: Double, prevLow: Double, prevHigh: Double, middle: Double): Boolean =
     !middle.isFinite() || middle <= low || middle >= high || (low == prevLow && high == prevHigh)
-
-private fun rtsafeStep(bracket: Pair<Double, Double>, x: Double, at: Pair<Double, Double>, before: Double, middle: Double): Double {
-    val (value, slope) = at
-    // A slope of nought sends Newton's step to an infinity, outside.
-    val newton = x - value / slope
-    val within = newton > bracket.first && newton < bracket.second
-    return if (within && abs(2 * value) <= abs(before * slope)) newton else middle
-}
 
 /**
  * The value at [x] of the polynomial of Bernstein coefficients [b] over nought to one, into [work]'s first number, and

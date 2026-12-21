@@ -1210,18 +1210,19 @@ private fun syncedCapCoedge(
     if (surface !is BSplineSurface) return coedge
     val e = coedge.edge
     val half = 0.5
-    val quarter = 0.25
-    val threeQuarters = 0.75
     val checkLimit = tolerance.linear * half
-    val off = listOf(quarter, half, threeQuarters).any { f ->
-        val pt = e.curve.point(e.start + (e.end - e.start) * f)
+    val sampleDivs = 8
+    val off = e.curve is BSplineCurve || (1 until sampleDivs).any { step ->
+        val pt = e.curve.point(e.start + (e.end - e.start) * step / sampleDivs)
         surface.point(surface.parameters(pt)).distanceTo(pt) > checkLimit
     }
     if (!off) return coedge
     val pts = surface.net.map { row -> if (atStart) row.first() else row.last() }
     val w = surface.weights?.map { row -> if (atStart) row.first() else row.last() }
     val iso = BSplineCurve(surface.degreeU, surface.knotsU, pts, w)
-    return Coedge(Edge(iso, iso.from, iso.to, verts.first, verts.second), true)
+    val endsMatch = iso.point(iso.from).distanceTo(verts.first.position) <= checkLimit &&
+        iso.point(iso.to).distanceTo(verts.second.position) <= checkLimit
+    return if (endsMatch) Coedge(Edge(iso, iso.from, iso.to, verts.first, verts.second), true) else coedge
 }
 
 private fun straightRailEdge(v0: Vertex, v1: Vertex, tolerance: Tolerance): Edge {

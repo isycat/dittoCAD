@@ -208,7 +208,7 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
   (Body10 faces 3 and 4) and the cells and megabytes the bottle's neck face's range takes, and fails past their
   ceilings. About three minutes. The files stay out of the repo: the cut
   files are the cut bench's (CC-BY-3.0), the door stop is maintainer
-  (`${DITTOCAD_DOOR_STEP:-}` in cloud sessions). A ceiling moves only with a measurement
+  (`${DITTOCAD_DOOR_STEP}`, else `build/corpus/door-stop.step`). A ceiling moves only with a measurement
   that says why.
 - Before every push that changes how faces move (`dittocad-kernel`), check that no face move is lost and push only on
   `FACE RECOUNT OK` (`tools/check.sh` runs it for every kernel change): `tools/face-recount.sh` (in cloud sessions it finds the cloud files itself: cut bench, door stop,

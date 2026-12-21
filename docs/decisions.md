@@ -4,6 +4,20 @@ Decisions taken on open questions while the owner was away, each a plain rule wi
 any of them; each is built so that it can be undone. A decision here is not approval of a new element kind or stored
 feature type: those are listed last as recommendations and wait for the owner.
 
+## 2026-12-21
+
+### Decided by design review while the owner was away; hers to reverse
+
+- **A chamfer compared with others is compared with the edges they chamfered.** another app carry a chamfer
+  along the edges its edge runs on into smoothly unless told not to; dittoCAD chamfers the edges named, and a person
+  who wants the chain picks it with "Select tangent edges". The comparison bench keeps its score of the one edge picked
+  and adds, beside it, a score with the chain "Select tangent edges" picks. The chain's score counts for a case only
+  where the other result changes as many of the solid's faces as the chain does and the one edge does not; where it
+  spreads part of the way or not at all, the one edge's score counts and the case is listed for study. The better of
+  the two scores is never taken. Both scores, the one that counted and why are reported per case. Nothing in the
+  kernel or the app changes, and no element kind or stored type is added. A chain result that is still worse than the
+  others stays a failure. Model rules it complies with: a chamfer element names its edges; nothing is hidden.
+
 ## 2026-12-15
 
 ### Open with the owner

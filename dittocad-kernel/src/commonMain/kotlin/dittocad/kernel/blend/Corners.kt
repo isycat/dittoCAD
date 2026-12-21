@@ -148,10 +148,9 @@ internal class Corners(
         }
     }
 
-    /** Two blends running on into each other at a split in their edge where only their own two faces meet ([SplitThrough]). */
+    /** Two blends running on into each other at a split or closed-surface seam where only their own two faces meet ([SplitThrough]). */
     private fun throughSplit(vertex: Vertex, turns: List<Turn>, edges: List<Edge>, faces: List<Face>): Joint? =
-        edges.takeIf { turns.size == 2 && faces.distinct().size == 2 && it.size == 2 && it.all(::isBlended) }
-            ?.let { (a, b) -> SplitThrough(vertex, endingOf(a), endingOf(b), tolerance, fit).joint() }
+        splitOrSeam(vertex, turns, edges, faces)
 
     internal fun isBlended(edge: Edge) = edge in sweeps || edge in arcs || edge in alone
 
@@ -801,7 +800,7 @@ internal class Corners(
     }
 
     /** The blend along [edge], whatever its kind, as its end at a corner sees it. */
-    private fun endingOf(edge: Edge): Ending = alone[edge] ?: arcs[edge]?.ending ?: sweeps.getValue(edge).ending
+    internal fun endingOf(edge: Edge): Ending = alone[edge] ?: arcs[edge]?.ending ?: sweeps.getValue(edge).ending
 
     private fun shareOne(a: Ending, b: Ending) = listOf(a.first, a.second).count { it === b.first || it === b.second } == 1
 
@@ -828,6 +827,21 @@ internal class Corners(
 
         const val APEX_MEETING = "a blend as wide as the rounded corner it runs round meeting another blend at an angle"
         const val ARCS_MEETING = "blends on circular arcs meeting another blend at a corner they do not run smoothly through"
+    }
+}
+
+private fun Corners.splitOrSeam(vertex: Vertex, turns: List<Turn>, edges: List<Edge>, faces: List<Face>): Joint? {
+    if (faces.distinct().size != 2) return null
+    if (turns.size == 2 && edges.size == 2 && edges.all(::isBlended)) {
+        return SplitThrough(vertex, endingOf(edges[0]), endingOf(edges[1]), tolerance, fit).joint()
+    }
+    val (blended, unblended) = edges.partition(::isBlended)
+    val seam = unblended.singleOrNull()?.takeIf { turns.size == CORNER_FACES && blended.size == 2 }
+    val seamFace = seam?.let { s ->
+        turns.filter { it.arriving.edge === s || it.leaving.edge === s }.map(Turn::face).distinct().singleOrNull()
+    }
+    return seamFace?.let {
+        SplitThrough(vertex, endingOf(blended[0]), endingOf(blended[1]), tolerance, fit).joint(seam to it)
     }
 }
 

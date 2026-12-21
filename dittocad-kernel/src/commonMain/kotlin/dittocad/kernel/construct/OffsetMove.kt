@@ -321,7 +321,69 @@ internal class OffsetMove(
     override fun curveCarried(edge: Edge, a: Face, b: Face): Curve? {
         val at = edge.midpoint
         val alike = a !== b && abs(distances(a) - distances(b)) <= tolerance.linear && (a.normalAt(at) dot b.normalAt(at)) > 0.0
-        return if (alike && a.surface.coincidesWith(b.surface, tolerance, at)) tried { smooth(edge, a, b, at, at) } else null
+        return when {
+            a === b && abs(distances(a)) <= tolerance.linear -> seamCurveOf(edge, a)
+            alike && a.surface.coincidesWith(b.surface, tolerance, at) -> tried { smooth(edge, a, b, at, at) }
+            else -> coaxialCircle(edge, a, b)
+        }
+    }
+
+    /** The full surface boundary iso-curve along a fixed B-spline face's own seam where [edge] lies on it. */
+    private fun seamCurveOf(edge: Edge, face: Face): Curve? = (face.surface as? BSplineSurface)?.let { bs ->
+        val candidates = listOfNotNull(
+            seamIso(bs.degreeV, bs.knotsV, bs.net.first(), bs.weights?.first()),
+            seamIso(bs.degreeU, bs.knotsU, bs.net.map { it.first() }, bs.weights?.map { it.first() }),
+        )
+        val pts = listOf(edge.startVertex.position, edge.midpoint, edge.endVertex.position)
+        candidates.firstOrNull { iso ->
+            pts.all { pt -> iso.point(iso.parameter(pt)).distanceTo(pt) <= tolerance.linear }
+        }
+    }
+
+    private fun seamIso(degree: Int, knots: List<Double>, points: List<Vec3>, weights: List<Double>?): BSplineCurve? =
+        if (points.any { it.distanceTo(points.first()) > tolerance.linear }) BSplineCurve(degree, knots, points, weights) else null
+
+    /** The coaxial circle where a moved flat face meets a fixed axially symmetric B-spline face along [edge]. */
+    private fun coaxialCircle(edge: Edge, a: Face, b: Face): Circle? {
+        val circle = edge.curve as? Circle ?: return null
+        val (planeFace, bsFace) = when {
+            a.surface is Plane && b.surface is BSplineSurface -> a to b
+            b.surface is Plane && a.surface is BSplineSurface -> b to a
+            else -> return null
+        }
+        val dist = distances(planeFace)
+        val plane = planeFace.surface as Plane
+        val bs = bsFace.surface as BSplineSurface
+        val normal = planeFace.normalAt(plane.frame.origin)
+        val axial = abs(dist) > tolerance.linear &&
+            abs(distances(bsFace)) <= tolerance.linear &&
+            (circle.frame.z cross normal).length <= tolerance.angular
+        val radial = (edge.midpoint - circle.frame.origin).let { it - normal * (it dot normal) }.takeIf {
+            axial && it.length > tolerance.linear
+        }?.normalized()
+        val newOrigin = circle.frame.origin + normal * dist
+        return radial?.let { refinedRadius(bs, newOrigin, it, circle.radius) }?.let { radius ->
+            Circle(circle.frame.copy(origin = newOrigin), radius).takeIf { moved ->
+                (0..EDGE_SAMPLES).all { k ->
+                    val t = edge.start + (edge.end - edge.start) * k / EDGE_SAMPLES
+                    abs(bs.signedDistance(moved.point(t))) <= tolerance.linear
+                }
+            }
+        }
+    }
+
+    private fun refinedRadius(bs: BSplineSurface, origin: Vec3, radial: Vec3, start: Double): Double? {
+        var r = start
+        repeat(CROSSING_STEPS) {
+            val pt = origin + radial * r
+            val sd = bs.signedDistance(pt)
+            if (abs(sd) <= tolerance.linear * FITTED) return r.takeIf { it > tolerance.linear }
+            val grad = bs.gradient(pt)
+            val slope = if (grad.length > tolerance.linear) (grad / grad.length) dot radial else 0.0
+            if (abs(slope) <= tolerance.angular) return null
+            r -= sd / slope
+        }
+        return r.takeIf { it > tolerance.linear && abs(bs.signedDistance(origin + radial * it)) <= tolerance.linear }
     }
 
     internal companion object {

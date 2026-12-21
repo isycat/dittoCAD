@@ -144,8 +144,8 @@ internal fun Surface.bendHeld(p: Vec3, uv: Vec2?): BendHeld? = when (this) {
  * base over that box bound the move.
  */
 private fun heldOn(base: BSplineSurface, uv: Vec2, along: Double, side: Double): BendHeld? {
-    if (base.spanIndexAt(uv) == null) return null
-    val chart = Chart.of(base.curved(uv)) ?: return null
+    stillWanted()
+    val chart = base.spanIndexAt(uv)?.let { Chart.of(base.curved(uv)) } ?: return null
     val middle = chart.at(along, side) ?: return null
     var kept: Pair<DoubleArray, Chart>? = null
     val boundedOver = { around: DoubleArray ->
@@ -224,7 +224,15 @@ private fun BSplineSurface.boundsOver(part: ParameterSpan, normal: Vec3): Pair<S
             },
         )
     }
-    return most(pieces.map { it.bounds(Order.THIRD.ordinal) }) to most(pieces.map { it.bounds(Order.THIRD.ordinal, normal) })
+    val allBounds = pieces.map {
+        stillWanted()
+        it.bounds(Order.THIRD.ordinal)
+    }
+    val normalBounds = pieces.map {
+        stillWanted()
+        it.bounds(Order.THIRD.ordinal, normal)
+    }
+    return most(allBounds) to most(normalBounds)
 }
 
 /** True when no knot strictly inside ([from], [to]) repeats so often that the surface's second derivatives jump there. */

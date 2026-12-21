@@ -560,17 +560,33 @@ internal class CarriedCut(
             return (out as? Outcome.Done)?.value?.takeIf { strictOk(ask.body, it, ask.tolerance) }
         }
 
-        private fun fallbackPipe(ask: CutAsk, uncurved: List<CarriedCut>, spline: SplineOutcome, reach: Double): Body? {
+        private fun fallbackPipe(ask: CutAsk, uncurved: List<CarriedCut>, spline: SplineOutcome, reach: Double): Body? =
+            tryExtendedSpline(ask, uncurved, spline, reach)
+                ?: tryPlainFallback(ask, uncurved, spline, reach)
+                ?: tryTuckedConcave(ask, uncurved)
+
+        private fun tryExtendedSpline(ask: CutAsk, uncurved: List<CarriedCut>, spline: SplineOutcome, reach: Double): Body? {
             val hasBSpline = uncurved.any { it.ball.first.surface is BSplineSurface || it.ball.second.surface is BSplineSurface }
-            if (hasBSpline && spline.relaxed == null && uncurved.any { it.clampsAtEnd() }) {
-                tryExtendedPipe(ask, uncurved, reach, Mode.SPLINE)?.let { return it }
+            return if (hasBSpline && spline.relaxed == null && uncurved.any { it.clampsAtEnd() }) {
+                tryExtendedPipe(ask, uncurved, reach, Mode.SPLINE)
+            } else {
+                null
             }
+        }
+
+        private fun tryPlainFallback(ask: CutAsk, uncurved: List<CarriedCut>, spline: SplineOutcome, reach: Double): Body? {
+            val hasBSpline = uncurved.any { it.ball.first.surface is BSplineSurface || it.ball.second.surface is BSplineSurface }
             val bothBSpline = uncurved.any { it.ball.first.surface is BSplineSurface && it.ball.second.surface is BSplineSurface }
             val tryPlain = !hasBSpline ||
                 spline.built != null ||
                 (!bothBSpline && spline.failure != null && failedOnSupportTangency(spline.failure, uncurved))
             val plain = if (tryPlain) tryPlainPipe(ask, uncurved, spline.relaxed) else spline.relaxed
             return if (plain != null || !hasBSpline) plain else tryExtendedPipe(ask, uncurved, reach, Mode.PLAIN)
+        }
+
+        private fun tryTuckedConcave(ask: CutAsk, uncurved: List<CarriedCut>): Body? {
+            val single = uncurved.singleOrNull() ?: return null
+            return TuckedConcaveWedge(ask.body, single.ball, ask.name, single.blendName, ask.tolerance).build()
         }
 
         private fun tryExtendedPipe(ask: CutAsk, uncurved: List<CarriedCut>, reach: Double, mode: Mode): Body? {

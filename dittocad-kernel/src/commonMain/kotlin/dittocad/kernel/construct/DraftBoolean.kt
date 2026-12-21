@@ -1525,6 +1525,8 @@ private class SweptPrismBuilder(
     private val fit: Tolerance,
 ) {
     private data class SweepFrame(
+        val startOffset: Double,
+        val endOffset: Double,
         val t0: Double,
         val t1: Double,
         val railLength: Double,
@@ -1550,6 +1552,8 @@ private class SweptPrismBuilder(
         val t1 = endOffset / cosNormal
         val railLength = height / cosNormal
         val sf = SweepFrame(
+            startOffset,
+            endOffset,
             t0,
             t1,
             railLength,
@@ -1577,7 +1581,8 @@ private class SweptPrismBuilder(
 
     private fun buildLoop(loop: Loop, sf: SweepFrame, fitCones: Boolean, acc: SideAccumulator): Pair<List<Coedge>, List<Coedge>>? {
         if (fitCones && loop.coedges.size == 1 && loop.coedges.first().edge.isClosed) {
-            closedConeLoop(loop.coedges.first(), sf, acc)?.let { return it }
+            val use = loop.coedges.first()
+            (closedConeLoop(use, sf, acc) ?: closedCylinderLoop(use, sf, acc))?.let { return it }
         }
         val bCoedges = mutableListOf<Coedge>()
         val tCoedges = mutableListOf<Coedge>()
@@ -1626,6 +1631,30 @@ private class SweptPrismBuilder(
         val name = FaceName("${face.name.value}.prism.side${acc.sideIndex++}")
         val loops = listOf(Loop(listOf(Coedge(bEdge, use.forward))), Loop(listOf(Coedge(tEdge, !use.forward))))
         acc.sideFaces += Face(cone, (coneOut dot wantOut) > 0.0, loops, name, setOf(name))
+        return listOf(Coedge(bEdge, use.forward)) to listOf(Coedge(tEdge, use.forward))
+    }
+
+    private fun closedCylinderLoop(use: Coedge, sf: SweepFrame, acc: SideAccumulator): Pair<List<Coedge>, List<Coedge>>? {
+        val e = use.edge
+        val circle = e.curve as? Circle
+        val cyl = besideMap[e]?.surface as? Cylinder
+        if (circle == null || cyl == null) return null
+        val coaxial = (cyl.frame.z cross n0).length <= fit.angular &&
+            (circle.frame.z cross n0).length <= fit.angular &&
+            cyl.frame.offAxis(circle.frame.origin) <= fit.linear &&
+            abs(cyl.radius - circle.radius) <= fit.linear
+        if (!coaxial) return null
+        val bCircle = Circle(circle.frame.copy(origin = circle.frame.origin + n0 * sf.startOffset), circle.radius)
+        val tCircle = Circle(circle.frame.copy(origin = circle.frame.origin + n0 * sf.endOffset), circle.radius)
+        val bEdge = Vertex(bCircle.point(e.start)).let { v -> Edge(bCircle, e.start, e.end, v, v) }
+        val tEdge = Vertex(tCircle.point(e.start)).let { v -> Edge(tCircle, e.start, e.end, v, v) }
+        val half = 0.5
+        val rawTan = bEdge.curve.derivative((bEdge.start + bEdge.end) * half)
+        val wantOut = ((if (use.forward) rawTan else -rawTan).normalized() cross n0).normalized()
+        val cylOut = cyl.normal(cyl.parameters(bEdge.midpoint))
+        val name = FaceName("${face.name.value}.prism.side${acc.sideIndex++}")
+        val loops = listOf(Loop(listOf(Coedge(bEdge, use.forward))), Loop(listOf(Coedge(tEdge, !use.forward))))
+        acc.sideFaces += Face(cyl, (cylOut dot wantOut) > 0.0, loops, name, setOf(name))
         return listOf(Coedge(bEdge, use.forward)) to listOf(Coedge(tEdge, use.forward))
     }
 

@@ -5,9 +5,11 @@ import dittocad.kernel.ambientTraces
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.diagnostics.ambientGoing
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.diagnostics.refusingFaults
+import dittocad.kernel.diagnostics.stillWanted
 import dittocad.kernel.diagnostics.unlessDropped
 import dittocad.kernel.diagnostics.wanting
 import dittocad.kernel.geometry.Cone
@@ -99,7 +101,7 @@ object Booleans {
                                 tool,
                                 within,
                                 tolerance,
-                                going = going,
+                                going = ambientGoing() ?: going,
                                 split = split,
                                 near = near,
                             )
@@ -146,6 +148,26 @@ object Booleans {
     /** The Boolean with every split face classified by a point of its own, to check that spreading changes nothing. */
     internal fun classifyingEachFace(kind: BooleanKind, target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
         outcomeOf { BooleanOperation(kind, target, tool, tolerance.meeting(target, tool), tolerance, spreading = false).run() }
+}
+
+internal fun unionLocally(target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> = outcomeOf {
+    BooleanOperation(BooleanKind.UNION, target, tool, tolerance.meeting(target, tool), tolerance, localTolerance = true).run()
+}
+
+internal fun subtractSeeingTakenLocally(
+    target: Body,
+    tool: Body,
+    tolerance: Tolerance = Tolerance.DEFAULT,
+): Outcome<Pair<Body, List<Body>>> = outcomeOf {
+    val cut = BooleanOperation(
+        BooleanKind.SUBTRACTION,
+        target,
+        tool,
+        tolerance.meeting(target, tool),
+        tolerance,
+        localTolerance = true,
+    )
+    cut.run() to cut.taken
 }
 
 /**
@@ -226,11 +248,13 @@ private class BooleanOperation(
     val spreading: Boolean = true,
     /** Names whose faces stay apart from faces of other names on one surface, as the target's own do ([Simplifier]). */
     val apart: Set<FaceName> = emptySet(),
-    val going: () -> Boolean = { true },
+    val going: () -> Boolean = ambientGoing() ?: { true },
     /** How the traces of surfaces met are shared out ([Arrangement]): as the thread says ([sharingTraces]), or one after another. */
     val split: Tasks = ambientTraces() ?: Tasks.ONE_BY_ONE,
     /** Which pairs of faces may come near ([FacesNear]): no others are met. Taken only where it reaches as far as [farReach]. */
     near: FacesNear? = null,
+    private val localTolerance: Boolean = false,
+    private val localFit: Double = maxOf(target.fit, tool.fit),
 ) {
     private val near = near?.takeIf { it.within >= farReach(tolerance, target, tool) }
 
@@ -239,10 +263,38 @@ private class BooleanOperation(
         private set
 
     fun run(): Body {
+        stillWanted()
         if (target.isEmpty || tool.isEmpty || !target.bounds.overlaps(tool.bounds, tolerance.linear)) return disjoint()
         // The faces of each solid the other cannot reach lie outside it whole, and are carried over or left as they are.
         val far = farFaces(target, tool) + farFaces(tool, target)
-        return far.takeIf { it.isNotEmpty() }?.let(::made) ?: made(emptySet()) ?: error("a Boolean of the whole solids is always made")
+        if (far.isNotEmpty()) {
+            val (nearTarget, nearTool) = listOf(target, tool).map { body ->
+                if (body.faces.none(far::contains)) body else Body(body.faces.filterNot(far::contains))
+            }
+            (runLocal(far, nearTarget, nearTool) ?: made(far, nearTarget, nearTool))?.let { return it }
+        }
+        return made(emptySet(), target, tool) ?: error("a Boolean of the whole solids is always made")
+    }
+
+    private fun runLocal(far: Set<Face>, nearTarget: Body, nearTool: Body): Body? {
+        if (!localTolerance) return null
+        val local = asked.meeting(nearTarget, nearTool)
+        if (local.linear >= tolerance.linear) return null
+        val inner = BooleanOperation(
+            kind,
+            target,
+            tool,
+            local,
+            asked,
+            spreading,
+            apart,
+            going,
+            split,
+            near,
+            localTolerance = false,
+            localFit = maxOf(nearTarget.fit, nearTool.fit),
+        )
+        return outcomeOf { inner.made(far, nearTarget, nearTool) }.orNull()?.also { taken = inner.taken }
     }
 
     /**
@@ -250,10 +302,7 @@ private class BooleanOperation(
      * the arrangement did not leave whole each edge such a face shares with the rest, as where a corner of it lay within
      * the tolerance of another, and those faces would not meet the rest: then every face is arranged.
      */
-    private fun made(far: Set<Face>): Body? {
-        val (nearTarget, nearTool) = listOf(target, tool).map { body ->
-            if (body.faces.none(far::contains)) body else Body(body.faces.filterNot(far::contains))
-        }
+    private fun made(far: Set<Face>, nearTarget: Body, nearTool: Body): Body? {
         // Each face is cut in pieces that hold no pole and no whole surface ([cutTilesOf]); the result joins them again.
         val (cutTarget, cutTool) = listOf(nearTarget, nearTool).map { body ->
             cutTilesIn(body)
@@ -262,16 +311,23 @@ private class BooleanOperation(
         BooleanWork.count(arrangement.pairs)
         BooleanWork.arranged(cutTarget.faces.size + cutTool.faces.size)
         if (parted(nearTarget, target, far, arrangement) || parted(nearTool, tool, far, arrangement)) return null
-        val targetPieces = cutTarget.faces.flatMap { parent -> arrangement.split(parent).map { it to parent.name } }
-        val toolPieces = cutTool.faces.flatMap { parent -> arrangement.split(parent).map { it to parent.name } }
+        val targetPieces = cutTarget.faces.flatMap { parent ->
+            stillWanted()
+            arrangement.split(parent).map { it to parent.name }
+        }
+        val toolPieces = cutTool.faces.flatMap { parent ->
+            stillWanted()
+            arrangement.split(parent).map { it to parent.name }
+        }
         // Each solid's pieces are placed in the whole of the other: where none of its faces is far, as it was cut in tiles.
         val wholeTarget = if (nearTarget === target) cutTarget else target
         val wholeTool = if (nearTool === tool) cutTool else tool
         val targetSides = sides(targetPieces.map { it.first }, wholeTarget, wholeTool, arrangement)
         val toolSides = sides(toolPieces.map { it.first }, wholeTool, wholeTarget, arrangement)
-        val within = (targetPieces.map { it.first }.filter { targetSides.getValue(it) == Side.INSIDE }) +
+        val takenTarget = { piece: Face -> targetSides[piece].let { it == Side.INSIDE || it == Side.SHARED_SAME } }
+        val within = targetPieces.map { it.first }.filter(takenTarget) +
             toolPieces.map { it.first }.filter { toolSides.getValue(it) == Side.INSIDE }
-        taken = Body(within).shells.filter { lump -> lump.any { targetSides[it] == Side.INSIDE } }.map(::Body)
+        taken = Body(within).shells.filter { lump -> lump.any(takenTarget) }.map(::Body)
         val thin = slivers(targetPieces.map { it.first }) + slivers(toolPieces.map { it.first })
         val keptNear = targetPieces.filter { (piece, _) -> piece !in thin && keepsTargetFace(targetSides.getValue(piece)) }
         val fromTarget = carried(nearTarget, target, keptNear, far, keepsTargetFace(Side.OUTSIDE))
@@ -424,6 +480,7 @@ private class BooleanOperation(
         val unproven = ArrayList<Face>()
         // The pieces of fewest edges first: a point inside one is soonest found, and its side passes on to the rest.
         pieces.sortedBy { it.edges.size }.forEach { seed ->
+            stillWanted()
             if (seed in sides) return@forEach
             when (val side = sideOf(seed, other)) {
                 null -> unproven += seed
@@ -432,7 +489,7 @@ private class BooleanOperation(
             }
         }
         generateSequence { acrossACut(unproven, sides, byEdge, arrangement) }.forEach { (piece, side) -> give(piece, side) }
-        sides += lyingOnTheirFaces(unproven.filter { it !in sides }, whole, other)
+        sides += lyingOnTheirFaces(unproven.filter { it !in sides }, other)
         refineUnproven(unproven, sides, other, give)
         unproven.firstOrNull { it !in sides }?.let(::unclassifiable)
         unpartedAt(arrangement, byEdge, sides)?.let { unparted(it, passedAlong(it, passedFrom), arrangement, whole, other) }
@@ -446,6 +503,7 @@ private class BooleanOperation(
         )
         tighter.forEach { tol ->
             unproven.filter { it !in sides }.forEach { piece ->
+                stillWanted()
                 val refined = sideOfAt(piece, other, tol)
                 if (refined == Side.INSIDE || refined == Side.OUTSIDE) give(piece, refined)
             }
@@ -501,14 +559,27 @@ private class BooleanOperation(
      * Whether [other]'s boundary passes through [piece], which was not cut there: points of its edges lie inside
      * [other] and points of them outside. A point no ray places says nothing, so the refusal this goes into is said.
      */
-    private fun passesThrough(piece: Face, other: Body): Boolean =
-        piece.edges.flatMap { it.samples(STRADDLE_STEPS) }.mapNotNull { outcomeOf { other.locate(it, tolerance) }.orNull() }
-            .let { Containment.INSIDE in it && Containment.OUTSIDE in it }
+    private fun passesThrough(piece: Face, other: Body): Boolean {
+        var inside = false
+        var outside = false
+        return piece.edges.asSequence().flatMap { it.samples(STRADDLE_STEPS).asSequence() }.any { sample ->
+            stillWanted()
+            when (outcomeOf { other.locate(sample, tolerance) }.orNull()) {
+                Containment.INSIDE -> inside = true
+                Containment.OUTSIDE -> outside = true
+                else -> Unit
+            }
+            inside && outside
+        }
+    }
 
     private fun unparted(beside: List<Face>, along: List<Face>, arrangement: Arrangement, whole: Body, other: Body): Nothing {
         val parent = { face: Face -> face.origins.first() }
         val loose = arrangement.looseEnds()
-        val uncut = along.firstOrNull { passesThrough(it, other) }?.let { whole.faceNamed(parent(it)) }
+        val uncut = along.firstOrNull { face ->
+            stillWanted()
+            passesThrough(face, other)
+        }?.let { whole.faceNamed(parent(it)) }
         // With no face found uncut, the cut between the two is said as it was found: where their face meets the faces that made it.
         val between = beside.first().edges.filter { it in beside.last().edges }.map(Edge::midpoint)
         val asked = uncut ?: whole.faceNamed(parent(beside.first()))
@@ -519,7 +590,12 @@ private class BooleanOperation(
                 between.any { face.extent.contains(it, tolerance.linear) && abs(face.surface.signedDistance(it)) <= tolerance.linear }
             }
         }
-        val met = asked?.let { face -> meeting.take(MEETINGS_SAID).map { it to outcomeOf { arrangement.meetingSaid(face, it) } } }.orEmpty()
+        val met = asked?.let { face ->
+            meeting.take(MEETINGS_SAID).map {
+                stillWanted()
+                it to outcomeOf { arrangement.meetingSaid(face, it) }
+            }
+        }.orEmpty()
         val found = Message.joined(
             met.map { (meets, said) ->
                 val what = when (said) {
@@ -583,7 +659,7 @@ private class BooleanOperation(
      * a face of the other only touches this one there, on a surface it does not share.
      */
     private fun sideAt(face: Face, point: Vec3, other: Body, tol: Tolerance = tolerance): Side? {
-        val reach = if (tol === tolerance) maxOf(tol.linear, target.fit, tool.fit) else tol.linear
+        val reach = if (tol === tolerance) maxOf(tol.linear, localFit) else tol.linear
         val sharing = other.faceTree.holding(point, reach).map(other.faces::get)
             .filter {
                 val d = abs(it.surface.signedDistance(point))
@@ -626,8 +702,8 @@ private class BooleanOperation(
             .all { abs(other.surface.signedDistance(it)) <= tolerance.linear }
 
     /** The side of each of [pieces] that lies on one face of [other] all over ([lyingOn]). */
-    private fun lyingOnTheirFaces(pieces: List<Face>, whole: Body, other: Body): Map<Face, Side> =
-        pieces.mapNotNull { piece -> lyingOn(piece, whole, other)?.let { piece to it } }.toMap()
+    private fun lyingOnTheirFaces(pieces: List<Face>, other: Body): Map<Face, Side> =
+        pieces.mapNotNull { piece -> lyingOn(piece, other)?.let { piece to it } }.toMap()
 
     /**
      * The side of [piece], which no point of its own proves, where it lies on one face of [other] all over, within the
@@ -636,11 +712,11 @@ private class BooleanOperation(
      * point clear of the other solid's boundary: where a hole passes a ball's touch with a plane, the crescent of the
      * plane between the two is parted at the hole two microns wide.
      */
-    private fun lyingOn(piece: Face, whole: Body, other: Body): Side? {
+    private fun lyingOn(piece: Face, other: Body): Side? {
         val interior = piece.interiorPoints().take(SAMPLE_LIMIT)
         val edgePts = piece.edges.flatMap { it.samples(STRADDLE_STEPS) }
         val probe = interior.firstOrNull() ?: edgePts.first()
-        val edgeTol = Tolerance(maxOf(tolerance.linear, whole.fit, other.fit), tolerance.angular)
+        val edgeTol = Tolerance(maxOf(tolerance.linear, localFit), tolerance.angular)
         val shared = other.faceTree.holding(probe, tolerance.linear).map(other.faces::get).firstOrNull { face ->
             val analyticMismatch = piece.surface.isAnalytic() && face.surface.isAnalytic() &&
                 !face.surface.coincidesWith(piece.surface, tolerance, probe)
@@ -671,14 +747,13 @@ private class BooleanOperation(
 
     /** Edges of a plane matched to a nearly flat B-spline face within the file's own fit ([flatOnPlane]). */
     private fun flatOnPlaneCarried(body: Body, arrangement: Arrangement): Map<Edge, Double> {
-        val fit = maxOf(target.fit, tool.fit)
-        if (fit <= tolerance.linear || arrangement.flatPlaneNames.isEmpty()) return emptyMap()
+        if (localFit <= tolerance.linear || arrangement.flatPlaneNames.isEmpty()) return emptyMap()
         val carried = LinkedHashMap<Edge, Double>()
         body.facesAnsweringAny(arrangement.flatPlaneNames).forEach { face ->
             val plane = face.surface as? Plane ?: return@forEach
             face.edges.forEach { edge ->
                 val gap = edge.samples(STRADDLE_STEPS).maxOf { abs(plane.signedDistance(it)) }
-                if (gap > tolerance.linear && gap <= fit) carried[edge] = fit
+                if (gap > tolerance.linear && gap <= localFit) carried[edge] = localFit
             }
         }
         return carried

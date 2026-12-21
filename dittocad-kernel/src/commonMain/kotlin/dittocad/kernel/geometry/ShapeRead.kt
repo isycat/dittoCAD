@@ -65,20 +65,20 @@ internal class ShapeRead : Forgettable {
             if (value != null) listed()
         }
 
-    /** The proven bends of where it meets the plane, cylinder or sphere it was last asked against ([SplineQuadricBends]). */
-    @Volatile
-    var crossings: SplineQuadricBends? = null
-        set(value) {
-            field = value
-            if (value != null) listed()
-        }
-
     /**
      * How far apart a spread of its points lie, and how far their normals turn, along u and along v: what its meshes'
      * strides are read from. Held for good, the RC buggy's front suspension kept 4.5 MB of them at rest (2026-12-02).
      */
     @Volatile
     var turns: Pair<Gaps, Gaps>? = null
+        set(value) {
+            field = value
+            if (value != null) listed()
+        }
+
+    /** Border rims for polynomial slope strips ([slopeStrips]), cached per span and side and cleared at rest. */
+    @Volatile
+    var slopeRims: Map<Pair<ParameterSpan, BorderSide>, SlopeRim>? = null
         set(value) {
             field = value
             if (value != null) listed()
@@ -120,8 +120,8 @@ internal class ShapeRead : Forgettable {
         bezier = null
         spans = null
         along = null
-        crossings = null
         turns = null
+        slopeRims = null
     }
 }
 

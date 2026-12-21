@@ -684,6 +684,14 @@ private class HeadingDip(u: Double, v: Double, least: Double, private val headin
  * asked for in turn, and a curve walked along the surface asks them where it stands, where it set out and where it
  * steps to, turn about: with only the last one kept, each of those was searched for four times a step.
  */
+private class SplineQuery(val surface: BSplineSurface, val point: Vec3) {
+    override fun equals(other: Any?): Boolean = other is SplineQuery && surface === other.surface && point == other.point
+
+    override fun hashCode(): Int = surface.hashCode() * (Int.SIZE_BITS - 1) + point.hashCode()
+}
+
+private val splineNearest = perThread { Recent<SplineQuery, FoundNearest>(MEETINGS_KEPT) }
+
 private class LastFound {
     private val kept = arrayOfNulls<FoundNearest>(KEPT)
     private var next = 0
@@ -970,12 +978,14 @@ class BSplineCurve(val degree: Int, givenKnots: List<Double>, givenPoints: List<
         weights: List<Double>? = this.weights,
     ) = BSplineCurve(degree, knots, points, weights)
 
-    override fun equals(other: Any?): Boolean = this === other || (other is BSplineCurve && sameAs(other))
+    private val hash by lazy { listOf(degree, knots, points, weights).hashCode() }
+
+    override fun equals(other: Any?): Boolean = this === other || (other is BSplineCurve && hash == other.hash && sameAs(other))
 
     private fun sameAs(other: BSplineCurve): Boolean = degree == other.degree && basis.knots.contentEquals(other.basis.knots) &&
         xs.contentEquals(other.xs) && ys.contentEquals(other.ys) && zs.contentEquals(other.zs) && ws.contentEquals(other.ws)
 
-    override fun hashCode(): Int = listOf(degree, knots, points, weights).hashCode()
+    override fun hashCode(): Int = hash
 
     override fun toString(): String = "BSplineCurve(degree=$degree, knots=$knots, points=$points, weights=$weights)"
 
@@ -1968,16 +1978,38 @@ data class BSplineSurface(
     override fun parameters(p: Vec3): Vec2 = settledNear?.takeIf { it.first == p }?.second ?: found(p).uv
 
     /** The last point whose parameters were found beside others known ([parametersNear]), with them: asked for next, not searched for. */
-    private var settledNear: Pair<Vec3, Vec2>? = null
+    internal var settledNear: Pair<Vec3, Vec2>? = null
 
     /**
-     * A distance within which no point of the surface lies of [p]: each of its points lies within its piece's reach of
-     * one of the spread its search starts from ([coverOf]), and none of those the search weighed is nearer [p] than
-     * this and that reach; a piece it passed over lies further off whole, in its box.
+     * A distance within which no point of the surface lies of [p]: from the control-point hull when that already proves
+     * more than [needed], else the spread's proven lower bound ([nearestSeed]) without running Newton refinement or dip
+     * searches when that bound already exceeds [needed].
      */
-    internal fun clearance(p: Vec3): Double = found(p).clear
+    internal fun clearance(p: Vec3, needed: Double = 0.0): Double {
+        cachedFound(p)?.let { return it.clear }
+        val boxGap = hullGap(p)
+        if (boxGap > needed) return boxGap
+        val seed = nearestSeed(p)
+        val clear = if (seed.clear > needed) seed.clear else finishNearest(p, seed, null).also(::rememberFound).clear
+        return maxOf(boxGap, clear)
+    }
 
-    private fun found(p: Vec3, hint: Vec2? = null): FoundNearest = last.of(p) ?: nearest(p, hint).also(last::keep)
+    private fun hullGap(p: Vec3): Double {
+        if (weights != null && weights.any { row -> row.any { it <= 0.0 } }) return 0.0
+        val dx = maxOf(hull.minX - p.x, p.x - hull.maxX, 0.0)
+        val dy = maxOf(hull.minY - p.y, p.y - hull.maxY, 0.0)
+        val dz = maxOf(hull.minZ - p.z, p.z - hull.maxZ, 0.0)
+        return sqrt(dx * dx + dy * dy + dz * dz)
+    }
+
+    private fun cachedFound(p: Vec3): FoundNearest? = last.of(p) ?: splineNearest.get()[SplineQuery(this, p)]?.also(last::keep)
+
+    private fun found(p: Vec3, hint: Vec2? = null): FoundNearest = cachedFound(p) ?: nearest(p, hint).also(::rememberFound)
+
+    private fun rememberFound(found: FoundNearest) {
+        last.keep(found)
+        splineNearest.get()[SplineQuery(this, found.p)] = found
+    }
 
     /** How many nearest points have been searched for from the whole spread: the work [parametersNear] spares. */
     internal val searches: Long get() = searched.count
@@ -2001,7 +2033,7 @@ data class BSplineSurface(
      */
     internal fun parametersWithin(p: Vec3, within: Double, hint: Vec2? = null): Vec2? {
         settledNear?.takeIf { it.first == p }?.let { return it.second }
-        last.of(p)?.let { return it.uv }
+        cachedFound(p)?.let { return it.uv }
         val first = hint?.takeIf { !highDegree }?.let {
             stillWanted()
             searched.add()
@@ -2023,8 +2055,11 @@ data class BSplineSurface(
      */
     private fun nearest(p: Vec3, hint: Vec2? = null): FoundNearest {
         stillWanted()
+        return finishNearest(p, nearestSeed(p), hint)
+    }
+
+    private fun finishNearest(p: Vec3, seed: Seed, hint: Vec2?): FoundNearest {
         searched.add()
-        val seed = nearestSeed(p)
         val start = if (hint != null && point(hint).distanceTo(p) <= point(seed.uv).distanceTo(p)) hint else seed.uv
         val first = searchedFrom(p, start)
         val gap = steppings.settledGap(first.x, first.y) { point(first).distanceTo(p) }
@@ -3643,6 +3678,11 @@ private fun BSplineSurface.withKnotAlongU(t: Double, shares: List<Double>): BSpl
         remade.map { row -> row.map { (p, w) -> p / w } },
         weights?.let { remade.map { row -> row.map { it.second } } },
     )
+}
+
+/** Records [uv] as [p]'s known exact parameters without running a Newton search. */
+internal fun BSplineSurface.knownAt(p: Vec3, uv: Vec2) {
+    settledNear = p to uv
 }
 
 /** Whether this is [other] run on past its borders, or both are one surface run on. */

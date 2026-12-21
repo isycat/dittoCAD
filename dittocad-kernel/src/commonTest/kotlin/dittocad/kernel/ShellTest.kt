@@ -22,6 +22,7 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.acos
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.pow
@@ -608,5 +609,138 @@ class ShellTest {
         val vol = checkedProperties(shelled).volume
         assertEquals(1, shelled.shells.size, "open shell is a single solid")
         assertTrue(vol > 0.0 && vol < baseVol, "horn torus bore fillet shell removes cavity volume: $vol vs $baseVol")
+    }
+
+    /** A closed inward shell whose thickness leaves no interior cavity is refused rather than returning the unchanged solid. */
+    @Test
+    fun aClosedInwardShellWhoseThicknessConsumesTheBodyIsRefused() {
+        val block = box(2.0, 2.0, 2.0)
+        assertTrue(Shells.shell(block, 2.0, emptySet(), "s") is Outcome.Failed, "over-thick closed block shell must fail")
+        val ring = Booleans.subtract(
+            cylinder(6.0, 6.0),
+            cylinder(4.0, 8.0, Frame(Vec3(0.0, 0.0, -1.0), Vec3.X, Vec3.Y), "bore"),
+        ).orThrow()
+        assertTrue(Shells.shell(ring, 1.5, emptySet(), "s") is Outcome.Failed, "over-thick closed ring shell must fail")
+    }
+
+    /**
+     * Opening a B-spline side face that meets adjacent B-spline faces smoothly shells cleanly via deferred opening
+     * without creating a self-tangency along the shared boundary.
+     */
+    @Test
+    fun aBsplineFaceOpenedBesideAnotherSmoothBsplineFaceShellsCleanly() {
+        fun camProfile(scale: Double): Profile {
+            val d = 4.0 * scale
+            val h = 3.0 * scale
+            val dist = sqrt(d * d + h * h)
+            val rSmall = 3.0 * scale
+            val ux = d / dist
+            val uy = h / dist
+            val pTR = Vec2(d + rSmall * ux, rSmall * uy)
+            val pTL = Vec2(-d - rSmall * ux, rSmall * uy)
+            val pBL = Vec2(-d - rSmall * ux, -rSmall * uy)
+            val pBR = Vec2(d + rSmall * ux, -rSmall * uy)
+            return Profile(
+                ProfileLoop.Path(
+                    pBR,
+                    listOf(
+                        Segment.ArcTo(pTR, Vec2(d, 0.0), true),
+                        Segment.ArcTo(pTL, Vec2(0.0, -h), true),
+                        Segment.ArcTo(pBL, Vec2(-d, 0.0), true),
+                        Segment.LineTo(pBR),
+                    ),
+                ),
+            )
+        }
+        val body = Solids.loft(
+            listOf(
+                LoftSection.Planar(camProfile(1.0), Frame.WORLD),
+                LoftSection.Planar(camProfile(1.2), Frame(Vec3(0.0, 0.0, 6.0), Vec3.X, Vec3.Y)),
+                LoftSection.Planar(camProfile(0.9), Frame(Vec3(0.0, 0.0, 12.0), Vec3.X, Vec3.Y)),
+            ),
+            "cam",
+        ).orThrow()
+        val openBsp = body.faces.filter { it.surface is BSplineSurface }.maxBy { it.bounds.size.length }
+        assertTrue(body.facesBeside(openBsp).any { it.surface is BSplineSurface }, "opened face meets adjacent B-spline faces")
+        val baseVol = checkedProperties(body).volume
+        val shelled = Shells.shell(body, 0.8, setOf(openBsp.name), "s").orThrow()
+        val vol = checkedProperties(shelled).volume
+        assertEquals(1, shelled.shells.size, "open B-spline shell is a single solid")
+        assertTrue(vol > 0.0 && vol < baseVol, "shell removes cavity volume: $vol vs $baseVol")
+    }
+
+    /** Opening two faces still hollows when one narrow face closes up under the wall thickness while the other stays open. */
+    @Test
+    fun aMultiOpenInwardShellFallsBackWhenOneOpenedFaceClosesUp() {
+        val trapezoid = Profile(
+            ProfileLoop.Path(
+                Vec2(0.0, 0.0),
+                listOf(Segment.LineTo(Vec2(10.0, 0.0)), Segment.LineTo(Vec2(2.0, 16.0)), Segment.LineTo(Vec2(0.0, 16.0))),
+            ),
+        )
+        val frustum = Solids.revolve(
+            trapezoid,
+            Frame(Vec3.ZERO, Vec3.X, Vec3.Z),
+            Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0)),
+            2 * PI,
+            "frustum",
+        ).orThrow()
+        val planes = frustum.faces.filter { it.surface is Plane }
+        val bottom = planes.minBy { it.bounds.center.z }
+        val top = planes.maxBy { it.bounds.center.z }
+        val baseVol = checkedProperties(frustum).volume
+        val shelled = Shells.shell(frustum, 2.5, setOf(bottom.name, top.name), "s").orThrow()
+        val vol = checkedProperties(shelled).volume
+        assertEquals(1, shelled.shells.size)
+        assertTrue(vol > 0.0 && vol < baseVol, "frustum shell removes cavity volume: $vol vs $baseVol")
+    }
+
+    private fun newCreases(before: Body, after: Body): List<Double> {
+        val oldEdges = before.edges.toSet()
+        val fof = after.facesOf
+        return after.edges.mapNotNull { edge ->
+            if (edge in oldEdges) return@mapNotNull null
+            val faces = fof[edge].orEmpty()
+            if (faces.size != 2) return@mapNotNull null
+            val p = edge.midpoint
+            val deg = acos((faces[0].normalAt(p) dot faces[1].normalAt(p)).coerceIn(-1.0, 1.0)) * 180.0 / PI
+            deg.takeIf { it in 0.5..10.0 }
+        }
+    }
+
+    /** An outward shell on a convex cylinder meeting a flat chord clips flat tangent miter fins without introducing creases. */
+    @Test
+    fun anOutwardShellOnADShapedCylinderClipsFlatMiterFinsCleanly() {
+        val dShaft = Booleans.intersect(
+            cylinder(10.0, 20.0),
+            box(16.0, 24.0, 24.0, Vec3(-10.0, -12.0, -2.0), "clip"),
+        ).orThrow()
+        val top = dShaft.faces.filter { it.surface is Plane }.maxBy { it.bounds.center.z }
+        val shelled = OutwardShells.shell(dShaft, 1.0, setOf(top.name), "s").orThrow()
+        assertTrue(checkedProperties(shelled).volume > 0.0)
+        assertEquals(emptyList(), newCreases(dShaft, shelled), "outward D-shaft shell should have no miter creases")
+    }
+
+    /** An outward shell on a block pierced by a concave bore intersecting a planar edge leaves no approximate miter creases. */
+    @Test
+    fun anOutwardShellWithConcaveBoreIntersectingEdgesProducesNoCreases() {
+        val base = box(24.0, 20.0, 12.0, Vec3(-12.0, -10.0, 0.0), "blk")
+        val bore = Solids.extrude(Profile.circle(5.0), Frame(Vec3(0.0, 8.0, -2.0), Vec3.X, Vec3.Y), 16.0, "bore").orThrow()
+        val notched = Booleans.subtract(base, bore).orThrow()
+        val top = notched.faces.filter { it.surface is Plane }.maxBy { it.bounds.center.z }
+        val shelled = OutwardShells.shell(notched, 1.0, setOf(top.name), "s").orThrow()
+        assertTrue(checkedProperties(shelled).volume > 0.0)
+        assertEquals(emptyList(), newCreases(notched, shelled), "outward notched-bore shell should have no miter creases")
+    }
+
+    /** An outward shell on a convex boss intersecting a concave bore trims circular miter ends cleanly against the bore core. */
+    @Test
+    fun anOutwardShellOnABossMeetingAConcaveBoreTrimsCircularMitersCleanly() {
+        val boss = Solids.extrude(Profile.circle(4.0), Frame(Vec3(0.0, 0.0, 0.0), Vec3.X, Vec3.Y), 10.0, "boss").orThrow()
+        val bore = Solids.extrude(Profile.circle(8.0), Frame(Vec3(0.0, 9.5, -2.0), Vec3.X, Vec3.Y), 14.0, "bore").orThrow()
+        val cut = Booleans.subtract(boss, bore).orThrow()
+        val shelled = OutwardShells.shell(cut, 0.8, emptySet(), "s").orThrow()
+        assertTrue(checkedProperties(shelled).volume > 0.0)
+        assertEquals(emptyList(), newCreases(cut, shelled), "outward boss-and-bore shell should have no miter creases")
     }
 }

@@ -82,17 +82,108 @@ internal val Face.closelyBoxed: Boolean get() = surface.let { !it.isSearched || 
  * the axis and a torus's turning points; and on a pipe of one radius at its [crests]. Null where that is not known but
  * by a search of the face.
  */
-internal fun Face.spanAlong(axis: Vec3): ClosedFloatingPointRange<Double>? {
-    val crests = knownTurns(axis) ?: return null
-    // Along an axis of the box, an edge's kept bounds hold its highest and lowest points: measured once for every face it bounds.
-    val rim = if (axis in AXES) {
-        edges.flatMap { edge -> edge.bounds.let { listOf(it.min dot axis, it.max dot axis) } }
-    } else {
-        edges.flatMap { edge -> listOf(edge.startVertex.position, edge.endVertex.position) + edge.extremes(axis).map(edge.curve::point) }
-            .map { it dot axis }
+internal fun Face.spanAlong(axis: Vec3): ClosedFloatingPointRange<Double>? = SpanSearch.of(this, axis)?.let { span ->
+    while (span.searchFurthest()) Unit
+    span.known
+}
+
+/**
+ * Whether the face and [other] reach apart along [axis], a unit direction: their spans ([spanAlong]) overlapping by no
+ * more than [tolerance], each longer than that. Null where either span is not known. Of the edges whose boxes reach past
+ * what the faces' corners and turns already span, only those that may yet change the answer are searched for their
+ * extremes, first those reaching toward the other face: two faces a little apart each search only their near sides, and
+ * two that overlap at their corners search none.
+ */
+internal fun Face.apartAlong(other: Face, axis: Vec3, tolerance: Double): Boolean? {
+    val one = SpanSearch.of(this, axis) ?: return null
+    val two = SpanSearch.of(other, axis) ?: return null
+    while (true) {
+        if (overlapOf(one.known, two.known) > tolerance) return false
+        val sure = overlapOf(one.most, two.most) <= tolerance
+        val long = one.known.length > tolerance && two.known.length > tolerance
+        if ((sure && long) || !searchedFurther(one, two, sure)) return sure && long
     }
-    val heights = rim + crests.filter { locate(it, Tolerance.DEFAULT) != Containment.OUTSIDE }.map { it dot axis }
-    return if (heights.isEmpty()) null else (heights.min() - reach)..(heights.max() + reach)
+}
+
+/** Searches one more edge of either face: one reaching toward the other where the faces may yet overlap, first. */
+private fun searchedFurther(one: SpanSearch, two: SpanSearch, sure: Boolean): Boolean {
+    val (lower, upper) = if (one.known.middle <= two.known.middle) one to two else two to one
+    return (!sure && (lower.searchUp() || upper.searchDown())) || one.searchFurthest() || two.searchFurthest()
+}
+
+private fun overlapOf(a: ClosedFloatingPointRange<Double>, b: ClosedFloatingPointRange<Double>): Double =
+    minOf(a.endInclusive, b.endInclusive) - maxOf(a.start, b.start)
+
+private val ClosedFloatingPointRange<Double>.length get() = endInclusive - start
+
+private val ClosedFloatingPointRange<Double>.middle get() = (start + endInclusive) / 2
+
+/**
+ * A face's span along [axis] as far as it is searched: [known] from its corners, its own turns and the extremes of the
+ * edges searched, and at [most] as far as the boxes of the edges not yet searched reach past that. Along an axis of the
+ * box an edge's kept bounds hold its highest and lowest points, measured once for every face it bounds, and no edge is
+ * searched; off them an edge whose box stays within [known] has no extreme past it, and its curve is not searched.
+ */
+private class SpanSearch(private val axis: Vec3, heights: List<Double>, edges: List<Edge>, private val reach: Double) {
+    private var low = heights.min()
+    private var high = heights.max()
+    private val pending = edges.map { it to it.bounds.spanAlong(axis) }.toMutableList().also { prune(it) }
+
+    val known: ClosedFloatingPointRange<Double> get() = (low - reach)..(high + reach)
+
+    val most: ClosedFloatingPointRange<Double>
+        get() {
+            val bottom = minOf(low, pending.minOfOrNull { it.second.start } ?: low)
+            val top = maxOf(high, pending.maxOfOrNull { it.second.endInclusive } ?: high)
+            return (bottom - reach)..(top + reach)
+        }
+
+    /** Searches the edge whose box reaches furthest above [known]; false where none does. */
+    fun searchUp(): Boolean = search(pending.filter { it.second.endInclusive > high }.maxByOrNull { it.second.endInclusive })
+
+    /** Searches the edge whose box reaches furthest below [known]; false where none does. */
+    fun searchDown(): Boolean = search(pending.filter { it.second.start < low }.minByOrNull { it.second.start })
+
+    /** Searches the edge whose box is longest along the axis, as it most likely holds the furthest; false where none is left. */
+    fun searchFurthest(): Boolean = search(pending.maxByOrNull { it.second.length })
+
+    private fun search(next: Pair<Edge, ClosedFloatingPointRange<Double>>?): Boolean {
+        val edge = next?.first ?: return false
+        pending.remove(next)
+        edge.extremes(axis).forEach { t ->
+            val height = edge.curve.point(t) dot axis
+            low = minOf(low, height)
+            high = maxOf(high, height)
+        }
+        prune(pending)
+        return true
+    }
+
+    private fun prune(edges: MutableList<Pair<Edge, ClosedFloatingPointRange<Double>>>) {
+        edges.removeAll { (_, span) -> span.start >= low && span.endInclusive <= high }
+    }
+
+    companion object {
+        fun of(face: Face, axis: Vec3): SpanSearch? {
+            val crests = face.knownTurns(axis) ?: return null
+            val turns = crests.filter { face.locate(it, Tolerance.DEFAULT) != Containment.OUTSIDE }.map { it dot axis }
+            val edges = face.edges
+            return if (axis in AXES) {
+                val heights = edges.flatMap { edge -> edge.bounds.let { listOf(it.min dot axis, it.max dot axis) } } + turns
+                heights.takeIf { it.isNotEmpty() }?.let { SpanSearch(axis, it, emptyList(), face.reach) }
+            } else {
+                val ends = edges.flatMap { listOf(it.startVertex.position dot axis, it.endVertex.position dot axis) } + turns
+                ends.takeIf { it.isNotEmpty() }?.let { SpanSearch(axis, it, edges, face.reach) }
+            }
+        }
+    }
+}
+
+/** How far along [axis] the box reaches either way: its centre's height less and more its half size seen along it. */
+private fun Aabb.spanAlong(axis: Vec3): ClosedFloatingPointRange<Double> {
+    val middle = center dot axis
+    val reach = (abs(size.x * axis.x) + abs(size.y * axis.y) + abs(size.z * axis.z)) / 2
+    return (middle - reach)..(middle + reach)
 }
 
 /** Where the face's surface turns back along [axis] by formula ([spanAlong]), inside the face or not; null where only a search finds it. */

@@ -315,10 +315,7 @@ internal class Simplifier(
         val start = first.startVertex
         val end = second.endVertex
         val curve = first.edge.curve
-        if (curve is Line) {
-            val direction = (end.position - start.position).normalized()
-            return Edge(Line(start.position, direction), 0.0, start.position.distanceTo(end.position), start, end)
-        }
+        if (curve is Line) return joinedLine(start, end)
         // Where the two meet and where [first] starts are on its own edge.
         val a = if (first.forward) first.edge.start else first.edge.end
         val m = if (first.forward) first.edge.end else first.edge.start
@@ -333,6 +330,15 @@ internal class Simplifier(
         }
         val (fromVertex, toVertex) = if (first.forward) start to (if (closed) start else end) else (if (closed) start else end) to start
         return if (span > 0.0) Edge(curve, from, from + span, fromVertex, toVertex) else null
+    }
+
+    private fun joinedLine(start: Vertex, end: Vertex): Edge? {
+        val span = end.position - start.position
+        return if (start === end || span.length <= tolerance.linear) {
+            null
+        } else {
+            Edge(Line(start.position, span.normalized()), 0.0, span.length, start, end)
+        }
     }
 
     /**

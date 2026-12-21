@@ -1,5 +1,6 @@
 package dittocad.kernel.geometry
 
+import dittocad.kernel.diagnostics.stillWanted
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import kotlin.math.PI
@@ -190,7 +191,10 @@ internal class Piece(
         lastSettled?.takeIf { it.distance == distance }?.answer ?: work(this).also { lastSettled = Settled(distance, it) }
 
     /** Its two halves, made the first time they are asked for: by whichever thread asks first, each the same. */
-    fun halves(): Array<Piece> = halves ?: made().also {
+    fun halves(): Array<Piece> = halves ?: run {
+        stillWanted()
+        made()
+    }.also {
         halves = it
         if (parent != null) held = null
     }

@@ -2,6 +2,7 @@ package dittocad.kernel.construct
 
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.check.MassProperties
 import dittocad.kernel.check.area
 import dittocad.kernel.diagnostics.DroppedException
 import dittocad.kernel.diagnostics.FailureException
@@ -222,8 +223,9 @@ object Shells {
     fun shell(body: Body, thickness: Double, open: Set<FaceName>, name: String, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> {
         val valid = outcomeOf { checkOpening(body, thickness, open, tolerance) }
         if (valid is Outcome.Failed) return valid
-        val fast = if (shouldTryDeMorganFirst(body, thickness)) fastDeMorganShell(body, thickness, open, name, tolerance) else null
-        return fast?.let { Outcome.Done(it) } ?: standardShell(body, thickness, open, name, tolerance)
+        val tryDeMorganFirst = shouldTryDeMorganFirst(body, thickness)
+        val fast = if (tryDeMorganFirst) fastDeMorganShell(body, thickness, open, name, tolerance) else null
+        return fast?.let { Outcome.Done(it) } ?: standardShell(body, thickness, open, name, tolerance, !tryDeMorganFirst)
     }
 
     private fun fastDeMorganShell(body: Body, thickness: Double, open: Set<FaceName>, name: String, tolerance: Tolerance): Body? =
@@ -232,7 +234,14 @@ object Shells {
             ?: DeMorganShell.collapsedRoundHollow(body, thickness, open, name, tolerance)
             ?: DeMorganShell.hollow(body, thickness, open, name, tolerance)
 
-    private fun standardShell(body: Body, thickness: Double, open: Set<FaceName>, name: String, tolerance: Tolerance): Outcome<Body> {
+    private fun standardShell(
+        body: Body,
+        thickness: Double,
+        open: Set<FaceName>,
+        name: String,
+        tolerance: Tolerance,
+        allowDeMorgan: Boolean = true,
+    ): Outcome<Body> {
         val tried = usualShell(body, thickness, open, name, tolerance)
         if (tried !is Outcome.Failed) return tried
         val kind = tried.failure.kind
@@ -241,8 +250,11 @@ object Shells {
         } else {
             null
         }
-        val fallback = recovered ?: if (kind != FailureKind.INVALID_INPUT) {
-            fallbackShell(body, thickness, open, name, tolerance)
+        val multiOpenBlocked = kind == FailureKind.INVALID_INPUT &&
+            open.size > 1 &&
+            tried.failure.message.startsWith("walls this thick leave nothing behind")
+        val fallback = recovered ?: if (kind != FailureKind.INVALID_INPUT || multiOpenBlocked) {
+            fallbackShell(body, thickness, open, name, tolerance, allowDeMorgan)
         } else {
             null
         }
@@ -254,7 +266,15 @@ object Shells {
             ?: DeMorganShell.collapsedRoundHollow(body, thickness, open, name, tolerance)
             ?: DeMorganShell.closedCoreOpening(body, thickness, open, name, tolerance)
 
-    private fun fallbackShell(body: Body, thickness: Double, open: Set<FaceName>, name: String, tolerance: Tolerance): Body? {
+    private fun fallbackShell(
+        body: Body,
+        thickness: Double,
+        open: Set<FaceName>,
+        name: String,
+        tolerance: Tolerance,
+        allowDeMorgan: Boolean = true,
+    ): Body? {
+        if (!allowDeMorgan) return faceSlabsOrNull(body, thickness, open, tolerance)
         val preferDeMorgan = body.faces.any { it.surface is BSplineSurface || it.loops.size > 2 } || body.fit > LOOSEST_FIT
         return if (preferDeMorgan) {
             DeMorganShell.hollow(body, thickness, open, name, tolerance)
@@ -275,8 +295,16 @@ object Shells {
         }
     }
 
-    private fun faceSlabsOrNull(body: Body, thickness: Double, open: Set<FaceName>, tolerance: Tolerance): Body? =
-        outcomeOf { FaceSlabs(thickness, tolerance.over(body)).hollow(body, open) }.orNull()
+    private fun faceSlabsOrNull(body: Body, thickness: Double, open: Set<FaceName>, tolerance: Tolerance): Body? {
+        val fit = tolerance.over(body)
+        val minVol = fit.linear * fit.linear * fit.linear
+        val origNames = body.faces.map { it.name.value }.toSet()
+        return outcomeOf { FaceSlabs(thickness, fit).hollow(body, open) }.orNull()?.takeIf { made ->
+            !made.isEmpty &&
+                made.faces.any { it.name.value.substringBefore('~') !in origNames } &&
+                MassProperties.of(made).volume < MassProperties.of(body).volume - minVol
+        }
+    }
 
     private fun usualShell(body: Body, thickness: Double, open: Set<FaceName>, name: String, tolerance: Tolerance): Outcome<Body> =
         outcomeOf {
@@ -576,7 +604,7 @@ private fun unroundedShift(body: Body, face: FaceName, by: Vec3, tolerance: Tole
  * that is not made.
  */
 private fun unroundedSlab(body: Body, face: FaceName, by: Vec3, tolerance: Tolerance): Body? {
-    body.faceCalled(face)?.takeIf { it.surface is Plane } ?: return null
+    if (body.faceCalled(face)?.surface !is Plane) return null
     val made = Rounds.around(body, setOf(face), tolerance, riding = true) { sharp ->
         outcomeOf {
             val shifted = sharp.faceCalled(face) ?: fail(FailureKind.INVALID_INPUT, "the face $face is not there with its fillets off")

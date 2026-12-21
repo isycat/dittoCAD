@@ -39,7 +39,7 @@ internal class CornerSplits(
     private val corners: Collection<Vertex>,
     private val placed: (Vertex, List<Face>, Face) -> Pair<Vec3, Boolean>?,
     private val tolerance: Tolerance,
-    private val peeled: Int = 0,
+    private val peeled: Map<Vertex, Int> = emptyMap(),
     private val seams: Seams? = null,
 ) {
     private val facesOf: Map<Edge, List<Face>> = facesOfEdges(body)
@@ -87,9 +87,11 @@ internal class CornerSplits(
         val round = round(corner)
         return round.indices.mapNotNull { at ->
             val (three, rest) = peelAt(round, at)
-            val found = rest.map { tried { placed(corner, three, it) } }
-            at.takeIf { found.none { it == null || it.first.distanceTo(corner.position) <= tolerance.linear } }
-                ?.let { it to found.all { kept -> kept?.second == true } }
+            val hits = rest.asSequence()
+                .map { tried { placed(corner, three, it) } }
+                .takeWhile { it != null && it.first.distanceTo(corner.position) > tolerance.linear }
+                .toList()
+            if (hits.size == rest.size) at to hits.all { it?.second == true } else null
         }.sortedByDescending { it.second }.map { it.first }
     }
 
@@ -97,7 +99,7 @@ internal class CornerSplits(
         round.indices.map { round[(at + it) % round.size] }.let { it.take(CORNER) to it.drop(CORNER) }
 
     private fun peel(corner: Vertex, round: List<Face>) {
-        val (three, rest) = peelAt(round, peeled)
+        val (three, rest) = peelAt(round, peeled[corner] ?: 0)
         val (a, b, c) = three
         val found = tried { placed(corner, three, rest.first()) }?.first ?: refuse(corner)
         val one = Vertex(found)
@@ -182,7 +184,10 @@ internal class CornerSplits(
             val beside = edgesAt(corner).singleOrNull { it !== seam && alone in facesOf.getValue(it) } ?: return@all true
             val along = leavingAt(seam, corner)
             val normal = alone.normalAt(corner.position)
-            val across = (normal cross along).let { if ((it dot leavingAt(beside, corner)) < 0.0) -it else it }
+            val rawAcross = normal cross along
+            val sign = rawAcross dot leavingAt(beside, corner)
+            if (abs(sign) <= tolerance.angular) return@all true
+            val across = if (sign < 0.0) -rawAcross else rawAcross
             ((off - onSeam) dot across) >= -tolerance.linear
         }
     }
@@ -193,7 +198,7 @@ internal class CornerSplits(
      * way whose corners the fourth faces keep.
      */
     private fun worth(corner: Vertex, way: Way): Int =
-        listOf(sided(corner, way), onward(corner, way), way.one.second && way.other.second).fold(0) { worth, holds ->
+        listOf(onward(corner, way), sided(corner, way), way.one.second && way.other.second).fold(0) { worth, holds ->
             worth * 2 + if (holds) 1 else 0
         }
 
@@ -268,8 +273,11 @@ internal class CornerSplits(
         val seam = tried { seams.section(a, Plane(Frame.fromZ(corner.position, square)), corner.position) } ?: return null
         val one = tried { seams.crossing(seam, listOf(a, b, c), d, corner) }
         val other = tried { seams.crossing(seam, listOf(c, d, a), b, corner) }
-        val apart = one != null && other != null && one.first.distanceTo(other.first) > tolerance.linear
-        return if (apart && one != null && other != null) Way(across, one, other, seam) else null
+        return if (one != null && other != null && one.first.distanceTo(other.first) > tolerance.linear) {
+            Way(across, one, other, seam)
+        } else {
+            null
+        }
     }
 
     /**
@@ -333,14 +341,41 @@ internal class CornerSplits(
         /** The faces at a corner that splits. */
         const val SPLIT = 4
 
-        /** [body] with one face taken off [corner] to a corner of its own, and the edge made, each way it may be ([peels]). */
+        /** A maximal subset of [corners] with no two joined by an edge of [body]. */
+        fun nonAdjacent(body: Body, corners: Collection<Vertex>): List<Vertex> = corners.fold(emptyList()) { chosen, corner ->
+            val adjacent = body.edgesEnding(corner).any { edge ->
+                val other = if (edge.startVertex === corner) edge.endVertex else edge.startVertex
+                other in chosen
+            }
+            if (adjacent) chosen else chosen + corner
+        }
+
+        /**
+         * [body] with one face taken off each corner of [corners] (none adjacent) to a corner of its own, and the
+         * edges made, each way it may be ([peels]).
+         */
         fun peeling(
             body: Body,
-            corner: Vertex,
+            corners: Collection<Vertex>,
             placed: (Vertex, List<Face>, Face) -> Pair<Vec3, Boolean>?,
             tolerance: Tolerance,
-        ): List<() -> Pair<Body, Set<Edge>>> = CornerSplits(body, listOf(corner), placed, tolerance).peels(corner).map { at ->
-            { CornerSplits(body, listOf(corner), placed, tolerance, at).let { it.result() to it.made } }
+        ): List<() -> Pair<Body, Set<Edge>>> {
+            val batch = nonAdjacent(body, corners)
+            val splitter = CornerSplits(body, batch, placed, tolerance)
+            val ranked = LinkedHashMap<Vertex, List<Int>>()
+            batch.forEach { corner ->
+                val ways = splitter.peels(corner)
+                if (ways.isEmpty()) return emptyList()
+                ranked[corner] = ways
+            }
+            if (batch.size == 1) {
+                val corner = batch.single()
+                return ranked.getValue(corner).map { at ->
+                    { CornerSplits(body, batch, placed, tolerance, mapOf(corner to at)).let { it.result() to it.made } }
+                }
+            }
+            val top = ranked.mapValues { it.value.first() }
+            return listOf { CornerSplits(body, batch, placed, tolerance, top).let { it.result() to it.made } }
         }
 
         /** How many faces a corner has that splits a face at a time: a fillet's two sides and the three faces its end stood on. */

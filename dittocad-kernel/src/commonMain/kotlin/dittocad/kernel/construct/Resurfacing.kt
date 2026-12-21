@@ -52,6 +52,7 @@ import dittocad.kernel.geometry.touchingCurves
 import dittocad.kernel.geometry.tracedThrough
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Matrix3
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -246,7 +247,7 @@ internal class Resurfacing(
     /** The edges that end at each corner. */
     private val edgesAt: Map<Vertex, List<Edge>> get() = body.edgesAtEnds
 
-    private val pieces by lazy { Pieces(surfaces, tolerance, facesAt, edgesAt) }
+    private val pieces by lazy { Pieces(surfaces, tolerance, facesAt, edgesAt, facesOf) }
 
     private val surfaces: Map<Face, Surface> = body.faces.associateWith(move::surfaceOf)
 
@@ -303,6 +304,7 @@ internal class Resurfacing(
             // and which lies on them as near as those edges do, is where it was: an edge a face closed up beside left
             // that only ends elsewhere at its other end.
             vertex in rejoinedAt && keptEdges.whereItWas(vertex) -> vertex
+            depth > 0 && staysAtCorner(facesAt.getValue(vertex), vertex.position, ::stays, tolerance) -> vertex
             depth > 0 && vertex !in rejoinedAt && pieces.laidCorner(facesAt.getValue(vertex), vertex.position) ->
                 Vertex(vertex.position)
             splitting && facesAt.getValue(vertex).size == CornerSplits.SPLIT ->
@@ -310,7 +312,8 @@ internal class Resurfacing(
                     ?.takeIf { touching.onCurves(vertex, it) }
                     ?.let(::Vertex)
                     ?: Vertex(vertex.position).also { unmet += vertex }
-            splitting && depth == 0 && facesAt.getValue(vertex).size == CornerSplits.PEELED && partedAt(vertex) == null ->
+            splitting && (depth == 0 || vertex in rejoinedBefore.peeling) &&
+                facesAt.getValue(vertex).size >= CornerSplits.PEELED && partedAt(vertex) == null ->
                 outcomeOf { meeting(vertex) }.orNull()?.let(::Vertex) ?: Vertex(vertex.position).also { fanned += vertex }
             splitting && facesAt.getValue(vertex).size == CORNER -> try {
                 Vertex(meeting(vertex))
@@ -348,10 +351,11 @@ internal class Resurfacing(
             )
         }
         val change = change() ?: return placed()
-        val first = outcomeOf { onward(change).result() }
+        val nextPeeling = nextPeelingFor(body, fanned, facesAt)
+        val first = outcomeOf { onward(change, nextPeeling).result() }
         // A change that may be made more ways than one is made the first way that leaves a body.
         val other = change.others.takeIf { first is Outcome.Failed }.orEmpty()
-            .firstNotNullOfOrNull { way -> if (given.another()) outcomeOf { onward(way()).result() }.orNull() else null }
+            .firstNotNullOfOrNull { way -> if (given.another()) outcomeOf { onward(way(), nextPeeling).result() }.orNull() else null }
         return when (val changed = other?.let { Outcome.Done(it) } ?: first) {
             is Outcome.Done -> changed.value
             is Outcome.Failed -> change.refused(changed.failure, listOf(WallCrossings.RUN_INTO, MEETS_ANEW, FACE_CLOSES), REFUSALS)
@@ -359,11 +363,18 @@ internal class Resurfacing(
     }
 
     /** The move begun again on the body [change] makes. */
-    private fun onward(change: Change): Resurfacing = onward(change.made())
+    private fun onward(change: Change, peeling: Set<Vertex> = emptySet()): Resurfacing = onward(change.made(), peeling)
 
-    private fun onward(way: Pair<Body, Set<Edge>>): Resurfacing = way.let { (changed, made) ->
-        val rejoining = Rejoined(rejoined, rejoinedAt, rejoinedBefore.joining + ended + runsAnew.ended + banded?.ended.orEmpty())
-        Resurfacing(changed, partedMove(move, banded), tolerance, rename, depth + 1, anew + made, going, keptWhole, given, rejoining)
+    private fun onward(way: Pair<Body, Set<Edge>>, peeling: Set<Vertex> = emptySet()): Resurfacing = way.let { (changed, made) ->
+        val carriedAnew = carriedEdges(anew, changed, made, given.edges) + made
+        val carriedRejoined = carriedEdges(rejoined, changed, made, given.edges)
+        val rejoining = Rejoined(
+            carriedRejoined,
+            rejoinedAt,
+            rejoinedBefore.joining + ended + runsAnew.ended + banded?.ended.orEmpty(),
+            peeling,
+        )
+        Resurfacing(changed, partedMove(move, banded), tolerance, rename, depth + 1, carriedAnew, going, keptWhole, given, rejoining)
     }
 
     /** The column a change took out of a band ([CornerBands]): the corners it left, and the faces it parted, which move on as they were. */
@@ -380,7 +391,9 @@ internal class Resurfacing(
 
     /** Whether every change the move brings to how the faces meet can be made: the moved body is not built or checked. */
     fun settles(): Boolean = change()?.let { change ->
-        onward(change).settles() || change.others.any { way -> given.another() && tried { onward(way()).settles() } == true }
+        val nextPeeling = nextPeelingFor(body, fanned, facesAt)
+        onward(change, nextPeeling).settles() ||
+            change.others.any { way -> given.another() && tried { onward(way(), nextPeeling).settles() } == true }
     } ?: true
 
     /**
@@ -389,7 +402,7 @@ internal class Resurfacing(
      * out; short edges whose corners have passed each other while no face closed are given up, their faces parting and
      * the faces at their ends meeting between them. None where the faces meet as they did.
      */
-    private fun change(): Change? = fanned.firstOrNull()?.let(::peeled)
+    private fun change(): Change? = fanned.takeIf { it.isNotEmpty() }?.let(::peeled)
         ?: runsAnew.takeIf { depth < LEVELS }?.let {
             it.clearing(MEETS_ANEW) { it.handing(MEETS_ANEW, ::laterChange) ?: laterChange() }
                 ?: it.handing(MEETS_ANEW, ::laterChange)
@@ -442,12 +455,13 @@ internal class Resurfacing(
         }
     }
 
-    /** The change that takes one face off [corner], of five faces or more, to a corner of its own, each way it may be ([CornerSplits.peels]). */
-    private fun peeled(corner: Vertex): Change {
-        val faces = facesAt.getValue(corner).map { it.name }
-        val ways = CornerSplits.peeling(body, corner, ::splitCorner, tolerance)
-        val refused = { fail(FailureKind.UNSUPPORTED_GEOMETRY, UNMET, listOf(corner.position), faces) }
-        return Change(UNMET, listOf(corner.position), faces, ways.drop(1), ways.firstOrNull() ?: refused)
+    /** The change that takes one face off each non-adjacent corner of [corners], of five faces or more, to a corner of its own ([CornerSplits.peeling]). */
+    private fun peeled(corners: Set<Vertex>): Change {
+        val chosen = chosenToPeel(body, corners, facesAt)
+        val faces = chosen.flatMap { facesAt.getValue(it) }.map { it.name }.distinct()
+        val ways = CornerSplits.peeling(body, chosen, ::splitCorner, tolerance)
+        val refused = { fail(FailureKind.UNSUPPORTED_GEOMETRY, UNMET, chosen.map { it.position }, faces) }
+        return Change(UNMET, chosen.map { it.position }, faces, ways.drop(1), ways.firstOrNull() ?: refused)
     }
 
     /** The change that takes in the steps a flat face has moved past ([StepsPassed]): their walls and floors go. */
@@ -570,8 +584,9 @@ internal class Resurfacing(
         }
         // A step on the way of a move made in steps may pass its faces' edges through each other; its last step may not.
         // What the body held before the move, a file's edge off its vertex, is carried over, not the move's fault.
+        val before = if (anew.isEmpty()) body else given.whole
         val (moved, findings) = GrooveEnds(landed, tolerance).checked(move) { candidate ->
-            BodyCheck.newFindings(candidate, listOf(body), tolerance, onItsWay = move.onItsWay, carried = looseCarried(body, edges))
+            BodyCheck.newFindings(candidate, listOf(before), tolerance, onItsWay = move.onItsWay, carried = looseCarried(body, edges))
         }
         // A body turned inside out is one of the check's findings: its volume is not measured to tell.
         if (findings.isNotEmpty()) {
@@ -622,7 +637,7 @@ internal class Resurfacing(
         val take = { edge: Edge -> taken.addAll(ends(edge)) }
         val flips = body.edges.filter { edge -> free(edge) && EdgeFlips.flippable(edge, facesOf, facesAt) && apart(edge) && take(edge) }
         val merges = body.edges.filter { edge ->
-            move.merges && free(edge) && EdgeMerges.mergeable(edge, facesOf, facesAt) && passedBy(edge) && take(edge)
+            (move.merges || edge in rejoined) && free(edge) && EdgeMerges.mergeable(edge, facesOf, facesAt) && passedBy(edge) && take(edge)
         }
         lost.entries.firstOrNull { it.key !in taken }?.let { throw it.value }
         return flips to merges
@@ -635,9 +650,11 @@ internal class Resurfacing(
      */
     private fun passedBy(edge: Edge): Boolean {
         val faces = facesOf.getValue(edge)
+        if (edge !in rejoined && smoothAlong(edge, faces[0], faces[1], tolerance)) return false
         val third = facesAt.getValue(edge.startVertex).single { it !in faces }
         val at = settled(faces.map(surfaces::getValue), (edge.startVertex.position + edge.endVertex.position) / 2.0)
-        return surfaces.getValue(third).signedDistance(at) * (if (move.forwardOf(third)) 1.0 else -1.0) > tolerance.linear
+        val signed = surfaces.getValue(third).signedDistance(at) * (if (move.forwardOf(third)) 1.0 else -1.0)
+        return signed > tolerance.linear || (edge in rejoined && abs(signed) > tolerance.linear)
     }
 
     /** Whether the offsets of [edge]'s two faces no longer meet near it: steps towards both from its middle end on neither. */
@@ -814,39 +831,57 @@ internal class Resurfacing(
      * both, and the other's new corner was placed across the pin from it.
      */
     private fun splitCorner(corner: Vertex, three: List<Face>, fourth: Face): Pair<Vec3, Boolean>? {
-        val moved = three.map(surfaces::getValue)
-        val on = { at: Vec3 -> moved.all { abs(it.signedDistance(at)) <= tolerance.linear } }
-        // Two of them may touch along a line, as a flat face along a cone, which the third crosses: steps towards where
-        // all three meet stall beside that line, so the point is taken on it.
-        val near = towards(corner, three)
-        // Faces whose normals at the corner lie in one plane give steps from it no way to go.
-        val level = handOf(three.map { it.normalAt(corner.position) }) == null
-        val reach = { levelReach(corner.position, three.maxOf { abs(move.distanceOf(it)) }, body.bounds.size.length) }
-        val found = touching.corner(corner, three) ?: touching.onStayingEdge(corner, three)?.takeIf(on)
-            ?: touching.besideFourth(corner, three, fourth)
-            ?: (if (level) touching.onStayingMeeting(corner, three, reach()) else null)
-            ?: outcomeOf { meeting(three, near) }.orNull() ?: meetings.onTouching(moved, near)?.takeIf(on) ?: return null
+        val found = splitMeeting(corner, three, fourth) ?: return null
         val outside = surfaces.getValue(fourth).signedDistance(found) * if (move.forwardOf(fourth)) 1.0 else -1.0
         return found to (outside <= tolerance.linear)
     }
 
     /**
-     * Where the search for the corner of [three] faces starts: at [corner], or where the middle one lies on the same
-     * surface as the face across from it, a step into the middle one, between its two edges there, that the search finds
-     * the point on its side and not the one on the other's.
+     * Where three faces at a corner that splits meet. A corner of many faces is asked with each of the rest as the fourth
+     * in turn: where the three meet hangs on the fourth only where it runs smoothly into the two that stay
+     * ([TouchingCorners.besideFourth]), so every other search is made once for the three.
      */
-    private fun towards(corner: Vertex, three: List<Face>): Vec3 {
-        val (first, middle, last) = three
-        if (pieces.acrossFrom(corner, middle) == null) return corner.position
-        val sides = listOf(first, last).map { other ->
-            edgesAt.getValue(corner).single { it in middle.edges && it in other.edges }.let { edge ->
-                val t = if (edge.startVertex === corner) edge.start else edge.end
-                edge.curve.derivative(t).normalized() * if (edge.startVertex === corner) 1.0 else -1.0
-            }
+    private fun splitMeeting(corner: Vertex, three: List<Face>, fourth: Face): Vec3? {
+        val key = corner to three
+        val moved = three.map(surfaces::getValue)
+        val on = { at: Vec3 -> moved.all { abs(it.signedDistance(at)) <= tolerance.linear } }
+        val first = splitFirst.once(key) { touching.corner(corner, three) ?: touching.onStayingEdge(corner, three)?.takeIf(on) }
+        val beside = if (first == null) touching.besideFourth(corner, three, fourth) else null
+        // Two of them may touch along a line, as a flat face along a cone, which the third crosses: steps towards where
+        // all three meet stall beside that line, so the point is taken on it.
+        val near = { pieces.towards(corner, three, facesAt.getValue(corner).maxOf { abs(move.distanceOf(it)) }) }
+        val onSide = { at: Vec3 -> three.all { onCylinderSide(it, surfaces.getValue(it), corner, at, tolerance) } }
+        val offAxis = {
+            offCylinderAxis(three, surfaces, near(), tolerance)?.let { outcomeOf { meeting(three, it) }.orNull() }?.takeIf(onSide)
         }
-        val step = facesAt.getValue(corner).maxOf { abs(move.distanceOf(it)) }
-        return corner.position + (sides[0] + sides[1]).normalized() * step
+        if (beside != null) return beside.takeIf(onSide) ?: offAxis()
+        return splitFound.once(key) {
+            MoveWork.splitMeetings += 1
+            // Faces whose normals at the corner lie in one plane give steps from it no way to go.
+            val level = handOf(three.map { it.normalAt(corner.position) }) == null
+            val reach = { levelReach(corner.position, three.maxOf { abs(move.distanceOf(it)) }, body.bounds.size.length) }
+            val raw = first ?: (if (level) touching.onStayingMeeting(corner, three, reach()) else null)
+                ?: outcomeOf { meeting(three, near()) }.orNull() ?: meetings.onTouching(moved, near())?.takeIf(on)
+            raw?.takeIf(onSide) ?: offAxis()
+        } ?: splitAnalytic(corner, three, fourth, near, onSide)
     }
+
+    private fun splitAnalytic(corner: Vertex, three: List<Face>, fourth: Face, near: () -> Vec3, onSide: (Vec3) -> Boolean): Vec3? {
+        if (!three.all(::stays) || handOf(three.map { it.normalAt(corner.position) }) != null) return null
+        val moved = three.map(surfaces::getValue)
+        val on = { at: Vec3 -> moved.all { abs(it.signedDistance(at)) <= tolerance.linear } }
+        return onAnalyticMeeting(
+            Triple(corner.position, near(), body.bounds.size.length),
+            surfaces.getValue(fourth) to move.forwardOf(fourth),
+            moved,
+            tolerance,
+            on,
+        )?.takeIf(onSide)
+    }
+
+    private val splitFirst = SplitMeetings()
+
+    private val splitFound = SplitMeetings()
 
     /**
      * Where the corner of [faces] at [p] goes with a face carried whole, if the move says so and that point lies on every
@@ -895,7 +930,8 @@ internal class Resurfacing(
         // Past the border of a B-spline its slope is carried on along the face beside it: the steps may stop anywhere
         // out there, on every surface and off the face, and the line the two touch on is then all that places the corner.
         val off = moved.any { it.beyond(stepped) > tolerance.linear }
-        val found = meetings.touchingMeeting(normals, moved, stepped, carried, smoothToo = false)
+        val found = planeTangentPairMeeting(moved, tolerance)?.takeIf(settled)
+            ?: meetings.touchingMeeting(normals, moved, stepped, carried, smoothToo = false)
             // A try only: where the line they touch on cannot be found, the corner stays where the steps settled.
             ?: tried { meetings.touchingMeeting(normals, moved, stepped, carried, smoothToo = true) }
                 ?.takeIf { (off || it.distanceTo(stepped) <= NUDGE) && settled(it) }
@@ -1019,7 +1055,9 @@ internal class Resurfacing(
 
     private fun searched(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Triple<Curve, Double, Double> {
         val (first, second) = surfaces.getValue(a) to surfaces.getValue(b)
-        val middle = meetingSteps(listOf(first, second), edge.midpoint, MEETING_STEPS)
+        val placeholder = edge in anew && edge.curve is Line
+        val seed = if (placeholder) (start + end) / 2.0 else edge.midpoint
+        val middle = meetingSteps(listOf(first, second), seed, MEETING_STEPS)
         val reach = edge.box.size.length + start.distanceTo(edge.startVertex.position) + end.distanceTo(edge.endVertex.position) +
             tolerance.linear
         val region = Aabb.of(listOf(start, end, middle)).let {
@@ -1041,7 +1079,7 @@ internal class Resurfacing(
         val reaches = { curve: Curve, byEnds: Set<Curve> ->
             when {
                 !edge.isClosed -> passes(curve, edge, start, end)
-                placed -> placedBy(miss(curve, byEnds), curve, first to second, middle)
+                placed -> placedBy(miss(curve, byEnds), curve, first to second, middle, tolerance)
                 else -> miss(curve, byEnds + curve) <= tolerance.linear * ENDS
             }
         }
@@ -1049,25 +1087,14 @@ internal class Resurfacing(
         val (curves, byEnds) = meetingIn(edge, first to second, Triple(start, end, middle), searching) { reaches(it, emptySet()) }
         val reached = curves.filter { reaches(it, byEnds) }
         if (reached.isEmpty()) unsearched(edge, a to b, start to end)?.let { return it }
-        val found = reached.minByOrNull { miss(it, byEnds) } ?: unfound(edge)
+        val found = pickReached(reached, edge.isClosed, middle) { miss(it, byEnds) } ?: unfound(edge)
         val between = (a.surface to b.surface) to (surfaces.getValue(a) to surfaces.getValue(b))
-        val (crossing, passed) = runOf(edge, heldAs(move, a, b, between), found, start to end, tolerance)
+        val held = if (placeholder) null else heldAs(move, a, b, between)
+        val (crossing, passed) = held?.let { runOf(edge, it, found, start to end, tolerance) } ?: (null to false)
         if (passed) closedUp(a, b, start)
-        // An open edge runs from its start to its end; a closed one round the way it ran before.
-        val along = when {
-            edge.isClosed -> runsAlong(found, edge, middle)
-            else -> crossing ?: runsLike(found, edge, start, end, tolerance) ?: when {
-                found.period != null -> shorterBy(found, start, end, middle)
-                else -> (found.derivative(found.parameter(middle)) dot way(edge)) >= 0.0
-            }
-        }
-        val curve = if (along) found else runBack(found)
-        if (curve == null) {
-            // It runs the other way and has no turned form: the edge keeps it and runs from its end to its start.
-            backwards += edge
-            return spanOf(found, end, start, edge.isClosed, tolerance)
-        }
-        return spanOf(curve, start, end, edge.isClosed, tolerance)
+        val (spanned, flipped) = spanOriented(found, edge, Triple(start, end, middle), crossing to placeholder, tolerance)
+        if (flipped) backwards += edge
+        return spanned
     }
 
     /**
@@ -1077,82 +1104,79 @@ internal class Resurfacing(
     private fun touchingStill(edge: Edge, a: Face, b: Face): Boolean =
         edge !in anew && edge.curve !is TouchingBranch && stays(a) && stays(b) && smoothAlong(edge, a, b, tolerance)
 
-    /**
-     * Whether [curve], [missed] by the middle point the steps placed at [middle] on both [offsets], is placed by it:
-     * passed as near as the ends ask, or touched along there ([touchesAlong]).
-     */
-    private fun placedBy(missed: Double, curve: Curve, offsets: Pair<Surface, Surface>, middle: Vec3): Boolean =
-        missed <= tolerance.linear * ENDS || touchesAlong(curve, offsets, middle, tolerance)
-
-    /** Refuses [edge], where its faces' offsets were found to meet nowhere near it. */
-    private fun unfound(edge: Edge): Nothing =
-        fail(FailureKind.UNSUPPORTED_GEOMETRY, "where two faces' offsets meet near an edge was not found", listOf(edge.midpoint))
-
     /** [edge]'s curve between [ends] where a search of the offsets of its faces [between] finds none: carried along, or its own. */
     private fun unsearched(edge: Edge, between: Pair<Face, Face>, ends: Pair<Vec3, Vec3>): Triple<Curve, Double, Double>? {
         val offsets = surfaces.getValue(between.first) to surfaces.getValue(between.second)
         return carriedAlong(edge, offsets, ends, tolerance)?.let { Triple(it, edge.start, edge.end) }
-            ?: lyingStill(edge, between.first, between.second, ends.first, ends.second)
-    }
-
-    /**
-     * [edge]'s own curve from [start] to [end] where a search of its faces' surfaces finds no line. Between two faces
-     * [a] and [b] that stay, as along a seam two of a file's fillets meet smoothly on, the file's own line is the only
-     * one there is. An edge made anew runs straight between its corners where that line lies on both offsets: one
-     * shorter than a search can find, between two corners that all but meet.
-     */
-    private fun lyingStill(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Triple<Curve, Double, Double>? =
-        kept(edge, start, end)?.takeIf { (curve, from, to) ->
-            if (edge in anew) {
-                List(STILL + 1) { curve.point(from + (to - from) * it / STILL) }.all { at ->
-                    listOf(a, b).all { abs(surfaces.getValue(it).signedDistance(at)) <= tolerance.linear }
-                }
-            } else {
-                stays(a) && stays(b)
+            ?: kept(edge, ends.first, ends.second)?.takeIf {
+                lyingStill(edge in anew, stays(between.first) && stays(between.second), it, offsets, tolerance)
             }
-        }
-
-    private companion object {
-        /** How far apart two unit normals may be for their faces to meet smoothly. */
-        const val SMOOTH = SMOOTH_NORMALS
-        const val MEETING_STEPS = 12
-
-        const val CLOSES = OFFSETS_CLOSE
-
-        const val UNMET = UNMET_CORNER
-
-        /** How a face is refused that would move away from another piece of its own surface it meets at a corner alone. */
-        const val PARTED = "at a corner alone: a face moved away from one it meets so is not built yet"
-
-        /** How a move is refused that would take an edge across another of its face: no corner passes another to say so. */
-        const val MEETS_ANEW = "moved this far its faces would meet differently, which is not built yet"
-
-        /** What a change in how the faces meet is refused as, where it cannot be made. */
-        val REFUSALS = listOf(CLOSES, UNMET)
-
-        /** The faces at a plain corner. */
-        const val CORNER = 3
-
-        /** How many times at most the faces that close and the edges that flip are found again, a level each. */
-        const val LEVELS = 8
-
-        /** How near parallel, as a sine, two surfaces' normals are where a move has brought them to touch. */
-        const val NEAR_TOUCHING = 1e-2
-
-        /** How far, in millimetres, a corner settled on two touching faces may be moved along the line they touch on. */
-        const val NUDGE = 1e-3
-
-        /** The pieces an edge kept as it lies is checked at. */
-        const val STILL = 4
     }
 }
+
+/**
+ * Whether [curve], [missed] by the middle point the steps placed at [middle] on both [offsets], is placed by it:
+ * passed as near as the ends ask, or touched along there ([touchesAlong]).
+ */
+private fun placedBy(missed: Double, curve: Curve, offsets: Pair<Surface, Surface>, middle: Vec3, tolerance: Tolerance): Boolean =
+    missed <= tolerance.linear * ENDS || touchesAlong(curve, offsets, middle, tolerance)
+
+/** Refuses [edge], where its faces' offsets were found to meet nowhere near it. */
+private fun unfound(edge: Edge): Nothing =
+    fail(FailureKind.UNSUPPORTED_GEOMETRY, "where two faces' offsets meet near an edge was not found", listOf(edge.midpoint))
+
+private fun lyingStill(
+    isNew: Boolean,
+    bothStay: Boolean,
+    spanned: Triple<Curve, Double, Double>,
+    offsets: Pair<Surface, Surface>,
+    tolerance: Tolerance,
+): Boolean {
+    if (!isNew) return bothStay
+    val (curve, from, to) = spanned
+    val (first, second) = offsets
+    return List(STILL + 1) { curve.point(from + (to - from) * it / STILL) }.all { at ->
+        abs(first.signedDistance(at)) <= tolerance.linear && abs(second.signedDistance(at)) <= tolerance.linear
+    }
+}
+
+/** How far apart two unit normals may be for their faces to meet smoothly. */
+private const val MEETING_STEPS = 12
+private const val CLOSES = OFFSETS_CLOSE
+private const val UNMET = UNMET_CORNER
+
+/** How a face is refused that would move away from another piece of its own surface it meets at a corner alone. */
+private const val PARTED = "at a corner alone: a face moved away from one it meets so is not built yet"
+
+/** How a move is refused that would take an edge across another of its face: no corner passes another to say so. */
+private const val MEETS_ANEW = "moved this far its faces would meet differently, which is not built yet"
+
+/** What a change in how the faces meet is refused as, where it cannot be made. */
+private val REFUSALS = listOf(CLOSES, UNMET)
+
+/** The faces at a plain corner. */
+private const val CORNER = 3
+
+/** How many times at most the faces that close and the edges that flip are found again, a level each. */
+private const val LEVELS = 8
+
+/** How far, in millimetres, a corner settled on two touching faces may be moved along the line they touch on. */
+private const val NUDGE = 1e-3
+
+/** The pieces an edge kept as it lies is checked at. */
+private const val STILL = 4
 
 /**
  * What faces closed up on the way to a body left to be met anew, though the faces beside stay: the [edges] between those
  * faces, and the [corners] at their ends. A change in how the faces meet made since does not settle them. [joining] are
  * the corners changes left between two edges of one curve, joined once the body is placed.
  */
-internal class Rejoined(val edges: Set<Edge>, val corners: Set<Vertex>, val joining: Set<Vertex> = emptySet()) {
+internal class Rejoined(
+    val edges: Set<Edge>,
+    val corners: Set<Vertex>,
+    val joining: Set<Vertex> = emptySet(),
+    val peeling: Set<Vertex> = emptySet(),
+) {
     companion object {
         val NONE = Rejoined(emptySet(), emptySet())
     }
@@ -1173,7 +1197,7 @@ internal fun looseReach(by: Double): Double = maxOf(LOOSEST_FIT, by * LOOSE_REAC
  * its vertices off its curve's ends or not; and how [loose] each corner one of its loose edges ends at is held, as a
  * cut's curve holds it ([looseReach]).
  */
-internal class Began(whole: Body) {
+internal class Began(val whole: Body) {
     val edges: Set<Edge> = whole.edges.toSet()
 
     /** The corners and edges a change made where they now lie, which are not moved again ([BlendBridges]). */
@@ -1342,6 +1366,8 @@ internal fun meetingSteps(surfaces: List<Surface>, start: Vec3, steps: Int): Vec
 
 /** How far apart two unit normals may be for their faces to meet smoothly. */
 internal const val SMOOTH_NORMALS = 1e-6
+
+private const val SMOOTH = SMOOTH_NORMALS
 
 /**
  * The line a B-spline [curve] lies on, where all its control points lie on one [within] it: as nearly as the file wrote
@@ -1669,6 +1695,22 @@ private fun shorterBy(curve: Curve, start: Vec3, end: Vec3, middle: Vec3): Boole
     val onward = wrapped(curve.parameter(end) - from, 0.0, period)
     val (ahead, behind) = curve.point(from + onward / 2) to curve.point(from - (period - onward) / 2)
     return ahead.distanceTo(middle) <= behind.distanceTo(middle)
+}
+
+/**
+ * Whether [curve], a [TouchingBranch] that closes on itself at its joint, runs from [start] to [end] past [middle]
+ * forward rather than backward; null where [curve] is not such a closed branch ending at its joint.
+ */
+private fun closedBranchAlong(curve: Curve, start: Vec3, end: Vec3, middle: Vec3, tolerance: Tolerance): Boolean? {
+    val loop = (curve as? TouchingBranch)?.takeIf { it.point(0.0).distanceTo(it.point(it.span)) <= tolerance.linear } ?: return null
+    val joint = loop.point(0.0)
+    val there = { p: Vec3 -> p.distanceTo(joint) <= tolerance.linear * ENDS }
+    val (atStart, atEnd) = there(start) to there(end)
+    if (atStart == atEnd) return null
+    val other = loop.parameter(if (atStart) end else start)
+    val (firstHalf, secondHalf) = loop.point(other / 2.0) to loop.point((other + loop.span) / 2.0)
+    val nearFirst = firstHalf.distanceTo(middle) <= secondHalf.distanceTo(middle)
+    return if (atStart) nearFirst else !nearFirst
 }
 
 /** Whether closed [curve] runs round the way [edge] did, judged at its point nearest [at]. */
@@ -2074,6 +2116,14 @@ private const val PAST_SETTLE = 8
 /** Halvings that narrow where the moved face is crossed to well below the tolerance. */
 private const val PAST_HALVINGS = 50
 
+/** Where the faces of corners that split were found to meet, by the corner and three of its faces, each searched for once. */
+private class SplitMeetings {
+    private val kept = LinkedHashMap<Pair<Vertex, List<Face>>, List<Vec3>>()
+
+    /** The point kept for [key], found by [find] the first time it is asked; none found is kept as none. */
+    fun once(key: Pair<Vertex, List<Face>>, find: () -> Vec3?): Vec3? = kept.getOrPut(key) { listOfNotNull(find()) }.firstOrNull()
+}
+
 /**
  * Pieces of one surface at the corners of a body under a move: two across a corner from each other, and the corners
  * and seams a change on the way made between such pieces, already where the surfaces as moved put them
@@ -2086,6 +2136,7 @@ private class Pieces(
     private val tolerance: Tolerance,
     private val facesAt: Map<Vertex, List<Face>>,
     private val edgesAt: Map<Vertex, List<Edge>>,
+    private val facesOf: Map<Edge, List<Face>>,
 ) {
     /**
      * Whether two of the four faces at [vertex] across from each other are pieces of one surface, as a chamfered nut's
@@ -2100,12 +2151,30 @@ private class Pieces(
         others.size != 2 || !coincident(others.first(), others.last(), tolerance)
     }
 
+    /**
+     * Where the search for the corner of [three] faces starts: at [corner], or where the middle one lies on the same
+     * surface as the face across from it, a step into the middle one, between its two edges there, that the search finds
+     * the point on its side and not the one on the other's, [step] in.
+     */
+    fun towards(corner: Vertex, three: List<Face>, step: Double): Vec3 {
+        val (first, middle, last) = three
+        if (acrossFrom(corner, middle) == null) return corner.position
+        val sides = listOf(first, last).map { other ->
+            edgesAt.getValue(corner).single { edge -> facesOf[edge].orEmpty().let { middle in it && other in it } }.let { edge ->
+                val t = if (edge.startVertex === corner) edge.start else edge.end
+                edge.curve.derivative(t).normalized() * if (edge.startVertex === corner) 1.0 else -1.0
+            }
+        }
+        return corner.position + (sides[0] + sides[1]).normalized() * step
+    }
+
     /** The face at [vertex] across from [face], sharing no edge with it there, where it is a piece of [face]'s surface. */
     fun acrossFrom(vertex: Vertex, face: Face): Face? {
-        val at = edgesAt.getValue(vertex)
+        // The faces beside [face] at the vertex, gathered once from its own edges there: at a knurled nut's hub hundreds of
+        // faces and edges meet, and each face asked of each edge would be their product.
+        val beside = edgesAt.getValue(vertex).flatMapTo(LinkedHashSet()) { edge -> facesOf[edge].orEmpty().takeIf { face in it }.orEmpty() }
         return facesAt.getValue(vertex).firstOrNull { other ->
-            other !== face && at.none { it in face.edges && it in other.edges } && other.forward == face.forward &&
-                coincident(face, other, tolerance)
+            other !== face && other !in beside && other.forward == face.forward && coincident(face, other, tolerance)
         }
     }
 
@@ -2216,5 +2285,210 @@ private class AnewChanges(
         return Change(refusal, at, faces, otherwise?.let { listOf(it.made) + it.others }.orEmpty()) {
             make() ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, refusal, at, faces)
         }
+    }
+}
+
+/**
+ * Carries [existing] across a change to [changed], adding rebuilt edges ending at endpoints of [existing] or [made]
+ * that share a curve with [existing] and are not original edges from [original].
+ */
+private fun carriedEdges(existing: Set<Edge>, changed: Body, made: Set<Edge>, original: Set<Edge>): Set<Edge> {
+    if (existing.isEmpty()) return existing
+    val curves = existing.map { it.curve }.toSet()
+    val endpoints = LinkedHashSet<Vertex>().apply {
+        existing.forEach {
+            add(it.startVertex)
+            add(it.endVertex)
+        }
+        made.forEach {
+            add(it.startVertex)
+            add(it.endVertex)
+        }
+    }
+    val rebuilt = endpoints.asSequence()
+        .flatMap { changed.edgesEnding(it).asSequence() }
+        .filter { it !in original && it.curve in curves }
+        .toSet()
+    return if (rebuilt.isEmpty()) existing else existing + rebuilt
+}
+
+/**
+ * Where [corner] lies on [surface]'s cylinder axis, or off a staying cylinder altogether (as a corner collapsed from a
+ * removed chamfer), [at] may land on the opposite side of the cylinder from [face]; require [at] to stay on the radial
+ * side occupied by [face]'s edges where [face] is not closed round the cylinder.
+ */
+private fun onCylinderSide(face: Face, surface: Surface, corner: Vertex, at: Vec3, tolerance: Tolerance): Boolean {
+    val cylinder = surface as? Cylinder ?: return true
+    val dist = cylinder.signedDistance(corner.position)
+    val skip = (surface !== face.surface && dist > -cylinder.radius + tolerance.linear) ||
+        abs(dist) <= tolerance.linear ||
+        face.edges.any { it.isClosed }
+    if (skip) return true
+    val axis = cylinder.frame.z
+    val radial = { point: Vec3 -> (point - cylinder.frame.origin).let { it - axis * (it dot axis) } }
+    val atRadial = radial(at)
+    val bound = tolerance.linear * tolerance.linear
+    return face.edges.any { edge ->
+        listOf(edge.startVertex.position, edge.midpoint, edge.endVertex.position).any { (atRadial dot radial(it)) > bound }
+    }
+}
+
+private fun offCylinderAxis(three: List<Face>, surfaces: Map<Face, Surface>, at: Vec3, tolerance: Tolerance): Vec3? {
+    if (three.any { surfaces.getValue(it) !is Cylinder }) return null
+    val onAxis = three.firstOrNull { face ->
+        val cyl = surfaces.getValue(face) as Cylinder
+        cyl.signedDistance(at) <= -cyl.radius + tolerance.linear
+    } ?: return null
+    val cyl = surfaces.getValue(onAxis) as Cylinder
+    val axis = cyl.frame.z
+    val sum = onAxis.edges.fold(Vec3.ZERO) { acc, edge ->
+        val delta = edge.midpoint - cyl.frame.origin
+        acc + (delta - axis * (delta dot axis))
+    }
+    val length = sum.length
+    return if (length > tolerance.linear) at + sum * (cyl.radius / length) else null
+}
+
+private fun spanOriented(
+    found: Curve,
+    edge: Edge,
+    points: Triple<Vec3, Vec3, Vec3>,
+    orientation: Pair<Boolean?, Boolean>,
+    tolerance: Tolerance,
+): Pair<Triple<Curve, Double, Double>, Boolean> {
+    val (start, end, middle) = points
+    val (crossing, isNew) = orientation
+    // An open edge runs from its start to its end; a closed one round the way it ran before.
+    val along = when {
+        edge.isClosed -> runsAlong(found, edge, middle)
+        isNew -> when {
+            found.period != null -> shorterBy(found, start, end, middle)
+            else -> closedBranchAlong(found, start, end, middle, tolerance) ?: (found.parameter(end) > found.parameter(start))
+        }
+        else -> crossing ?: runsLike(found, edge, start, end, tolerance) ?: when {
+            found.period != null -> shorterBy(found, start, end, middle)
+            else -> (found.derivative(found.parameter(middle)) dot way(edge)) >= 0.0
+        }
+    }
+    val curve = if (along) found else runBack(found)
+    // Where it runs the other way and has no turned form, the edge keeps it and runs from its end to its start.
+    return if (curve == null) {
+        spanOf(found, end, start, edge.isClosed, tolerance) to true
+    } else {
+        spanOf(curve, start, end, edge.isClosed, tolerance) to false
+    }
+}
+
+/**
+ * Where a plane and two cylinders tangent to it meet: the crossing of their two lines of tangency on the plane.
+ * Null where [moved] are not such a triple or the two lines run parallel.
+ */
+private fun planeTangentPairMeeting(moved: List<Surface>, tolerance: Tolerance): Vec3? {
+    val (planes, rest) = moved.partition { it is Plane }
+    val plane = planes.singleOrNull() as? Plane ?: return null
+    val cylinders = rest.filterIsInstance<Cylinder>().takeIf { it.size == 2 && it.size == rest.size }
+    val lines = cylinders?.mapNotNull { planeTangentLine(plane, it, tolerance) }?.takeIf { it.size == 2 }
+    return lines?.let { linePairCrossing(it[0], it[1], tolerance) }
+}
+
+private fun planeTangentLine(plane: Plane, cylinder: Cylinder, tolerance: Tolerance): Line? {
+    val normal = plane.frame.z
+    val axis = cylinder.frame.z
+    if (abs(axis dot normal) > tolerance.angular) return null
+    val offset = plane.signedDistance(cylinder.frame.origin)
+    if (abs(abs(offset) - cylinder.radius) > tolerance.linear) return null
+    return Line(cylinder.frame.origin - normal * offset, axis)
+}
+
+private fun linePairCrossing(first: Line, second: Line, tolerance: Tolerance): Vec3? {
+    val dot = first.direction dot second.direction
+    val denom = 1.0 - dot * dot
+    if (denom <= tolerance.angular * tolerance.angular) return null
+    val gap = first.origin - second.origin
+    val alongFirst = first.direction dot gap
+    val alongSecond = second.direction dot gap
+    val onFirst = first.point((dot * alongSecond - alongFirst) / denom)
+    val onSecond = second.point((alongSecond - dot * alongFirst) / denom)
+    return ((onFirst + onSecond) / 2.0).takeIf { onFirst.distanceTo(onSecond) <= tolerance.linear }
+}
+
+private fun axisFrameOf(surface: Surface): Frame? = when (surface) {
+    is Cylinder -> surface.frame
+    is Cone -> surface.frame
+    is Torus -> surface.frame
+    else -> null
+}
+
+/** Whether [a] and [b] intersect in closed form without tracing. */
+private fun isAnalyticPair(a: Surface, b: Surface, tolerance: Tolerance): Boolean {
+    val (first, second) = if (b is Plane && a !is Plane) b to a else a to b
+    val fa = axisFrameOf(first)
+    val fb = axisFrameOf(second)
+    return when {
+        first is Plane && (second is Plane || second is Cylinder || second is Sphere) -> true
+        first is Plane && fb != null -> (first.frame.z cross fb.z).length <= tolerance.angular
+        first is Sphere && second is Sphere -> true
+        first is Cylinder && second is Cylinder -> (first.frame.z cross second.frame.z).length <= tolerance.angular
+        fa != null && fb != null ->
+            (fa.z cross fb.z).length <= tolerance.angular && ((fb.origin - fa.origin) cross fa.z).length <= tolerance.linear
+        else -> false
+    }
+}
+
+private fun staysAtCorner(faces: List<Face>, at: Vec3, stays: (Face) -> Boolean, tolerance: Tolerance): Boolean =
+    faces.size == CORNER && faces.all(stays) &&
+        faces.all { abs(it.surface.signedDistance(at)) <= tolerance.linear } &&
+        handOf(faces.map { it.normalAt(at) }) != null
+
+private fun chosenToPeel(body: Body, corners: Set<Vertex>, facesAt: Map<Vertex, List<Face>>): List<Vertex> =
+    if (corners.size > 1 && corners.all { facesAt.getValue(it).size == CornerSplits.PEELED }) {
+        CornerSplits.nonAdjacent(body, corners)
+    } else {
+        listOf(corners.first())
+    }
+
+private fun nextPeelingFor(body: Body, fanned: Set<Vertex>, facesAt: Map<Vertex, List<Face>>): Set<Vertex> = when {
+    fanned.isEmpty() -> emptySet()
+    fanned.size == 1 -> fanned.toSet()
+    fanned.all { facesAt.getValue(it).size == CornerSplits.PEELED } ->
+        fanned - CornerSplits.nonAdjacent(body, fanned).toSet()
+    else -> setOf(fanned.first())
+}
+
+private fun pickReached(reached: List<Curve>, closed: Boolean, middle: Vec3, miss: (Curve) -> Double): Curve? =
+    if (!closed && reached.size > 1) {
+        reached.minByOrNull { it.point(it.parameter(middle)).distanceTo(middle) }
+    } else {
+        reached.minByOrNull(miss)
+    }
+
+/**
+ * Where [moved] surfaces meet along a closed-form curve of two of them crossed by the third, where steps from
+ * [where]'s near point stalled (as when their normals at the corner lie in one plane and all three stay). Between
+ * crossings, one kept by [fourth] is preferred, nearest the near point.
+ */
+private fun onAnalyticMeeting(
+    where: Triple<Vec3, Vec3, Double>?,
+    fourth: Pair<Surface, Boolean>,
+    moved: List<Surface>,
+    tolerance: Tolerance,
+    on: (Vec3) -> Boolean,
+): Vec3? {
+    val (_, near, reach) = where ?: return null
+    val (fourthSurface, fourthForward) = fourth
+    val sign = if (fourthForward) 1.0 else -1.0
+    val pick = { hits: List<Vec3> ->
+        val kept = hits.filter { fourthSurface.signedDistance(it) * sign <= tolerance.linear }
+        (kept.ifEmpty { hits }).minByOrNull { it.distanceTo(near) }
+    }
+    val pairs = listOf(0 to 1, 1 to 2, 0 to 2).filter { (i, j) ->
+        moved[3 - i - j].splineBase == null && isAnalyticPair(moved[i], moved[j], tolerance)
+    }
+    return pairs.firstNotNullOfOrNull { (i, j) ->
+        val k = 3 - i - j
+        val met = tried { intersect(moved[i], moved[j], tolerance) } as? SurfaceIntersection.Curves ?: return@firstNotNullOfOrNull null
+        if (met.curves.any { it is IntersectionCurve }) return@firstNotNullOfOrNull null
+        val hits = met.curves.flatMap { curve -> crossingsEitherWay(curve, moved[k], near, reach).filter(on) }
+        pick(hits)
     }
 }

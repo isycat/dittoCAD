@@ -20,6 +20,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.interiorPoints
 import kotlin.math.PI
+import kotlin.math.acos
 import kotlin.math.sin
 import kotlin.math.tan
 import kotlin.test.Test
@@ -176,5 +177,29 @@ class DraftTest {
     fun aFaceLyingAlongTheNeutralPlaneCannotBeDrafted() {
         val failed = assertIs<Outcome.Failed>(Shells.draft(box(40.0, 30.0, 20.0), setOf(FaceName("box.top")), angle, Frame.WORLD))
         assertEquals(FailureKind.INVALID_INPUT, failed.failure.kind, failed.failure.message)
+    }
+
+    /** Drafting a planar face pierced by a perpendicular circular bore keeps the bore cylindrical without shearing it. */
+    @Test
+    fun aDraftedPlanarFaceWithAPerpendicularCircularHoleKeepsTheHoleCylindrical() {
+        val block = box(40.0, 30.0, 20.0)
+        val hole = cylinder(4.0, 36.0, Frame(Vec3(20.0, -3.0, 10.0), Vec3.X, -Vec3.Z), "bore")
+        val pierced = Booleans.subtract(block, hole).orThrow()
+        val topEdge = Blends.edgesBetween(pierced, FaceName("box.top"), FaceName("box.side0")).single()
+        val stepped = Blends.chamfer(pierced, listOf(topEdge), 2.0, "ch").orThrow()
+        val drafted = Shells.draft(stepped, setOf(FaceName("box.side0")), angle, Frame.WORLD).orThrow()
+        assertTrue(checkedProperties(drafted).volume > 0.0)
+        assertTrue(drafted.faces.any { it.surface is Cylinder }, "perpendicular circular hole should stay a cylinder")
+        val oldEdges = stepped.edges.toSet()
+        val fof = drafted.facesOf
+        val newCreases = drafted.edges.mapNotNull { edge ->
+            if (edge in oldEdges) return@mapNotNull null
+            val faces = fof[edge].orEmpty()
+            if (faces.size != 2) return@mapNotNull null
+            val p = edge.midpoint
+            val deg = acos((faces[0].normalAt(p) dot faces[1].normalAt(p)).coerceIn(-1.0, 1.0)) * 180.0 / PI
+            deg.takeIf { it in 0.5..10.0 }
+        }
+        assertEquals(emptyList(), newCreases, "drafting around a perpendicular circular bore should leave no creases")
     }
 }

@@ -13,6 +13,7 @@ import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Pipe
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.SectionAcross
 import dittocad.kernel.geometry.Surface
@@ -35,6 +36,7 @@ import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.locate
 import dittocad.numbers.Message
 import kotlin.math.PI
+import kotlin.math.abs
 
 /**
  * What a blend along [edge] between [first] and [second] offers its ends: its contact on each face, its surface and its
@@ -609,12 +611,20 @@ private fun beyond(face: Face, point: Vec3, tolerance: Tolerance): Boolean {
  * since nothing is proven to cross it yet; others where the surfaces meet.
  */
 private fun capCurve(ending: Ending, cutter: Face, ends: Pair<Vec3, Vec3>, tolerance: Tolerance): Curve {
-    val canal = (ending.surface as? Pipe)?.takeIf { it.varies }
-        ?: return sectionNear(ending.surface, cutter.surface, ends.first, ending.size, tolerance, ends.toList())
+    val pipe = ending.surface as? Pipe
+    return when {
+        pipe != null && pipe.varies -> {
+            val from = pipe.parameters(ends.first).y
+            val to = from + wrapped(pipe.parameters(ends.second).y - from, -PI, TWO_PI)
+            SectionAcross(pipe, cutter.surface, pipe.spine.parameter(ends.first), from, to)
+        }
+        pipe != null && pipe.spine is IntersectionCurve && cutter.surface is Plane ->
+            pipeSection(pipe, cutter.surface, ends.first, ends.second, tolerance)
+                ?: sectionNear(ending.surface, cutter.surface, ends.first, ending.size, tolerance, ends.toList())
+                    .let { shortWayRound(it, cutter, ends.toList(), tolerance) }
+        else -> sectionNear(ending.surface, cutter.surface, ends.first, ending.size, tolerance, ends.toList())
             .let { shortWayRound(it, cutter, ends.toList(), tolerance) }
-    val from = canal.parameters(ends.first).y
-    val to = from + wrapped(canal.parameters(ends.second).y - from, -PI, TWO_PI)
-    return SectionAcross(canal, cutter.surface, canal.spine.parameter(ends.first), from, to)
+    }
 }
 
 /**
@@ -699,11 +709,47 @@ internal fun sectionNear(
         meetingThrough(surface, other, tolerance, reach, through)
     }
     val off = { curve: Curve -> through.maxOf { curve.point(curve.parameter(it)).distanceTo(it) } }
-    return (meeting as? SurfaceIntersection.Curves)?.curves?.minByOrNull(off) ?: fail(
-        FailureKind.UNSUPPORTED_GEOMETRY,
-        "a blend surface does not cross the face at its corner",
-        listOf(near),
-    )
+    return (meeting as? SurfaceIntersection.Curves)?.curves?.minByOrNull(off)
+        ?: pipeFallback(surface, other, through, tolerance)
+        ?: fail(
+            FailureKind.UNSUPPORTED_GEOMETRY,
+            "a blend surface does not cross the face at its corner",
+            listOf(near),
+        )
+}
+
+/** Section across a [Pipe] between two known points where surface-surface intersection fails to trace it. */
+private fun pipeFallback(surface: Surface, other: Surface, through: List<Vec3>, tolerance: Tolerance): SectionAcross? {
+    val (pipe, cutter) = when {
+        through.size != 2 -> null
+        surface is Pipe -> surface to other
+        other is Pipe -> other to surface
+        else -> null
+    } ?: return null
+    return pipeSection(pipe, cutter, through[0], through[1], tolerance)
+}
+
+/** Validated [SectionAcross] on [pipe] cut by [cutter] from [first] to [second], checked along its span and ends. */
+private fun pipeSection(pipe: Pipe, cutter: Surface, first: Vec3, second: Vec3, tolerance: Tolerance): SectionAcross? {
+    if (first.distanceTo(second) <= tolerance.linear) return null
+    val uvFirst = pipe.parameters(first)
+    val uvSecond = pipe.parameters(second)
+    val sweep = wrapped(uvSecond.y - uvFirst.y, -PI, TWO_PI)
+    if (abs(sweep) <= tolerance.angular) return null
+    val curve = SectionAcross(pipe, cutter, (uvFirst.x + uvSecond.x) * 0.5, uvFirst.y, uvFirst.y + sweep)
+    val steps = SECTION_REACH.toInt() * 2
+    val onBoth = (0..steps).all { step ->
+        val pt = outcomeOf { curve.point(step.toDouble() / steps) }.orNull() ?: return@all false
+        val du = pipe.derivatives(pipe.parameters(pt)).first
+        val grad = cutter.gradient(pt)
+        val transverse = du.length > tolerance.linear && grad.length > tolerance.linear &&
+            abs((grad / grad.length) dot (du / du.length)) > SMOOTH
+        transverse && abs(cutter.signedDistance(pt)) <= tolerance.linear && abs(pipe.signedDistance(pt)) <= tolerance.linear
+    }
+    val matchesEnds = onBoth &&
+        curve.point(0.0).distanceTo(first) <= tolerance.linear &&
+        curve.point(1.0).distanceTo(second) <= tolerance.linear
+    return curve.takeIf { matchesEnds }
 }
 
 internal const val CORNER_FACES = 3

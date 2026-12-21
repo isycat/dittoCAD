@@ -23,7 +23,7 @@ while [ "$#" -gt 0 ]; do
 done
 files=("$@")
 if [ "${#files[@]}" -eq 0 ]; then
-  set -- "${DITTOCAD_CORPUS_DIR:-build/corpus}"/cut-bench/*.step ${DITTOCAD_DOOR_STEP:-}
+  set -- "${DITTOCAD_CORPUS_DIR:-build/corpus}"/cut-bench/*.step "${DITTOCAD_DOOR_STEP:-${DITTOCAD_CORPUS_DIR:-build/corpus}/door-stop.step}"
   for step in "$@"; do [ -f "$step" ] && files+=("$step"); done
 fi
 [ "${#files[@]}" -gt 0 ] || { echo "usage: tools/face-recount.sh [--all] [--jobs N] <STEP file>..." >&2; exit 2; }

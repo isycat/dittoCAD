@@ -952,7 +952,6 @@ thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/Resur
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/Resurfacing.kt	KEPT_MEETINGS	4
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/Resurfacing.kt	LEVELS	8
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/Resurfacing.kt	LOOSE_REACH	4.0
-thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/Resurfacing.kt	NEAR_TOUCHING	1e-2
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/Resurfacing.kt	NUDGE	1e-3
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/Resurfacing.kt	OTHER_WAYS	2
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/Resurfacing.kt	PAST_SETTLE	8

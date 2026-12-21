@@ -24,7 +24,8 @@ internal data class BorderSide(val acrossU: Boolean, val high: Boolean)
  */
 internal fun slopeStrips(spline: BSplineSurface, patches: List<SpanPatch>, sides: List<BorderSide>, out: Double): SlopeStrips? {
     val onSide = sides.associateWith { side -> patches.filter { side.holds(it.span, spline) } }
-    val rims = onSide.mapValues { (side, spans) -> spans.map { Rim.of(it, side) } }
+    val allRims = cachedRims(spline, onSide)
+    val rims = onSide.mapValues { (side, spans) -> spans.map { allRims.getValue(it.span to side) } }
     // How far in parameters each side's strips reach: as far as carries its slowest point the distance asked.
     val widths = rims.filterValues { it.isNotEmpty() }.mapValues { (_, all) ->
         val slowest = all.minOf { it.leastSpeedSquared }
@@ -43,6 +44,17 @@ internal fun slopeStrips(spline: BSplineSurface, patches: List<SpanPatch>, sides
     }
     val ends = widths.map { (side, width) -> side to side.end(spline) + if (side.high) width else -width }.toMap()
     return SlopeStrips(strips + corners, ends)
+}
+
+private fun cachedRims(spline: BSplineSurface, onSide: Map<BorderSide, List<SpanPatch>>): Map<Pair<ParameterSpan, BorderSide>, SlopeRim> {
+    val kept = spline.shapeRead.slopeRims.orEmpty()
+    val missing = onSide.flatMap { (side, spans) ->
+        spans.mapNotNull { patch -> (patch.span to side).takeIf { it !in kept }?.let { it to patch } }
+    }
+    if (missing.isEmpty()) return kept
+    return (kept + missing.associate { (key, patch) -> key to SlopeRim.of(patch, key.second) }).also {
+        spline.shapeRead.slopeRims = it
+    }
 }
 
 /** The patches past a spline's border ([slopeStrips]), and the parameter line each side's end at. */
@@ -71,7 +83,7 @@ private fun BorderSide.holds(span: ParameterSpan, spline: BSplineSurface): Boole
  * A span's border on one side: its points S and outward way m ([slopeStrips]) as Bernstein coefficients along the
  * border, each three numbers, m's degree; and how slowly m may run at least, squared.
  */
-private class Rim(val span: ParameterSpan, val points: List<Vec3>, val outward: List<Vec3>) {
+internal class SlopeRim(val span: ParameterSpan, val points: List<Vec3>, val outward: List<Vec3>) {
     val leastSpeedSquared: Double = leastOf(product(outward, outward), 0.0, 1.0)
 
     /** The strip past this rim, [width] out in its own parameter, ordered as the surface's parameters run. */
@@ -112,7 +124,7 @@ private class Rim(val span: ParameterSpan, val points: List<Vec3>, val outward: 
      * The block past the corner this rim, across u, and [other], across v, meet at, where they do: the corner's tangent
      * plane between the two outward ways.
      */
-    fun cornerWith(other: Rim, side: BorderSide, otherSide: BorderSide, width: Double, otherWidth: Double): SpanPatch? {
+    fun cornerWith(other: SlopeRim, side: BorderSide, otherSide: BorderSide, width: Double, otherWidth: Double): SpanPatch? {
         val alongV = if (otherSide.high) span.toV else span.fromV
         val alongU = if (side.high) other.span.toU else other.span.fromU
         if (alongV != (if (otherSide.high) other.span.toV else other.span.fromV) || side.end(span) != alongU) return null
@@ -138,7 +150,7 @@ private class Rim(val span: ParameterSpan, val points: List<Vec3>, val outward: 
 
     companion object {
         /** The rim of [patch], a polynomial span, on [side]. */
-        fun of(patch: SpanPatch, side: BorderSide): Rim {
+        fun of(patch: SpanPatch, side: BorderSide): SlopeRim {
             val (along, across) = if (side.acrossU) patch.degreeV to patch.degreeU else patch.degreeU to patch.degreeV
             val (wideAlong, wideAcross) = with(patch.span) {
                 if (side.acrossU) {
@@ -164,7 +176,7 @@ private class Rim(val span: ParameterSpan, val points: List<Vec3>, val outward: 
             val first = timesEach(acrossRate, alongSquared)
             val second = timesEach(alongRate, crossing)
             val outward = first.indices.map { k -> (first[k] - second[k]) * sign }
-            return Rim(patch.span, elevated(border, outward.size - 1), outward)
+            return SlopeRim(patch.span, elevated(border, outward.size - 1), outward)
         }
     }
 }

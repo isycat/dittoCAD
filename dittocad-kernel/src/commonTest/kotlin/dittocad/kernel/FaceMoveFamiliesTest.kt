@@ -76,23 +76,7 @@ class FaceMoveFamiliesTest {
         val FAR = emptyList<String>()
         const val FAR_DRAGS = 10
 
-        /**
-         * A leaning square's top pushed down under its rounded rim leaves an edge off its corner. Round faces offset beside
-         * a fillet or chamfer give another solid than the one built again with the fillet's radius or the chamfer's size kept.
-         */
-        val REBUILT = listOf(
-            "unsound 1 | built again | an edge's start vertex is off its curve | e.g. built again: square, walls leaning in, rim filleted: top down, by -2",
-            "wrong volume 1 | built again | volume 4980.6222, answer 4973.3547 | " +
-                "e.g. built again: stepped shaft, shoulder filleted, end chamfered: small diameter down, offset -0.5",
-            "wrong volume 1 | built again | volume 5427.5531, answer 5443.9313 | " +
-                "e.g. built again: stepped shaft, shoulder filleted, end chamfered: small diameter up, offset 0.5",
-            "wrong volume 1 | built again | volume 7857.6957, answer 7843.0349 | " +
-                "e.g. built again: round boss, foot filleted, rim chamfered: boss narrower, offset -1",
-            "wrong volume 1 | built again | volume 8392.0815, answer 8450.7246 | " +
-                "e.g. built again: round boss, foot filleted, rim chamfered: boss wider, offset 1",
-            "wrong volume 1 | built again | volume 8967.6236, answer 8932.8043 | e.g. built again: countersunk hole: hole wider, offset -1",
-            "wrong volume 1 | built again | volume 9298.538, answer 9349.0653 | e.g. built again: countersunk hole: hole narrower, offset 1",
-        )
+        val REBUILT = emptyList<String>()
         const val REBUILT_DRAGS = 45
     }
 }

@@ -107,12 +107,14 @@ class FollowedThroughTest {
             around.map { (x, y) -> listOf(Vec3(x * PIN, y * PIN, 0.0), Vec3(x * PIN, y * PIN, PIN_HEIGHT)) },
             around.indices.map { if (it % 2 == 0) listOf(1.0, 1.0) else listOf(w, w) },
         )
-        val body = Body(
-            pin.faces.map { face ->
-                if (face.surface !is Cylinder) return@map face
-                val middle = face.edges.first().midpoint
-                Face(wall, (wall.normal(wall.parameters(middle)) dot face.normalAt(middle)) > 0.0, face.loops, face.name)
-            },
+        val body = splinedCircles(
+            Body(
+                pin.faces.map { face ->
+                    if (face.surface !is Cylinder) return@map face
+                    val middle = face.edges.first().midpoint
+                    Face(wall, (wall.normal(wall.parameters(middle)) dot face.normalAt(middle)) > 0.0, face.loops, face.name)
+                },
+            ),
         )
         val top = body.faces.single { it.surface !is BSplineSurface && it.normalAt(it.edges.first().midpoint).z > 0.5 }
         assertEquals(2, top.edges.size, "the top meets the wall in two edges")
@@ -129,7 +131,7 @@ class FollowedThroughTest {
      */
     @Test
     fun aMoveDroppedWhileItsCurveIsFollowedStopsThere() {
-        val body = block()
+        val body = splinedCircles(block())
         val round = body.faces.single { it.surface is BSplineSurface }
         val axis = round.edges.first { it.curve is Line }.let { (it.endVertex.position - it.startVertex.position).normalized() }
         val end = body.faces.first { face ->
@@ -185,6 +187,18 @@ class FollowedThroughTest {
                 Face(wall, (wall.normal(wall.parameters(middle)) dot face.normalAt(middle)) > 0.0, face.loops, face.name)
             },
         )
+    }
+
+    /** [body] with circular edges on B-spline faces written as exact rational B-splines so moving follows the traced curve. */
+    private fun splinedCircles(body: Body): Body {
+        val written = body.edges.filter { edge ->
+            edge.curve is Circle && body.facesOn(edge).any { it.surface is BSplineSurface }
+        }.associateWith { edge ->
+            val spline = edge.curve.asSpline(edge.start, edge.end, Tolerance.DEFAULT.linear)
+            Edge(spline, spline.from, spline.to, edge.startVertex, edge.endVertex)
+        }
+        val relooped = { loop: Loop -> Loop(loop.coedges.map { Coedge(written[it.edge] ?: it.edge, it.forward) }) }
+        return Body(body.faces.map { Face(it.surface, it.forward, it.loops.map(relooped), it.name) })
     }
 
     /** [body] with each edge no line or conic written as a file writes one, a B-spline ending at its corners. */

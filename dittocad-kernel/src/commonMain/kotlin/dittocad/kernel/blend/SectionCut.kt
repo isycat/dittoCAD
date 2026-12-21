@@ -1,12 +1,15 @@
 package dittocad.kernel.blend
 
 import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.boolean.subtractSeeingTakenLocally
+import dittocad.kernel.boolean.unionLocally
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.Axis2
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.construct.smoothAlong
 import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.FailureException
 import dittocad.kernel.diagnostics.FailureKind
@@ -248,6 +251,11 @@ private fun leftAt(face: Face, from: Vec3, to: Vec3, tolerance: Tolerance): Vec3
 /** How often the way from an edge to a contact off its face is halved to find where it leaves the face. */
 private const val HALVINGS = 50
 
+/** How near an edge a contact off its face leaves the face ([leftAt]). */
+private const val LEFT_AT = 1e-6
+
+private const val HALF = 0.5
+
 /**
  * Whether the line of straight [piece] runs on past [end] across a face of this body: one of the edge's faces goes
  * on there and the other has turned away from the body, as a wall does that runs on smoothly into a round turning
@@ -311,6 +319,36 @@ private fun keptBy(cut: Body, wall: Face, arc: Wedge, name: String, tolerance: T
     return (if (outside) Booleans.subtract(cut, solid, tolerance) else Booleans.intersect(cut, solid, tolerance)).orFail()
 }
 
+/** Inward-facing planar walls at the free curved ends of [chain] that keep every edge of [chain] on their outward side. */
+private fun Body.chainEndWalls(chain: List<Wedge>, tolerance: Tolerance): List<Face> {
+    val freeEnds = if (chain.size == 1) {
+        val single = chain.single()
+        listOf(single to single.edge.startVertex, single to single.edge.endVertex)
+    } else {
+        val firstFree = listOf(chain.first().edge.startVertex, chain.first().edge.endVertex)
+            .first { it !== shared(chain.first(), chain[1]) }
+        val lastFree = listOf(chain.last().edge.startVertex, chain.last().edge.endVertex)
+            .first { it !== shared(chain.last(), chain[chain.size - 2]) }
+        listOf(chain.first() to firstFree, chain.last() to lastFree)
+    }
+    return freeEnds.filter { (w, _) -> w.edge.curve !is Line }
+        .flatMap { (w, end) -> endWalls(this, w, end, tolerance) }
+        .distinct()
+        .filter { wall ->
+            val plane = wall.surface as Plane
+            val out = plane.frame.z * if (wall.forward) 1.0 else -1.0
+            chain.all { w ->
+                listOf(w.edge.startVertex.position, w.edge.midpoint, w.edge.endVertex.position).all { p ->
+                    ((p - plane.frame.origin) dot out) >= -tolerance.linear
+                }
+            }
+        }
+}
+
+/** How far a curved [piece] carries past [end]: its size where it [runsOut] or ends at a planar wall in [wallClips], else none. */
+private fun Body.curvedPastEnd(piece: Wedge, end: Vertex, wallClips: Set<Face>, tolerance: Tolerance): Double =
+    if (runsOut(this, piece, end, tolerance) || endWalls(this, piece, end, tolerance).any { it in wallClips }) piece.size else 0.0
+
 /**
  * Blends on convex edges, made by cutting away what each blend removes: its section, the corner between the two
  * contacts and the blend's own line or arc, swept along a straight edge or turned round a circular one. Where a blend
@@ -345,18 +383,20 @@ internal class SectionCut private constructor(
                 ?: if (it.edge.curve is Line) VaryingSection.straight(it, radius) else turned(it, radius, name, tolerance)
         }
         val closed = closesOnItself(chain)
-        val ends = if (closed) null else endedOnRounds(body, chain, pieces, endsPast(chain, pieces, ::pastEnd), tolerance)
+        val wallClips = if (closed) emptyList() else body.chainEndWalls(chain, tolerance)
+        val past = { piece: Wedge, end: Vertex -> pastEnd(piece, end, wallClips.toSet()) }
+        val ends = if (closed) null else endedOnRounds(body, chain, pieces, endsPast(chain, pieces, past), tolerance)
         val spec = ChainSpec(chain, pieces, closed)
         val mayFit = hasSplineRuled(pieces)
         return body.cutToRim(chain, pieces, ends, tolerance) { span ->
-            val run = { fit: Boolean -> cutChainSpan(spec, span, fit) }
+            val run = { fit: Boolean -> cutChainSpan(spec, span, wallClips, fit) }
             if (mayFit) outcomeOf { run(true) }.orNull() ?: run(false) else run(false)
         }
     }
 
-    private fun Body.cutChainSpan(spec: ChainSpec, span: Pair<Double, Double>?, fitSplines: Boolean): Body {
+    private fun Body.cutChainSpan(spec: ChainSpec, span: Pair<Double, Double>?, wallClips: List<Face>, fitSplines: Boolean): Body {
         val cutter = ChainCut(spec.pieces, spec.chain.map(::blendName), spec.closed, span, tolerance, fitSplines).cutter()
-        val clipped = spec.chain.flatMap(::overrun).distinct().fold(cutter) { left, face ->
+        val clipped = (spec.chain.flatMap(::overrun) + wallClips).distinct().fold(cutter) { left, face ->
             made(Booleans.intersect(left, sideOf(face, left, spec.chain.first()), tolerance))
         }
         return less(clipped).also { cut ->
@@ -372,12 +412,13 @@ internal class SectionCut private constructor(
 
     /**
      * How far the cut of [piece] runs on past [end] where its chain ends there: a curved edge's by the blend's size
-     * where it runs out of the body there ([runsOut]), else none; none where a straight edge ends in a face
-     * ([endsInFace]); else, as a straight edge's own cut does, across the rest of the part of the body it lies on, and
-     * on into the open by the blend's size, or halfway to the next part where that is nearer.
+     * where it runs out of the body there ([runsOut]), or past a planar end wall in [wallClips] so clipping to the wall
+     * plane leaves the cut flush, else none; none where a straight edge ends in a face ([endsInFace]); else, as a
+     * straight edge's own cut does, across the rest of the part of the body it lies on, and on into the open by the
+     * blend's size, or halfway to the next part where that is nearer.
      */
-    private fun pastEnd(piece: Wedge, end: Vertex): Double {
-        val line = piece.edge.curve as? Line ?: return if (runsOut(body, piece, end, tolerance)) piece.size else 0.0
+    private fun pastEnd(piece: Wedge, end: Vertex, wallClips: Set<Face>): Double {
+        val line = piece.edge.curve as? Line ?: return body.curvedPastEnd(piece, end, wallClips, tolerance)
         if (body.endsInFace(piece, end, tolerance)) return 0.0
         val other = if (piece.edge.startVertex === end) piece.edge.endVertex else piece.edge.startVertex
         val sign = if (((end.position - other.position) dot line.direction) > 0.0) 1.0 else -1.0
@@ -558,7 +599,9 @@ internal class SectionCut private constructor(
         val ringed = lessRings(cornered, rims)
         val less = rest.fold(ringed) { cut, pieces -> cutters(cut, pieces).fold(cut) { left, cutter -> left.less(cutter) } }
         // A concave edge's blend is added: its section, between the edge and the blend's line or arc, along the edge.
-        return wedges.filter { it.concave }.fold(less) { filled, wedge -> made(Booleans.union(filled, fill(wedge), tolerance)) }
+        return wedges.filter { it.concave }.fold(less) { filled, wedge ->
+            EndOverhang(body, fill(wedge), wedge, blendName(wedge), tolerance).add(filled)
+        }
     }
 
     /**
@@ -742,20 +785,18 @@ internal class SectionCut private constructor(
      * past its end ([endsInFace]) is cut no further than that end.
      */
     private fun alongLine(body: Body, pieces: List<Wedge>): List<Body> {
-        val wedge = pieces.first()
-        val direction = (wedge.edge.curve as Line).direction
-        val along = { p: Vec3 -> (p - wedge.start) dot direction }
-        val (low, high) = body.bounds.corners.map(along).let { it.min() - wedge.size to it.max() + wedge.size }
         // A piece that runs on into an arc blended with it is looked at no further than there: beyond, its line passes
         // through what the arc's fillet leaves, which is not its to cut.
         val endsOf = { piece: Wedge -> listOf(piece.edge.startVertex, piece.edge.endVertex) }
         val (stopped, free) = pieces.partition { piece -> endsOf(piece).any { stopsAt(piece, it) } }
         val alone = stopped.flatMap { piece ->
-            val ends = listOf(piece.edge.startVertex, piece.edge.endVertex).sortedBy { along(it.position) }
+            val (along, span) = spanAlong(body, piece)
+            val ends = endsOf(piece).sortedBy { along(it.position) }
             val (first, last) = ends.map { end -> along(end.position).takeIf { stopsAt(piece, end) } }
-            swept(body, listOf(piece), first ?: low, last ?: high)
+            swept(body, listOf(piece), first ?: span.first, last ?: span.second)
         }
-        return alone + if (free.isEmpty()) emptyList() else swept(body, free, low, high)
+        val rest = if (free.isEmpty()) emptyList() else spanAlong(body, free.first()).second.let { swept(body, free, it.first, it.second) }
+        return alone + rest
     }
 
     /** The cutters for [pieces] of one line, the body looked at from [low] to [high] along it. */
@@ -1110,8 +1151,9 @@ internal class SectionCut private constructor(
     /** A box that holds all of [held] on one side of [face]'s plane: [behind] it, as for a blend added, or before it, as for one cut away. */
     private fun sideOf(face: Face, held: Body, wedge: Wedge, behind: Boolean = wedge.concave): Body {
         val out = outwardNormal(face)
-        val reach = held.bounds.size.length
-        val centre = held.bounds.center.let { it - out * ((it - planeOf(face).frame.origin) dot out) }
+        val offset = (held.bounds.center - planeOf(face).frame.origin) dot out
+        val reach = held.bounds.size.length + abs(offset)
+        val centre = held.bounds.center - out * offset
         val frame = Frame.fromZ(centre, out)
         val origin = centre - (frame.x + frame.y) * reach - if (behind) out * (2 * reach) else Vec3.ZERO
         val box = Vec3(2 * reach, 2 * reach, 2 * reach)
@@ -1219,7 +1261,6 @@ internal class SectionCut private constructor(
 
         /** The sine of the angle a ball's band reaches either side of its middle: its caps start an eighth of a turn out. */
         private val BAND = sqrt(HALF)
-        private const val HALF = 0.5
 
         /** How far along a corner's other fillets, in their sizes, and at how many points, their lumps are looked for. */
         private const val CORNER_REACH = 4.0
@@ -1230,9 +1271,6 @@ internal class SectionCut private constructor(
 
         /** What the faces of a box that keeps a blend within a face it has grown past are named after the blend. */
         private const val WITHIN = "within"
-
-        /** How near an edge a contact off its face leaves the face ([leftAt]). */
-        private const val LEFT_AT = 1e-6
 
         /** How many ways of turning a corner's ball are tried. */
         private const val MAX_BALL_TURNS = 4
@@ -1261,7 +1299,7 @@ internal class SectionCut private constructor(
             val convex = made.filterNot { it.concave }
             val fits = section !is Section.Round || (!section.varies && cornersFit(convex, around, tolerance))
             val applies = made.isNotEmpty() && made.size == wedges.size && fits && fillsFit(made, around, tolerance) &&
-                varyingFit(made) { wedge, end -> runsOut(body, wedge, end, tolerance) }
+                varyingFit(made) { w, end -> runsOut(body, w, end, tolerance) || endWalls(body, w, end, tolerance).isNotEmpty() }
             return if (applies) SectionCut(body, made, (section as? Section.Round)?.radius, name, tolerance) else null
         }
 
@@ -1510,4 +1548,101 @@ private class ChainSpec(val chain: List<Wedge>, val pieces: List<VaryingSection>
 private fun hasSplineRuled(pieces: List<VaryingSection>): Boolean = pieces.any { piece ->
     (piece.radius != null || piece.surface is Ruled) &&
         listOf(piece.first.surface, piece.second.surface).any { it is BSplineSurface || it is OffsetSurface }
+}
+
+/**
+ * Cutters for any overhang where a concave linear blend's square flat end extends past a smooth edge onto a tangent
+ * convex cylinder, leaving a flat shelf over the round.
+ */
+private class EndOverhang(
+    private val body: Body,
+    private val added: Body,
+    private val wedge: Wedge,
+    private val blend: FaceName,
+    private val tolerance: Tolerance,
+) {
+    fun add(filled: Body): Body {
+        val overhangs = cutters()
+        if (overhangs.isEmpty()) return Booleans.union(filled, added, tolerance).orFail()
+        val unioned = unionLocally(filled, added, tolerance).orFail()
+        return trimEndOverhangs(body, unioned, added, overhangs, tolerance)
+    }
+
+    fun cutters(): List<Body> {
+        val direction = (wedge.edge.curve as? Line)?.direction ?: return emptyList()
+        val ends = listOf(wedge.edge.startVertex to wedge.edge.endVertex, wedge.edge.endVertex to wedge.edge.startVertex)
+        return ends.flatMap { (vertex, other) ->
+            val out = if (((vertex.position - other.position) dot direction) > 0.0) direction else -direction
+            val caps = body.facesAt[vertex].orEmpty().filter { face ->
+                face !== wedge.first && face !== wedge.second &&
+                    face.surface is Plane &&
+                    (outwardNormal(face) cross out).length <= tolerance.angular &&
+                    (outwardNormal(face) dot out) > 0.0
+            }
+            val shift = vertex.position - wedge.start
+            val contacts = listOf(wedge.onFirst + shift, wedge.onSecond + shift)
+            caps.flatMap { cap ->
+                contacts.filter { cap.locate(it, tolerance) == Containment.OUTSIDE }.mapNotNull { contact ->
+                    cutter(cap, vertex.position to contact, out)
+                }
+            }
+        }
+    }
+
+    private fun cutter(cap: Face, segment: Pair<Vec3, Vec3>, out: Vec3): Body? {
+        val (from, contact) = segment
+        val left = leftAt(cap, from, contact, tolerance)
+        val (crossed, beyond) = cap.edges.filter { it.distanceTo(left) <= LEFT_AT + tolerance.linear }.firstNotNullOfOrNull { edge ->
+            val other = body.facesOn(edge).singleOrNull { it !== cap }
+            other?.takeIf { it !== wedge.first && it !== wedge.second && it.surface is Cylinder && it.forward }?.let { edge to it }
+        } ?: return null
+        val cyl = beyond.surface as Cylinder
+        val axis = cyl.frame.z
+        val tangent = abs(axis dot out) <= tolerance.angular &&
+            inFront(beyond, contact, tolerance) &&
+            smoothAlong(crossed, cap, beyond, tolerance)
+        val awayRaw = (contact - left).let { it - out * (it dot out) - axis * (it dot axis) }
+        return if (tangent && awayRaw.length > tolerance.linear) quadrantOutside(cyl, axis, awayRaw, out) else null
+    }
+
+    private fun quadrantOutside(cyl: Cylinder, axis: Vec3, awayRaw: Vec3, out: Vec3): Body? {
+        val away = awayRaw.normalized()
+        val corners = added.bounds.corners
+        val axVals = corners.map { (it - cyl.frame.origin) dot axis }
+        val awayVals = corners.map { (it - cyl.frame.origin) dot away }
+        val outVals = corners.map { (it - cyl.frame.origin) dot out }
+        val awayMax = maxOf(awayVals.max(), awayRaw.length)
+        val axStart = axVals.min() - wedge.size
+        val axLen = axVals.max() - axVals.min() + 2 * wedge.size
+        val awaySpan = if (awayMax < cyl.radius) minOf(awayMax + wedge.size, (awayMax + cyl.radius) * HALF) else awayMax + wedge.size
+        val outSpan = maxOf(outVals.max(), cyl.radius) + wedge.size
+        val tag = "${blend.value}.overhang"
+        val cylFrame = Frame.fromZ(cyl.frame.origin + axis * axStart, axis)
+        val cylSolid = Solids.cylinder(cyl.radius, axLen, tag, cylFrame, tolerance).orNull() ?: return null
+        val boxAxis = if (((axis cross away) dot out) > 0.0) axis else -axis
+        val boxOrigin = cyl.frame.origin + boxAxis * (if (boxAxis === axis) axStart else -(axStart + axLen))
+        val quad = Solids.box(Vec3(axLen, awaySpan, outSpan), tag, Frame(boxOrigin, boxAxis, away), tolerance).orNull() ?: return null
+        return Booleans.subtract(quad, cylSolid, tolerance).orNull()
+    }
+}
+
+private fun spanAlong(body: Body, anchor: Wedge): Pair<(Vec3) -> Double, Pair<Double, Double>> {
+    val direction = (anchor.edge.curve as Line).direction
+    val along = { p: Vec3 -> (p - anchor.start) dot direction }
+    val bounds = body.bounds.corners.map(along).let { it.min() - anchor.size to it.max() + anchor.size }
+    return along to bounds
+}
+
+private fun trimEndOverhangs(body: Body, unioned: Body, added: Body, cutters: List<Body>, tolerance: Tolerance): Body {
+    val meet = tolerance.meeting(body)
+    return cutters.fold(unioned) { current, cutter ->
+        val (cut, taken) = subtractSeeingTakenLocally(current, cutter, tolerance).orNull()
+            ?: return@fold current
+        val margin = tolerance.linear * 2
+        val ok = taken.isNotEmpty() &&
+            taken.all { lump -> added.bounds.contains(lump.bounds.min, margin) && added.bounds.contains(lump.bounds.max, margin) } &&
+            BodyCheck.findingsSince(cut, listOf(body), meet).isEmpty() &&
+            !CarriedCut.hasNewShallowAngle(body, cut)
+        if (ok) cut else current
+    }
 }

@@ -2,6 +2,7 @@ package dittocad.kernel.geometry
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.stillWanted
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -160,26 +161,22 @@ internal class Meeting(val first: Surface, val second: Surface) {
         val middle = (p + q) * HALF
         // Where a B-spline meets a plane, a cylinder or a sphere, their implicit value along the spline bounds the
         // curve's own bend, however nearly flush they lie ([SplineQuadricBends]).
-        val wanted = PIECE_BEND / (chord * ARC_PER_CHORD)
-        splineQuadric?.takeIf {
-            minOf(crossingSine(from), crossingSine(to)) < Marcher.NEARLY_TOUCHING
-        }?.bend(p, middle, chord, wanted)?.let {
-            if (it <=
-                wanted
-            ) {
-                return it
+        val nearlyTouching = minOf(crossingSine(from), crossingSine(to)) < Marcher.NEARLY_TOUCHING
+        val arc = chord * ARC_PER_CHORD
+        if (nearlyTouching) {
+            val proved = if (arc <= from.provenArc) {
+                from.provenBend
+            } else {
+                val wanted = PIECE_BEND / arc
+                splineQuadric?.bend(p, middle, chord, wanted)?.takeIf { it <= wanted }
+                    ?: turnTogether(from, tangentAt(from, q - p), arc)?.div(arc)
             }
-        }
-        // Nearly flush, the two surfaces' bends read at the piece's start bound how they differ along it ([turnTogether]).
-        if (minOf(crossingSine(from), crossingSine(to)) < Marcher.NEARLY_TOUCHING) {
-            val arc = chord * ARC_PER_CHORD
-            val together = turnTogether(from, tangentAt(from, q - p), arc)
-            if (together != null || (sharpestCannot(from, chord, crossingSine(from)) && splineQuadric == null)) return together?.div(arc)
+            if (proved != null || (sharpestCannot(from, chord, crossingSine(from)) && splineQuadric == null)) return proved
         }
         // Past a side the piece is asked about from its start, whose nearest points are known: what lies within a chord
         // of its middle lies within half as much again of its start.
         val about = chord * (1.0 + HALF)
-        val curvature = sharpestOrAlong(from, to) {
+        return sharpestOrAlong(from, to) {
             bounded(first.curvatureBound(middle, chord) + second.curvatureBound(middle, chord), chord, crossingSine(from), to)
         }
             ?: tubes?.let { pair ->
@@ -191,7 +188,6 @@ internal class Meeting(val first: Surface, val second: Surface) {
                 }
             }
             ?: bounded(first.bendAbout(p, about) + second.bendAbout(p, about), chord, crossingSine(from), to)
-        return curvature
     }
 
     /**
@@ -327,7 +323,7 @@ internal class Meeting(val first: Surface, val second: Surface) {
                 val p = surface.point(next)
                 (surface as? OffsetSurface)?.known(p, next)
                 // The point's parameters are these: its normal, asked for next, is not searched for.
-                spline?.parametersNear(p, next, SETTLED * (1.0 + p.largestComponent))
+                spline?.knownAt(p, next)
                 return OnParameters(p, next)
             }
             u = nextU
@@ -520,6 +516,7 @@ internal class Meeting(val first: Surface, val second: Surface) {
     private class Piece(val end: Vec3, val curvature: Double)
 
     private fun halved(start: Pair<Double, Vec3>, end: Pair<Double, Vec3>, exact: (Double) -> Vec3, depth: Int): List<Piece> {
+        stillWanted()
         pieceCurvature(start.second, end.second)?.let { return listOf(Piece(end.second, it)) }
         if (depth >= MAX_HALVINGS) lost(start.second, Message.of("no piece of it there, however short, was proven to bend little"))
         val middle = (start.first + end.first) / 2
@@ -540,6 +537,7 @@ internal class Meeting(val first: Surface, val second: Surface) {
         var p = near
         var steps = 0
         while (steps++ < NEWTON_STEPS) {
+            stillWanted()
             val taken = step(p)
             val length = taken.length
             if (!length.isFinite()) break
@@ -554,8 +552,10 @@ internal class Meeting(val first: Surface, val second: Surface) {
      * end where a step is no number, as where the surfaces' normals are parallel: there is no point to go on from.
      */
     private fun stepping(near: Vec3, step: (Vec3) -> Vec3): Sequence<Pair<Vec3, Double>> =
-        generateSequence(near to Double.MAX_VALUE) { (p, _) -> step(p).takeIf { it.length.isFinite() }?.let { (p - it) to it.length } }
-            .drop(1).take(NEWTON_STEPS)
+        generateSequence(near to Double.MAX_VALUE) { (p, _) ->
+            stillWanted()
+            step(p).takeIf { it.length.isFinite() }?.let { (p - it) to it.length }
+        }.drop(1).take(NEWTON_STEPS)
 
     private companion object {
         const val HALF = 0.5

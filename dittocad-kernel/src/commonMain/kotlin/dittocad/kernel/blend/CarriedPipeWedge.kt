@@ -212,7 +212,14 @@ internal class CarriedPipeWedge(
             val step = ((n2 cross n3) * gaps[0] + (n3 cross n1) * gaps[1] + (n1 cross n2) * gaps[2]) / det
             (p - step).takeIf { abs(det) > tolerance.angular }
         }
-        val settle = { seed: Vec3 -> generateSequence(seed) { p -> nearer(p)?.takeIf { err(it) < err(p) } }.last() }
+        val settled = tolerance.linear * stepMax
+        val settle = { seed: Vec3 ->
+            generateSequence(seed) { p ->
+                stillWanted()
+                val cur = err(p)
+                if (cur <= settled) null else nearer(p)?.takeIf { err(it) < cur - settled }
+            }.take(Double.SIZE_BITS).last()
+        }
         val firstTry = settle(start)
         if (gap(firstTry) <= tolerance.linear) return firstTry
         val secondTry = settle(edge.curve.point(edge.curve.parameter(centre)))

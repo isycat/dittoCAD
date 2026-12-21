@@ -1,5 +1,6 @@
 package dittocad.kernel.geometry
 
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
 import kotlin.math.sqrt
@@ -74,13 +75,15 @@ internal fun sweepAcross(plane: Plane, surface: Surface, tolerance: Tolerance): 
  * the floor so. Null where the curve or the surface is not so, or the curve runs along the wall a stretch.
  */
 internal fun sweptContact(curve: Curve, start: Double, end: Double, surface: Surface, tolerance: Tolerance): List<Double>? {
-    val spline = curve as? BSplineCurve
-    val swept = (surface as? BSplineSurface)?.openSwept(tolerance)
-    val along = swept?.sweptAlong(tolerance)
-    if (spline == null || swept == null || along == null) return null
+    val spline = curve as? BSplineCurve ?: return null
+    val swept = (surface as? BSplineSurface)?.openSwept(tolerance) ?: return null
+    val along = swept.sweptAlong(tolerance) ?: return null
     val height = spline.points.first() dot along
-    val heights = swept.net.flatten().map { it dot along }
     val (low, high) = minOf(start, end) to maxOf(start, end)
+    val box = spline.boxOver(low..high)
+    val hullPositive = surface.weights?.all { row -> row.all { it > 0.0 } } != false
+    if (box != null && hullPositive && !box.overlaps(surface.hull, tolerance.linear)) return emptyList()
+    val heights = swept.net.flatten().map { it dot along }
     return when {
         spline.points.any { abs((it dot along) - height) > tolerance.linear } -> null
         height < heights.min() - tolerance.linear || height > heights.max() + tolerance.linear -> emptyList()
@@ -116,9 +119,12 @@ private class ProfileMeetings(
 
     /** Each place the profiles meet: [one]'s parameter there, the point, and whether they touch; null where they run along each other a stretch. */
     fun meetings(): List<Triple<Double, Vec3, Boolean>>? {
+        val positive = one.weights?.all { it > 0.0 } != false && other.weights?.all { it > 0.0 } != false
+        if (positive && !Aabb.of(one.points).overlaps(Aabb.of(other.points), tolerance.linear)) return emptyList()
         val ts = SplineCrossings.samples(one)
-        val sides = ts.map(::side)
-        val gaps = ts.map(::gap)
+        val feet = ts.map(::nearest)
+        val sides = feet.map { (p, s) -> (p - other.point(s)) dot (along cross other.derivative(s)) }
+        val gaps = feet.map { (p, s) -> p.distanceTo(other.point(s)) }
         val crossed = ts.indices.toList().dropLast(1).filter { sides[it] * sides[it + 1] < 0.0 }
             .map { i -> settled(SplineCrossings.halved(ts[i], ts[i + 1], sides[i] < 0.0, ::side)) }
         val least = ts.indices.filter { i ->
@@ -182,15 +188,24 @@ private class ProfileMeetings(
 /** This surface with its profile along u, carried straight along v: as it is, or its two ways swapped; null where it is neither. */
 private fun BSplineSurface.asSwept(tolerance: Tolerance): BSplineSurface? = when {
     sweptAlong(tolerance) != null -> this
-    degreeU == 1 -> BSplineSurface(
+    degreeU == 1 && sweptAlongU(tolerance) != null -> BSplineSurface(
         degreeV,
         degreeU,
         knotsV,
         knotsU,
         net.first().indices.map { j -> net.map { it[j] } },
         weights?.let { w -> w.first().indices.map { j -> w.map { it[j] } } },
-    ).takeIf { it.sweptAlong(tolerance) != null }
+    )
     else -> null
+}
+
+private fun BSplineSurface.sweptAlongU(tolerance: Tolerance): Vec3? {
+    val cols = net.first().indices
+    val along = cols.map { j -> net.last()[j] - net.first()[j] }.maxBy { it.length }
+        .takeIf { it.length > tolerance.linear }?.normalized() ?: return null
+    val straight = cols.all { j -> net.all { row -> flat(row[j] - net.first()[j], along).length <= tolerance.linear } }
+    val alike = weights?.let { w -> cols.all { j -> w.all { row -> abs(row[j] - w.first()[j]) <= WEIGHT_ALIKE * w.first()[j] } } } ?: true
+    return along.takeIf { straight && alike }
 }
 
 /**

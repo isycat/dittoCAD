@@ -303,8 +303,9 @@ internal class BlendBridges(
         if (edge.isClosed || normal.length <= tolerance.linear * a.distanceTo(b)) return null
         // The circumcentre of the three points.
         val centre = m + ((v * (u dot u) - u * (v dot v)) cross normal) / (2.0 * (normal dot normal))
-        val x = (a - centre).normalized()
-        val y = (m - centre).let { it - x * (it dot x) }.normalized()
+        val x = (a - centre).takeIf { it.length > tolerance.linear }?.normalized()
+        val y = x?.let { (m - centre).let { d -> d - it * (d dot it) } }?.takeIf { it.length > tolerance.linear }?.normalized()
+        if (x == null || y == null) return null
         val circle = Circle(Frame(centre, x, y), a.distanceTo(centre))
         val samples = (1 until ARC_SAMPLES).map { edge.curve.point(edge.start + (edge.end - edge.start) * it / ARC_SAMPLES) }
         return circle.takeIf {

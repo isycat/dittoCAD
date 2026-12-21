@@ -197,6 +197,23 @@ internal class OverRoll(val edge: Edge, uses: List<Pair<Face, Coedge>>, over: Ov
     }
 
     /**
+     * Refuses where the balls of [surface] pass through the rim out of their order along it: past where its path turns back
+     * the ball no longer touches both the floor and the rim, and a blend there folds over itself, enclosing the wrong volume.
+     */
+    fun requireFollowsRim(surface: Surface) {
+        val spine = (surface as? Pipe)?.spine as? IntersectionCurve
+        if (surface.periodU != null || spine == null) return
+        // Read at the rim's ends and at its points the traced path's own points are square to.
+        val inside = spine.knots.map { rim.curve.parameter(spine.point(it)) }.filter { it > rim.start && it < rim.end }
+        val on = (listOf(rim.start, rim.end) + inside).sorted()
+        val along = on.map { surface.parameters(rim.curve.point(it)).x }
+        val steps = along.zipWithNext { a, b -> b - a }
+        if (steps.any { it > tolerance.linear } && steps.any { it < -tolerance.linear }) {
+            noRoll("its path turns back before the rim ends, where the ball no longer touches the floor", rim.midpoint)
+        }
+    }
+
+    /**
      * The ball's centre where it passes through [p], a point of the rim: the centre square to the rim from [p], on the
      * side of the wall the body is not, by Newton's steps from the point a radius out from the wall there.
      */
@@ -283,7 +300,7 @@ internal class OverRims private constructor(
             val onFloor = checkNotNull(jointAt(vertex)).contacts.getValue(roll.edge to roll.floor).position
             listOfNotNull(onFloor + roll.floor.normalAt(onFloor) * radius, split.caps[vertex]?.centre)
         }
-        return roll.surfaceOver(centres)
+        return roll.surfaceOver(centres).also(roll::requireFollowsRim)
     }
 
     /** The joint at [vertex] where a stretch rolled over a rim ends; null where none does. */

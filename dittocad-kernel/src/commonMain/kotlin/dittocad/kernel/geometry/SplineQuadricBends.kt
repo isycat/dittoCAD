@@ -1,8 +1,10 @@
 package dittocad.kernel.geometry
 
+import dittocad.kernel.diagnostics.stillWanted
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Vec3
+import kotlin.concurrent.Volatile
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
@@ -24,11 +26,7 @@ import kotlin.math.ulp
  * the surface is an isometry there: the curve's bend in y, κ_y ≤ |F_yy| / |∇_y F|, carries to the surface's own as
  * ((1 + r) κ_y + |S_yy|) / (1 − r)², r the most the surface's derivatives differ from the middle's over the piece.
  */
-internal class SplineQuadricBends private constructor(
-    private val spline: BSplineSurface,
-    private val quadric: Surface,
-    private val levels: QuadricLevels,
-) {
+internal class SplineQuadricBends private constructor(private val spline: BSplineSurface, private val levels: QuadricLevels) {
     private val spans: List<SpanPatch> by lazy { spline.spans }
     private val tree: BoxTree by lazy { BoxTree(spans.map { it.hull() }) }
     private val roots by lazy { arrayOfNulls<CrossingPiece>(spans.size) }
@@ -63,11 +61,18 @@ internal class SplineQuadricBends private constructor(
      * cross it there.
      */
     fun bend(from: Vec3, p: Vec3, reach: Double, wanted: Double): Double {
+        stillWanted()
         if (borders.any(p, reach, { false }) { true } || spline.beyond(from) > 0.0) return Double.POSITIVE_INFINITY
         var most = 0.0
         tree.any(p, reach, { false }) { at ->
-            most = max(most, most(root(at), p, reach, max(wanted, most)))
-            most == Double.POSITIVE_INFINITY
+            val found = most(root(at), p, reach, max(wanted, most))
+            if (wanted > 0.0 && found > wanted) {
+                most = Double.POSITIVE_INFINITY
+                true
+            } else {
+                most = max(most, found)
+                most == Double.POSITIVE_INFINITY
+            }
         }
         return most
     }
@@ -113,22 +118,36 @@ internal class SplineQuadricBends private constructor(
 
     private fun most(piece: CrossingPiece, p: Vec3, reach: Double, wanted: Double): Double = when {
         !piece.crossed || nearest(piece.box, p) > reach -> 0.0
-        piece.bend <= wanted || piece.size <= reach / 2 -> piece.bend
-        else -> piece.halves()?.let { halves ->
-            val first = most(halves[0], p, reach, wanted)
-            min(piece.bend, max(first, most(halves[1], p, reach, max(wanted, first))))
-        } ?: piece.bend
+        piece.lying || piece.bend <= wanted || piece.size <= reach / 2 -> piece.bend
+        else -> {
+            stillWanted()
+            val halves = piece.splitHalves() ?: return piece.bend
+            val closerFirst = nearest(halves[0].box, p) <= nearest(halves[1].box, p)
+            val firstHalf = if (closerFirst) halves[0] else halves[1]
+            val secondHalf = if (closerFirst) halves[1] else halves[0]
+            val first = most(firstHalf, p, reach, wanted)
+            if (first >= piece.bend || (wanted > 0.0 && first > wanted)) {
+                piece.bend
+            } else {
+                min(piece.bend, max(first, most(secondHalf, p, reach, max(wanted, first))))
+            }
+        }
     }
 
     companion object {
+        private data class CrossingsKey(val shape: ShapeRead, val quadric: Surface)
+
+        private val crossings = perThread { Recent<CrossingsKey, SplineQuadricBends>(MEETINGS_KEPT) }
+
         /** The bends of where [first] and [second] meet, where one is a B-spline of positive weights and the other a plane, a cylinder or a sphere. */
         fun of(first: Surface, second: Surface): SplineQuadricBends? {
             val spline = first as? BSplineSurface ?: second as? BSplineSurface
             val quadric = if (spline === first) second else first
             if (spline == null || spline.weights?.any { row -> row.any { it <= 0.0 } } == true) return null
-            // Each curve traced, and each walk, asks its pair anew: the pieces of the last pair asked are read again.
-            spline.shapeRead.crossings?.takeIf { it.quadric == quadric }?.let { return it }
-            return QuadricLevels.of(quadric)?.let { SplineQuadricBends(spline, quadric, it) }?.also { spline.shapeRead.crossings = it }
+            val memory = crossings.get()
+            val key = CrossingsKey(spline.shapeRead, quadric)
+            memory[key]?.let { return it }
+            return QuadricLevels.of(quadric)?.let { SplineQuadricBends(spline, it) }?.also { memory[key] = it }
         }
     }
 }
@@ -252,7 +271,12 @@ internal class CrossingPiece(val patch: SpanPatch, val f: Array<DoubleArray>, va
     val box: Aabb = patch.hull()
     val size = (box.max - box.min).length
     val crossed: Boolean
-    val bend: Double
+
+    /** Whether every coefficient of [f] is within the rounding of nought: the piece lies on the quadric. */
+    val lying: Boolean
+
+    @Volatile
+    private var bendFound: Double
     private var halves: Array<CrossingPiece>? = null
 
     init {
@@ -265,8 +289,22 @@ internal class CrossingPiece(val patch: SpanPatch, val f: Array<DoubleArray>, va
             }
         }
         crossed = low <= rounding && high >= -rounding
-        bend = if (crossed) bendOf(patch, f, rounding) else 0.0
+        lying = max(-low, high) <= rounding
+        bendFound = when {
+            !crossed -> 0.0
+            lying -> Double.POSITIVE_INFINITY
+            else -> Double.NaN
+        }
     }
+
+    val bend: Double
+        get() {
+            val found = bendFound
+            if (!found.isNaN()) return found
+            val computed = bendOf(patch, f, rounding).let { if (it.isNaN()) Double.POSITIVE_INFINITY else it }
+            bendFound = computed
+            return computed
+        }
 
     /** Lets go of its halves, made again when next asked for. */
     fun letGoOfHalves() {
@@ -277,8 +315,8 @@ internal class CrossingPiece(val patch: SpanPatch, val f: Array<DoubleArray>, va
     /** How many pieces it holds, itself and its halves'. */
     fun held(): Int = 1 + (halves?.sumOf { it.held() } ?: 0)
 
-    /** Its two halves across its longer way, F's coefficients halved with it; null where its span can be halved no further. */
-    fun halves(): Array<CrossingPiece>? = halves ?: run {
+    /** Its two halves across its longer way, F's coefficients halved with it, without keeping them on this piece. */
+    fun splitHalves(): Array<CrossingPiece>? {
         val span = patch.span
         val alongU = patch.netLengths().let { (u, v) -> u >= v }
         val middle = if (alongU) span.middleU else span.middleV
@@ -287,14 +325,14 @@ internal class CrossingPiece(val patch: SpanPatch, val f: Array<DoubleArray>, va
         val (lowF, highF) = halvedGrid(f, alongU)
         // Each of de Casteljau's steps rounds each coefficient once more, by no more than the largest's ulp each.
         val more = rounding + f.size.toDouble() * f.first().size * largest(f).ulp
-        arrayOf(CrossingPiece(low, lowF, more, touching), CrossingPiece(high, highF, more, touching)).also {
-            halves = it
-            HalvesHeld.made(it.size)
-        }
+        return arrayOf(CrossingPiece(low, lowF, more, touching), CrossingPiece(high, highF, more, touching))
     }
 
-    /** Whether every coefficient of [f] is within the rounding of nought: the piece lies on the quadric. */
-    val lying: Boolean get() = largest(f) <= rounding
+    /** Its two halves across its longer way, F's coefficients halved with it; null where its span can be halved no further. */
+    fun halves(): Array<CrossingPiece>? = halves ?: splitHalves()?.also {
+        halves = it
+        HalvesHeld.made(it.size)
+    }
 
     /** Whether none of F's coefficients is told below nought, or none above: F keeps one sign, or none is told. */
     val oneSided: Boolean get() = f.all { row -> row.all { it >= -rounding } } || f.all { row -> row.all { it <= rounding } }
@@ -470,12 +508,30 @@ internal fun bernsteinProduct(a: Array<DoubleArray>, b: Array<DoubleArray>): Arr
     val (p, q) = b.lastIndex to b.first().lastIndex
     val (bm, bn, bp, bq) = listOf(binomials(m), binomials(n), binomials(p), binomials(q))
     val (bu, bv) = binomials(m + p) to binomials(n + q)
+    val sharesV = Array(n + q + 1) { l ->
+        val lo = maxOf(0, l - q)
+        val hi = minOf(n, l)
+        val inv = 1.0 / bv[l]
+        DoubleArray(hi - lo + 1) { idx ->
+            val j = lo + idx
+            bn[j] * bq[l - j] * inv
+        }
+    }
     return Array(m + p + 1) { k ->
+        val loU = maxOf(0, k - p)
+        val hiU = minOf(m, k)
+        val invU = 1.0 / bu[k]
         DoubleArray(n + q + 1) { l ->
+            val loV = maxOf(0, l - q)
+            val hiV = minOf(n, l)
+            val shareV = sharesV[l]
             var sum = 0.0
-            for (i in maxOf(0, k - p)..minOf(m, k)) {
-                val alongU = bm[i] * bp[k - i] / bu[k]
-                for (j in maxOf(0, l - q)..minOf(n, l)) sum += alongU * bn[j] * bq[l - j] / bv[l] * a[i][j] * b[k - i][l - j]
+            for (i in loU..hiU) {
+                val rowA = a[i]
+                val rowB = b[k - i]
+                var across = 0.0
+                for (j in loV..hiV) across += shareV[j - loV] * rowA[j] * rowB[l - j]
+                sum += bm[i] * bp[k - i] * invU * across
             }
             sum
         }

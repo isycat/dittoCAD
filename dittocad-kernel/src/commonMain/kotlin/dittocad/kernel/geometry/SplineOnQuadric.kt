@@ -2,6 +2,7 @@ package dittocad.kernel.geometry
 
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
+import kotlin.concurrent.Volatile
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -11,8 +12,26 @@ import kotlin.math.sqrt
  * patch, not in a curve ([Keeping]). Faces on it may [reach] past its border, where it runs on along its slope. Given
  * [near], only its points within that box are asked after.
  */
-internal fun BSplineSurface.liesOn(quadric: Surface, tolerance: Tolerance, reach: Double = 0.0, near: Aabb? = null): Boolean =
-    Keeping.of(this, quadric, tolerance.linear, reach, near)?.let { keeping -> keeping.sides.all(keeping::keeps) } ?: false
+private fun Surface.exactSignedDistance(): Boolean = this is Plane || this is Cylinder || this is Sphere || this is Torus
+
+internal fun BSplineSurface.liesOn(quadric: Surface, tolerance: Tolerance, reach: Double = 0.0, near: Aabb? = null): Boolean {
+    if (near == null && quadric.exactSignedDistance() && !cornersNear(quadric, tolerance.linear * 2.0)) return false
+    return Keeping.of(this, quadric, tolerance.linear, reach, near)?.let { keeping -> keeping.sides.all(keeping::keeps) } ?: false
+}
+
+private fun BSplineSurface.cornersNear(quadric: Surface, limit: Double): Boolean {
+    val patches = bezierRead.patches ?: return false
+    return patches.all { row ->
+        row.all { patch ->
+            val firstRow = patch.first()
+            val lastRow = patch.last()
+            abs(quadric.signedDistance(firstRow.first().point)) <= limit &&
+                abs(quadric.signedDistance(firstRow.last().point)) <= limit &&
+                abs(quadric.signedDistance(lastRow.first().point)) <= limit &&
+                abs(quadric.signedDistance(lastRow.last().point)) <= limit
+        }
+    }
+}
 
 /**
  * Whether no point of this surface lies further than the tolerance on one side of [quadric], proven ([Keeping]): it
@@ -122,7 +141,8 @@ private class Keeping(
         val pieces = grid ?: return false
         val form = { within: Double -> quadric.forms(within)?.get(side) }
         val all = { kept: KeptSide? ->
-            kept != null && pieces.indices.all { i -> pieces[i].indices.all { j -> clear(i, j) || holds(moved(i, j), kept) } }
+            kept != null && cornersHold(pieces, kept) &&
+                pieces.indices.all { i -> pieces[i].indices.all { j -> clear(i, j) || holds(moved(i, j), kept) } }
         }
         if (reach <= 0.0) return all(form(t))
         val anyTilt = form(t - reach - bent)
@@ -131,14 +151,43 @@ private class Keeping(
             (tilt > 0.0 && all(form(t / 2)) && borders.all { (rim, next) -> rimKeeps(rim, next, anyTilt, tilt) })
     }
 
-    private fun holds(patch: List<List<Homogeneous>>, form: KeptSide): Boolean {
-        if (away(patch.flatten())) return true
-        val coefficients = form.over(patch)
-        if (coefficients.all { row -> row.all { it >= 0.0 } }) return true
-        val (first, last) = coefficients.first() to coefficients.last()
-        val corners = listOf(first.first(), first.last(), last.first(), last.last())
-        if (corners.any { it < 0.0 } || wide(patch) <= Tolerance.DEFAULT.linear) return false
-        return halves(patch).all { holds(it, form) }
+    private fun cornersHold(pieces: List<List<List<List<Homogeneous>>>>, form: KeptSide): Boolean {
+        for (i in pieces.indices) {
+            val row = pieces[i]
+            for (j in row.indices) {
+                if (clear(i, j)) continue
+                val patch = row[j]
+                val firstRow = patch.first()
+                val lastRow = patch.last()
+                val fails = form.at(firstRow.first().movedBy(quadric.frame)) < 0.0 ||
+                    form.at(firstRow.last().movedBy(quadric.frame)) < 0.0 ||
+                    form.at(lastRow.first().movedBy(quadric.frame)) < 0.0 ||
+                    form.at(lastRow.last().movedBy(quadric.frame)) < 0.0
+                if (fails && (within == null || !away(moved(i, j).flatten()))) return false
+            }
+        }
+        return true
+    }
+
+    private fun patchCornersHold(patch: List<List<Homogeneous>>, form: KeptSide): Boolean {
+        val firstRow = patch.first()
+        val lastRow = patch.last()
+        return listOf(firstRow.first(), firstRow.last(), lastRow.first(), lastRow.last()).all { form.at(it) >= 0.0 }
+    }
+
+    private fun holds(patch: List<List<Homogeneous>>, form: KeptSide): Boolean = when {
+        away(patch.flatten()) -> true
+        !patchCornersHold(patch, form) -> false
+        else -> {
+            val coefficients = form.over(patch)
+            val (first, last) = coefficients.first() to coefficients.last()
+            val corners = listOf(first.first(), first.last(), last.first(), last.last())
+            when {
+                coefficients.all { row -> row.all { it >= 0.0 } } -> true
+                corners.any { it < 0.0 } || wide(patch) <= Tolerance.DEFAULT.linear -> false
+                else -> halves(patch).all { holds(it, form) }
+            }
+        }
     }
 
     /**
@@ -148,13 +197,18 @@ private class Keeping(
     private fun rimKeeps(rim: List<Homogeneous>, next: List<Homogeneous>, far: KeptSide?, tilt: Double): Boolean {
         if (away(rim + next)) return true
         val off = far?.over(listOf(rim))?.first()
+        if (off?.all { it >= 0.0 } == true) return true
         val turned = turn(rim, next, tilt)
-        if (off?.all { it >= 0.0 } == true || turned.all { it >= 0.0 }) return true
         val ends = listOf(0 to 0, turned.lastIndex to (off?.lastIndex ?: 0))
         val endFails = ends.any { (a, b) -> turned[a] < 0.0 && (off == null || off[b] < 0.0) }
-        if (endFails || wide(listOf(rim)) <= Tolerance.DEFAULT.linear) return false
-        val (rims, nexts) = halved(rim) to halved(next)
-        return rimKeeps(rims.first, nexts.first, far, tilt) && rimKeeps(rims.second, nexts.second, far, tilt)
+        return when {
+            turned.all { it >= 0.0 } -> true
+            endFails || wide(listOf(rim)) <= Tolerance.DEFAULT.linear -> false
+            else -> {
+                val (rims, nexts) = halved(rim) to halved(next)
+                rimKeeps(rims.first, nexts.first, far, tilt) && rimKeeps(rims.second, nexts.second, far, tilt)
+            }
+        }
     }
 
     /**
@@ -181,13 +235,17 @@ private class Keeping(
     }
 }
 
-/** A value that is at or above nought at a point on one side of a surface: its Bernstein coefficients over a Bézier patch. */
-private fun interface KeptSide {
+/** A value that is at or above nought at a point on one side of a surface: its value at one point and its Bernstein coefficients over a Bézier patch. */
+private interface KeptSide {
+    fun at(p: Homogeneous): Double
     fun over(patch: List<List<Homogeneous>>): List<DoubleArray>
 }
 
 /** The side where [form], a quadratic form of homogeneous points, is at or above nought. */
-private fun sideOf(form: Form) = KeptSide { product(it, form) }
+private fun sideOf(form: Form): KeptSide = object : KeptSide {
+    override fun at(p: Homogeneous): Double = form.at(p, p)
+    override fun over(patch: List<List<Homogeneous>>): List<DoubleArray> = product(patch, form)
+}
 
 /**
  * A plane, a cylinder, a sphere, a cone or a torus in its own frame: its implicit forms, the gradient of its implicit
@@ -311,15 +369,29 @@ private class Levels(
                 val ring = bernsteinProduct(product(patch, axial).toTypedArray(), product(patch, weight).toTypedArray())
                 List(squared.size) { i -> DoubleArray(squared[i].size) { j -> squared[i][j] - 4 * big * big * ring[i][j] } }
             }
+            val atPoint = { a: Double, p: Homogeneous ->
+                val shift = big * big - a * a
+                val around = p.x * p.x + p.y * p.y + p.z * p.z + shift * p.w * p.w
+                around * around - 4 * big * big * (p.x * p.x + p.y * p.y) * p.w * p.w
+            }
             return Levels(
                 torus.frame::toLocal,
                 { t ->
                     if (t >= small || small + t >= big) {
                         null
                     } else {
+                        val inner = small - t
+                        val outer = small + t
                         listOf(
-                            KeptSide { patch -> value(small - t, patch) },
-                            KeptSide { patch -> value(small + t, patch).map { row -> DoubleArray(row.size) { -row[it] } } },
+                            object : KeptSide {
+                                override fun at(p: Homogeneous): Double = atPoint(inner, p)
+                                override fun over(patch: List<List<Homogeneous>>): List<DoubleArray> = value(inner, patch)
+                            },
+                            object : KeptSide {
+                                override fun at(p: Homogeneous): Double = -atPoint(outer, p)
+                                override fun over(patch: List<List<Homogeneous>>): List<DoubleArray> =
+                                    value(outer, patch).map { row -> DoubleArray(row.size) { -row[it] } }
+                            },
                         )
                     }
                 },
@@ -415,13 +487,22 @@ internal fun interface Form {
     fun at(a: Homogeneous, b: Homogeneous): Double
 }
 
+@Volatile
+private var keptProductShares: Array<Array<DoubleArray>?> = emptyArray()
+
 /**
  * For a product of two polynomials of degree [n] by their Bernstein coefficients, the share of each pair's in each of
  * the product's: of the k-th, the i-th times the (k − i)-th, n choose i times n choose k − i over 2n choose k.
  */
 private fun productShares(n: Int): Array<DoubleArray> {
+    val known = keptProductShares
+    if (n < known.size) known[n]?.let { return it }
     val (one, both) = binomials(n) to binomials(2 * n)
-    return Array(2 * n + 1) { k -> DoubleArray(n + 1) { i -> if (k - i in 0..n) one[i] * one[k - i] / both[k] else 0.0 } }
+    val built = Array(2 * n + 1) { k -> DoubleArray(n + 1) { i -> if (k - i in 0..n) one[i] * one[k - i] / both[k] else 0.0 } }
+    val grown = Array(maxOf(known.size, n + 1)) { idx -> known.getOrNull(idx) }
+    grown[n] = built
+    keptProductShares = grown
+    return built
 }
 
 /** The four quarters of a Bézier patch, halved at the middle of its parameters each way by de Casteljau's steps. */

@@ -106,17 +106,13 @@ object OutwardShells {
     private fun cutInner(outside: Body, body: Body, closed: Boolean, fit: Tolerance): Body {
         if (closed) {
             val clear = outside.faces.none { of -> body.facesMeeting(of.bounds, fit.linear).isNotEmpty() }
-            if (clear) {
+            if (clear || isStrictlyInside(body, outside, fit)) {
                 directClosedShell(outside, body, fit)?.let { return it }
             }
         }
         return when (val cut = Booleans.subtract(outside, body, fit)) {
             is Outcome.Done -> cut.value
-            is Outcome.Failed -> if (closed && isStrictlyInside(body, outside, fit)) {
-                directClosedShell(outside, body, fit) ?: throw FailureException(cut.failure)
-            } else {
-                throw FailureException(cut.failure)
-            }
+            is Outcome.Failed -> throw FailureException(cut.failure)
         }
     }
 
