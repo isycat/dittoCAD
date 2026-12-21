@@ -219,7 +219,9 @@ data class Pipe(
             val velocity = spine.derivative(u)
             val rate = rateAt(u)
             val miss = (offset dot velocity) + radiusAt(u) * rate
-            u - miss / ((offset dot acceleration(u)) - (velocity dot velocity) + rate * rate + radiusAt(u) * bendAt(u))
+            val slope = (offset dot acceleration(u)) - (velocity dot velocity) + rate * rate + radiusAt(u) * bendAt(u)
+            val next = u - miss / slope
+            if (next.isFinite()) next else u
         }
     }
 
@@ -233,9 +235,9 @@ data class Pipe(
             if (distance == 0.0) return@fold u
             val along = offset dot velocity
             val rate = rateAt(u)
-            u -
-                (along + rate * distance) /
-                ((offset dot acceleration(u)) - (velocity dot velocity) + bendAt(u) * distance - rate * along / distance)
+            val slope = (offset dot acceleration(u)) - (velocity dot velocity) + bendAt(u) * distance - rate * along / distance
+            val next = u - (along + rate * distance) / slope
+            if (next.isFinite()) next else u
         }
 
     /**
@@ -385,16 +387,23 @@ data class Pipe(
         val side = if (reference.signedDistance(centre) > 0.0) -1.0 else 1.0
         val gradient = reference.gradient(centre) * side
         val square = gradient - tangent * (gradient dot tangent)
-        val toward = square.normalized()
+        val squareLength = square.length
+        val parallel = squareLength <= Tolerance.DEFAULT.angular
+        val toward = if (parallel) tangent.anyPerpendicular() else square / squareLength
         val across = toward cross tangent
         val lean = rateAt(u) / speed
         return Canal(centre, velocity, toward, across, lean) {
             val acceleration = acceleration(u)
             val tangentRate = (acceleration - tangent * (acceleration dot tangent)) / speed
-            val gradientRate = reference.hessian(centre) * velocity * side
-            val squareRate =
-                gradientRate - tangent * ((gradientRate dot tangent) + (gradient dot tangentRate)) - tangentRate * (gradient dot tangent)
-            val towardRate = (squareRate - toward * (toward dot squareRate)) / square.length
+            val towardRate = if (parallel) {
+                tangent * -(toward dot tangentRate)
+            } else {
+                val gradientRate = reference.hessian(centre) * velocity * side
+                val squareRate = gradientRate -
+                    tangent * ((gradientRate dot tangent) + (gradient dot tangentRate)) -
+                    tangentRate * (gradient dot tangent)
+                (squareRate - toward * (toward dot squareRate)) / squareLength
+            }
             val acrossRate = (towardRate cross tangent) + (toward cross tangentRate)
             val leanRate = bendAt(u) / speed - lean * (velocity dot acceleration) / (speed * speed)
             Turns(tangentRate, towardRate, acrossRate, leanRate)
@@ -487,8 +496,25 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
         return velocity - normal * (normal dot velocity) - surface.hessian(centre) * velocity * surface.signedDistance(centre)
     }
 
-    override fun parameter(p: Vec3): Double = (0 until PARAMETER_STEPS).fold(spine.parameter(p)) { t, _ ->
-        spine.parameter(p + surface.gradient(p) * offset(t))
+    override fun parameter(p: Vec3): Double {
+        val g = surface.gradient(p)
+        var t = spine.parameter(p)
+        var lastOffset = Double.NaN
+        for (step in 0 until PARAMETER_STEPS) {
+            val d = offset(t)
+            if (d == lastOffset) break
+            lastOffset = d
+            val next = spine.parameter(p + g * d)
+            if (next == t) break
+            t = next
+        }
+        return t
+    }
+
+    /** One-step seed along the normal from [p], enough to start a Newton search on a surface carrying this contact. */
+    internal fun roughParameter(p: Vec3): Double {
+        val t = spine.parameter(p)
+        return spine.parameter(p + surface.gradient(p) * offset(t))
     }
 
     override fun transformed(transform: Transform) = ContactCurve(spine.transformed(transform), surface.transformed(transform))

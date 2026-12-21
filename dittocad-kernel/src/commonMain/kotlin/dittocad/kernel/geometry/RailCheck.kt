@@ -11,6 +11,7 @@ internal class RailCheck(private val landing: OffsetSurface, private val fit: Do
     private val u = base.knotsU.filter { it in base.spanU }.distinct()
     private val v = base.knotsV.filter { it in base.spanV }.distinct()
     private val charts = base.spans.associate { (it.span.fromU to it.span.fromV) to Chart(it) }
+    private val frameBuf = DoubleArray(Framed.SIZE)
 
     private fun List<Double>.spanAt(x: Double): Double {
         val i = binarySearch(x)
@@ -23,8 +24,24 @@ internal class RailCheck(private val landing: OffsetSurface, private val fit: Do
         val high = maxOf(a, b)
         val at = binarySearch(low)
         val first = if (at >= 0) at + 1 else -at - 1
+        if (first >= size || this[first] >= high) return emptyList()
         return subList(first, size).asSequence().takeWhile { it < high }.map { (it - a) / (b - a) }.toList()
     }
+
+    private fun framedGap(uv: Vec2, low: Vec3, high: Vec3): Gap {
+        base.framed(uv.x, uv.y, frameBuf, keep = false, secondOrder = false)
+        val point = Vec3(frameBuf[Framed.POINT], frameBuf[Framed.POINT + 1], frameBuf[Framed.POINT + 2])
+        val du = Vec3(frameBuf[Framed.ALONG_U], frameBuf[Framed.ALONG_U + 1], frameBuf[Framed.ALONG_U + 2])
+        val dv = Vec3(frameBuf[Framed.ALONG_V], frameBuf[Framed.ALONG_V + 1], frameBuf[Framed.ALONG_V + 2])
+        val normal = du cross dv
+        val cross = normal.length
+        val top = point + normal * (landing.distance / cross)
+        return Gap(low.distanceTo(point), high.distanceTo(top), cross)
+    }
+
+    private fun interiorToSpan(uv: Vec2, span: ParameterSpan): Boolean =
+        uv.x >= span.fromU && (uv.x < span.toU || span.toU == base.spanU.endInclusive) &&
+            uv.y >= span.fromV && (uv.y < span.toV || span.toV == base.spanV.endInclusive)
 
     fun fits(curve: Curve, sheet: BSplineSurface): Boolean {
         if (sheet.weights != null || sheet.degreeV != 1) return false
@@ -41,22 +58,25 @@ internal class RailCheck(private val landing: OffsetSurface, private val fit: Do
                 acceleration(rail.map { it.last() }),
             )
             val span = Span(curve, bottom, top, bounds, b - a)
-            span.verifies(span.at(a), span.at(b))
+            val start = span.at(a, null)
+            span.verifies(start, span.at(b, start.uv))
         }
     }
 
     private class Acceleration(val edge: Double, val low: Double, val high: Double)
-    private class End(val t: Double, val uv: Vec2, val gap: Double)
+    private class End(val t: Double, val uv: Vec2, val gap: Double, val baseGap: Gap)
 
     private inner class Span(val curve: Curve, val low: BSplineCurve, val high: BSplineCurve, val bound: Acceleration, val length: Double) {
-        fun at(t: Double): End {
+        fun at(t: Double, hint: Vec2?): End {
             val p = curve.point(t)
             stillWanted()
-            val raw = base.parameters(p)
+            val raw = hint?.let { base.parametersWithin(p, fit, it) } ?: base.parameters(p)
             val uv = Vec2(raw.x.coerceIn(base.spanU), raw.y.coerceIn(base.spanV))
             val bottom = low.point(t)
-            val gap = maxOf(p.distanceTo(bottom), base.point(uv).distanceTo(bottom), landing.point(uv).distanceTo(high.point(t)))
-            return End(t, uv, gap)
+            val top = high.point(t)
+            val baseGap = framedGap(uv, bottom, top)
+            val gap = maxOf(p.distanceTo(bottom), baseGap.low, baseGap.high)
+            return End(t, uv, gap, baseGap)
         }
 
         fun verifies(a: End, b: End): Boolean {
@@ -67,28 +87,37 @@ internal class RailCheck(private val landing: OffsetSurface, private val fit: Do
                 error > fit || !bound.edge.isFinite() -> false
                 within(error, (bound.edge + bound.low) * fraction * fraction) && witnessed(a, b) -> true
                 t <= a.t || t >= b.t || low.point(a.t) == low.point(b.t) -> false
-                else -> at(t).let { mid -> verifies(a, mid) && verifies(mid, b) }
+                else -> at(t, (a.uv + b.uv) * (1.0 / 2)).let { mid -> verifies(a, mid) && verifies(mid, b) }
             }
         }
 
         private fun witnessed(a: End, b: End): Boolean {
             val knots = u.cuts(a.uv.x, b.uv.x) + v.cuts(a.uv.y, b.uv.y)
+            if (knots.isEmpty()) return witnessedWhole(a, b)
             val cuts = listOf(0.0) + knots.sorted().distinct() + 1.0
-            return cuts.zipWithNext().all { (start, end) ->
-                val from = a.uv + (b.uv - a.uv) * start
-                val to = a.uv + (b.uv - a.uv) * end
-                val mid = (from + to) * 0.5
-                val chart = charts[u.spanAt(mid.x) to v.spanAt(mid.y)] ?: return false
-                val x = a.t + start * (b.t - a.t)
-                val y = a.t + end * (b.t - a.t)
-                val first = chart.end(from, low.point(x), high.point(x))
-                val last = chart.end(to, low.point(y), high.point(y))
-                val fraction = (y - x) / length
-                val surface = chart.acceleration(to - from, minOf(first.cross, last.cross))
-                val scale = fraction * fraction
-                within(maxOf(first.low, last.low), bound.low * scale + surface.first) &&
-                    within(maxOf(first.high, last.high), bound.high * scale + surface.second)
-            }
+            return cuts.zipWithNext().all { (start, end) -> witnessedPiece(a, b, start, end) }
+        }
+
+        private fun witnessedWhole(a: End, b: End): Boolean {
+            val mid = (a.uv + b.uv) * (1.0 / 2)
+            val chart = charts[u.spanAt(mid.x) to v.spanAt(mid.y)] ?: return false
+            val first = if (interiorToSpan(a.uv, chart.span)) a.baseGap else chart.end(a.uv, low.point(a.t), high.point(a.t))
+            val last = if (interiorToSpan(b.uv, chart.span)) b.baseGap else chart.end(b.uv, low.point(b.t), high.point(b.t))
+            val fraction = (b.t - a.t) / length
+            return chart.witnesses(a.uv, b.uv, first to last, fraction * fraction, bound)
+        }
+
+        private fun witnessedPiece(a: End, b: End, start: Double, end: Double): Boolean {
+            val from = a.uv + (b.uv - a.uv) * start
+            val to = a.uv + (b.uv - a.uv) * end
+            val mid = (from + to) * (1.0 / 2)
+            val chart = charts[u.spanAt(mid.x) to v.spanAt(mid.y)] ?: return false
+            val x = a.t + start * (b.t - a.t)
+            val y = a.t + end * (b.t - a.t)
+            val first = chart.end(from, low.point(x), high.point(x))
+            val last = chart.end(to, low.point(y), high.point(y))
+            val fraction = (y - x) / length
+            return chart.witnesses(from, to, first to last, fraction * fraction, bound)
         }
     }
 
@@ -101,14 +130,64 @@ internal class RailCheck(private val landing: OffsetSurface, private val fit: Do
     private class Gap(val low: Double, val high: Double, val cross: Double)
 
     private inner class Chart(private val patch: SpanPatch) {
+        val span: ParameterSpan get() = patch.span
         private val derivatives by lazy { patch.bounds(highest = 3) }
+        private var halvesU: Pair<Chart, Chart>? = null
+        private var halvesV: Pair<Chart, Chart>? = null
 
         fun end(uv: Vec2, low: Vec3, high: Vec3): Gap {
+            if (interiorToSpan(uv, patch.span)) return framedGap(uv, low, high)
             val values = patch.derivatives(uv.x, uv.y)
             val point = values[0][0]
             val normal = values[1][0] cross values[0][1]
             val top = point + normal * (landing.distance / normal.length)
             return Gap(low.distanceTo(point), high.distanceTo(top), normal.length)
+        }
+
+        fun witnesses(from: Vec2, to: Vec2, gaps: Pair<Gap, Gap>, scale: Double, bound: Acceleration): Boolean {
+            var cur = this
+            val along = to - from
+            val (first, last) = gaps
+            val cross = minOf(first.cross, last.cross)
+            val lowErr = maxOf(first.low, last.low)
+            val highErr = maxOf(first.high, last.high)
+            var prevFirst = Double.POSITIVE_INFINITY
+            var prevSecond = Double.POSITIVE_INFINITY
+            while (true) {
+                val surface = cur.acceleration(along, cross)
+                if (within(lowErr, bound.low * scale + surface.first) &&
+                    within(highErr, bound.high * scale + surface.second)
+                ) {
+                    return true
+                }
+                if (surface.first > prevFirst / 2 && surface.second > prevSecond / 2) return false
+                prevFirst = surface.first
+                prevSecond = surface.second
+                cur = cur.childFor(from, to) ?: return false
+            }
+        }
+
+        private fun childFor(from: Vec2, to: Vec2): Chart? {
+            val s = patch.span
+            val du = s.toU - s.fromU
+            val dv = s.toV - s.fromV
+            val reach = maxOf(abs(to.x - from.x), abs(to.y - from.y))
+            val sideU = if (du > reach) halfSide(from.x, to.x, s.fromU, s.middleU, s.toU) else 0
+            val sideV = if (dv > reach) halfSide(from.y, to.y, s.fromV, s.middleV, s.toV) else 0
+            return when {
+                sideU != 0 && (sideV == 0 || du >= dv) -> split(alongU = true, sideU < 0)
+                sideV != 0 -> split(alongU = false, sideV < 0)
+                else -> null
+            }
+        }
+
+        private fun split(alongU: Boolean, firstHalf: Boolean): Chart {
+            val pair = if (alongU) {
+                halvesU ?: patch.halved(true).let { (a, b) -> Chart(a) to Chart(b) }.also { halvesU = it }
+            } else {
+                halvesV ?: patch.halved(false).let { (a, b) -> Chart(a) to Chart(b) }.also { halvesV = it }
+            }
+            return if (firstHalf) pair.first else pair.second
         }
 
         fun acceleration(along: Vec2, cross: Double): Pair<Double, Double> {
@@ -164,4 +243,11 @@ private fun acceleration(a: Double, b: Double, curve: BSplineCurve): Double {
     val second = (0 until p - 1).maxOfOrNull { (dg[it + 1] - dg[it]).length * scale(it, 2) } ?: 0.0
     val weight = (0 until p - 1).maxOfOrNull { abs(dw[it + 1] - dw[it]) * scale(it, 2) } ?: 0.0
     return (second + 2 * speed * rate + reach * weight) / w.min()
+}
+
+private fun halfSide(a: Double, b: Double, lo: Double, mid: Double, hi: Double): Int = when {
+    mid <= lo || mid >= hi -> 0
+    a <= mid && b <= mid -> -1
+    a >= mid && b >= mid -> 1
+    else -> 0
 }

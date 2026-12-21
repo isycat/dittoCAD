@@ -70,7 +70,6 @@ import dittocad.kernel.topology.holds
 import dittocad.kernel.topology.over
 import kotlin.math.abs
 import kotlin.math.sqrt
-import kotlin.math.ulp
 import dittocad.kernel.geometry.CROSSING as FOLLOWED_ALONE
 
 /**

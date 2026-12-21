@@ -2,6 +2,7 @@ package dittocad.kernel.geometry
 
 import dittocad.kernel.diagnostics.stillWanted
 import dittocad.kernel.diagnostics.tried
+import dittocad.kernel.diagnostics.wanting
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -30,14 +31,22 @@ import kotlin.math.abs
  * the quadric comes near its border, or some piece is neither of the two at the smallest size a cell of the region has,
  * as where the surfaces touch elsewhere: the pair is then traced in space ([tracedBranches]).
  */
-internal fun splineQuadricBranches(a: Surface, b: Surface, region: Aabb, past: Double? = null): SurfaceIntersection.Curves? {
+internal fun splineQuadricBranches(
+    a: Surface,
+    b: Surface,
+    region: Aabb,
+    past: Double? = null,
+    going: () -> Boolean = { true },
+): SurfaceIntersection.Curves? {
     val bends = SplineQuadricBends.of(a, b) ?: return null
     val spline = a as? BSplineSurface ?: b as BSplineSurface
     val meeting = Meeting(a, b)
     val closed = closedOn(meeting, region)
     val corners = spline.cornerParameters().zip(spline.corners())
     if (closed.any { at -> corners.none { it.second == at } }) return null
-    return tried { InParameters(meeting, spline, bends, region, past, corners.filter { it.second in closed }).curves() }.also {
+    return tried {
+        wanting(going) { InParameters(meeting, spline, bends, region, past, corners.filter { it.second in closed }).curves() }
+    }.also {
         if (it == null) SplineQuadricWork.unsettled++ else SplineQuadricWork.settled++
     }
 }
@@ -268,6 +277,7 @@ private class InParameters(
      * a trace's work.
      */
     private fun clearPastBorder(piece: CrossingPiece): Boolean {
+        stillWanted()
         val box = piece.patch.hull()
         return when {
             !onBorder(piece.patch.span) || !box.overlaps(bounds, outTo) -> true
@@ -347,6 +357,7 @@ private class InParameters(
         if (piece.size <= width) return listOf(Pair(from, to))
         val spans = ArrayList<Pair<Double, Double>>()
         fun visit(patch: SpanPatch, low: Double, high: Double) {
+            stillWanted()
             if (low >= to || high <= from || !patch.hull().overlaps(bounds)) return
             val middle = (low + high) / 2
             val (u, v) = patch.netLengths()
@@ -378,28 +389,49 @@ private class InParameters(
         val knotOn = { s: Double, side: Int?, near: Double? -> knotAt(piece, alongU, s, side?.toDouble() ?: rootAlong(c, s, near)) }
         val longest = minOf(PIECE_BEND / (piece.bend * ARC_PER_CHORD), reach * Marcher.FIRST_STEP)
         val knots = ArrayList<ArcKnot>()
-        var failed = false
-        fun fill(s0: Double, k0: ArcKnot, s1: Double, k1: ArcKnot) {
-            val middle = (s0 + s1) / 2
-            val mid = if (middle > s0 && middle < s1) knotOn(middle, null, (k0.t + k1.t) / 2) else null
-            if (mid != null && !proven(k0, mid, k1, longest)) {
-                fill(s0, k0, middle, mid)
-                knots += mid
-                fill(middle, mid, s1, k1)
-            } else if (mid == null && k0.point.distanceTo(k1.point) > longest) {
-                failed = true
-            }
-        }
         val (first, last) = knotOn(from, start.side, null) to knotOn(to, end.side, null)
         knots += first
+        var failed = false
         for ((low, high) in spansOf(piece, alongU, from, to)) {
             val a = if (low == from) first else knotOn(low, null, null).also { knots += it }
             val b = if (high == to) last else knotOn(high, null, null)
-            fill(low, a, high, b)
+            if (!fillArc(low to a, high to b, longest, knotOn, knots)) {
+                failed = true
+                break
+            }
             if (high != to) knots += b
         }
         knots += last
         return completedArc(knots, piece.bend, failed)
+    }
+
+    private fun fillArc(
+        start: Pair<Double, ArcKnot>,
+        end: Pair<Double, ArcKnot>,
+        longest: Double,
+        knotOn: (Double, Int?, Double?) -> ArcKnot,
+        knots: MutableList<ArcKnot>,
+    ): Boolean {
+        stillWanted()
+        val (s0, k0) = start
+        val (s1, k1) = end
+        val middle = (s0 + s1) / 2
+        val mid = if (middle > s0 && middle < s1) knotOn(middle, null, (k0.t + k1.t) / 2) else null
+        return when {
+            mid == null -> k0.point.distanceTo(k1.point) <= longest
+            proven(k0, mid, k1, longest) -> true
+            cannotSubdivide(k0, mid, k1) -> false
+            !fillArc(start, middle to mid, longest, knotOn, knots) -> false
+            else -> {
+                knots += mid
+                fillArc(middle to mid, end, longest, knotOn, knots)
+            }
+        }
+    }
+
+    private fun cannotSubdivide(k0: ArcKnot, mid: ArcKnot, k1: ArcKnot): Boolean {
+        val span = maxOf(k0.point.distanceTo(k1.point), k0.point.distanceTo(mid.point), mid.point.distanceTo(k1.point))
+        return span <= smallest || listOf(k0, mid, k1).any { it.across.length == 0.0 }
     }
 
     private fun completedArc(knots: List<ArcKnot>, bend: Double, failed: Boolean): Arc? =
@@ -645,6 +677,7 @@ private class Joined(private val arcs: List<Arc>, private val spline: BSplineSur
  * halved to the last digit. Null where a stretch no longer than [shortest] is still not told.
  */
 private fun roots(b: DoubleArray, r: Double, shortest: Double, from: Double, to: Double): List<Double>? {
+    stillWanted()
     val changes = (1 until b.size).count { (b[it] < 0.0) != (b[it - 1] < 0.0) }
     val middle = (from + to) / 2
     return when {
@@ -678,21 +711,31 @@ private fun signChange(b: DoubleArray, near: Double? = null): Double {
     var x = near?.takeIf { it > low && it < high } ?: ((low + high) / 2)
     var (step, before) = (high - low) to (high - low)
     while (true) {
+        stillWanted()
         valueAndSlope(b, x, work)
         val (value, slope) = work[0] to work[1]
-        if (value == 0.0) return x
+        if (!value.isFinite() || value == 0.0) return x
+        val (prevLow, prevHigh) = low to high
         if ((value < 0.0) == lowNegative) low = x else high = x
         val middle = (low + high) / 2
-        if (middle <= low || middle >= high) return x
-        val newton = x - value / slope
-        // A slope of nought sends Newton's step to an infinity, outside.
-        val within = newton > low && newton < high
-        val next = if (within && abs(2 * value) <= abs(before * slope)) newton else middle
+        if (bracketDone(low, high, prevLow, prevHigh, middle)) return x
+        val next = rtsafeStep(low to high, x, value to slope, before, middle)
         before = step
         step = abs(next - x)
-        if (next == x) return x
+        if (!next.isFinite() || next == x) return x
         x = next
     }
+}
+
+private fun bracketDone(low: Double, high: Double, prevLow: Double, prevHigh: Double, middle: Double): Boolean =
+    !middle.isFinite() || middle <= low || middle >= high || (low == prevLow && high == prevHigh)
+
+private fun rtsafeStep(bracket: Pair<Double, Double>, x: Double, at: Pair<Double, Double>, before: Double, middle: Double): Double {
+    val (value, slope) = at
+    // A slope of nought sends Newton's step to an infinity, outside.
+    val newton = x - value / slope
+    val within = newton > bracket.first && newton < bracket.second
+    return if (within && abs(2 * value) <= abs(before * slope)) newton else middle
 }
 
 /**

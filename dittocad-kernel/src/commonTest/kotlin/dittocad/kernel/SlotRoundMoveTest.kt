@@ -12,6 +12,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 private const val HALF_WIDTH = 12.5
@@ -48,5 +49,22 @@ class SlotRoundMoveTest {
             val wanted = slotted.properties.volume + (section(HALF_WIDTH) - section(HALF_WIDTH - by)) * LENGTH
             assertTrue(abs(moved.properties.volume - wanted) <= wanted * 1e-9, "by $by: ${moved.properties.volume}, $wanted")
         }
+    }
+
+    /** A convex 180° slot end pushed inward past its radius and flanks cuts back cleanly along its parallel walls. */
+    @Test
+    fun aConvexSlotEndPushedInPastItsRadiusCutsBackAlongItsParallelWalls() {
+        val radius = 1.0
+        val height = 4.0
+        val push = 2.0
+        val plate = Solids.box(Vec3(10.0, 10.0, height), "plate", Frame(Vec3(-5.0, -10.0, 0.0), Vec3.X, Vec3.Y)).orThrow()
+        val neck = Solids.box(Vec3(2.0 * radius, 2.0, height), "neck", Frame(Vec3(-radius, -1.0, 0.0), Vec3.X, Vec3.Y)).orThrow()
+        val end = Solids.cylinder(radius, height, "end", Frame(Vec3(0.0, 1.0, 0.0), Vec3.X, Vec3.Y)).orThrow()
+        val body = Booleans.union(plate, Booleans.union(neck, end).orThrow()).orThrow()
+        val tip = body.faces.single { it.surface is Cylinder }
+        val moved = Shells.moveFace(body, tip.name, -push).let { assertIs<Outcome.Done<Body>>(it, "$it") }.value
+        val wanted = body.properties.volume - 2.0 * radius * height * push
+        assertNear(wanted, checkedProperties(moved).volume, relative = 1e-6, what = "cut back past radius")
+        assertNotNull(moved.faceCalled(tip.name), "the shifted slot end keeps its name")
     }
 }

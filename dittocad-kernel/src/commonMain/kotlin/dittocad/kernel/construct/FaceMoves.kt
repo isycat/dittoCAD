@@ -3,6 +3,7 @@ package dittocad.kernel.construct
 import dittocad.kernel.boolean.coincident
 import dittocad.kernel.boolean.runOnReach
 import dittocad.kernel.boolean.withWallsRunOnBeside
+import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.FailureException
 import dittocad.kernel.diagnostics.FailureKind
@@ -16,6 +17,8 @@ import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.OffsetSurface
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
@@ -26,6 +29,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.facesCalledAny
 import dittocad.kernel.topology.over
 import dittocad.kernel.topology.reachable
 import dittocad.numbers.Message
@@ -46,7 +50,7 @@ internal object FaceMoves {
                 val laid = ready.laid(body, reach) { body.withWallsRunOnBeside(face, tolerance, reach) }
                 // A round that fills the whole way between two walls moves with them ([slotRound]).
                 if (slotRound(laid, face, tolerance.over(laid))) {
-                    movedAlone(laid, face, distance, tolerance, going, chain = true)
+                    movedSlot(Move(laid, face, distance, tolerance, going), ready)
                 } else {
                     movedSo(Move(laid, face, distance, tolerance, going), ready)
                 }
@@ -115,11 +119,18 @@ internal object FaceMoves {
 
     private fun Move.allowsCurvedSlab(picked: Face, refused: FailureException): Boolean {
         val failure = refused.failure
+        val emptyInterior = failure.isEmptyInteriorFault()
         val blockedMessage = failure.message.startsWith(FACE_CLOSES) || "opens a hole through the solid" in failure.message
-        if (failure.trace != null || picked.ofNoArea() || blockedMessage) return false
-        if (failure.kind == FailureKind.INVALID_INPUT && picked.surface !is BSplineSurface) return false
-        return Rounds.roundOf(body, face, tolerance.over(body))?.takeUnless { it.arc.sweep.isNaN() } == null
+        val blockedFault = failure.trace != null && !emptyInterior
+        if (blockedFault || picked.ofNoArea() || blockedMessage) return false
+        if (failure.kind == FailureKind.INVALID_INPUT && (picked.surface is Plane || AROUND in failure.message)) return false
+        val round = Rounds.roundOf(body, face, tolerance.over(body))?.takeUnless { it.arc.sweep.isNaN() }
+        return round == null || failure.kind == FailureKind.UNSUPPORTED_GEOMETRY || emptyInterior
     }
+
+    private fun Failure.isEmptyInteriorFault(): Boolean = trace != null &&
+        "NoSuchElementException, List is empty" in message &&
+        "notPassedThrough" in trace
 
     private fun Move.steppedPlane(unsupported: Boolean): Body? {
         if (!unsupported || body.faceCalled(face)?.surface !is Plane) return null
@@ -326,7 +337,9 @@ internal object FaceMoves {
         // A pipe read with no arc has no sweep to say how far its middle lies from its edges: it is moved as a face.
         Rounds.roundOf(body, face, tolerance.over(body))?.takeUnless { it.arc.sweep.isNaN() }?.let { round ->
             val radius = round.radiusMovedBy(distance)
-            if (radius <= tolerance.linear) return closed(body, round, tolerance)
+            if (radius <= tolerance.linear) {
+                return steppedSmoothRound(move, round) ?: closed(body, round, tolerance)
+            }
             joinedGroove(move, round, radius)?.let { return it }
             BoreRow(body, radius, tolerance.over(body)).grown(round)?.let { return grown(body, round, radius, Outcome.Done(it)) }
             val resized = Rounds.resize(body, setOf(face), radius, tolerance)
@@ -338,6 +351,23 @@ internal object FaceMoves {
             return grown(body, round, radius, chosen)
         }
         ClosingRings(body, tolerance).moved(face, distance) ?: alongWalls(move, ready)
+    }
+
+    /**
+     * [move] made by stepping [round] radially where closing the round would tear smooth end transitions into faces
+     * outside the round's chain and sides, and the cylinder's moved radius stays positive.
+     */
+    private fun steppedSmoothRound(move: Move, round: Round): Body? = with(move) {
+        val fit = tolerance.over(body)
+        val picked = body.faceCalled(face) ?: return null
+        val surface = picked.surface as? Cylinder ?: return null
+        val movedRadius = surface.radius + if (picked.forward) distance else -distance
+        if (movedRadius <= fit.linear) return null
+        val outside = round.chain + round.sides.first + round.sides.second
+        val smoothEnd = picked.edges.any { edge ->
+            body.facesOn(edge).any { other -> other !== picked && other.name !in outside && smoothAlong(edge, picked, other, fit) }
+        }
+        return if (smoothEnd) outcomeOf { RadialStep(body, picked, tolerance).moved(distance) }.orNull() else null
     }
 
     private fun joinedGroove(move: Move, round: Round, radius: Double): Body? = with(move) {
@@ -370,7 +400,7 @@ internal object FaceMoves {
         // the chamfer's refusal names what stood in its way.
         // A round that tapers to nothing between two flat faces, where it cannot be offset, slides along the line they
         // meet on ([TaperedRounds]).
-        made.orNull() ?: around?.orNull() ?: betweenPlanes(move)
+        made.orNull() ?: around?.orNull() ?: (if (ready.originalOutline) withSmoothPlanes(move, made) else null) ?: betweenPlanes(move)
             ?: otherwise(move, ready, withBoth(recut ?: made, around))
     }
 
@@ -380,6 +410,33 @@ internal object FaceMoves {
             RoundSupport(body, tolerance).moved(face, distance)?.let { return Outcome.Done(it) }
         }
         made
+    }
+
+    /**
+     * [move] made by carrying flat faces that meet a cone or cylinder smoothly along a straight ruling by the same
+     * distance: the shared normal is constant along a ruling, so moving both keeps their tangency exact.
+     */
+    private fun withSmoothPlanes(move: Move, made: Outcome<Body>): Body? = with(move) {
+        val failure = (made as? Outcome.Failed)?.failure ?: return null
+        if (failure.kind != FailureKind.UNSUPPORTED_GEOMETRY || OffsetMove.SMOOTH_DIFFERENT !in failure.message) return null
+        val fit = tolerance.over(body)
+        val picked = body.faceCalled(face) ?: return null
+        if (picked.surface !is Cone && picked.surface !is Cylinder) return null
+        val pieces = piecesOf(body, picked, fit)
+        val smoothNeighbors = body.facesCalledAny(pieces).flatMap { piece ->
+            piece.edges.flatMap { edge ->
+                body.facesOn(edge).filter { other -> other.name !in pieces && smoothAlong(edge, piece, other, fit) }.map { edge to it }
+            }
+        }
+        val onlyRulingPlanes = smoothNeighbors.isNotEmpty() &&
+            smoothNeighbors.all { (edge, other) -> edge.curve is Line && other.surface is Plane }
+        if (!onlyRulingPlanes) return null
+        val carried = pieces + smoothNeighbors.mapTo(LinkedHashSet()) { it.second.name }
+        val offset = OffsetMove({ if (it.name in carried) distance else 0.0 }, tolerance, flips = true, merges = true)
+        val mover = SmoothNeighbours.around(body, offset, offset, emptySet(), fit)
+        whileWanted(going)
+        return outcomeOf { Resurfacing(body, mover, tolerance, going = going).result() }.orNull()
+            ?.takeIf { BodyCheck.findingsSince(it, listOf(body), fit).isEmpty() }
     }
 
     private fun betweenPlanes(move: Move): Body? = with(move) {
@@ -505,6 +562,19 @@ internal object FaceMoves {
     fun besideRounds(body: Body, face: FaceName, tolerance: Tolerance): Boolean =
         Rounds.withSwept(body, tolerance.over(body)).any { face in it.sides.first || face in it.sides.second }
 
+    private fun movedSlot(move: Move, ready: Ready): Body = with(move) {
+        val sign = if (distance < 0.0) -1.0 else 1.0
+        when (val direct = tryDirect(move, chain = true)) {
+            is Outcome.Done -> direct.value
+            is Outcome.Failed -> unrounded(move, ready)?.orNull()
+                ?: if (ready.beside { besideRounds(body, face, tolerance) }) {
+                    throw FailureException(direct.failure)
+                } else {
+                    walked(FaceWalk(body, face, sign, tolerance, going, chain = true), distance, direct.failure)
+                }
+        }
+    }
+
     /**
      * [body] with [face] moved [distance] as its faces lie, fillets and all: in one move, or where that is refused,
      * through each change in how its faces meet in turn ([FaceWalk]).
@@ -516,16 +586,46 @@ internal object FaceMoves {
         tolerance: Tolerance,
         going: () -> Boolean,
         chain: Boolean = false,
-    ): Body {
+    ): Body = when (val direct = tryDirect(Move(body, face, distance, tolerance, going), chain)) {
+        is Outcome.Done -> direct.value
+        is Outcome.Failed -> walked(
+            FaceWalk(body, face, if (distance < 0.0) -1.0 else 1.0, tolerance, going, chain),
+            distance,
+            direct.failure,
+        )
+    }
+
+    private fun tryDirect(move: Move, chain: Boolean): Outcome<Body> = with(move) {
         whileWanted(going)
         val sign = if (distance < 0.0) -1.0 else 1.0
-        val move = moverOf(body, face, sign, tolerance, chain)(abs(distance))
-        return when (val direct = outcomeOf { Resurfacing(body, move, tolerance, going = going).result() }) {
-            is Outcome.Done -> direct.value
-            is Outcome.Failed ->
-                walked(FaceWalk(body, face, sign, tolerance, going, chain), distance, direct.failure)
+        val span = abs(distance)
+        val surfaceMove = moverOf(body, face, sign, tolerance, chain)(span)
+        val kept = body.walkAmong.of(FaceWalk.Walked(face, sign, tolerance, chain)) { FaceWalk.Kept() }
+        when (val opened = outcomeOf { Resurfacing(body, surfaceMove, tolerance, going = going) }) {
+            is Outcome.Failed -> {
+                kept.asked(span to FaceWalk.Ask.SETTLES) { false }
+                val foldedSpline = opened.failure.message == OffsetMove.FOLDS &&
+                    body.faceCalled(face)?.surface.let { it is BSplineSurface || it is OffsetSurface }
+                if (foldedSpline) throw FailureException(opened.failure)
+                Outcome.Failed(opened.failure)
+            }
+            is Outcome.Done -> finishDirect(opened.value, kept, span, distance)
         }
     }
+
+    private fun finishDirect(resurfacing: Resurfacing, kept: FaceWalk.Kept, span: Double, distance: Double): Outcome<Body> =
+        when (val built = outcomeOf { resurfacing.result() }) {
+            is Outcome.Done -> built
+            is Outcome.Failed -> {
+                val settles = outcomeOf { resurfacing.settles() }.orNull() ?: false
+                kept.asked(span to FaceWalk.Ask.SETTLES) { settles }
+                if (settles) {
+                    if (built.failure.message == FACE_CLOSES) closes(built.failure, span, distance)
+                    throw FailureException(built.failure)
+                }
+                built
+            }
+        }
 
     /**
      * How a move of [face] of [body] along its outward normal, out for a [sign] of 1 and in for -1, gives each face its
@@ -546,11 +646,18 @@ internal object FaceMoves {
             }
         }
         val rolled by lazy { if (way == null) roundsBeside(body, pieces, tolerance.over(body)) else emptyList() }
+        val foldCache = OffsetMove.FoldCache()
         return { by ->
             if (way != null && by != 0.0 && whole.size + anew.size > 1) {
                 ShiftMove(whole, way * by, tolerance.over(body), body.bounds.size.length, anew = anew)
             } else {
-                val offset = OffsetMove({ if (it.name in pieces) sign * by else 0.0 }, tolerance, flips = true, merges = true)
+                val offset = OffsetMove(
+                    { if (it.name in pieces) sign * by else 0.0 },
+                    tolerance,
+                    flips = true,
+                    merges = true,
+                    foldCache = foldCache,
+                )
                 val inner = if (by != 0.0 && rolled.isNotEmpty()) OffsetAnew(offset, rolled, tolerance.over(body)) else offset
                 // The faces that run smoothly into the pieces are carried along with them where they meet.
                 if (by == 0.0) inner else SmoothNeighbours.around(body, inner, offset, rolled.map { it.face }.toSet(), tolerance.over(body))

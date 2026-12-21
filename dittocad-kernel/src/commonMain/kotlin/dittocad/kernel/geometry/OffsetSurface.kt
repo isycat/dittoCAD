@@ -8,7 +8,6 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
-import kotlin.math.sqrt
 
 /**
  * The points [distance] along the natural normal of [base] from each of its points, on the base's own parameters: a
@@ -21,31 +20,45 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
 
     override val periodV: Double? get() = base.periodV
 
-    override fun point(uv: Vec2): Vec3 = jet?.takeIf { it.first == uv }?.second
-        ?.let { at -> (at.du cross at.dv).takeIf { it.length > crossFloor }?.let { at.point + it.normalized() * distance } }
+    override fun point(uv: Vec2): Vec3 = evaluated?.takeIf { it.uv == uv }?.point
         ?: (base.point(uv) + base.normal(uv) * distance)
 
-    /** The base at the parameters the offset's derivatives were last asked at: its point there is most often asked for next. */
-    private var jet: Pair<Vec2, BSplineSurface.Curved>? = null
+    /** The offset's point, derivatives, normal and base point at the parameters last evaluated ([evaluated]). */
+    private var evaluated: Evaluated? = null
 
     /** The base's normal, turned where the offset has passed a centre of curvature one way and not the other. */
-    override fun normal(uv: Vec2): Vec3 = base.normal(uv) * side(uv)
+    override fun normal(uv: Vec2): Vec3 = evaluated(uv).normal
 
     /**
      * The nearest of the points a step search on the offset itself settles on from the nearest of a spread of its points
      * and from the base's nearest point. Every point where the offset's distance is least is one where its base's is
      * least, most or neither, the two running square to the same normal: past a centre of curvature it is not the least.
      */
-    override fun parameters(p: Vec3): Vec2 = known.firstOrNull { it.first == p }?.second ?: searched(p).also { known(p, it) }
+    override fun parameters(p: Vec3): Vec2 {
+        knownAt(p)?.let { return it }
+        val key = OffsetQuery(this, p)
+        offsetParameters.get()[key]?.let { uv ->
+            keepRecent(p, uv)
+            return uv
+        }
+        return searched(p).also { known(p, it) }
+    }
 
     private fun searched(p: Vec3): Vec2 {
         val seed = base.movedSpread.nearest(p, distance)
         // A point the steps from the spread's nearest settle on within the tolerance of [p] is its foot: the base is not
         // searched whole as well, two whole searches of each point asked of a cup's offset walls.
-        // Off the offset, the steps from the seed are kept, not taken again beside those from the base's nearest.
+        // Where [p] lies on the base itself at that foot, searching the base again yields the same foot.
         val fromSeed = seed?.let { refined(it, p) }
-        if (fromSeed != null && point(fromSeed).distanceTo(p) <= Tolerance.DEFAULT.linear) return fromSeed
-        return listOfNotNull(fromSeed, refined(base.parameters(p), p)).minBy { point(it).distanceTo(p) }
+        val atSeed = fromSeed?.let(::evaluated)
+        val within = Tolerance.DEFAULT.linear
+        if (atSeed != null && (atSeed.point.distanceTo(p) <= within || atSeed.basePoint.distanceTo(p) <= within)) {
+            return fromSeed
+        }
+        val baseUv = if (fromSeed != null) base.parametersNear(p, fromSeed, within, hint = true) else base.parameters(p)
+        val fromBase = refined(baseUv, p)
+        if (atSeed == null) return fromBase
+        return if (atSeed.point.distanceTo(p) <= evaluated(fromBase).point.distanceTo(p)) fromSeed else fromBase
     }
 
     /**
@@ -54,8 +67,9 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
      * a moved face asked a whole search, the base's spread and its dips, for each of its hundreds of points, each move of
      * a range anew: gigabytes for one pick. Else as [parameters] finds them.
      */
-    internal fun parametersNear(p: Vec3, near: Vec2, within: Double): Vec2 = known.firstOrNull { it.first == p }?.second
-        ?: refined(near, p).takeIf { point(it).distanceTo(p) <= within }?.also { known(p, it) }
+    internal fun parametersNear(p: Vec3, near: Vec2, within: Double): Vec2 = knownAt(p)
+        ?: offsetParameters.get()[OffsetQuery(this, p)]?.also { keepRecent(p, it) }
+        ?: refined(near, p).takeIf { evaluated(it).point.distanceTo(p) <= within }?.also { known(p, it) }
         ?: parameters(p)
 
     /**
@@ -70,33 +84,44 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
         if (point(uv).distanceTo(p) <= Tolerance.DEFAULT.linear) known(p, uv)
     }
 
-    /** The last [KNOWN] points whose parameters were found, with them: a step along a curve asks after its two ends in turn. */
-    private var known: List<Pair<Vec3, Vec2>> = emptyList()
+    // The last [KNOWN] points whose parameters were found, kept in fixed slots to avoid allocating per lookup.
+    private val knownPoints = arrayOfNulls<Vec3>(KNOWN)
+    private val knownUvs = arrayOfNulls<Vec2>(KNOWN)
+    private var knownNext = 0
+
+    private fun knownAt(p: Vec3): Vec2? {
+        for (i in 0 until KNOWN) if (knownPoints[i] == p) return knownUvs[i]
+        return null
+    }
+
+    private fun keepRecent(p: Vec3, uv: Vec2) {
+        knownPoints[knownNext] = p
+        knownUvs[knownNext] = uv
+        knownNext = (knownNext + 1) % KNOWN
+    }
 
     /** [p] has the parameters [uv], found here or as the offset's point there: asked after next, they are not searched for. */
     internal fun known(p: Vec3, uv: Vec2) {
-        known = (listOf(p to uv) + known).take(KNOWN)
+        val kept = offsetParameters.get()
+        val key = OffsetQuery(this, p)
+        val cached = kept[key]
+        if (cached != null) {
+            keepRecent(p, cached)
+            return
+        }
+        keepRecent(p, uv)
+        kept[key] = uv
     }
 
-    override fun signedDistance(p: Vec3): Double = parameters(p).let { (p - point(it)) dot normal(it) }
+    override fun signedDistance(p: Vec3): Double = parameters(p).let { uv -> evaluated(uv).let { (p - it.point) dot it.normal } }
 
     /** The base's derivatives and its normal's: the normal of unit length turns square to itself. */
-    override fun derivatives(uv: Vec2): Pair<Vec3, Vec3> {
-        val at = jet?.takeIf { it.first == uv }?.second ?: base.curved(uv).also { jet = uv to it }
-        val cross = at.du cross at.dv
-        val length = cross.length
-        if (length == 0.0) return at.du to at.dv
-        val normal = cross / length
-        val turning = { change: Vec3 -> (change - normal * (change dot normal)) / length }
-        val turnU = turning((at.duu cross at.dv) + (at.du cross at.duv))
-        val turnV = turning((at.duv cross at.dv) + (at.du cross at.dvv))
-        return at.du + turnU * distance to at.dv + turnV * distance
-    }
+    override fun derivatives(uv: Vec2): Pair<Vec3, Vec3> = evaluated(uv).let { it.du to it.dv }
 
     override fun uRate(uv: Vec2, tangent: Vec3): Double {
-        val (du, dv) = derivatives(uv)
-        val normal = du cross dv
-        return ((tangent cross dv) dot normal) / (normal dot normal)
+        val at = evaluated(uv)
+        val normal = at.du cross at.dv
+        return ((tangent cross at.dv) dot normal) / (normal dot normal)
     }
 
     override fun scan(level: Double): Scan =
@@ -124,9 +149,10 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
         val along = (p - at.point) dot normal
         val seen = turn * (Square(1.0, 0.0, 0.0, 1.0) + turn * along).inverse() * metric.inverse()
         val sides = listOf(at.du, at.dv)
+        val turnSign = if ((evaluated(uv).normal dot normal) < 0.0) -1.0 else 1.0
         return listOf(0 to 0, 0 to 1, 1 to 0, 1 to 1).fold(Matrix3.ZERO) { sum, (i, j) ->
             sum + Matrix3.outer(sides[i], sides[j]) * seen[i, j]
-        } * side(uv)
+        } * turnSign
     }
 
     /** A box holding the whole surface: its base's, grown by the distance every way. */
@@ -140,17 +166,17 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
         base.pointSides.map { Closing(it.level, point(Vec2(base.spanU.start, it.level)), it.highest) }
     }
 
-    /** The offsets of its base's smooth pieces. */
-    internal val smoothPieces: List<OffsetSurface> get() = base.smoothPieces.map { OffsetSurface(it, distance) }
+    /** The offsets of its base's smooth pieces, kept once built so each piece keeps its computed bends. */
+    internal val smoothPieces: List<OffsetSurface> by lazy {
+        val pieces = base.smoothPieces
+        if (pieces.size <= 1) listOf(this) else pieces.map { OffsetSurface(it, distance) }
+    }
 
     /** Whether the segment from [origin] along unit [direction] for [length] may come within [margin] of the surface. */
     internal fun mayMeet(origin: Vec3, direction: Vec3, length: Double, margin: Double): Boolean =
         base.piecesMet(origin, direction, length, margin + abs(distance)).isNotEmpty()
 
     private fun grown(box: Aabb): Aabb = abs(distance).let { Vec3(it, it, it) }.let { Aabb(box.min - it, box.max + it) }
-
-    /** -1 where the offset's derivatives cross against the base's normal, past a centre of curvature one way, else 1. */
-    private fun side(uv: Vec2): Double = derivatives(uv).let { (du, dv) -> if (((du cross dv) dot base.normal(uv)) < 0.0) -1.0 else 1.0 }
 
     /** How sharply the offset bends, proven: its base's bends offset ([SurfaceBends.offset]). */
     internal val bends: SurfaceBends by lazy { base.bends.offset(distance) }
@@ -164,6 +190,39 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
     internal val steps: Long get() = stepped.count
 
     private val stepped = WorkCounted()
+
+    /** Computes point, derivatives, normal and base point at [uv] in one second-order evaluation of [base]. */
+    private fun evaluated(uv: Vec2): Evaluated {
+        evaluated?.takeIf { it.uv == uv }?.let { return it }
+        val scratch = offsetCurvedScratch.get()
+        base.framed(uv.x, uv.y, scratch, secondOrder = true)
+        val basePoint = Vec3(scratch[CurvedAt.POINT], scratch[CurvedAt.POINT + 1], scratch[CurvedAt.POINT + 2])
+        val bdu = Vec3(scratch[CurvedAt.ALONG_U], scratch[CurvedAt.ALONG_U + 1], scratch[CurvedAt.ALONG_U + 2])
+        val bdv = Vec3(scratch[CurvedAt.ALONG_V], scratch[CurvedAt.ALONG_V + 1], scratch[CurvedAt.ALONG_V + 2])
+        val cross = bdu cross bdv
+        val length = cross.length
+        val baseNormal = if (length > crossFloor) cross / length else base.normal(uv)
+        val point = basePoint + baseNormal * distance
+        val du: Vec3
+        val dv: Vec3
+        if (length == 0.0) {
+            du = bdu
+            dv = bdv
+        } else {
+            val bduu = Vec3(scratch[CurvedAt.UU], scratch[CurvedAt.UU + 1], scratch[CurvedAt.UU + 2])
+            val bduv = Vec3(scratch[CurvedAt.UV], scratch[CurvedAt.UV + 1], scratch[CurvedAt.UV + 2])
+            val bdvv = Vec3(scratch[CurvedAt.VV], scratch[CurvedAt.VV + 1], scratch[CurvedAt.VV + 2])
+            val unit = cross / length
+            val cu = (bduu cross bdv) + (bdu cross bduv)
+            val cv = (bduv cross bdv) + (bdu cross bdvv)
+            val turnU = (cu - unit * (cu dot unit)) / length
+            val turnV = (cv - unit * (cv dot unit)) / length
+            du = bdu + turnU * distance
+            dv = bdv + turnV * distance
+        }
+        val normal = if (((du cross dv) dot baseNormal) < 0.0) -baseNormal else baseNormal
+        return Evaluated(uv, basePoint, point, du, dv, normal).also { evaluated = it }
+    }
 
     /**
      * Gauss–Newton steps on the offset from [start] towards the foot of [p], held within the base's parameters, until a
@@ -182,22 +241,27 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
         var pinsBefore = Held.NONE
         repeat(NEAREST_STEPS) {
             stepped.add()
-            val (du, dv) = derivatives(uv)
-            val at = point(uv)
-            val miss = p - at
-            val (a, b, c) = Triple(du dot du, du dot dv, dv dot dv)
+            val frame = evaluated(uv)
+            val du = frame.du
+            val dv = frame.dv
+            val at = frame.point
+            val mx = p.x - at.x
+            val my = p.y - at.y
+            val mz = p.z - at.z
+            val a = du.x * du.x + du.y * du.y + du.z * du.z
+            val b = du.x * dv.x + du.y * dv.y + du.z * dv.z
+            val c = dv.x * dv.x + dv.y * dv.y + dv.z * dv.z
             val determinant = a * c - b * b
-            val (r, s) = (miss dot du) to (miss dot dv)
-            val whole = Vec2(uv.x + (c * r - b * s) / determinant, uv.y + (a * s - b * r) / determinant)
-            // A step out past a side the point already stands on is held there: the whole step, cut back to the side, leaves
-            // the other parameter where the step across set it.
-            val pins = pinned(uv, whole)
-            val to = Vec2(if (pins.u) uv.x else whole.x, if (pins.v) uv.y else whole.y)
-            val step = to - uv
-            // How far the miss lies off square to the offset, in parts of the derivatives' lengths; held at a side, how far the
-            // step along it still goes: the foot on the offset carried on straight past that side.
-            val off = if (pins == Held.NONE) r * r / a + s * s / c else step.x * step.x * a + 2 * step.x * step.y * b + step.y * step.y * c
-            // Measured along other parameters than the step before's, the miss is not compared with that step's.
+            val r = mx * du.x + my * du.y + mz * du.z
+            val s = mx * dv.x + my * dv.y + mz * dv.z
+            val wholeU = uv.x + (c * r - b * s) / determinant
+            val wholeV = uv.y + (a * s - b * r) / determinant
+            val pins = heldAt(uv, wholeU, wholeV)
+            val toU = if (pins == Held.U || pins == Held.BOTH) uv.x else wholeU
+            val toV = if (pins == Held.V || pins == Held.BOTH) uv.y else wholeV
+            val stepU = toU - uv.x
+            val stepV = toV - uv.y
+            val off = if (pins == Held.NONE) r * r / a + s * s / c else stepU * stepU * a + 2 * stepU * stepV * b + stepV * stepV * c
             if (pins != pinsBefore) before = Double.POSITIVE_INFINITY
             pinsBefore = pins
             val stop = when {
@@ -209,37 +273,38 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
             before = off
             kept = uv
             was = at
-            val next = held(to)
+            val next = heldUv(toU, toV)
             if (next == uv) return uv
             uv = next
         }
         return uv
     }
 
-    /** Which parameters a step from [at] to [to] carries out past a side [at] already stands on, to be held there. */
-    private fun pinned(at: Vec2, to: Vec2): Held {
-        val (u, v) = pinned(at.x, to.x, base.spanU, periodU) to pinned(at.y, to.y, base.spanV, periodV)
+    private fun heldAt(uv: Vec2, wholeU: Double, wholeV: Double): Held {
+        val pinU = pinned(uv.x, wholeU, base.spanU, periodU)
+        val pinV = pinned(uv.y, wholeV, base.spanV, periodV)
         return when {
-            u && v -> Held.BOTH
-            u -> Held.U
-            v -> Held.V
+            pinU && pinV -> Held.BOTH
+            pinU -> Held.U
+            pinV -> Held.V
             else -> Held.NONE
         }
     }
 
+    private fun heldUv(toU: Double, toV: Double): Vec2 {
+        val u = periodU?.let { wrapped(toU, base.spanU.start, it) } ?: toU.coerceIn(base.spanU)
+        val v = periodV?.let { wrapped(toV, base.spanV.start, it) } ?: toV.coerceIn(base.spanV)
+        return Vec2(u, v)
+    }
+
     /** The parameters a step is held in at a side: [u], [v], both or neither. */
-    private enum class Held(val u: Boolean, val v: Boolean) { NONE(false, false), U(true, false), V(false, true), BOTH(true, true) }
+    private enum class Held { NONE, U, V, BOTH }
 
     /** Whether a step from [at] to [to] heads out past an end of [span] that [at] already stands on, where it does not wrap. */
     private fun pinned(at: Double, to: Double, span: ClosedFloatingPointRange<Double>, period: Double?): Boolean =
         period == null && ((at <= span.start && to < span.start) || (at >= span.endInclusive && to > span.endInclusive))
 
-    private fun held(uv: Vec2): Vec2 {
-        val (spanU, spanV) = base.spanU to base.spanV
-        val u = periodU?.let { wrapped(uv.x, spanU.start, it) } ?: uv.x.coerceIn(spanU)
-        val v = periodV?.let { wrapped(uv.y, spanV.start, it) } ?: uv.y.coerceIn(spanV)
-        return Vec2(u, v)
-    }
+    private class Evaluated(val uv: Vec2, val basePoint: Vec3, val point: Vec3, val du: Vec3, val dv: Vec3, val normal: Vec3)
 
     /** A 2 × 2 matrix by its rows, `a b` over `c d`, in parts of the base's two derivatives. */
     private class Square(val a: Double, val b: Double, val c: Double, val d: Double) {
@@ -260,6 +325,13 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
         const val KNOWN = 2
     }
 }
+
+private data class OffsetQuery(val surface: OffsetSurface, val point: Vec3)
+
+/** Recently searched offset-surface parameter feet on each thread, bounded by [MEETINGS_KEPT] and cleared on [forgetLately]. */
+private val offsetParameters = perThread { Recent<OffsetQuery, Vec2>(MEETINGS_KEPT) }
+
+private val offsetCurvedScratch = perThread { DoubleArray(CurvedAt.SIZE) }
 
 /**
  * The B-spline surface whose parameters this one is drawn over, with no path across it but by them: itself, or an

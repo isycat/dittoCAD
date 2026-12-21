@@ -17,6 +17,7 @@ import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.foldsOffset
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -56,42 +57,46 @@ object Shells {
      */
     fun draft(body: Body, faces: Set<FaceName>, angle: Double, neutral: Frame, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
         outcomeOf {
-            if (angle <= 0.0 || angle >= PI / 2) {
-                fail(FailureKind.INVALID_INPUT, "a draft's angle lies between nothing and a right angle", remedy = "give it a few degrees")
-            }
-            val selected = faces.singleOrNull()?.let { body.facesCalled(it).singleOrNull() }
-            if (selected != null) {
-                specialDraft(body, selected, angle, neutral, tolerance)?.let { return@outcomeOf it }
-            }
-            val missing = faces.filter { body.facesCalled(it).isEmpty() }
-            if (missing.isNotEmpty()) {
-                fail(FailureKind.INVALID_INPUT, "the faces ${missing.joinToString()} to draft are not faces of the body")
-            }
-            val drafted = faces + body.roundsCarried(faces, neutral.z, tolerance)
-            runCatching { Resurfacing(body, DraftMove(drafted, angle, neutral, tolerance), tolerance).result() }
-                .onFailure { if (it is DroppedException) throw it }
-                .getOrElse { refused ->
-                    filletsLaidBack(body, faces, tolerance) { sharp ->
-                        draftResurfaced(sharp, faces, angle, neutral, tolerance)
-                    } ?: faces.singleOrNull()?.let { DraftBoolean.draftedOrNull(body, it, angle, neutral, tolerance) }
-                        ?: throw refused
-                }
+            checkDraftInputs(body, faces, angle)
+            fastSingleFaceDraft(body, faces, angle, neutral, tolerance)?.let { return@outcomeOf it }
+            resurfaceOrFallbackDraft(body, faces, angle, neutral, tolerance)
         }
 
-    private fun specialDraft(body: Body, selected: Face, angle: Double, neutral: Frame, tolerance: Tolerance): Body? =
-        DraftOutlet(body, tolerance).drafted(selected, angle, neutral)
+    private fun checkDraftInputs(body: Body, faces: Set<FaceName>, angle: Double) {
+        if (angle <= 0.0 || angle >= PI / 2) {
+            fail(FailureKind.INVALID_INPUT, "a draft's angle lies between nothing and a right angle", remedy = "give it a few degrees")
+        }
+        val missing = faces.filter { body.facesCalled(it).isEmpty() }
+        if (missing.isNotEmpty()) {
+            fail(FailureKind.INVALID_INPUT, "the faces ${missing.joinToString()} to draft are not faces of the body")
+        }
+    }
+
+    private fun fastSingleFaceDraft(body: Body, faces: Set<FaceName>, angle: Double, neutral: Frame, tolerance: Tolerance): Body? {
+        val selected = faces.singleOrNull()?.let { body.facesCalled(it).singleOrNull() } ?: return null
+        return DraftOutlet(body, tolerance).drafted(selected, angle, neutral)
             ?: DraftValley(body, tolerance).drafted(selected, angle, neutral)
             ?: DraftCrest(body, tolerance).drafted(selected, angle, neutral)
             ?: DraftSector(body, tolerance).drafted(selected, angle, neutral)
+    }
 
-    private fun draftResurfaced(body: Body, faces: Set<FaceName>, angle: Double, neutral: Frame, tolerance: Tolerance): Body {
-        val bare = faces + body.roundsCarried(faces, neutral.z, tolerance)
-        return runCatching { Resurfacing(body, DraftMove(bare, angle, neutral, tolerance), tolerance).result() }
-            .onFailure { if (it is DroppedException) throw it }
-            .getOrElse { inner ->
-                faces.singleOrNull()?.let { DraftBoolean.draftedOrNull(body, it, angle, neutral, tolerance) }
-                    ?: throw inner
-            }
+    private fun resurfaceOrFallbackDraft(body: Body, faces: Set<FaceName>, angle: Double, neutral: Frame, tolerance: Tolerance): Body {
+        val drafted = faces + body.roundsCarried(faces, neutral.z, tolerance)
+        val direct = runCatching { Resurfacing(body, DraftMove(drafted, angle, neutral, tolerance), tolerance).result() }
+        val error = direct.exceptionOrNull() ?: return direct.getOrThrow()
+        rethrowIfFatal(error)
+        return filletsLaidBack(body, faces, tolerance) { sharp ->
+            val bare = faces + sharp.roundsCarried(faces, neutral.z, tolerance)
+            val sharpRes = runCatching { Resurfacing(sharp, DraftMove(bare, angle, neutral, tolerance), tolerance).result() }
+            val inner = sharpRes.exceptionOrNull() ?: return@filletsLaidBack sharpRes.getOrThrow()
+            rethrowIfFatal(inner)
+            faces.singleOrNull()?.let { DraftBoolean.draftedOrNull(sharp, it, angle, neutral, tolerance) } ?: throw inner
+        } ?: faces.singleOrNull()?.let { DraftBoolean.draftedOrNull(body, it, angle, neutral, tolerance) }
+            ?: throw error
+    }
+
+    private fun rethrowIfFatal(error: Throwable) {
+        if (error is DroppedException || error !is RuntimeException) throw error
     }
 
     /**
@@ -217,27 +222,57 @@ object Shells {
     fun shell(body: Body, thickness: Double, open: Set<FaceName>, name: String, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> {
         val valid = outcomeOf { checkOpening(body, thickness, open, tolerance) }
         if (valid is Outcome.Failed) return valid
+        val fast = if (shouldTryDeMorganFirst(body, thickness)) fastDeMorganShell(body, thickness, open, name, tolerance) else null
+        return fast?.let { Outcome.Done(it) } ?: standardShell(body, thickness, open, name, tolerance)
+    }
+
+    private fun fastDeMorganShell(body: Body, thickness: Double, open: Set<FaceName>, name: String, tolerance: Tolerance): Body? =
+        outcomeOf { hollowSection(body, open, thickness, name, tolerance) }.orNull()
+            ?: outcomeOf { RoundOpening(body, thickness, tolerance).opened(open, name) }.orNull()
+            ?: DeMorganShell.collapsedRoundHollow(body, thickness, open, name, tolerance)
+            ?: DeMorganShell.hollow(body, thickness, open, name, tolerance)
+
+    private fun standardShell(body: Body, thickness: Double, open: Set<FaceName>, name: String, tolerance: Tolerance): Outcome<Body> {
         val tried = usualShell(body, thickness, open, name, tolerance)
         if (tried !is Outcome.Failed) return tried
-        val recovered = if (tried.failure.kind == FailureKind.UNSUPPORTED_GEOMETRY) {
-            RoundOpening(body, thickness, tolerance).opened(open, name)
-                ?: DeMorganShell.collapsedRoundHollow(body, thickness, open, name, tolerance)
-                ?: DeMorganShell.closedCoreOpening(body, thickness, open, name, tolerance)
+        val kind = tried.failure.kind
+        val recovered = if (kind == FailureKind.UNSUPPORTED_GEOMETRY) {
+            recoverUnsupportedShell(body, thickness, open, name, tolerance)
         } else {
             null
         }
-        val allowSlabs = tried.failure.kind != FailureKind.INVALID_INPUT
-        val preferDeMorgan = body.faces.any { it.surface is BSplineSurface } || body.fit > LOOSEST_FIT
-        val fallback = recovered ?: if (!allowSlabs) {
+        val fallback = recovered ?: if (kind != FailureKind.INVALID_INPUT) {
+            fallbackShell(body, thickness, open, name, tolerance)
+        } else {
             null
-        } else if (preferDeMorgan) {
+        }
+        return fallback?.let { Outcome.Done(it) } ?: tried
+    }
+
+    private fun recoverUnsupportedShell(body: Body, thickness: Double, open: Set<FaceName>, name: String, tolerance: Tolerance): Body? =
+        RoundOpening(body, thickness, tolerance).opened(open, name)
+            ?: DeMorganShell.collapsedRoundHollow(body, thickness, open, name, tolerance)
+            ?: DeMorganShell.closedCoreOpening(body, thickness, open, name, tolerance)
+
+    private fun fallbackShell(body: Body, thickness: Double, open: Set<FaceName>, name: String, tolerance: Tolerance): Body? {
+        val preferDeMorgan = body.faces.any { it.surface is BSplineSurface || it.loops.size > 2 } || body.fit > LOOSEST_FIT
+        return if (preferDeMorgan) {
             DeMorganShell.hollow(body, thickness, open, name, tolerance)
                 ?: faceSlabsOrNull(body, thickness, open, tolerance)
         } else {
             faceSlabsOrNull(body, thickness, open, tolerance)
                 ?: DeMorganShell.hollow(body, thickness, open, name, tolerance)
         }
-        return fallback?.let { Outcome.Done(it) } ?: tried
+    }
+
+    private fun shouldTryDeMorganFirst(body: Body, thickness: Double): Boolean {
+        if (body.fit <= LOOSEST_FIT) return false
+        val microFactor = 4.0
+        return body.faces.any { face ->
+            val bsp = face.surface as? BSplineSurface ?: return@any false
+            bsp.foldsOffset(if (face.forward) -thickness else thickness) ||
+                face.edges.any { e -> e.startVertex.position.distanceTo(e.endVertex.position) <= body.fit * microFactor }
+        }
     }
 
     private fun faceSlabsOrNull(body: Body, thickness: Double, open: Set<FaceName>, tolerance: Tolerance): Body? =
@@ -350,6 +385,7 @@ private fun shiftedShoulder(body: Body, face: Face, by: Vec3, tolerance: Toleran
         ?: outcomeOf { TrimmedBevels(body, face, tolerance).moved(distance) }.orNull()
         ?: TangentShoulder(body, tolerance).shifted(face, by)
         ?: NotchedRim(body, tolerance).moved(face.name, distance)
+        ?: RefilledSlot.moved(body, face, by, tolerance)
 }
 
 /** [shifted] of [body] carried [by], by the first way that makes it. */

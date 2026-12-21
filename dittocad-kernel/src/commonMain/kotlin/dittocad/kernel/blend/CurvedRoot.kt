@@ -32,6 +32,7 @@ import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.facesMeeting
 import dittocad.kernel.topology.locate
+import dittocad.kernel.topology.meeting
 import dittocad.kernel.topology.spanAlong
 import dittocad.kernel.topology.withLoops
 import kotlin.math.PI
@@ -436,10 +437,11 @@ internal class CurvedRoot(
             val tool = tool(sheet, piece, label, width)
             if (BodyCheck.findings(tool, tolerance).isNotEmpty()) return null
             val cut = if (direction > 0) Booleans.union(body, tool, tolerance) else Booleans.subtract(body, tool, tolerance)
+            val checkTolerance = if (direction > 0) tolerance.meeting(body, tool) else tolerance
             return cut.orNull()?.takeIf {
                 it.facesAnswering(FaceName(label)).size == 1 && it.facesAnswering(FaceName("$label.front")).isEmpty() &&
                     covered(tool, it, label) &&
-                    BodyCheck.findingsSince(it, listOf(body), tolerance).isEmpty()
+                    BodyCheck.findingsSince(it, listOf(body), checkTolerance).isEmpty()
             }
         }
 

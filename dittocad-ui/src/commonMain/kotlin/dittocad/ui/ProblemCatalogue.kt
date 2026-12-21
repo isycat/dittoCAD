@@ -1463,4 +1463,34 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemTheOutsideOfTheSlotIsNotTurned() },
     "the edges round the slot do not meet" to
         { s, a -> s.problemTheEdgesRoundTheSlotDoNotMeet() },
+    "pipe does not cross plane" to
+        { s, a -> s.problemPipeDoesNotCrossPlane() },
+    "pipe runs along plane" to
+        { s, a -> s.problemPipeRunsAlongPlane() },
+    "a loft needs at least two sections" to
+        { s, a -> s.problemALoftNeedsAtLeastTwoSections() },
+    "a loft's section contains a non-finite coordinate or size" to
+        { s, a -> s.problemALoftSectionContainsNonFinite() },
+    "a point apex can only be the first or last section of a loft" to
+        { s, a -> s.problemAPointApexOnlyFirstOrLast() },
+    "a loft needs at least one planar profile section" to
+        { s, a -> s.problemALoftNeedsPlanarProfileSection() },
+    "a loft's {} tangent magnitude must be a positive finite number" to
+        { s, a -> s.problemALoftTangentMagnitudePositive(a[0]) },
+    "a loft's {} normal tangency requires a planar profile at that end" to
+        { s, a -> s.problemALoftNormalTangencyPlanar(a[0]) },
+    "section {} outer loop has a zero-length piece or invalid radius" to
+        { s, a -> s.problemSectionOuterLoopInvalidPiece(a[0]) },
+    "section {} loop {} has zero total length" to
+        { s, a -> s.problemSectionLoopZeroLength(a[0], a[1]) },
+    "the loft encloses no positive volume" to
+        { s, a -> s.problemTheLoftEnclosesNoPositiveVolume() },
+    "two loft sections meet at the same point" to
+        { s, a -> s.problemTwoLoftSectionsMeetAtSamePoint() },
+    "could not solve smooth loft interpolation system" to
+        { s, a -> s.problemCouldNotSolveSmoothLoftSystem() },
+    "the outward shell failed" to
+        { s, a -> s.problemTheOutwardShellFailed() },
+    "could not open outward shell face" to
+        { s, a -> s.problemCouldNotOpenOutwardShellFace() },
 )

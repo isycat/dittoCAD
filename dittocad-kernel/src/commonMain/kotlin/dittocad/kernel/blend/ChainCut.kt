@@ -43,6 +43,7 @@ internal class ChainCut(
     private val closed: Boolean,
     private val ends: Pair<Double, Double>?,
     private val tolerance: Tolerance,
+    private val fitSplines: Boolean = true,
 ) {
     /**
      * A stretch of a [piece]'s path, from where the chain comes into it to where it leaves, whether its sides are the
@@ -60,12 +61,19 @@ internal class ChainCut(
         val count = pieces.size
         val before = { i: Int -> if (i > 0) i - 1 else (count - 1).takeIf { closed && count > 1 } }
         val after = { i: Int -> if (i < count - 1) i + 1 else 0.takeIf { closed && count > 1 } }
+        val jointVertex = { i: Int, j: Int ->
+            if (closed && count == 2) {
+                if (i == 0) pieces[0].edge.endVertex else pieces[0].edge.startVertex
+            } else {
+                shared(pieces[i], pieces[j])
+            }
+        }
         val spans = pieces.map { it.span() }
         // The way each piece is run: from the end of its span nearer the joint with the piece before, or farther from the next.
         val forward = pieces.indices.map { i ->
             val piece = pieces[i]
             val near = { at: Vertex, t: Double -> piece.path.point(t).distanceTo(at.position) }
-            val (back, ahead) = before(i)?.let { shared(piece, pieces[it]) } to after(i)?.let { shared(piece, pieces[it]) }
+            val (back, ahead) = before(i)?.let { jointVertex(it, i) } to after(i)?.let { jointVertex(i, it) }
             when {
                 back != null -> near(back, spans[i].start) <= near(back, spans[i].endInclusive)
                 ahead != null -> near(ahead, spans[i].start) > near(ahead, spans[i].endInclusive)
@@ -78,7 +86,7 @@ internal class ChainCut(
         val trailing = LinkedHashMap<Int, Run>()
         pieces.indices.mapNotNull { i -> after(i)?.let { i to it } }.forEach { (i, j) ->
             val (one, other) = pieces[i] to pieces[j]
-            val vertex = shared(one, other)
+            val vertex = jointVertex(i, j)
             if (one.radius != null) {
                 tos[i] = jointAt(one, other, vertex)
                 froms[j] = jointAt(other, one, vertex)
@@ -205,22 +213,15 @@ internal class ChainCut(
         val lift = lift()
         val curves = stretches.map { curves(it, lifted(it, lift)) }
         requireMeeting(curves)
-        // The chain's sections: where it starts, between each two stretches, and where it ends.
-        val (first, last) = stretches.first() to stretches.last()
-        // Round a circle an end is taken the turn nearer where its stretch begins or ends, not the other way round it.
-        val near = { stretch: Stretch, t: Double, to: Double ->
-            stretch.piece.path.period?.let { p -> to + wrapped(t - to + p / 2, 0.0, p) - p / 2 } ?: t
-        }
-        val (startAt, endAt) = ends?.takeUnless {
-            closed
-        }?.let { (start, end) -> near(first, start, first.from) to near(last, end, last.to) }
-            ?: (first.from to last.to)
-        val corners = stretches.indices.map { i ->
-            val t = if (i == 0) startAt else stretches[i].from
-            curves[i].map { Vertex(it.point(t)) }
-        }.let { if (closed) it else it + listOf(curves.last().map { c -> Vertex(c.point(endAt)) }) }
+        val (startAt, endAt) = openEnds()
+        val corners = sectionCorners(curves, startAt, endAt)
         val across = corners.indices.map { j ->
-            val (stretch, t) = if (j < stretches.size) stretches[j] to (if (j == 0) startAt else stretches[j].from) else last to endAt
+            val stretch = stretches.getOrElse(j) { stretches.last() }
+            val t = when {
+                j == 0 -> startAt
+                j < stretches.size -> stretch.from
+                else -> endAt
+            }
             acrossAt(stretch, t, corners[j])
         }
         val at = { i: Int -> if (closed) i % corners.size else i }
@@ -231,14 +232,36 @@ internal class ChainCut(
         return Body(if (closed) faces else faces + caps(startAt to endAt, across.first() to across.last()))
     }
 
+    private fun sectionCorners(curves: List<List<Curve>>, startAt: Double, endAt: Double): List<List<Vertex>> = stretches.indices.map { i ->
+        val t = if (i == 0) startAt else stretches[i].from
+        curves[i].map { Vertex(it.point(t)) }
+    }.let { if (closed) it else it + listOf(curves.last().map { c -> Vertex(c.point(endAt)) }) }
+
+    /** Start and end path parameters for the chain, wrapped nearest each end stretch and oriented along a single open stretch. */
+    private fun openEnds(): Pair<Double, Double> {
+        val (first, last) = stretches.first() to stretches.last()
+        val near = { stretch: Stretch, t: Double, to: Double ->
+            stretch.piece.path.period?.let { p -> to + wrapped(t - to + p / 2, 0.0, p) - p / 2 } ?: t
+        }
+        val ordered = ends?.takeUnless { closed }?.let { (start, end) ->
+            val flipped = stretches.size == 1 && first.piece.path.period == null &&
+                (end - start) * (first.to - first.from) < 0.0
+            if (flipped) end to start else start to end
+        }
+        return ordered?.let { (start, end) -> near(first, start, first.from) to near(last, end, last.to) }
+            ?: (first.from to last.to)
+    }
+
     /** An open chain's ends: a plane at each, square to its end piece's path at [ends], bounded by the edges [across] there. */
     private fun caps(ends: Pair<Double, Double>, across: Pair<List<Edge>, List<Edge>>): List<Face> {
         val start = stretches.first().let { stretch ->
-            val way = stretch.piece.path.derivative(ends.first).normalized() * if (stretch.to > stretch.from) -1.0 else 1.0
+            val forward = (if (stretches.size == 1) ends.second else stretch.to) > ends.first
+            val way = stretch.piece.path.derivative(ends.first).normalized() * if (forward) -1.0 else 1.0
             Triple(Plane(Frame.fromZ(stretch.piece.path.point(ends.first), way)), across.first, FaceName("${names.first().value}.$START"))
         }
         val end = stretches.last().let { stretch ->
-            val way = stretch.piece.path.derivative(ends.second).normalized() * if (stretch.to > stretch.from) 1.0 else -1.0
+            val forward = ends.second > (if (stretches.size == 1) ends.first else stretch.from)
+            val way = stretch.piece.path.derivative(ends.second).normalized() * if (forward) 1.0 else -1.0
             Triple(Plane(Frame.fromZ(stretch.piece.path.point(ends.second), way)), across.second, FaceName("${names.last().value}.$END"))
         }
         return listOf(start, end).map { (plane, edges, name) -> Face(plane, true, listOf(closedLoop(edges, plane, true)), name) }
@@ -353,7 +376,11 @@ internal class ChainCut(
         val low = minOf(from, to)
         val high = maxOf(from, to)
         val fitted = fittedRails(stretch, curves, low, high)
-        val used = fitted ?: curves
+        val used = if (fitted != null && stretch.piece.radius != null) {
+            listOf(curves[0], fitted[1], fitted[2], curves[3])
+        } else {
+            fitted ?: curves
+        }
         val long = (0 until CURVES).map { k -> edgeAlong(used[k], from, to, sections.first[k], sections.second[k]) }
         val middle = (from + to) / 2
         val inside = (midOfBlend(stretch, used, middle) + (used[1].point(middle) + used[2].point(middle)) * HALF) * HALF
@@ -364,15 +391,17 @@ internal class ChainCut(
             face(surface, at, inside, bounds, FaceName("${stretch.name.value}.${SIDE_NAMES[k]}"))
         }
         val bounds = listOf(long.first(), long.last(), across.first[SIDES], across.second[SIDES])
-        val blendSurface = fitted?.let { ruledSpline(it.first(), it.last()) } ?: stretch.piece.surface
+        val blendSurface = fitted?.takeIf { stretch.piece.radius == null }?.let { ruledSpline(it.first(), it.last()) }
+            ?: stretch.piece.surface
         return sides + face(blendSurface, midOfBlend(stretch, used, middle), inside, bounds, stretch.name)
     }
 
     private fun fittedRails(stretch: Stretch, curves: List<Curve>, low: Double, high: Double): List<BSplineCurve>? {
+        if (!fitSplines) return null
         val piece = stretch.piece
         val slow = piece.first.surface.let { it is BSplineSurface || it is OffsetSurface } ||
             piece.second.surface.let { it is BSplineSurface || it is OffsetSurface }
-        val eligible = piece.radius == null && piece.surface is Ruled && high > low && (!closed || stretches.size > 1) && slow
+        val eligible = (piece.radius != null || piece.surface is Ruled) && high > low && (!closed || stretches.size > 1) && slow
         return if (!eligible) {
             null
         } else {

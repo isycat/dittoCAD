@@ -28,9 +28,11 @@ import dittocad.kernel.geometry.meetingThrough
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.locate
 import dittocad.numbers.Message
 import kotlin.math.PI
 
@@ -441,7 +443,11 @@ private fun Corners.heldEnd(vertex: Vertex, ending: Ending, cut: Pair<Face, Edge
         val onFar = Vertex(crossingNear(ending.contactOn(farFace), cutter.surface, at, ending.size, tolerance))
         val meeting = sectionNear(cutter.surface, farFace.surface, at, ending.size, tolerance, listOf(at, onFar.position))
         val apart = listOf(onNear, onFar).all { it.position.distanceTo(at) > tolerance.linear }
-        val through = meeting.point(meeting.parameter(onFar.position)).distanceTo(onFar.position) <= tolerance.linear &&
+        val smoothCutter = touchingAt(nearFace, cutter, at, ending.size, fit)
+        val onBoundary = edge.distanceTo(onNear.position) <= fit.linear && cutter.locate(onFar.position, fit) != Containment.OUTSIDE
+        val inside = !smoothCutter || onBoundary
+        val through = inside &&
+            meeting.point(meeting.parameter(onFar.position)).distanceTo(onFar.position) <= tolerance.linear &&
             reachesCorner(meeting, at, cutter.surface, ending)
         if (apart && through) {
             val cap = along(capCurve(ending, cutter, onNear.position to onFar.position, tolerance), onNear, onFar, at)
@@ -545,8 +551,10 @@ private fun Corners.onwardPast(vertex: Vertex, ending: Ending, other: Face, z: F
         // Where the blend only touches the third face at the corner, as a foot round reaching a wall its face runs on
         // into, it stands past it a little way on.
         val ahead = vertex.position + onward.normalized() * ending.size
+        val backDir = outward(back, vertex) * -1.0
         (beyond(z, nearest, tolerance) || beyond(z, ending.surface.point(ending.surface.parameters(ahead)), tolerance)) &&
-            crossings(ending.contactOn(other), z.surface, vertex.position, ending.size, tolerance).isNotEmpty()
+            crossings(ending.contactOn(other), z.surface, vertex.position, ending.size, tolerance)
+                .any { ((it - vertex.position) dot backDir) > 0.0 }
     }
     if (!cut) {
         fail(

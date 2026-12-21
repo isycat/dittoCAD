@@ -10,7 +10,13 @@ import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.diagnostics.refusingFaults
 import dittocad.kernel.diagnostics.unlessDropped
 import dittocad.kernel.diagnostics.wanting
+import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Sphere
+import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Containment
@@ -20,6 +26,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.crossedFrom
 import dittocad.kernel.topology.cutTilesIn
+import dittocad.kernel.topology.facesAnsweringAny
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.meeting
@@ -300,7 +307,8 @@ private class BooleanOperation(
             ),
             arrangement.loosened,
         )
-        val findings = BodyCheck.newFindings(body, listOf(target, tool), tolerance, loosened = loosened)
+        val carried = flatOnPlaneCarried(body, arrangement)
+        val findings = BodyCheck.newFindings(body, listOf(target, tool), tolerance, loosened = loosened, carried = carried)
         if (findings.isNotEmpty()) {
             fail(
                 FailureKind.INVALID_RESULT,
@@ -424,10 +432,24 @@ private class BooleanOperation(
             }
         }
         generateSequence { acrossACut(unproven, sides, byEdge, arrangement) }.forEach { (piece, side) -> give(piece, side) }
-        sides += lyingOnTheirFaces(unproven.filter { it !in sides }, other)
+        sides += lyingOnTheirFaces(unproven.filter { it !in sides }, whole, other)
+        refineUnproven(unproven, sides, other, give)
         unproven.firstOrNull { it !in sides }?.let(::unclassifiable)
         unpartedAt(arrangement, byEdge, sides)?.let { unparted(it, passedAlong(it, passedFrom), arrangement, whole, other) }
         return sides
+    }
+
+    private fun refineUnproven(unproven: List<Face>, sides: Map<Face, Side>, other: Body, give: (Face, Side) -> Unit) {
+        val tighter = listOfNotNull(
+            asked.takeIf { tolerance.linear > asked.linear },
+            Tolerance.DEFAULT.takeIf { minOf(tolerance.linear, asked.linear) > Tolerance.DEFAULT.linear },
+        )
+        tighter.forEach { tol ->
+            unproven.filter { it !in sides }.forEach { piece ->
+                val refined = sideOfAt(piece, other, tol)
+                if (refined == Side.INSIDE || refined == Side.OUTSIDE) give(piece, refined)
+            }
+        }
     }
 
     /** The two pieces of one face either side of a cut where a face of each solid passes through the other's that lie alike, if any. */
@@ -544,8 +566,10 @@ private class BooleanOperation(
     }
 
     /** Classifies a split face by a point of its interior, against the other operand, or null where no point proves it. */
-    private fun sideOf(face: Face, other: Body): Side? =
-        face.interiorPoints().take(SAMPLE_LIMIT).firstNotNullOfOrNull { sideAt(face, it, other) }
+    private fun sideOf(face: Face, other: Body): Side? = sideOfAt(face, other, tolerance)
+
+    private fun sideOfAt(face: Face, other: Body, tol: Tolerance): Side? =
+        face.interiorPoints().take(SAMPLE_LIMIT).firstNotNullOfOrNull { sideAt(face, it, other, tol) }
 
     private fun unclassifiable(face: Face): Nothing = fail(
         FailureKind.UNCLASSIFIABLE_REGION,
@@ -558,14 +582,20 @@ private class BooleanOperation(
      * Where [point] of [face] lies relative to [other], or null where it proves nothing: on the other's boundary, or where
      * a face of the other only touches this one there, on a surface it does not share.
      */
-    private fun sideAt(face: Face, point: Vec3, other: Body): Side? {
-        val sharing = other.faceTree.holding(point, tolerance.linear).map(other.faces::get)
-            .filter { abs(it.surface.signedDistance(point)) <= tolerance.linear }
-            .map { it to it.locate(point, tolerance) }
+    private fun sideAt(face: Face, point: Vec3, other: Body, tol: Tolerance = tolerance): Side? {
+        val reach = if (tol === tolerance) maxOf(tol.linear, target.fit, tool.fit) else tol.linear
+        val sharing = other.faceTree.holding(point, reach).map(other.faces::get)
+            .filter {
+                val d = abs(it.surface.signedDistance(point))
+                d <= tol.linear || (d <= reach && flatOnPlane(it.surface, face.surface, tol, reach))
+            }
+            .map { it to it.locate(point, tol) }
             .filter { it.second != Containment.OUTSIDE }
-        val touching = sharing.any { (other, _) -> !other.surface.coincidesWith(face.surface, tolerance, point) }
+        val touching = sharing.any { (otherFace, _) ->
+            !otherFace.surface.coincidesWith(face.surface, tol, point) && !flatOnPlane(otherFace.surface, face.surface, tol, reach)
+        }
         if (touching || sharing.any { it.second == Containment.BOUNDARY }) return null
-        val shared = sharing.firstOrNull()?.first ?: return outsideOrInside(point, other)
+        val shared = sharing.firstOrNull()?.first ?: return outsideOrInside(point, other, tol)
         val alignment = face.normalAt(point) dot shared.normalAt(point)
         return when {
             abs(alignment) < PARALLEL -> null
@@ -596,8 +626,8 @@ private class BooleanOperation(
             .all { abs(other.surface.signedDistance(it)) <= tolerance.linear }
 
     /** The side of each of [pieces] that lies on one face of [other] all over ([lyingOn]). */
-    private fun lyingOnTheirFaces(pieces: List<Face>, other: Body): Map<Face, Side> =
-        pieces.mapNotNull { piece -> lyingOn(piece, other)?.let { piece to it } }.toMap()
+    private fun lyingOnTheirFaces(pieces: List<Face>, whole: Body, other: Body): Map<Face, Side> =
+        pieces.mapNotNull { piece -> lyingOn(piece, whole, other)?.let { piece to it } }.toMap()
 
     /**
      * The side of [piece], which no point of its own proves, where it lies on one face of [other] all over, within the
@@ -606,11 +636,22 @@ private class BooleanOperation(
      * point clear of the other solid's boundary: where a hole passes a ball's touch with a plane, the crescent of the
      * plane between the two is parted at the hole two microns wide.
      */
-    private fun lyingOn(piece: Face, other: Body): Side? {
-        val on = piece.edges.flatMap { it.samples(STRADDLE_STEPS) } + piece.interiorPoints().take(SAMPLE_LIMIT)
-        val probe = on.first()
+    private fun lyingOn(piece: Face, whole: Body, other: Body): Side? {
+        val interior = piece.interiorPoints().take(SAMPLE_LIMIT)
+        val edgePts = piece.edges.flatMap { it.samples(STRADDLE_STEPS) }
+        val probe = interior.firstOrNull() ?: edgePts.first()
+        val edgeTol = Tolerance(maxOf(tolerance.linear, whole.fit, other.fit), tolerance.angular)
         val shared = other.faceTree.holding(probe, tolerance.linear).map(other.faces::get).firstOrNull { face ->
-            on.all { abs(face.surface.signedDistance(it)) <= tolerance.linear && face.locate(it, tolerance) != Containment.OUTSIDE }
+            val analyticMismatch = piece.surface.isAnalytic() && face.surface.isAnalytic() &&
+                !face.surface.coincidesWith(piece.surface, tolerance, probe)
+            val interiorLimit = if (analyticMismatch) minOf(tolerance.linear, asked.linear) else tolerance.linear
+            val edgeLimit = if (analyticMismatch) minOf(edgeTol.linear, asked.linear) else edgeTol.linear
+            interior.all { p ->
+                abs(face.surface.signedDistance(p)) <= interiorLimit && face.locate(p, tolerance) != Containment.OUTSIDE
+            } &&
+                edgePts.all { p ->
+                    abs(face.surface.signedDistance(p)) <= edgeLimit && face.locate(p, edgeTol) != Containment.OUTSIDE
+                }
         } ?: return null
         val alignment = piece.normalAt(probe) dot shared.normalAt(probe)
         return when {
@@ -620,10 +661,27 @@ private class BooleanOperation(
         }
     }
 
-    private fun outsideOrInside(point: Vec3, other: Body): Side? = when (other.locate(point, tolerance)) {
+    private fun Surface.isAnalytic(): Boolean = this is Plane || this is Cylinder || this is Cone || this is Sphere || this is Torus
+
+    private fun outsideOrInside(point: Vec3, other: Body, tol: Tolerance = tolerance): Side? = when (other.locate(point, tol)) {
         Containment.INSIDE -> Side.INSIDE
         Containment.OUTSIDE -> Side.OUTSIDE
         Containment.BOUNDARY -> null
+    }
+
+    /** Edges of a plane matched to a nearly flat B-spline face within the file's own fit ([flatOnPlane]). */
+    private fun flatOnPlaneCarried(body: Body, arrangement: Arrangement): Map<Edge, Double> {
+        val fit = maxOf(target.fit, tool.fit)
+        if (fit <= tolerance.linear || arrangement.flatPlaneNames.isEmpty()) return emptyMap()
+        val carried = LinkedHashMap<Edge, Double>()
+        body.facesAnsweringAny(arrangement.flatPlaneNames).forEach { face ->
+            val plane = face.surface as? Plane ?: return@forEach
+            face.edges.forEach { edge ->
+                val gap = edge.samples(STRADDLE_STEPS).maxOf { abs(plane.signedDistance(it)) }
+                if (gap > tolerance.linear && gap <= fit) carried[edge] = fit
+            }
+        }
+        return carried
     }
 
     private fun requireManifold(faces: List<Face>) {

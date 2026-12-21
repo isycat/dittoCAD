@@ -8,6 +8,8 @@ import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -89,6 +91,23 @@ class FlatFilletMoveTest {
         val grown = Shells.moveFace(body, round.face, -0.5).orThrow()
         assertEquals(1, Rounds.of(grown).size, "still one fillet")
         assertNear(round.radiusMovedBy(-0.5), Rounds.of(grown).single().radius, 1e-6, "at the radius whose middle lies there")
+    }
+
+    /** A shallow concave cylinder meeting smooth end fillets steps radially past where its round closes instead of tearing them. */
+    @Test
+    fun aShallowConcaveBendWithSmoothEndsStepsRadially() {
+        val rise = 20.0 * tan(turn)
+        val outline = listOf(Vec2(40.0, 0.0), Vec2(40.0, 10.0), Vec2(20.0, 10.0 - rise), Vec2(0.0, 10.0), Vec2(0.0, 0.0))
+        val profile = Profile(ProfileLoop.Path(Vec2(0.0, 0.0), outline.map(Segment::LineTo)))
+        val valley = Solids.extrude(profile, Frame.WORLD, 10.0, "v").orThrow()
+        val crease = valley.edges.single { it.startVertex.position.x == 20.0 && it.endVertex.position.x == 20.0 }
+        val bent = Blends.fillet(valley, listOf(crease), 3.0, "bend").orThrow()
+        val bendFace = bent.faces.single { it.surface is Cylinder }
+        val endEdges = bendFace.edges.filter { it.curve is Circle }
+        val body = Blends.fillet(bent, endEdges, 0.3, "end").orThrow()
+        val moved = Shells.moveFace(body, bendFace.name, -0.5).let { assertIs<Outcome.Done<Body>>(it, "$it") }.value
+        val drop = checkedProperties(body).volume - checkedProperties(moved).volume
+        assertTrue(drop > 1.0, "steps radially into the solid instead of merely closing the shallow round: drop=$drop")
     }
 
     private companion object {

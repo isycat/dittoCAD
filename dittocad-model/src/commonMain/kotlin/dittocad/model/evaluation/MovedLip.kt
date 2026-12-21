@@ -1,8 +1,11 @@
 package dittocad.model.evaluation
 
+import dittocad.kernel.construct.Round
 import dittocad.kernel.construct.Rounds
+import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.over
 import dittocad.model.document.BlendFeature
@@ -20,22 +23,65 @@ internal data class MovedLip(val chain: Set<FaceName>, val radius: Double, val s
         origins: (FaceName) -> Set<FaceName>,
     ): Boolean {
         if (definition.shape != BlendShape.FILLET || definition.forks.isNotEmpty() || definition.size != size) return false
-        if (abs(held.size - radius) > near || !filed.containsAll(chain)) return false
+        if (abs(held.size - radius) > near || held.faces.isEmpty()) return false
         val from = held.faces.mapTo(mutableSetOf()) { name -> origins(name).singleOrNull { it in chain } }
-        return from == chain
+        return null !in from && filed.containsAll(from) && (from == chain || from.size == held.faces.size)
     }
 }
 
 internal fun Volume.afterLip(before: Body, move: FaceMoveFeature, distance: Double, tolerance: Tolerance): Volume {
     if (abs(distance) <= tolerance.linear || move.rotations.isNotEmpty() || move.locations.isNotEmpty()) return this
-    val name = move.faces.singleOrNull()?.let { FaceName(it.value) } ?: return this
-    val picked = Rounds.roundOf(before, name, tolerance.over(before)) ?: return this
-    val size = picked.radiusMovedBy(distance)
+    val worked = tolerance.over(before)
     val near = maxOf(TOUCHING, before.fit)
-    val initial = "${plainNumber(sizeOf(picked.radius, near))} mm"
-    return if (size.isFinite() && size > near && abs(size - picked.radius) > near) {
-        afterRoll(MovedLip(picked.chain + picked.face, size, initial))
-    } else {
-        this
+    val rolled = move.faces.singleOrNull()?.let { FaceName(it.value) }
+        ?.let { before.movedSeed(solid, it, distance, worked) }
+        ?.takeIf { (radius, size, _) -> size.isFinite() && size > near && abs(size - radius) > near }
+        ?.let { (radius, size, start) ->
+            MovedLip(before.connectedMovedRounds(solid, start, radius, worked), size, "${plainNumber(sizeOf(radius, near))} mm")
+        }
+    return rolled?.let(::afterRoll) ?: this
+}
+
+private fun Body.movedSeed(after: Body, name: FaceName, distance: Double, worked: Tolerance): Triple<Double, Double, Set<FaceName>>? =
+    Rounds.roundOf(this, name, worked)?.let { picked ->
+        Triple(picked.radius, picked.radiusMovedBy(distance), picked.chain + picked.face)
+    } ?: faceCalled(name)?.takeIf { it.surface is Sphere }?.let { ball ->
+        movedBesideBall(after, ball, maxOf(TOUCHING, fit), worked)?.let { (round, size) ->
+            Triple(round.radius, size, setOf(ball.name) + round.chain + round.face)
+        }
     }
+
+private fun Body.movedBesideBall(after: Body, ball: Face, near: Double, worked: Tolerance): Pair<Round, Double>? =
+    facesBeside(ball).firstNotNullOfOrNull { beside ->
+        val was = Rounds.roundOf(this, beside.name, worked) ?: return@firstNotNullOfOrNull null
+        val now = after.facesAnswering(was.face).firstNotNullOfOrNull { Rounds.roundOf(after, it.name, worked)?.radius }
+            ?: return@firstNotNullOfOrNull null
+        (was to now).takeIf { abs(now - was.radius) > near }
+    }
+
+private fun Body.connectedMovedRounds(after: Body, seed: Set<FaceName>, radius: Double, worked: Tolerance): Set<FaceName> {
+    val near = maxOf(TOUCHING, fit)
+    val found = LinkedHashSet(seed)
+    val seen = LinkedHashSet(seed)
+    val queue = ArrayDeque<Face>()
+    seed.mapNotNullTo(queue, ::faceCalled)
+    while (queue.isNotEmpty()) {
+        for (next in facesBeside(queue.removeFirst())) {
+            if (!seen.add(next.name) || after.facesAnswering(next.name).none { it.surface != next.surface }) continue
+            val added = movedRoundStep(next, radius, near, worked) ?: continue
+            found += added.first
+            added.second.filter(seen::add).mapNotNullTo(queue, ::faceCalled)
+            queue += next
+        }
+    }
+    return found
+}
+
+private fun Body.movedRoundStep(face: Face, radius: Double, near: Double, worked: Tolerance): Pair<Set<FaceName>, Set<FaceName>>? {
+    val round = Rounds.roundOf(this, face.name, worked)
+    if (round != null) {
+        val whole = round.chain + round.face
+        return (if (abs(round.radius - radius) <= near) whole else emptySet()) to whole
+    }
+    return if (face.surface is Sphere) setOf(face.name) to emptySet() else null
 }

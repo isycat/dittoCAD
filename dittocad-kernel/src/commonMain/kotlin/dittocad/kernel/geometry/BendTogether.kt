@@ -1,5 +1,6 @@
 package dittocad.kernel.geometry
 
+import dittocad.kernel.diagnostics.stillWanted
 import dittocad.kernel.math.Matrix3
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -105,7 +106,8 @@ private class Together(
 private inline fun risen(turn: (Double) -> Double): Double? {
     var m = 0.0
     var next = turn(m)
-    while (next <= PIECE_BEND && next > m) {
+    while (next.isFinite() && next <= PIECE_BEND && next > m) {
+        stillWanted()
         val past = next + (next - m)
         val proven = turn(past)
         if (proven < past) return proven.takeIf { it <= PIECE_BEND }
@@ -125,8 +127,8 @@ internal fun Meeting.sharpestCannot(at: OnSheets, arc: Double, sine: Double): Bo
 /** How this surface's distance Hessian sits at [p] and moves about it; null where no proof is known. */
 internal fun Surface.bendHeld(p: Vec3, uv: Vec2?): BendHeld? = when (this) {
     is Plane -> BendHeld(Matrix3.ZERO, 0.0) { _, _ -> 0.0 }
-    is BSplineSurface -> (uv ?: parameters(p)).takeIf { beyond(p, it) == 0.0 }?.let { heldOn(this, it, 0.0, 1.0) }
-    is OffsetSurface -> (uv ?: parameters(p)).takeIf { beyond(p, it) == 0.0 }?.let { at ->
+    is BSplineSurface -> (uv ?: parameters(p)).takeIf { it.isFinite && beyond(p, it) == 0.0 }?.let { heldOn(this, it, 0.0, 1.0) }
+    is OffsetSurface -> (uv ?: parameters(p)).takeIf { it.isFinite && beyond(p, it) == 0.0 }?.let { at ->
         val curved = base.curved(at)
         val normal = (curved.du cross curved.dv).takeIf { it.length > 0.0 }?.normalized() ?: return null
         val along = if ((p - curved.point) dot normal < 0.0) -abs(distance) else abs(distance)
@@ -170,12 +172,26 @@ private tailrec fun boxed(
     along: Double,
     side: Double,
 ): Double? {
-    val bounded = boundedOver(around) ?: return null
+    stillWanted()
+    val bounded = around.takeIf { it[0].isFinite() && it[1].isFinite() }?.let(boundedOver) ?: return null
     val moved = bounded.moved(around[0], around[1], along, side) ?: return null
     val withinA = reached(moved, 0)
     val withinB = reached(moved, 1)
-    if (withinA <= around[0] && withinB <= around[1]) return bounded.moved(withinA, withinB, along, side)?.spread
-    return boxed(boundedOver, doubleArrayOf(maxOf(around[0], 2 * withinA), maxOf(around[1], 2 * withinB)), reached, along, side)
+    return when {
+        !withinA.isFinite() || !withinB.isFinite() -> null
+        withinA <= around[0] && withinB <= around[1] -> bounded.moved(withinA, withinB, along, side)?.spread
+        else -> {
+            val next = widenedBox(around, withinA, withinB)
+            if (next == null) null else boxed(boundedOver, next, reached, along, side)
+        }
+    }
+}
+
+private fun widenedBox(around: DoubleArray, withinA: Double, withinB: Double): DoubleArray? {
+    val nextA = maxOf(around[0], 2 * withinA)
+    val nextB = maxOf(around[1], 2 * withinB)
+    val grew = nextA != around[0] || nextB != around[1]
+    return if (nextA.isFinite() && nextB.isFinite() && grew) doubleArrayOf(nextA, nextB) else null
 }
 
 /**
@@ -217,6 +233,7 @@ private fun smoothWithin(knots: List<Double>, degree: Int, from: Double, to: Dou
 
 /** The index in [spans] of the span holding [uv] (spans run along v within each u row), or null outside them. */
 private fun BSplineSurface.spanIndexAt(uv: Vec2): Int? {
+    if (!uv.isFinite) return null
     val all = spans
     var low = 0
     var high = all.lastIndex

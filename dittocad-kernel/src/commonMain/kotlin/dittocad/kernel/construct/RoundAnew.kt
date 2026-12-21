@@ -11,6 +11,8 @@ import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.OfNumber
+import dittocad.kernel.geometry.Parabola
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
@@ -20,6 +22,7 @@ import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.bending
 import dittocad.kernel.geometry.gradient
 import dittocad.kernel.geometry.intersect
+import dittocad.kernel.geometry.monotoneRoot
 import dittocad.kernel.geometry.offset
 import dittocad.kernel.geometry.written
 import dittocad.kernel.math.Aabb
@@ -124,18 +127,30 @@ internal interface RoundAnew {
  * round: the way from one centre to the other is then a rounding error, and no point of the circle is where they touch.
  */
 private fun touchingAt(mine: Curve, other: Curve, near: Vec3, tolerance: Tolerance): Vec3? = when {
-    mine is Circle && other is Line -> alongCircle(mine, other.direction, near, tolerance)
-    mine is Line && other is Circle -> alongCircle(other, mine.direction, near, tolerance)?.let { mine.point(mine.parameter(it)) }
-    mine is Ellipse && other is Line -> alongEllipse(mine, other.direction, near, tolerance)
-    mine is Line && other is Ellipse -> alongEllipse(other, mine.direction, near, tolerance)?.let { mine.point(mine.parameter(it)) }
-    mine is Circle && other is Circle -> (other.frame.origin - mine.frame.origin).let { apart ->
+    mine is IntersectionCurve -> alongTraced(mine, other, near, tolerance)
+    other is IntersectionCurve -> alongTraced(other, mine, near, tolerance)?.let { mine.point(mine.parameter(it)) }
+    other is Line -> alongLine(mine, other.direction, near, tolerance)
+    mine is Line -> alongLine(other, mine.direction, near, tolerance)?.let { mine.point(mine.parameter(it)) }
+    mine is Circle && other is Circle -> circlesTouching(mine, other, near, tolerance)
+    else -> null
+}
+
+/** The point of [curve] nearest [near] whose tangent runs along [direction], or none where no closed form applies. */
+private fun alongLine(curve: Curve, direction: Vec3, near: Vec3, tolerance: Tolerance): Vec3? = when (curve) {
+    is Circle -> alongCircle(curve, direction, near, tolerance)
+    is Ellipse -> alongEllipse(curve, direction, near, tolerance)
+    is Parabola -> alongParabola(curve, direction, tolerance)
+    else -> null
+}
+
+/** The point of [mine] nearest [near] where coplanar [other] touches it, or none where their centres coincide to [tolerance]. */
+private fun circlesTouching(mine: Circle, other: Circle, near: Vec3, tolerance: Tolerance): Vec3? =
+    (other.frame.origin - mine.frame.origin).let { apart ->
         val across = apart - mine.frame.z * (apart dot mine.frame.z)
         across.takeIf { it.length > tolerance.linear }?.let { way ->
             listOf(1.0, -1.0).map { mine.frame.origin + way.normalized() * (it * mine.radius) }.minBy { it.distanceTo(near) }
         }
     }
-    else -> null
-}
 
 /** The point of [ellipse] nearest [near] whose way round it is [way]'s, or none where [way] runs out of its plane to [tolerance]. */
 private fun alongEllipse(ellipse: Ellipse, way: Vec3, near: Vec3, tolerance: Tolerance): Vec3? {
@@ -151,6 +166,81 @@ private fun alongCircle(circle: Circle, way: Vec3, near: Vec3, tolerance: Tolera
     (circle.frame.z cross way).takeIf { it.length > tolerance.angular }?.normalized()?.let { out ->
         listOf(1.0, -1.0).map { circle.frame.origin + out * (it * circle.radius) }.minBy { it.distanceTo(near) }
     }
+
+/** The point of [parabola] whose way along it is [way]'s, or none where [way] runs out of its plane to [tolerance]. */
+private fun alongParabola(parabola: Parabola, way: Vec3, tolerance: Tolerance): Vec3? {
+    val plane = (parabola.derivative(0.0) cross parabola.bend).takeIf { it.length > tolerance.angular }?.normalized() ?: return null
+    if (abs(way dot plane) > tolerance.angular) return null
+    return parabola.extremes((plane cross way).normalized()).singleOrNull()?.let(parabola::point)
+}
+
+/** The point of traced [curve] nearest [near] where [other] runs smoothly along it, or none where it nowhere does to [tolerance]. */
+private fun alongTraced(curve: IntersectionCurve, other: Curve, near: Vec3, tolerance: Tolerance): Vec3? =
+    TracedTouch(curve, other, tolerance).nearest(near)
+
+/** Finds where a traced [curve] runs smoothly along [other] by refining local distance minima among [curve]'s knots. */
+private class TracedTouch(private val curve: IntersectionCurve, private val other: Curve, private val tolerance: Tolerance) {
+    private val knots = curve.knots
+    private val period = curve.period
+    private val count = if (period != null && knots.size > 1) knots.size - 1 else knots.size
+
+    private fun perp(p: Vec3): Vec3 = p - other.point(other.parameter(p))
+
+    private fun tangentOf(p: Vec3): Vec3 = other.derivative(other.parameter(p)).normalized()
+
+    private fun isTouching(t: Double, p: Vec3): Boolean =
+        perp(p).length <= tolerance.linear && (curve.derivative(t).normalized() cross tangentOf(p)).length <= tolerance.angular
+
+    fun nearest(near: Vec3): Vec3? {
+        if (count == 0) return null
+        val perps = List(count) { perp(curve.point(knots[it])) }
+        val dists = perps.map(Vec3::length)
+        // Two coincident pieces of one round lie on each other all along: no single point is where they touch.
+        if (dists.all { it <= tolerance.linear }) return null
+        return (0 until count).mapNotNull { touchAt(it, perps, dists) }.minByOrNull { it.distanceTo(near) }
+    }
+
+    private fun touchAt(i: Int, perps: List<Vec3>, dists: List<Double>): Vec3? {
+        val prev = neighbour(i, -1)
+        val next = neighbour(i, 1)
+        if (listOfNotNull(prev, next).any { dists[i] > dists[it] }) return null
+        val a = shifted(i, prev)
+        val b = shifted(i, next)
+        if (dists[i] > maxOf(knots[i] - a, b - knots[i]) + curve.errorBound + tolerance.linear) return null
+        val t = if (prev != null && next != null) refine(knots[i], a to b, perps[prev] to perps[next]) else knots[i]
+        return curve.point(t).takeIf { isTouching(t, it) }
+    }
+
+    private fun neighbour(i: Int, step: Int): Int? = when {
+        i + step in 0 until count -> i + step
+        period != null -> (i + step + count) % count
+        else -> null
+    }
+
+    private fun shifted(i: Int, otherIndex: Int?): Double = when {
+        otherIndex == null -> knots[i]
+        i == 0 && otherIndex == count - 1 && period != null -> knots[otherIndex] - period
+        i == count - 1 && otherIndex == 0 && period != null -> knots[otherIndex] + period
+        else -> knots[otherIndex]
+    }
+
+    private fun refine(knot: Double, bracket: Pair<Double, Double>, offsets: Pair<Vec3, Vec3>): Double {
+        val atKnot = curve.point(knot)
+        if (isTouching(knot, atKnot)) return knot
+        val base = tangentOf(atKnot)
+        val project = { v: Vec3 -> v - base * (v dot base) }
+        val normal = project(offsets.first + offsets.second).takeIf { it.length > tolerance.linear }?.normalized()
+            ?: listOf(offsets.first, offsets.second).map(project).maxBy { it.length }.takeIf { it.length > tolerance.linear }?.normalized()
+            ?: return knot
+        val angle = OfNumber { s ->
+            val u = curve.derivative(s).normalized()
+            val v = tangentOf(curve.point(s))
+            (u - v * if ((u dot v) >= 0.0) 1.0 else -1.0) dot normal
+        }
+        val (sa, sb) = angle(bracket.first) to angle(bracket.second)
+        return if (sa * sb <= 0.0) monotoneRoot(angle, bracket.first, bracket.second, sa, sb) else knot
+    }
+}
 
 /**
  * A round of one radius, as a ball rolled between the two faces it runs between leaves: made anew at that radius
@@ -208,8 +298,13 @@ internal class RolledRound(
     /** A point of the round's middle line, and how far it lies from each of the two faces, by their own normals. */
     private val centre: Vec3 = when (val surface = round.surface) {
         is BSplineSurface -> section?.frame?.origin ?: (middle - surface.gradient(middle).normalized() / surface.bending(middle).sharpest)
-        // On its own axis: an edge a file fitted along the round lies a little off it, and its middle line would too.
+        // On its own spine: an edge a file fitted along the round lies a little off it, and its middle line would too.
         is Cylinder -> surface.frame.origin + surface.frame.z * ((middle - surface.frame.origin) dot surface.frame.z)
+        is Torus -> (middle - surface.frame.origin).let { offset ->
+            val radial = offset - surface.frame.z * (offset dot surface.frame.z)
+            surface.frame.origin + (if (radial.length > tolerance.linear) radial.normalized() else surface.frame.x) * surface.major
+        }
+        is Pipe -> surface.spine.point(surface.spine.parameter(middle))
         else -> middle - surface.gradient(middle) * radius
     }
 
@@ -266,7 +361,8 @@ internal class RolledRound(
                 // along it sweeps a pipe, as a rolling-ball fillet's does.
                 // Between faces whose offsets meet in no closed form, the middle line is traced, and the ball sweeps a
                 // pipe along it as well.
-                spine is Ellipse || spine is IntersectionCurve -> Pipe(spine, wanted, placing.surfaceOf(sides.first.first()), -PI)
+                spine is Ellipse || spine is Parabola || spine is IntersectionCurve ->
+                    Pipe(spine, wanted, placing.surfaceOf(sides.first.first()), -PI)
                 else -> notBuilt(
                     "a round whose middle line becomes a ${spine::class.simpleName} of another kind or axis is not made anew yet",
                 )
@@ -360,6 +456,10 @@ internal class RolledRound(
                 }
                 is Ellipse -> ContactCurve(spine, on).let { forward ->
                     val reversed = Ellipse(spine.frame.copy(y = spine.frame.y * -1.0), spine.major, spine.minor)
+                    if (backward(forward)) ContactCurve(reversed, on) else forward
+                }
+                is Parabola -> ContactCurve(spine, on).let { forward ->
+                    val reversed = Parabola(spine.end, spine.control, spine.start)
                     if (backward(forward)) ContactCurve(reversed, on) else forward
                 }
                 else -> notBuilt("a round made anew along a ${spine::class.simpleName} is not built yet")

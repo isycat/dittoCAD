@@ -14,6 +14,7 @@ import kotlin.concurrent.Volatile
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -43,12 +44,13 @@ internal fun tracedBranches(
     wanted: Wanted? = null,
     ends: List<Vec3> = emptyList(),
     followedPast: Double = 0.0,
+    onFiltered: () -> Unit = {},
 ): SurfaceIntersection.Curves {
     RegionTraces.count()
     val meeting = Meeting(a, b)
     // What the walks halved of the spline's pieces for their bends is theirs: none of it is held once they are done.
     return try {
-        traced(meeting, region, going, Sought(past, wanted, ends, followedPast))
+        traced(meeting, region, going, Sought(past, wanted, ends, followedPast, onFiltered))
     } finally {
         meeting.splineQuadricHeld.takeIf { it.isInitialized() }?.value?.letGoOfHalves()
     }
@@ -58,7 +60,7 @@ internal fun tracedBranches(
  * What a search asks besides its region: how far [past] a surface's border it looks, the curves [wanted], points it
  * knows a curve ends at, [ends], and how far past a border a branch found is [followedPast].
  */
-private class Sought(val past: Double?, val wanted: Wanted?, val ends: List<Vec3>, val followedPast: Double)
+private class Sought(val past: Double?, val wanted: Wanted?, val ends: List<Vec3>, val followedPast: Double, val onFiltered: () -> Unit)
 
 private fun traced(meeting: Meeting, region: Aabb, going: () -> Boolean, sought: Sought): SurfaceIntersection.Curves {
     val (past, wanted, followedPast) = Triple(sought.past, sought.wanted, sought.followedPast)
@@ -66,6 +68,7 @@ private fun traced(meeting: Meeting, region: Aabb, going: () -> Boolean, sought:
     val levels = LevelCurves(meeting, region, region.size.length * SMALLEST_CELL, region.size.length * SMALLEST_CELL * LEVEL_WITH, closed)
     val cover = Cover(meeting, region, going, levels, closed, past, wanted)
     val cells = cover.cells()
+    if (cover.filtered) sought.onFiltered()
     val crossed = cells.filterIsInstance<Found.Crossing>()
     // Where the surfaces may touch is known of the cells before any is asked for a seed: the curves they touch along
     // are followed first, and a cell a branch runs through is asked for none.
@@ -123,16 +126,45 @@ private class Touched(meeting: Meeting, found: List<Found>, region: Aabb) {
  * ([Marcher]). At a corner where they touch, as a seal's plane rests on a spline's, the curve comes in with the
  * surfaces turning level, its steps shrinking with their angle, and no step reaches the corner.
  */
-internal fun closedOn(meeting: Meeting, region: Aabb): List<Vec3> = meeting.drawn?.let { (formed, surface) ->
+internal fun closedOn(meeting: Meeting, region: Aabb): List<Vec3> {
     val near = region.size.length * SMALLEST_CELL
-    val spline = surface as? BSplineSurface
-    val own = spline?.bends?.closings?.filter { abs(formed.signedDistance(it)) <= near }.orEmpty()
-    val corners = spline?.corners()?.filter { corner ->
-        region.contains(corner, near) && abs(formed.signedDistance(corner)) <= near && meeting.crossingSine(corner) <= TOUCHING_SINE &&
-            own.none { it.distanceTo(corner) <= near }
-    }.orEmpty()
-    own + corners + formed.pointsBentWithoutBound().filter { region.contains(it, near) && abs(surface.signedDistance(it)) <= near }
-}.orEmpty()
+    return meeting.drawn?.let { (formed, surface) ->
+        val spline = surface as? BSplineSurface
+        val own = spline?.bends?.closings?.filter { abs(formed.signedDistance(it)) <= near }.orEmpty()
+        val corners = spline?.corners()?.filter { corner ->
+            region.contains(corner, near) && abs(formed.signedDistance(corner)) <= near && meeting.crossingSine(corner) <= TOUCHING_SINE &&
+                own.none { it.distanceTo(corner) <= near }
+        }.orEmpty()
+        own + corners + formed.pointsBentWithoutBound().filter { region.contains(it, near) && abs(surface.signedDistance(it)) <= near }
+    } ?: closedPoles(meeting, region, near)
+}
+
+private fun closedPoles(meeting: Meeting, region: Aabb, near: Double): List<Vec3> {
+    fun polesOf(surface: Surface, other: Surface): List<Vec3> {
+        val spline = surface as? BSplineSurface
+        val own = if (spline != null && spline.mayCloseAtBorder()) {
+            spline.bends.closings.filter { region.contains(it, near) && abs(other.signedDistance(it)) <= near }
+        } else {
+            emptyList()
+        }
+        val singular = surface.pointsBentWithoutBound().filter { region.contains(it, near) && abs(other.signedDistance(it)) <= near }
+        return own + singular
+    }
+    return (polesOf(meeting.first, meeting.second) + polesOf(meeting.second, meeting.first)).fold(emptyList()) { kept, p ->
+        if (kept.any { it.distanceTo(p) <= near }) kept else kept + p
+    }
+}
+
+private fun BSplineSurface.mayCloseAtBorder(): Boolean {
+    val precision = Tolerance.DEFAULT.linear
+    fun collapsed(count: Int, at: (Int) -> Vec3): Boolean = (1 until count).any { i -> at(i - 1).distanceTo(at(i)) <= precision }
+    val rows = net.size
+    val cols = net.first().size
+    return collapsed(cols) { net.first()[it] } ||
+        collapsed(cols) { net.last()[it] } ||
+        collapsed(rows) { net[it].first() } ||
+        collapsed(rows) { net[it].last() }
+}
 
 /** The corners of a B-spline's span, along each way it does not close round. */
 internal fun BSplineSurface.corners(): List<Vec3> = cornerParameters().map(::point)
@@ -287,9 +319,15 @@ internal class Branches(
      * nothing. A branch that ends within the ball may leave the rest of the arc to another.
      */
     fun runsThrough(centre: Vec3, radius: Double): Boolean = traced.any { curve ->
-        curve.trace.passes(centre, radius - curve.errorBound) && (
-            curve.trace.closed ||
-                listOf(curve.trace.points.first(), curve.trace.points.last()).all { it.distanceTo(centre) > radius + curve.errorBound }
+        val trace = curve.trace
+        val numbers = trace.numbers
+        val along = numbers.along
+        val runs = trace.chords.holding(centre, radius).any { index ->
+            trace.pieces[index].chordDistance(centre) + sagitta(numbers.curvatureOf(index), along[index + 1] - along[index]) <= radius
+        }
+        runs && (
+            trace.closed ||
+                listOf(trace.points.first(), trace.points.last()).all { it.distanceTo(centre) > radius + curve.errorBound }
             )
     }
 }
@@ -454,6 +492,7 @@ private class Cover(
      */
     private val soughtPast = past?.let { minOf(margin, maxOf(it, margin * NEAR_JUMP)) } ?: margin
     private var visited = 0
+    var filtered = false
     private val walks = Marcher(meeting, region)
     private val tubes = TubePair.of(a, b)
 
@@ -635,6 +674,12 @@ private class Cover(
      * over is asked for a curve the two touch along no oftener than once each [LEVEL_RETRY] times smaller, [sought]
      * being the reach of the last such patch about it that held none.
      */
+    private class FormedHint(val centre: Vec3, val uv: Vec2, val dist: Double)
+
+    private class FormedRead(val signed: Double, val beyond: Double, val hint: FormedHint?)
+
+    private class PatchAt(val middle: Vec2, val centre: Vec3, val reach: Double, val hint: FormedHint?)
+
     private fun patch(
         formed: Surface,
         surface: Surface,
@@ -642,82 +687,142 @@ private class Cover(
         corners: Pair<Vec2, Vec2>,
         known: Corners? = null,
         sought: Double = Double.POSITIVE_INFINITY,
+        hint: FormedHint? = null,
     ): List<Found> {
         val (low, high) = corners
         val middle = (low + high) * HALF
         val at = known ?: cornersOf(sheet, low, high)
-        val centre = sheet.point(middle)
-        if (at == null || centre == null) return emptyList()
-        val reach = at.furthestFrom(centre)
-        count(centre)
-        val clear = clearOf(formed, centre, reach)
-        val bend = when {
-            clear > reach * FAR -> Double.POSITIVE_INFINITY
-            else -> sheet.bend?.invoke(centre, middle, reach) ?: surface.curvatureBound(centre, reach)
+        val centre = at?.let { sheet.point(middle) }
+        val check = if (at != null && centre != null) {
+            checkPatch(formed, surface, sheet, PatchAt(middle, centre, at.furthestFrom(centre), hint))
+        } else {
+            null
         }
-        val radius = if (bend * reach <= TRUSTED) reach * (1.0 + bend * reach) else reach * FAR
-        if (clear > radius) return emptyList()
-        val turn = bend + formed.bendAbout(centre, radius)
-        val spread = PI * turn * radius
-        val angle = acos((sheet.normal(middle) dot formed.gradient(centre)).coerceIn(-1.0, 1.0))
-        // The other's distance changes over the patch by no more than its slope along the patch and the patch's bend allow.
-        val gap = abs(formed.signedDistance(centre))
-        val change = sin(angle) * radius + turn * radius * radius
-        val level = gap + change <= smallest * LEVEL_WITH
-        val levelDrawn = drawn(level, sheet)
-        val turned by lazy { turnedCrossing(formed, sheet, middle to centre, radius, bend) }
+        if (at == null || check == null) return emptyList()
+        val levelDrawn = drawn(check.level, sheet)
+        val turned by lazy { turnedCrossing(formed, sheet, check) }
         return when {
-            gap > change -> emptyList()
-            radius * turn <= FLAT && angle > spread && angle < PI - spread ->
-                listOf(Found.Crossing(cube(centre, radius), seedOf(formed, sheet, middle, radius)))
+            check.flatCrossing ->
+                listOf(Found.Crossing(cube(check.bounds.centre, check.bounds.radius), seedOf(formed, sheet, middle, check.bounds.radius)))
             turned != null -> listOfNotNull(turned)
-            sheet.seed != null && aboutClosing(surface, formed, centre, reach) -> emptyList()
-            level && alongBorder(surface, sheet, low, high) -> emptyList()
+            sheet.seed != null && aboutClosing(surface, formed, check.bounds.centre, check.bounds.reach) -> emptyList()
+            check.level && alongBorder(surface, sheet, low, high) -> emptyList()
             // Level with the other all over and along a curve they touch along: it holds that curve and no crossing.
-            touchingOnly(levelDrawn, centre, reach, sought, middle) -> emptyList()
-            reach <= smallest -> unresolved(sheet, centre)
-            else -> halved(sheet, low, high, at, middle to centre).takeIf { halves -> halves.none { it.first == corners } }
-                ?.flatMap { (half, its) -> patch(formed, surface, sheet, half, its, soughtBelow(levelDrawn, reach, sought)) }
-                ?: unresolved(sheet, centre)
+            touchingOnly(levelDrawn, check.bounds.centre, check.bounds.reach, sought, middle) -> emptyList()
+            check.bounds.reach <= smallest -> unresolved(sheet, check.bounds.centre)
+            else -> halved(sheet, low, high, at, middle to check.bounds.centre).takeIf { halves -> halves.none { it.first == corners } }
+                ?.flatMap { (half, its) ->
+                    patch(formed, surface, sheet, half, its, soughtBelow(levelDrawn, check.bounds.reach, sought), check.bounds.hint)
+                }
+                ?: unresolved(sheet, check.bounds.centre)
         }
     }
 
-    /**
-     * How far the middle of a patch of [reach] lies from where a curve is sought: off [formed], out of the region, or
-     * past the border of [formed] by more than curves are sought out there. Out of the region by more than any patch of
-     * that reach is held to bend to, that is all: the patch is dropped as it is, and [formed] is not searched for the
-     * nearest point to its middle.
-     */
-    private fun clearOf(formed: Surface, centre: Vec3, reach: Double): Double {
-        val out = outside(centre)
-        return if (out > reach * FAR) out else maxOf(abs(formed.signedDistance(centre)), out, formed.beyond(centre) - soughtPast)
+    /** A patch's midpoint, its 3D centre, its corner reach, its curvature-adjusted radius, and its formed-surface hint. */
+    private class PatchBounds(val middle: Vec2, val centre: Vec3, val reach: Double, val radius: Double, val hint: FormedHint? = null)
+
+    /** Geometry of a patch that survived box, distance and face-exclusion pruning; null if proved empty. */
+    private class PatchCheck(
+        val bounds: PatchBounds,
+        val bends: Pair<Double, Double>,
+        val angle: Double,
+        val flatCrossing: Boolean,
+        val level: Boolean,
+    )
+
+    private fun readFormed(formed: Surface, centre: Vec3, far: Double, hint: FormedHint?): FormedRead? {
+        if (formed !is BSplineSurface) {
+            val signed = formed.signedDistance(centre)
+            return FormedRead(signed, if (abs(signed) > far) 0.0 else formed.beyond(centre), null)
+        }
+        val maxDist = hypot(far, far + soughtPast) + Tolerance.DEFAULT.linear
+        if (hint != null && hint.dist - centre.distanceTo(hint.centre) > maxDist) return null
+        val uv = formed.parametersWithin(centre, maxDist, hint?.uv) ?: return null
+        val delta = centre - formed.point(uv)
+        return FormedRead(delta dot formed.normal(uv), formed.beyond(centre, uv), FormedHint(centre, uv, delta.length))
     }
 
-    /**
-     * A patch of [radius] about a point, at the sheet's parameters and the point, that crosses [formed], another
-     * spline, though it is not flat:
-     * its seed, where the turn of each surface's normal across it, summed out from its middle shell by shell as each
-     * bends within that shell's reach ([turnWithin]), leaves their normals apart by more than [PI] times the sum and
-     * the curve is found in it. The surface's slope of the other's distance then stays within a right angle of its
-     * slope at the middle all over the patch, so the distance rises one way across it throughout, and the curve
-     * crosses the patch as arcs that the turn of the normals bounds as a flat patch's are. A thread's flank beside its
-     * crest's rounding bends as little as the flank does but for the rounding's sliver of the patch, and its sharpest
-     * bend times its reach would halve it to a few microns along every turn. Null where the normals' turns leave them
-     * nearer than that, or where no seed is found: the patch may hold no arc, or one Newton's steps from its middle miss.
-     */
-    private fun turnedCrossing(formed: Surface, sheet: Sheet, at: Pair<Vec2, Vec3>, radius: Double, bend: Double): Found? {
-        if (formed.splineBase == null) return null
-        val (middle, centre) = at
-        val angle = acos((sheet.normal(middle) dot formed.gradient(centre)).coerceIn(-1.0, 1.0))
+    private fun checkPatch(formed: Surface, surface: Surface, sheet: Sheet, at: PatchAt): PatchCheck? {
+        val (middle, centre, reach) = Triple(at.middle, at.centre, at.reach)
+        count(centre)
+        val far = reach * FAR
+        val out = outside(centre)
+        if (out > far || wantedClear(centre, far, surface, formed)) return null
+        val read = readFormed(formed, centre, far, at.hint) ?: return null
+        val gap = abs(read.signed)
+        val clear = if (gap > far) gap else maxOf(gap, out, read.beyond - soughtPast)
+        val bend = if (clear > far) {
+            Double.POSITIVE_INFINITY
+        } else {
+            sheet.bend?.invoke(centre, middle, reach) ?: surface.curvatureBound(centre, reach)
+        }
+        val radius = if (bend * reach <= TRUSTED) reach * (1.0 + bend * reach) else far
+        return if (clear > radius) {
+            null
+        } else {
+            finishPatchCheck(formed, surface, sheet, PatchBounds(middle, centre, reach, radius, read.hint), bend to gap)
+        }
+    }
+
+    private fun finishPatchCheck(
+        formed: Surface,
+        surface: Surface,
+        sheet: Sheet,
+        bounds: PatchBounds,
+        bendAndGap: Pair<Double, Double>,
+    ): PatchCheck? {
+        val (bend, gap) = bendAndGap
+        val (middle, centre, radius) = Triple(bounds.middle, bounds.centre, bounds.radius)
+        val normalSurface = sheet.normal(middle)
+        val formedBend = formed.bendAbout(centre, radius)
+        val normalFormed = formed.gradient(centre)
+        val turn = bend + formedBend
+        val spread = PI * turn * radius
+        val angle = acos((normalSurface dot normalFormed).coerceIn(-1.0, 1.0))
+        // The other's distance changes over the patch by no more than its slope along the patch and the patch's bend allow.
+        val change = sin(angle) * radius + turn * radius * radius
+        if (gap > change || wantedClear(centre, radius, surface, formed)) return null
+        return PatchCheck(
+            bounds,
+            bend to formedBend,
+            angle,
+            flatCrossing = radius * turn <= FLAT && angle > spread && angle < PI - spread,
+            level = gap + change <= smallest * LEVEL_WITH,
+        )
+    }
+
+    private fun wantedClear(centre: Vec3, far: Double, surface: Surface, formed: Surface): Boolean = wanted != null && (
+        wanted.holdsNone(Cell(centre, far, surface, 0.0, Vec3.ZERO, Double.POSITIVE_INFINITY)) ||
+            wanted.holdsNone(Cell(centre, far, formed, 0.0, Vec3.ZERO, Double.POSITIVE_INFINITY))
+        ).also { if (it) filtered = true }
+
+    private fun turnedCrossing(formed: Surface, sheet: Sheet, check: PatchCheck): Found? {
+        val (bend, formedBend) = check.bends
+        val (middle, centre, radius) = Triple(check.bounds.middle, check.bounds.centre, check.bounds.radius)
+        val halfSpread = PI * (bend + formedBend) * radius * HALF
+        val blocked = formed.splineBase == null ||
+            (sheet.seed != null && (check.angle <= halfSpread || check.angle >= PI - halfSpread))
+        if (blocked) return null
         // Whether normals that turn by so much all told stay apart: each further turn only brings them nearer, so a sum
         // that does not is not taken on, and the other surface's turn is not asked where its own already does not.
-        val apart = { turn: Double -> (PI * turn).let { spread -> angle > spread && angle < PI - spread } }
-        val own = sheet.bend?.let { bending -> turnWithin(radius, bend * radius, apart) { bending(centre, middle, it) } } ?: (bend * radius)
+        val apart = { turn: Double -> (PI * turn).let { spread -> check.angle > spread && check.angle < PI - spread } }
+        val own = sheet.bend?.let { bending ->
+            turnWithin(radius, bend * radius, apart, minOuter = sheet.seed != null, exactOuter = false) {
+                bending(centre, middle, it)
+            }
+        } ?: (bend * radius)
         val other = own.takeIf(apart)?.let {
-            turnWithin(radius, formed.bendAbout(centre, radius) * radius, { apart(own + it) }) { formed.bendAbout(centre, it) }
+            turnWithin(
+                radius,
+                formedBend * radius,
+                { apart(own + it) },
+                minOuter = true,
+                exactOuter = true,
+            ) { formed.bendAbout(centre, it) }
         }
-        if (other == null || !apart(own + other)) return null
-        val found = seedOf(formed, sheet, middle, radius)?.invoke()?.takeIf { all -> all.any { it is Found.Seed } } ?: return null
+        val found = other?.takeIf { apart(own + it) }?.let {
+            seedOf(formed, sheet, middle, radius)?.invoke()?.takeIf { all -> all.any { it is Found.Seed } }
+        } ?: return null
         return Found.Crossing(cube(centre, radius)) { found }
     }
 
@@ -727,14 +832,38 @@ private class Cover(
      * sharply as the surface bends within its outer reach ([within]), the innermost from the point itself. Summed no
      * further once the normals it is asked for no longer stay [apart] by it: the sum only grows.
      */
-    private fun turnWithin(radius: Double, whole: Double, apart: (Double) -> Boolean, within: (Double) -> Double): Double {
+    private fun turnWithin(
+        radius: Double,
+        whole: Double,
+        apart: (Double) -> Boolean,
+        minOuter: Boolean = false,
+        exactOuter: Boolean = false,
+        within: (Double) -> Double,
+    ): Double {
         var inner = radius / (1 shl TURN_SHELLS)
         TracingWork.shells++
-        var turn = within(inner) * inner
+        var rate = within(inner)
+        var turn = rate * inner
+        val outerHalf = if (minOuter) whole * HALF else 0.0
+        val halfRadius = radius * HALF
         while (inner < radius && turn < whole && apart(turn)) {
+            // Curvature bounds over concentric balls are non-decreasing with radius; when minOuter holds, the final
+            // half-radius shell [radius/2..radius] has rate at least whole/radius, adding at least whole / 2.
+            val least = if (minOuter && inner < halfRadius) {
+                turn + rate * (halfRadius - inner) + outerHalf
+            } else {
+                turn + rate * (radius - inner)
+            }
+            if (least >= whole || !apart(least)) return minOf(least, whole)
             val outer = inner * 2
+            if (exactOuter && outer >= radius) {
+                turn += whole * ((outer - inner) / radius)
+                inner = outer
+                break
+            }
             TracingWork.shells++
-            turn += within(outer) * (outer - inner)
+            rate = within(outer)
+            turn += rate * (outer - inner)
             inner = outer
         }
         return minOf(turn, whole)
@@ -829,18 +958,25 @@ private class Cover(
      */
     private fun seeded(formed: Surface, surface: Surface, from: Vec2, radius: Double): List<Found> {
         val base = checkNotNull(surface.splineBase)
-        val at = (0 until SEED_STEPS).fold(from) { uv, _ ->
+        val start = surface.point(from)
+        var uv = from
+        var point = start
+        var gap = formed.signedDistance(point)
+        var steps = 0
+        while (steps++ < SEED_STEPS && abs(gap) > smallest * SMALLEST_CELL) {
             val (du, dv) = surface.derivatives(uv)
-            val at = surface.point(uv)
-            val slope = formed.gradient(at).let { Vec2(it dot du, it dot dv) }
+            val slope = formed.gradient(point).let { Vec2(it dot du, it dot dv) }
             val (along, skew, across) = Triple(du dot du, du dot dv, dv dot dv)
             val shortest = Vec2(across * slope.x - skew * slope.y, along * slope.y - skew * slope.x)
             val steep = slope dot shortest
             if (steep <= 0.0 || !uv.isFinite) return emptyList()
-            held(base, uv - shortest * (formed.signedDistance(at) / steep)) ?: return emptyList()
+            val next = held(base, uv - shortest * (gap / steep)) ?: return emptyList()
+            if (next == uv) break
+            uv = next
+            point = surface.point(uv)
+            gap = formed.signedDistance(point)
         }
-        val point = surface.point(at)
-        val found = abs(formed.signedDistance(point)) <= smallest && point.distanceTo(surface.point(from)) <= 2 * radius
+        val found = abs(gap) <= smallest && point.distanceTo(start) <= 2 * radius
         return listOfNotNull(Found.Seed(point, radius).takeIf { found })
     }
 
@@ -914,7 +1050,7 @@ private class Cover(
             meetsNowhere(radius, toA to toB, normalA to normalB, ka to kb, squares) -> emptyList()
             crossing -> listOf(Found.Crossing(box))
             flat && apart(toA to toB, normalA to normalB, ka + kb, radius) -> emptyList()
-            radius <= closing && (a.closesWithin(centre, radius) || b.closesWithin(centre, radius)) -> throughClosing(centre)
+            aboutClosedCell(centre, radius) -> emptyList()
             // Level with each other all over and along where they touch: it holds no crossing.
             touchingOnly(level, centre, radius, sought) -> emptyList()
             // Past a border the surfaces touch nowhere: a point of either within the cell would leave its centre nearer the border.
@@ -923,12 +1059,19 @@ private class Cover(
         }
     }
 
+    private fun aboutClosedCell(centre: Vec3, radius: Double): Boolean = when {
+        radius > closing -> false
+        closed.any { it.distanceTo(centre) <= 2 * radius } -> true
+        a.closesWithin(centre, radius) || b.closesWithin(centre, radius) -> throughClosing(centre)
+        else -> false
+    }
+
     /**
      * Whether the cell, seen from [first] and [second], holds no point of the curve sought: it lies all further past a
      * surface's border than curves are sought, or holds no point of a face the curves are wanted on ([wanted]).
      */
     private fun leftOut(first: Cell, second: Cell): Boolean = meeting.beyond(first.centre) > first.radius + soughtPast ||
-        wanted?.let { it.holdsNone(first) || it.holdsNone(second) } == true
+        (wanted?.let { it.holdsNone(first) || it.holdsNone(second) } == true).also { if (it) filtered = true }
 
     /**
      * Whether two surfaces, their unit [normals] at a cell's centre and bending by no more than [bends] within its
@@ -1300,7 +1443,7 @@ internal class Marcher(
                 }
             if (ended != null) return ended
             val (reached, curvature) = step(on, heading)
-                ?: return Walk(points, drawn, tangents, curvatures, false, twin = twin, stopped = !pastBorder(here))
+                ?: return Walk(points, drawn, tangents, curvatures, false, twin = twin, stopped = !pastBorder(on))
             val next = reached.point
             on = reached
             drawn += drawnOf(reached)
@@ -1318,7 +1461,10 @@ internal class Marcher(
      * Whether [here] lies past a surface's border, where a walk ends where no step of [NEAR_JUMP] of the margin is proven
      * ([step]): the branch is known out there no further than that. Short of a border a walk stops only at a crease.
      */
-    private fun pastBorder(here: Vec3): Boolean = maxOf(a.beyond(here), b.beyond(here)) > reach * OFF_SURFACE
+    private fun pastBorder(at: OnSheets): Boolean =
+        maxOf(a.beyondOn(at.point, at.first), b.beyondOn(at.point, at.second)) > reach * OFF_SURFACE
+
+    private fun Surface.beyondOn(p: Vec3, uv: Vec2?): Double = if (uv != null && beyond(p, uv) == 0.0) 0.0 else beyond(p)
 
     /** The curvature bound of the step that closes the walk on [seed], if the seed lies within one step ahead. */
     private fun closing(here: Vec3, heading: Vec3, seed: Vec3, taken: Int): Double? {
@@ -1340,7 +1486,7 @@ internal class Marcher(
      * region looks, as two equal fillets whose spines cross do below the face they share, and no step reaches the point.
      */
     private fun left(at: OnSheets, from: Vec3): Boolean = at.point.let { p ->
-        meeting.beyond(p) > leaves || outside(p).let { it > 0.0 && it >= outside(from) } ||
+        maxOf(a.beyondOn(p, at.first), b.beyondOn(p, at.second)) > leaves || outside(p).let { it > 0.0 && it >= outside(from) } ||
             (!region.contains(p, 0.0) && meeting.crossingSine(at) < NEARLY_TOUCHING)
     }
 
@@ -1362,8 +1508,8 @@ internal class Marcher(
     private fun step(from: OnSheets, heading: Vec3): Pair<OnSheets, Double>? {
         val here = from.point
         val sine = meeting.crossingSine(from)
-        val outA = a.beyond(here)
-        val outB = b.beyond(here)
+        val outA = a.beyondOn(here, from.first)
+        val outB = b.beyondOn(here, from.second)
         // Within [halvesWithin] past a border, where a caller wants the walk to reach a point, steps halve as inside. Past
         // where a file drew a surface run on, where asked, the walk steps as past a border: its lines carried on straight
         // bend no more there, and a curve crossing there at 0.05° tried 70,000 ever shorter steps before it was lost.

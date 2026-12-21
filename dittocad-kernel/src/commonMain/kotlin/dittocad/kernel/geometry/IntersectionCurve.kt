@@ -257,8 +257,8 @@ class IntersectionCurve internal constructor(
         val numbers = trace.numbers
         return when {
             !numbers.drawn -> null
-            surface === drawnOn && (drawnOn === meeting.drawn?.second || twinOn != null) -> numbers::drawnAt
-            surface === twinOn && numbers.twinned -> numbers::twinAt
+            (surface === drawnOn || surface == drawnOn) && (drawnOn === meeting.drawn?.second || twinOn != null) -> numbers::drawnAt
+            (surface === twinOn || surface == twinOn) && numbers.twinned -> numbers::twinAt
             else -> null
         }
     }

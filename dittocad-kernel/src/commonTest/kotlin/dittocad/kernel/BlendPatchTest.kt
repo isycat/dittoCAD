@@ -1,6 +1,7 @@
 package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
+import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
@@ -15,10 +16,12 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import kotlin.math.PI
+import kotlin.math.acos
 import kotlin.math.cos
 import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** The fillets' radius on the block's top and upright edges. */
 private const val ROUND = 3.0
@@ -87,6 +90,31 @@ class BlendPatchTest {
             val moved = Shells.moveFace(wired, FaceName("box.top"), distance).orThrow()
             val balls = Shells.moveFace(rounded, FaceName("box.top"), distance).orThrow().properties
             assertNear(balls.volume, checkedProperties(moved).volume, 1e-9, "the volume moved $distance, beside the balls' block:")
+        }
+    }
+
+    @Test
+    fun aRebuiltCornerPatchStaysTangentToItsSmoothNeighbours() {
+        val patchNames = wired.faces.filter { it.surface is BSplineSurface }.map { it.name }.toSet()
+        for (faceName in listOf(FaceName("box.top"), FaceName("box.side0"))) {
+            for (distance in listOf(0.5, -0.5)) {
+                val moved = Shells.moveFace(wired, faceName, distance).orThrow()
+                assertEquals(emptyList(), BodyCheck.findings(moved), "clean solid after moving $faceName by $distance")
+                assertSmoothPatchRims(moved, patchNames)
+            }
+        }
+    }
+
+    private fun assertSmoothPatchRims(moved: Body, patchNames: Set<FaceName>) {
+        for (patch in moved.faces.filter { it.name in patchNames }) {
+            for (edge in patch.edges) {
+                val beside = moved.facesOf[edge].orEmpty().single { it !== patch }
+                for (frac in listOf(0.25, 0.5, 0.75)) {
+                    val at = edge.curve.point(edge.start + (edge.end - edge.start) * frac)
+                    val deg = acos((patch.normalAt(at) dot beside.normalAt(at)).coerceIn(-1.0, 1.0)) * 180.0 / PI
+                    assertTrue(deg < 0.1, "expected smooth join along ${patch.name}/${beside.name}, got $deg deg")
+                }
+            }
         }
     }
 }

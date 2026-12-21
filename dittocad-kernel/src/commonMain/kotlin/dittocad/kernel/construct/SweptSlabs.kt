@@ -56,7 +56,7 @@ internal object SweptSlabs {
         val ends = wall.edges.flatMap {
             users.getValue(it)
         }.filter { it !== wall && squareTo(it, along, wall.bounds.size.length, tolerance) }.distinct()
-        return (ends.first() to ends.last()).takeIf { ends.size == 2 }
+        return if (ends.size == 2) ends.first() to ends.last() else null
     }
 
     /** Whether [face] is flat and square to [along], leaning off it by less than the resolution across [extent]. */

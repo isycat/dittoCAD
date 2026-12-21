@@ -1029,9 +1029,6 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         }
     }
 
-    /** How far an extrusion up to a plane runs, and the plane that cuts its far end where that plane is slanted to it. */
-    private class Reach(val distance: Double, val cut: Frame?)
-
     /**
      * A sketch as solved, or why it could not be set up, and the cache key it was kept under; with its [plane] where that
      * is known without the bodies, or else what it lies on, the [face] or [faceLink] or [parent] sketch, and the [offset]
@@ -2011,9 +2008,10 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         /** The solid the extrusion sweeps: its instruction, built as a script's would be, or the regions of its sketch. */
         private fun sweep(definition: ExtrudeFeature): Body = when (val read = definition.instruction(named)) {
             is Checked.Accepted -> {
-                val reach = targetOf(definition.extent)?.let { reachTo(extrusionFrame(definition), it, footprintOf(definition)) }
+                val reach = targetOf(definition.extent)?.let { reachTo(extrusionFrame(definition), it, footprintOf(definition), tolerance) }
                 // Built at its own origin, then placed where its scope stands, before what it reaches is cut away.
-                cutBeyond(build("", reaching(definition, read.value, reach), null) { parameters[it] }.placedAt(place), reach)
+                val swept = build("", reaching(definition, read.value, reach), null) { parameters[it] }.placedAt(place)
+                cutBeyond(swept, reach, named, tolerance)
             }
             is Checked.Rejected -> throw FeatureFailure(Problem(read.diagnostics.first().message))
             null -> sketched((definition.profile as ProfileDefinition.Sketched).sketch, definition)
@@ -2029,7 +2027,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         }
 
         /** [extrusion] as far as [definition]'s extent takes it: its own distance, up to a construction plane, or past every body there. */
-        private fun reaching(definition: ExtrudeFeature, extrusion: Solid.Extrusion, reach: Reach?): Solid {
+        private fun reaching(definition: ExtrudeFeature, extrusion: Solid.Extrusion, reach: ExtrusionReach?): Solid {
             val extent = definition.extent.takeUnless { it == Extent.Distance } ?: return extrusion
             if (reach != null) return extrusion.copy(distance = exactly(reach.distance))
             val frame = extrusionFrame(definition)
@@ -2099,54 +2097,6 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             }
         }
 
-        /**
-         * How far an extrusion from [frame], whose profile spans [footprint], runs up to [target]: where the plane is parallel
-         * to the profile, the distance to it, and the end is flat on it; where it is slanted, past its farthest point over
-         * the profile, the plane then cutting the far end off. A plane that the profile meets, or that runs alongside the
-         * extrusion, is a problem.
-         */
-        private fun reachTo(frame: Frame, target: Pair<Frame, String>, footprint: List<Vec3>): Reach {
-            val (plane, what) = target
-            val rate = plane.z dot frame.z
-            if (abs(rate) <= tolerance.angular) {
-                throw FeatureFailure(
-                    Problem("$what runs alongside the extrusion, so it never reaches it", remedy = "choose a plane across it"),
-                )
-            }
-            val reaches = footprint.map { ((plane.origin - it) dot plane.z) / rate }
-            if (reaches.any { abs(it) <= tolerance.linear } || (reaches.any { it > 0.0 } && reaches.any { it < 0.0 })) {
-                throw FeatureFailure(
-                    Problem(
-                        "$what passes through its profile, so it would run no distance",
-                        remedy = "choose a plane apart from the profile",
-                    ),
-                )
-            }
-            if ((plane.z cross frame.z).length <= tolerance.angular) return Reach(reaches.first(), null)
-            val far = if (reaches.first() > 0.0) reaches.max() else reaches.min()
-            // The cut's normal points away from the profile, which lies on its other side.
-            val away = if (((frame.origin - plane.origin) dot plane.z) < 0.0) plane.z else -plane.z
-            return Reach(far + far.sign * (abs(far) * PAST_SHARE + PAST), Frame.fromZ(plane.origin, away))
-        }
-
-        /** [body] with everything beyond [reach]'s cutting plane taken away; [body] itself where it ends flat. */
-        private fun cutBeyond(body: Body, reach: Reach?): Body {
-            val cut = reach?.cut ?: return body
-            val size = body.bounds.size.length + abs(reach.distance) + PAST
-            val centre = cut.toLocal(body.bounds.center)
-            val square = ProfileLoop.Path(
-                Vec2(centre.x - size, centre.y - size),
-                listOf(
-                    Segment.LineTo(Vec2(centre.x + size, centre.y - size)),
-                    Segment.LineTo(Vec2(centre.x + size, centre.y + size)),
-                    Segment.LineTo(Vec2(centre.x - size, centre.y + size)),
-                    Segment.LineTo(Vec2(centre.x - size, centre.y - size)),
-                ),
-            )
-            val beyond = kernel(Solids.extrude(Profile(square), cut, size, "$named.end", tolerance))
-            return kernel(Booleans.subtract(body, beyond, tolerance))
-        }
-
         /** The regions sketch [sketch] bounds, swept along its plane's normal as far as [definition]'s extent takes them. */
         private fun sketched(sketch: FeatureId, definition: ExtrudeFeature): Body {
             val (found, frame) = regionsOf(sketch)
@@ -2169,7 +2119,9 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             bodies.measured("reach of ${frame.origin} along ${frame.z} $direction") { unbounded(frame, direction, it) }
 
         private fun regionsSwept(regions: List<Profile>, frame: Frame, definition: ExtrudeFeature): Body {
-            val reach = targetOf(definition.extent)?.let { target -> reachTo(frame, target, regions.flatMap { footprintOf(it, frame) }) }
+            val reach = targetOf(definition.extent)?.let { target ->
+                reachTo(frame, target, regions.flatMap { footprintOf(it, frame) }, tolerance)
+            }
             val (offset, distance) = when (val extent = definition.extent) {
                 Extent.Distance -> 0L to length(definition.distance, "distance")
                 is Extent.ThroughAll -> reachOf(frame, extent.direction).let { (from, along) -> from to along.toDouble() }
@@ -2178,6 +2130,8 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             return cutBeyond(
                 swept(named, regions, frame.copy(origin = frame.origin + frame.z * offset.toDouble()), distance),
                 reach,
+                named,
+                tolerance,
             )
         }
 
@@ -2519,12 +2473,6 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         const val SPARE_RESULTS = 8
         const val GROWTH = 4
 
-        // How far past a slanted plane's farthest point over the profile an extrusion up to it runs, before the plane cuts it.
-        const val PAST_SHARE = 0.01
-
-        // How far, in millimetres, an extrusion without end reaches past the farthest body, so its ends meet none.
-        const val PAST = 1.0
-
         val AXES = mapOf(Axis.X to Vec3.X, Axis.Y to Vec3.Y, Axis.Z to Vec3.Z)
 
         /** A length in millimetres as an expression, written exactly as the double it is. */
@@ -2540,6 +2488,63 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             return if (whole < 0) Expression.Negation(written) else written
         }
     }
+}
+
+/** How far an extrusion up to a plane runs, and the plane that cuts its far end where that plane is slanted to it. */
+private class ExtrusionReach(val distance: Double, val cut: Frame?)
+
+// How far past a slanted plane's farthest point over the profile an extrusion up to it runs, before the plane cuts it.
+private const val PAST_SHARE = 0.01
+
+// How far, in millimetres, an extrusion without end reaches past the farthest body, so its ends meet none.
+private const val PAST = 1.0
+
+/**
+ * How far an extrusion from [frame], whose profile spans [footprint], runs up to [target]: where the plane is parallel
+ * to the profile, the distance to it, and the end is flat on it; where it is slanted, past its farthest point over
+ * the profile, the plane then cutting the far end off. A plane that the profile meets, or that runs alongside the
+ * extrusion, is a problem.
+ */
+private fun reachTo(frame: Frame, target: Pair<Frame, String>, footprint: List<Vec3>, tolerance: Tolerance): ExtrusionReach {
+    val (plane, what) = target
+    val rate = plane.z dot frame.z
+    if (abs(rate) <= tolerance.angular) {
+        throw FeatureFailure(
+            Problem("$what runs alongside the extrusion, so it never reaches it", remedy = "choose a plane across it"),
+        )
+    }
+    val reaches = footprint.map { ((plane.origin - it) dot plane.z) / rate }
+    if (reaches.any { abs(it) <= tolerance.linear } || (reaches.any { it > 0.0 } && reaches.any { it < 0.0 })) {
+        throw FeatureFailure(
+            Problem(
+                "$what passes through its profile, so it would run no distance",
+                remedy = "choose a plane apart from the profile",
+            ),
+        )
+    }
+    if ((plane.z cross frame.z).length <= tolerance.angular) return ExtrusionReach(reaches.first(), null)
+    val far = if (reaches.first() > 0.0) reaches.max() else reaches.min()
+    // The cut's normal points away from the profile, which lies on its other side.
+    val away = if (((frame.origin - plane.origin) dot plane.z) < 0.0) plane.z else -plane.z
+    return ExtrusionReach(far + far.sign * (abs(far) * PAST_SHARE + PAST), Frame.fromZ(plane.origin, away))
+}
+
+/** [body] with everything beyond [reach]'s cutting plane taken away; [body] itself where it ends flat. */
+private fun cutBeyond(body: Body, reach: ExtrusionReach?, named: String, tolerance: Tolerance): Body {
+    val cut = reach?.cut ?: return body
+    val size = body.bounds.size.length + abs(reach.distance) + PAST
+    val centre = cut.toLocal(body.bounds.center)
+    val square = ProfileLoop.Path(
+        Vec2(centre.x - size, centre.y - size),
+        listOf(
+            Segment.LineTo(Vec2(centre.x + size, centre.y - size)),
+            Segment.LineTo(Vec2(centre.x + size, centre.y + size)),
+            Segment.LineTo(Vec2(centre.x - size, centre.y + size)),
+            Segment.LineTo(Vec2(centre.x - size, centre.y - size)),
+        ),
+    )
+    val beyond = kernel(Solids.extrude(Profile(square), cut, size, "$named.end", tolerance))
+    return kernel(Booleans.subtract(body, beyond, tolerance))
 }
 
 /** What [outcome] made, or its failure thrown as a feature's problem. */

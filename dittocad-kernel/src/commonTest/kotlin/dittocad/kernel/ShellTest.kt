@@ -3,6 +3,7 @@ package dittocad.kernel
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.construct.Axis2
+import dittocad.kernel.construct.LoftSection
 import dittocad.kernel.construct.OutwardShells
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
@@ -11,6 +12,8 @@ import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
@@ -18,8 +21,11 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.pow
+import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tan
 import kotlin.test.Test
@@ -441,5 +447,166 @@ class ShellTest {
         val eaten = assertIs<Outcome.Failed>(Shells.offset(cylinder(2.0, 30.0), -3.0))
         assertEquals(FailureKind.INVALID_INPUT, eaten.failure.kind, eaten.failure.message)
         assertTrue("leaves nothing" in eaten.failure.message, eaten.failure.message)
+    }
+
+    /**
+     * Two chambers joined by a waist thinner than twice the walls: opening one end leaves the upper chamber open and
+     * the lower chamber an enclosed hollow inside the solid.
+     */
+    @Test
+    fun aDumbbellWithAThinWaistSplitsItsHollowIntoTwoShells() {
+        val lower = box(20.0, 20.0, 12.0, Vec3(0.0, 0.0, 0.0), "lo")
+        val neck = box(4.0, 4.0, 6.0, Vec3(8.0, 8.0, 12.0), "nk")
+        val upper = box(20.0, 20.0, 12.0, Vec3(0.0, 0.0, 18.0), "hi")
+        val dumbbell = Booleans.union(Booleans.union(lower, neck).orThrow(), upper).orThrow()
+        val top = dumbbell.faces.filter { it.surface is Plane }.maxBy { it.bounds.center.z }
+        val shelled = Shells.shell(dumbbell, 2.5, setOf(top.name), "s").orThrow()
+        val expected = checkedProperties(dumbbell).volume - 15.0 * 15.0 * 7.0 - 15.0 * 15.0 * 9.5
+        assertEquals(2, shelled.shells.size, "one open outer shell and one enclosed lower void")
+        assertNear(expected, checkedProperties(shelled).volume, what = "two chambers hollowed past a solid waist")
+    }
+
+    private fun roundedRectProfile(halfW: Double, halfH: Double, r: Double): Profile {
+        val x = halfW - r
+        val y = halfH - r
+        return Profile(
+            ProfileLoop.Path(
+                Vec2(-x, -halfH),
+                listOf(
+                    Segment.LineTo(Vec2(x, -halfH)),
+                    Segment.ArcTo(Vec2(halfW, -y), Vec2(x, -y), counterclockwise = true),
+                    Segment.LineTo(Vec2(halfW, y)),
+                    Segment.ArcTo(Vec2(x, halfH), Vec2(x, y), counterclockwise = true),
+                    Segment.LineTo(Vec2(-x, halfH)),
+                    Segment.ArcTo(Vec2(-halfW, y), Vec2(-x, y), counterclockwise = true),
+                    Segment.LineTo(Vec2(-halfW, -y)),
+                    Segment.ArcTo(Vec2(-x, -halfH), Vec2(-x, -y), counterclockwise = true),
+                ),
+            ),
+        )
+    }
+
+    /** A tapered loft with smooth BSpline corner blends shells cleanly both closed and opened at its top. */
+    @Test
+    fun aCurvedLoftedBsplineSolidShellsClosedAndOpen() {
+        val loft = Solids.loft(
+            listOf(
+                LoftSection.Planar(roundedRectProfile(12.0, 10.0, 3.0), Frame.WORLD),
+                LoftSection.Planar(roundedRectProfile(10.0, 8.0, 2.5), Frame(Vec3(0.0, 0.0, 16.0), Vec3.X, Vec3.Y)),
+            ),
+            "lf",
+        ).orThrow()
+        assertTrue(loft.faces.any { it.surface is BSplineSurface }, "tapered loft uses BSpline faces")
+        val top = loft.faces.filter { it.surface is Plane }.maxBy { it.bounds.center.z }
+        val baseVol = checkedProperties(loft).volume
+        val closed = Shells.shell(loft, 1.0, emptySet(), "cl").orThrow()
+        val closedVol = checkedProperties(closed).volume
+        assertEquals(2, closed.shells.size, "closed shell has outer wall and inner void")
+        assertTrue(closedVol > 0.0 && closedVol < baseVol, "closed shell removes cavity volume: $closedVol vs $baseVol")
+        val opened = Shells.shell(loft, 1.0, setOf(top.name), "op").orThrow()
+        val openVol = checkedProperties(opened).volume
+        assertEquals(1, opened.shells.size, "open shell is a single solid")
+        assertTrue(openVol > 0.0 && openVol < closedVol, "opening the top removes more volume: $openVol vs $closedVol")
+    }
+
+    /**
+     * A lofted prism whose convex BSpline corner fillets have a smaller radius than the wall thickness still shells
+     * cleanly: the folding corners step to their non-folding depth and leave a sound hollow.
+     */
+    @Test
+    fun aLoftedSolidWithTightConvexBsplineCornersShellsThickerThanItsCorners() {
+        val loft = Solids.loft(
+            listOf(
+                LoftSection.Planar(roundedRectProfile(12.0, 10.0, 0.8), Frame.WORLD),
+                LoftSection.Planar(roundedRectProfile(9.0, 7.0, 0.8), Frame(Vec3(0.0, 0.0, 16.0), Vec3.X, Vec3.Y)),
+            ),
+            "rc",
+        ).orThrow()
+        val top = loft.faces.filter { it.surface is Plane }.maxBy { it.bounds.center.z }
+        val baseVol = checkedProperties(loft).volume
+        val shelled = Shells.shell(loft, 1.5, setOf(top.name), "s").orThrow()
+        val vol = checkedProperties(shelled).volume
+        assertEquals(1, shelled.shells.size, "open shell is a single solid")
+        assertTrue(vol > 0.0 && vol < baseVol, "shell hollows the solid: $vol vs $baseVol")
+    }
+
+    /**
+     * A bent plate whose top plane and slanted underside meet at an obtuse angle has a convex cylinder fillet along the
+     * bend: the global plane clearance check must not skip that fillet when the two global plane normals oppose each
+     * other, so the inner cylinder wall of radius `r - thickness` is carved cleanly.
+     */
+    @Test
+    fun anObtuseBentPlateWithBsplineHoleKeepsItsConvexBendFilletWhenShelled() {
+        val r = 3.0
+        val theta = 15.0 * PI / 180.0
+        val sinT = sin(theta)
+        val cosT = cos(theta)
+        val p1 = Vec2(18.0, 0.0)
+        val center = Vec2(18.0, r)
+        val p2 = Vec2(18.0 + r * sinT, r - r * cosT)
+        val p3 = Vec2(p2.x + 18.0 * cosT, p2.y + 18.0 * sinT)
+        val bent = Profile(
+            ProfileLoop.Path(
+                Vec2(0.0, 0.0),
+                listOf(
+                    Segment.LineTo(p1),
+                    Segment.ArcTo(p2, center, counterclockwise = true),
+                    Segment.LineTo(p3),
+                    Segment.LineTo(Vec2(p3.x, 12.0)),
+                    Segment.LineTo(Vec2(0.0, 12.0)),
+                    Segment.LineTo(Vec2(0.0, 0.0)),
+                ),
+            ),
+        )
+        val bar = Solids.extrude(bent, Frame.WORLD, 20.0, "bar").orThrow()
+        val hole = Solids.loft(
+            listOf(
+                LoftSection.Planar(roundedRectProfile(2.2, 2.0, 0.8), Frame(Vec3(8.0, 6.0, -1.0), Vec3.X, Vec3.Y)),
+                LoftSection.Planar(roundedRectProfile(1.6, 1.5, 0.8), Frame(Vec3(8.0, 6.0, 21.0), Vec3.X, Vec3.Y)),
+            ),
+            "hole",
+        ).orThrow()
+        val body = Booleans.subtract(bar, hole).orThrow()
+        assertTrue(body.faces.any { it.surface is BSplineSurface }, "tapered hole adds BSpline faces")
+        val openEnd = body.faces.filter { it.surface is Plane }.minBy { it.bounds.center.z }
+        val baseVol = checkedProperties(body).volume
+        val thickness = 1.0
+        val shelled = Shells.shell(body, thickness, setOf(openEnd.name), "s").orThrow()
+        val vol = checkedProperties(shelled).volume
+        assertEquals(1, shelled.shells.size, "open shell is a single solid")
+        assertTrue(vol > 0.0 && vol < baseVol, "shell removes cavity volume: $vol vs $baseVol")
+        val hasInnerFillet = shelled.faces.any { face ->
+            val cyl = face.surface as? Cylinder
+            cyl != null && !face.forward && abs(cyl.radius - (r - thickness)) < 1e-2
+        }
+        assertTrue(hasInnerFillet, "inner bend cylinder of radius ${r - thickness} must not be skipped by obtuse global planes")
+    }
+
+    /**
+     * A concave torus fillet around a bore whose inward offset reaches the revolution axis (`minor + thickness == major`,
+     * a horn torus) clips cleanly away from the axis instead of failing revolution.
+     */
+    @Test
+    fun aConcaveHornTorusBoreFilletShellsWhenItsOffsetReachesTheAxis() {
+        val outer = Solids.loft(
+            listOf(
+                LoftSection.Planar(roundedRectProfile(8.0, 8.0, 2.0), Frame.WORLD),
+                LoftSection.Planar(roundedRectProfile(7.0, 7.0, 2.0), Frame(Vec3(0.0, 0.0, 12.0), Vec3.X, Vec3.Y)),
+            ),
+            "out",
+        ).orThrow()
+        val bore = cylinder(1.0, 16.0, Frame(Vec3(0.0, 0.0, -2.0), Vec3.X, Vec3.Y), "bore")
+        val drilled = Booleans.subtract(outer, bore).orThrow()
+        val topPlane = drilled.faces.filter { it.surface is Plane }.maxBy { it.bounds.center.z }
+        val boreWall = drilled.faces.single { it.surface is Cylinder }
+        val rim = Blends.edgesBetween(drilled, topPlane.name, boreWall.name)
+        assertEquals(1, rim.size, "top bore rim edge")
+        val body = Blends.fillet(drilled, rim, 0.5, "fil").orThrow()
+        val bottomPlane = body.faces.filter { it.surface is Plane }.minBy { it.bounds.center.z }
+        val baseVol = checkedProperties(body).volume
+        val shelled = Shells.shell(body, 1.0, setOf(bottomPlane.name), "s").orThrow()
+        val vol = checkedProperties(shelled).volume
+        assertEquals(1, shelled.shells.size, "open shell is a single solid")
+        assertTrue(vol > 0.0 && vol < baseVol, "horn torus bore fillet shell removes cavity volume: $vol vs $baseVol")
     }
 }

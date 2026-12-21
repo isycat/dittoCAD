@@ -3,6 +3,7 @@ package dittocad.kernel.construct
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.boolean.Simplifier
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.check.Finding
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.diagnostics.DroppedException
 import dittocad.kernel.diagnostics.outcomeOf
@@ -23,6 +24,7 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.foldsOffset
 import dittocad.kernel.geometry.hermitesThrough
 import dittocad.kernel.geometry.projection
 import dittocad.kernel.geometry.wrapped
@@ -35,11 +37,14 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.FIT_MARGIN
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.facesCalledAny
+import dittocad.kernel.topology.facesMeeting
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.over
@@ -60,7 +65,19 @@ import kotlin.math.sqrt
  */
 internal object CurvedOffsetSlab {
     fun moved(body: Body, name: FaceName, distance: Double, asked: Tolerance): Body? {
-        val fit = asked.over(body)
+        val base = asked.over(body)
+        return movedAt(body, name, distance, base)
+            ?: heldTolerance(body, base)?.let { movedAt(body, name, distance, it) }
+    }
+
+    private fun heldTolerance(body: Body, base: Tolerance): Tolerance? =
+        if (body.fit > LOOSEST_FIT && body.heldFit > base.linear && body.heldFit <= LOOSEST_FIT) {
+            base.copy(linear = body.heldFit)
+        } else {
+            null
+        }
+
+    private fun movedAt(body: Body, name: FaceName, distance: Double, fit: Tolerance): Body? {
         val seed = validSeed(body, name, distance, fit) ?: return null
         // Move coincident or tube-chained pieces of a split curved surface together so no internal seam stays inside.
         val pieces = if (seed.loops.isEmpty() || seed.surface is Plane) {
@@ -123,6 +140,7 @@ internal object CurvedOffsetSlab {
         return when (seed.surface) {
             is Cylinder -> safe { cylCone.movedFullCylinder(seed, pieces, distance) }
                 ?: safe { cylCone.movedSectorCylinder(seed, pieces, distance) }
+                ?: safe { cylCone.movedSlotCylinder(seed, pieces, distance) }
             is Cone -> safe { cylCone.movedCone(seed, pieces, distance) }
             is Torus -> safe { torusSphere.movedTorus(seed, pieces, distance) }
             is Sphere -> safe { torusSphere.movedSphere(seed, pieces, distance) }
@@ -157,7 +175,7 @@ internal object CurvedOffsetSlab {
         for (piece in pieces) {
             val applied = applyPiece(body, current, piece, distance, fit) ?: return@safe null
             current = applied.first
-            targets += piece to applied.second
+            applied.second?.let { targets += piece to it }
         }
         verifyMoved(body, current, targets, distance, fit)
     }
@@ -166,7 +184,7 @@ internal object CurvedOffsetSlab {
         val pieceSet = pieces.toSet()
         return pieces.any { piece ->
             piece.edges.any { edge ->
-                edge.curve !is Circle && edge.curve !is Line &&
+                edge.isClosed && edge.curve !is Circle && edge.curve !is Line &&
                     body.facesOn(edge).any { other ->
                         other !in pieceSet &&
                             (piece.surface is BSplineSurface || other.surface is BSplineSurface) &&
@@ -190,7 +208,7 @@ internal object CurvedOffsetSlab {
         }
     }
 
-    private fun applyPiece(body: Body, current: Body, piece: Face, distance: Double, fit: Tolerance): Pair<Body, Surface>? =
+    private fun applyPiece(body: Body, current: Body, piece: Face, distance: Double, fit: Tolerance): Pair<Body, Surface?>? =
         when (piece.surface) {
             is BSplineSurface, is OffsetSurface -> applyBSplinePiece(body, current, piece, distance, fit)
             is Plane -> applyPlanePiece(body, current, piece, distance, fit)
@@ -198,7 +216,7 @@ internal object CurvedOffsetSlab {
             else -> applyGeneralPiece(body, current, piece, distance, fit)
         }
 
-    private fun applyBSplinePiece(body: Body, current: Body, piece: Face, distance: Double, fit: Tolerance): Pair<Body, Surface>? {
+    private fun applyBSplinePiece(body: Body, current: Body, piece: Face, distance: Double, fit: Tolerance): Pair<Body, Surface?>? {
         val surface = piece.surface
         val base = if (surface is BSplineSurface) surface else (surface as OffsetSurface).base
         val baseOffset = if (surface is OffsetSurface) surface.distance else 0.0
@@ -206,50 +224,167 @@ internal object CurvedOffsetSlab {
         val aligner = WallAligner(body, fit)
         val back = backShiftOf(piece, distance, fit)
         val shifted = back?.let { b -> safe { slabber.bsplineSlabBetween(piece, base, baseOffset, b to distance) } }
-        return tryApplied(current, shifted, distance, fit)
-            ?: shifted?.let { (slab, landing) ->
-                aligner.layBSplineSlabOntoWalls(piece, slab)?.let { tryApplied(current, it to landing, distance, fit) }
-            }
+        fun tryLaid() = shifted?.let { (slab, landing) ->
+            aligner.layBSplineSlabOntoWalls(piece, slab).firstNotNullOfOrNull { tryApplied(current, it to landing, distance, fit) }
+        }
+        val primary = if (distance > 0.0) {
+            tryLaid() ?: tryApplied(current, shifted, distance, fit)
+        } else {
+            tryApplied(current, shifted, distance, fit) ?: tryLaid()
+        }
+        return primary
             ?: tryApplied(current, safe { slabber.buildSlab(piece, distance) }, distance, fit)
             ?: tryApplied(current, safe { slabber.bsplineSlabBetween(piece, base, baseOffset, 0.0 to distance) }, distance, fit)
     }
 
-    private fun applyPlanePiece(body: Body, current: Body, piece: Face, distance: Double, fit: Tolerance): Pair<Body, Surface>? {
+    private fun applyPlanePiece(body: Body, current: Body, piece: Face, distance: Double, fit: Tolerance): Pair<Body, Surface?>? {
+        val ctx = PlaneMoveContext(body, current, piece, distance, fit)
         val slabber = SurfaceSlabBuilder(body, fit)
         val aligner = WallAligner(body, fit)
-        fun tryAligned(built: Pair<Body, Surface>?): Pair<Body, Surface>? {
-            val aligned = built?.let { (slab, landing) ->
-                aligner.layPlaneSlabOntoWalls(piece, slab)?.let { tryApplied(current, it to landing, distance, fit) }
+        val failed = mutableListOf<List<Finding>>()
+        fun tryAligned(built: Pair<Body, Surface>?, fromDistance: Double = 0.0): Pair<Body, Surface?>? {
+            val (slab, landing) = built ?: return null
+            val candidates = aligner.layPlaneSlabOntoWalls(piece, slab, fromDistance) + slab
+            for (cand in candidates) {
+                when (val checked = applyChecked(current, cand, distance, fit)) {
+                    is CheckedApply.Clean -> return checked.body to landing
+                    is CheckedApply.WithFindings -> failed += checked.findings
+                    null -> Unit
+                }
             }
-            return aligned ?: tryApplied(current, built, distance, fit)
+            return null
         }
         val back = backShiftOf(piece, distance, fit)
-        return tryAligned(safe { slabber.buildSlab(piece, distance) })
+        val direct = tryAligned(safe { slabber.buildSlab(piece, distance) })
             ?: tryAligned(safe { slabber.planeSlabBetween(piece, 0.0, distance) })
             ?: back?.let { b ->
-                tryApplied(current, safe { slabber.buildSlabBetween(piece, b, distance) }, distance, fit)
-                    ?: tryApplied(current, safe { slabber.planeSlabBetween(piece, b, distance) }, distance, fit)
+                tryAligned(safe { slabber.buildSlabBetween(piece, b, distance) }, b)
+                    ?: tryAligned(safe { slabber.planeSlabBetween(piece, b, distance) }, b)
+            }
+        return direct ?: tryOvershootSlidePlane(ctx, failed)
+    }
+
+    private class PlaneMoveContext(val body: Body, val current: Body, val piece: Face, val distance: Double, val fit: Tolerance)
+
+    /**
+     * Recovers an outward planar move whose union grazed a tangent fillet or cylinder within [PlaneMoveContext.body]'s
+     * edge fit: unites a slightly deeper slab past the grazing sagitta so the intersection is transverse, then slides
+     * the face back to [PlaneMoveContext.distance] via [Resurfacing].
+     */
+    private fun tryOvershootSlidePlane(ctx: PlaneMoveContext, failed: List<List<Finding>>): Pair<Body, Surface?>? {
+        val dOver = if (ctx.distance > 0.0) tangentGrazeOvershoot(ctx, failed) else null
+        val overshoot = dOver?.let { it - ctx.distance }?.takeIf { it > ctx.fit.linear }
+        return overshoot?.let { over ->
+            uniteAlignedPlaneAt(ctx, dOver)?.let { (overBody, overLanding) ->
+                overLanding?.let { slideOvershotPlane(ctx, overBody, it, over) }
+            }
+        }
+    }
+
+    private fun slideOvershotPlane(ctx: PlaneMoveContext, overBody: Body, overLanding: Surface, overshoot: Double): Pair<Body, Surface?>? {
+        val targetLanding = offsetSurface(ctx.piece, if (ctx.piece.forward) ctx.distance else -ctx.distance, ctx.fit) ?: return null
+        val named = restoreNames(ctx.body, overBody, listOf(ctx.piece to overLanding), ctx.fit)
+        val slid = safe {
+            Resurfacing(named, OffsetMove({ if (it.name == ctx.piece.name) -overshoot else 0.0 }, ctx.fit), ctx.fit).result()
+        } ?: return null
+        val minVol = ctx.fit.linear * ctx.fit.linear * ctx.fit.linear
+        val dv = volumeDelta(ctx.current, slid, listOf(ctx.piece to targetLanding))
+        val ok = dv * ctx.distance > 0.0 && abs(dv) > minVol && BodyCheck.findingsSince(slid, listOf(ctx.current), ctx.fit).isEmpty()
+        return if (ok) slid to targetLanding else null
+    }
+
+    private fun uniteAlignedPlaneAt(ctx: PlaneMoveContext, targetDist: Double): Pair<Body, Surface?>? {
+        val slabber = SurfaceSlabBuilder(ctx.body, ctx.fit)
+        val aligner = WallAligner(ctx.body, ctx.fit)
+        fun tryOver(built: Pair<Body, Surface>?, fromDistance: Double = 0.0): Pair<Body, Surface?>? {
+            val (slab, landing) = built ?: return null
+            val candidates = aligner.layPlaneSlabOntoWalls(ctx.piece, slab, fromDistance) + slab
+            return candidates.firstNotNullOfOrNull { tryApplied(ctx.current, it to landing, targetDist, ctx.fit) }
+        }
+        val back = backShiftOf(ctx.piece, targetDist, ctx.fit)
+        return tryOver(safe { slabber.buildSlab(ctx.piece, targetDist) })
+            ?: tryOver(safe { slabber.planeSlabBetween(ctx.piece, 0.0, targetDist) })
+            ?: back?.let { b ->
+                tryOver(safe { slabber.buildSlabBetween(ctx.piece, b, targetDist) }, b)
+                    ?: tryOver(safe { slabber.planeSlabBetween(ctx.piece, b, targetDist) }, b)
             }
     }
 
-    private fun applyConePiece(body: Body, current: Body, piece: Face, distance: Double, fit: Tolerance): Pair<Body, Surface>? {
+    private fun tangentGrazeOvershoot(ctx: PlaneMoveContext, failed: List<List<Finding>>): Double? {
+        val plane = ctx.piece.surface as? Plane ?: return null
+        val normal = ctx.piece.normalAt(plane.frame.origin)
+        val clear = max(ctx.body.fit, ctx.fit.linear) * FIT_MARGIN
+        val points = failed.flatten().mapNotNull { it.at }
+        if (points.isEmpty()) return null
+        val planeAxis = plane.frame.origin to normal
+        val depths = points.flatMap { p -> ctx.current.facesMeeting(Aabb(p, p), clear) }.distinct().mapNotNull { f ->
+            grazeClearDepth(planeAxis, f.surface, ctx.distance, clear, ctx.fit.angular)
+        }
+        return depths.maxOrNull()?.takeIf { it > ctx.distance }
+    }
+
+    private fun grazeClearDepth(planeAxis: Pair<Vec3, Vec3>, surface: Surface, distance: Double, clear: Double, angular: Double): Double? {
+        val (origin, normal) = planeAxis
+        val (axisOrigin, radius) = when (surface) {
+            is Cylinder -> if (abs(surface.frame.z dot normal) <= angular) surface.frame.origin to surface.radius else null
+            is Torus -> if ((surface.frame.z cross normal).length <= angular) surface.frame.origin to surface.minor else null
+            else -> null
+        } ?: return null
+        if (radius <= clear * FIT_MARGIN) return null
+        val hAxis = (axisOrigin - origin) dot normal
+        val past = distance - hAxis
+        val sagitta = if (hAxis > 0.0 && past > 0.0 && past < radius) radius - sqrt(radius * radius - past * past) else null
+        return sagitta?.takeIf { it <= clear }?.let { hAxis + sqrt(radius * radius - (radius - clear) * (radius - clear)) }
+    }
+
+    private fun applyConePiece(body: Body, current: Body, piece: Face, distance: Double, fit: Tolerance): Pair<Body, Surface?>? {
         val aligner = WallAligner(body, fit)
         val back = backShiftOf(piece, distance, fit)
         val fromBack = back?.let { tryApplied(current, safe { aligner.exactConeWallSlab(piece, it, distance) }, distance, fit) }
         return fromBack ?: tryApplied(current, safe { aligner.exactConeWallSlab(piece, 0.0, distance) }, distance, fit)
     }
 
-    private fun applyGeneralPiece(body: Body, current: Body, piece: Face, distance: Double, fit: Tolerance): Pair<Body, Surface>? {
+    private fun applyGeneralPiece(body: Body, current: Body, piece: Face, distance: Double, fit: Tolerance): Pair<Body, Surface?>? {
         val slabber = SurfaceSlabBuilder(body, fit)
         val aligner = WallAligner(body, fit)
-        tryApplied(current, safe { slabber.buildSlab(piece, distance) }, distance, fit)?.let { return it }
-        val back = backShiftOf(piece, distance, fit) ?: return null
-        val shifted = safe { slabber.buildSlabBetween(piece, back, distance) }
-        val laid = shifted?.let { (slab, landing) ->
-            aligner.layCurvedSlabOntoCoaxialCones(piece, slab)?.let { tryApplied(current, it to landing, distance, fit) }
+        fun tryPiece(target: Face): Pair<Body, Surface?>? {
+            fun tryWithWalls(built: Pair<Body, Surface>?): Pair<Body, Surface?>? {
+                val aligned = built?.let { (slab, landing) ->
+                    aligner.layCurvedSlabOntoWalls(target, slab)?.let { tryApplied(current, it to landing, distance, fit) }
+                }
+                return aligned ?: tryApplied(current, built, distance, fit)
+            }
+            tryWithWalls(safe { slabber.buildSlab(target, distance) })?.let { return it }
+            val back = backShiftOf(target, distance, fit) ?: return null
+            return tryWithWalls(safe { slabber.buildSlabBetween(target, back, distance) })
         }
-        return laid ?: tryApplied(current, shifted, distance, fit)
+        return tryPiece(piece) ?: withoutAirInnerLoops(body, piece, distance, fit)?.let(::tryPiece)
     }
+
+    /**
+     * For an inward move of a multi-loop face, drops inner loops that bound an air opening or recess (outside the solid
+     * on both sides of the face) so subtracting the un-punched slab cleanly removes material behind shallow recesses.
+     */
+    private fun withoutAirInnerLoops(body: Body, piece: Face, distance: Double, fit: Tolerance): Face? {
+        if (distance >= 0.0 || piece.loops.size <= 1) return null
+        val probe = max(body.fit, fit.linear) * FIT_MARGIN
+        val kept = listOf(piece.loops.first()) + piece.loops.drop(1).filterNot { loop -> isAirInnerLoop(body, piece, loop, probe, fit) }
+        return if (kept.size < piece.loops.size) Face(piece.surface, piece.forward, kept, piece.name, piece.origins) else null
+    }
+
+    private fun isAirInnerLoop(body: Body, piece: Face, loop: Loop, probe: Double, fit: Tolerance): Boolean {
+        val pts = safe { Face(piece.surface, piece.forward, listOf(loop.reversed()), piece.name).interiorPoints() }.orEmpty()
+        val p = pts.firstOrNull() ?: return false
+        val normal = piece.normalAt(p)
+        return body.locate(p + normal * probe, fit) == Containment.OUTSIDE &&
+            body.locate(p - normal * probe, fit) == Containment.OUTSIDE
+    }
+}
+
+private sealed interface CheckedApply {
+    class Clean(val body: Body) : CheckedApply
+
+    class WithFindings(val findings: List<Finding>) : CheckedApply
 }
 
 private inline fun <T> safe(block: () -> T?): T? = try {
@@ -271,24 +406,33 @@ private fun throughsOf(body: Body): Int {
 private fun keepsTopology(before: Body, after: Body): Boolean =
     after.shells.size == before.shells.size && throughsOf(after) <= throughsOf(before)
 
-private fun tryApplied(current: Body, built: Pair<Body, Surface>?, distance: Double, fit: Tolerance): Pair<Body, Surface>? {
-    val (slab, landing) = built ?: return null
+private fun applyChecked(current: Body, slab: Body, distance: Double, fit: Tolerance): CheckedApply? {
     val made = safe { applyTool(current, slab, distance, fit) }?.takeIf { !it.isEmpty && keepsTopology(current, it) } ?: return null
     val dv = -MassProperties.taken(current, made, slab.bounds)
     val minVol = fit.linear * fit.linear * fit.linear
-    val valid = dv * distance > 0.0 && abs(dv) > minVol && BodyCheck.findingsSince(made, listOf(current), fit).isEmpty()
-    return if (valid) made to landing else null
+    if (dv * distance <= 0.0 || abs(dv) <= minVol) return null
+    val findings = BodyCheck.findingsSince(made, listOf(current), fit)
+    return if (findings.isEmpty()) CheckedApply.Clean(made) else CheckedApply.WithFindings(findings)
 }
 
-private fun targetsLanded(body: Body, made: Body, targets: List<Pair<Face, Surface>>, fit: Tolerance): Boolean {
+private fun tryApplied(current: Body, built: Pair<Body, Surface?>?, distance: Double, fit: Tolerance): Pair<Body, Surface?>? {
+    val (slab, landing) = built ?: return null
+    val clean = applyChecked(current, slab, distance, fit) as? CheckedApply.Clean ?: return null
+    return clean.body to landing
+}
+
+private fun targetsLanded(body: Body, made: Body, targets: List<Pair<Face, Surface>>, distance: Double, fit: Tolerance): Boolean {
     if (targets.isEmpty()) return true
     val unchanged = body.faces.toCollection(LinkedHashSet())
     val fresh = made.faces.filterNot(unchanged::contains)
-    return targets.all { (orig, landing) -> fresh.any { matchesLanding(it, orig, landing, fit) } }
+    return targets.all { (orig, landing) ->
+        fresh.any { matchesLanding(it, orig, landing, fit) } ||
+            (distance < 0.0 && orig.surface !is Plane && made.faces.none { it === orig || it.name == orig.name })
+    }
 }
 
 private fun verifyMoved(body: Body, made: Body?, targets: List<Pair<Face, Surface>>, distance: Double, fit: Tolerance): Body? {
-    val candidate = made?.takeIf { !it.isEmpty && keepsTopology(body, it) && targetsLanded(body, it, targets, fit) }
+    val candidate = made?.takeIf { !it.isEmpty && keepsTopology(body, it) && targetsLanded(body, it, targets, distance, fit) }
         ?: return null
     val result = if (targets.isEmpty()) candidate else restoreNames(body, candidate, targets, fit)
     val dv = volumeDelta(body, result, targets)
@@ -577,14 +721,53 @@ private class AnalyticCylConeSlab(private val body: Body, private val fit: Toler
         val newR = cyl.radius + advance
         val backShare = 0.25
         val back = min(abs(distance) * backShare, cyl.radius * backShare)
-        val tool = fullCylinderCapping(seed, axial, distance, newR <= fit.linear && distance > 0.0)?.let { capping ->
+        val targets = if (newR <= fit.linear) emptyList() else listOf(seed to cyl.copy(radius = newR))
+        val primary = fullCylinderCapping(seed, axial, distance, newR <= fit.linear && distance > 0.0)?.let { capping ->
             val zSpan = trimmer.paddedAxialSpan(axial.zRange, capping, cyl.frame.z, max(abs(advance), back) + abs(distance))
             extrudedCylinderTool(seed, cyl, advance, back, zSpan)
                 ?.let { trimmer.trimByCappingFaces(it, capping.faces, seed.name.value) }
-        } ?: return null
-        val targets = if (newR <= fit.linear) emptyList() else listOf(seed to cyl.copy(radius = newR))
-        return verifyMoved(body, applyTool(body, tool, distance, fit), targets, distance, fit)
+                ?.let { verifyMoved(body, applyTool(body, it, distance, fit), targets, distance, fit) }
+        }
+        return primary ?: chamferExtendedFullCylinder(seed, cyl, axial, Triple(distance, advance, back), targets)
     }
+
+    private fun chamferExtendedFullCylinder(
+        seed: Face,
+        cyl: Cylinder,
+        axial: AxialGroup,
+        steps: Triple<Double, Double, Double>,
+        targets: List<Pair<Face, Surface>>,
+    ): Body? {
+        val (distance, advance, back) = steps
+        if (distance >= 0.0) return null
+        val extended = coaxialConeEndSpan(axial, cyl, advance) ?: return null
+        return extrudedCylinderTool(seed, cyl, advance, back, extended)
+            ?.let { verifyMoved(body, applyTool(body, it, distance, fit), targets, distance, fit) }
+    }
+
+    private fun coaxialConeEndSpan(axial: AxialGroup, cyl: Cylinder, advance: Double): Pair<Double, Double>? {
+        val pieceSet = axial.pieces.toSet()
+        val tol4 = fit.linear * 4.0
+        val pad = fit.linear * 8.0
+        val hits = axial.allEdges.mapNotNull { coaxialConeEndHit(it, pieceSet, cyl, advance) }
+        val low = hits.filter { abs(it.first - axial.zRange.first) <= tol4 && it.second < axial.zRange.first }
+            .minOfOrNull { it.second - pad } ?: axial.zRange.first
+        val high = hits.filter { abs(it.first - axial.zRange.second) <= tol4 && it.second > axial.zRange.second }
+            .maxOfOrNull { it.second + pad } ?: axial.zRange.second
+        return (low to high).takeIf { low < axial.zRange.first || high > axial.zRange.second }
+    }
+
+    private fun coaxialConeEndHit(edge: Edge, pieceSet: Set<Face>, cyl: Cylinder, advance: Double): Pair<Double, Double>? {
+        val tol4 = fit.linear * 4.0
+        val circle = (edge.curve as? Circle)?.takeIf { edge.isClosed && isCoaxial(it.frame, cyl.frame, tol4) } ?: return null
+        val cone = (body.facesOn(edge).firstOrNull { it !in pieceSet }?.surface as? Cone)
+            ?.takeIf { abs(it.slope) > fit.angular && isCoaxial(it.frame, cyl.frame, tol4) } ?: return null
+        val zEnd = (circle.frame.origin - cyl.frame.origin) dot cyl.frame.z
+        val align = if ((cone.frame.z dot cyl.frame.z) > 0.0) 1.0 else -1.0
+        return zEnd to (zEnd + align * advance / cone.slope)
+    }
+
+    private fun isCoaxial(a: Frame, b: Frame, tol: Double): Boolean = (a.z cross b.z).length <= fit.angular && b.offAxis(a.origin) <= tol
 
     private fun fullCylinderCapping(seed: Face, axial: AxialGroup, distance: Double, closingBore: Boolean): Capping? {
         if (distance <= 0.0) return Capping.NONE
@@ -612,8 +795,118 @@ private class AnalyticCylConeSlab(private val body: Body, private val fit: Toler
         return if (!valid) {
             null
         } else {
-            buildSectorCylinderTool(seed, axial, span, distance, advance)
+            applySectorMove(seed, axial, span, distance to advance, closing to targets)
+        }
+    }
+
+    private fun applySectorMove(
+        seed: Face,
+        axial: AxialGroup,
+        span: Pair<Double, Double>,
+        steps: Pair<Double, Double>,
+        meta: Pair<Boolean, List<Pair<Face, Surface>>>,
+    ): Body? {
+        val (distance, advance) = steps
+        val (closing, targets) = meta
+        val trimmed = if (!closing && distance < 0.0) {
+            buildPlaneTrimmedSectorTool(seed, axial, span, distance, advance)
                 ?.let { verifyMoved(body, applyTool(body, it, distance, fit), targets, distance, fit) }
+        } else {
+            null
+        }
+        return trimmed ?: buildSectorCylinderTool(seed, axial, span, distance, advance)
+            ?.let { verifyMoved(body, applyTool(body, it, distance, fit), targets, distance, fit) }
+    }
+
+    /**
+     * Pushes a convex 180° cylindrical slot end inward past its radius by translating the semicircular end along its
+     * two parallel tangent walls, subtracting the swept crescent between its original and shifted positions.
+     */
+    fun movedSlotCylinder(seed: Face, pieces: List<Face>, distance: Double): Body? {
+        val cyl = seed.surface as Cylinder
+        val inwardConvex = pieces.size == 1 && seed.forward && distance < 0.0
+        val geometry = if (inwardConvex && cyl.radius + distance <= fit.linear) slotEndGeometry(seed, cyl) else null
+        val (radial, zRange) = geometry ?: return null
+        val uDir = (radial cross cyl.frame.z).normalized()
+        val r = cyl.radius
+        val depth = -distance
+        val half = 0.5
+        val pad = r * half + fit.linear * 10.0
+        val center = Vec2(0.0, -depth)
+        val profile = Profile(
+            ProfileLoop.Path(
+                Vec2(-r, -depth),
+                listOf(
+                    Segment.ArcTo(Vec2(0.0, r - depth), center, false),
+                    Segment.ArcTo(Vec2(r, -depth), center, false),
+                    Segment.LineTo(Vec2(r, r + pad)),
+                    Segment.LineTo(Vec2(-r, r + pad)),
+                    Segment.LineTo(Vec2(-r, -depth)),
+                ),
+            ),
+        )
+        val frame = Frame(cyl.frame.origin + cyl.frame.z * (zRange.first - pad), uDir, radial)
+        val height = (zRange.second - zRange.first) + pad * 2.0
+        val landing = cyl.copy(frame = cyl.frame.copy(origin = cyl.frame.origin + radial * distance))
+        return Solids.extrude(profile, frame, height, "${seed.name.value}~slot", fit).orNull()
+            ?.let { verifyMoved(body, applyTool(body, it, distance, fit), listOf(seed to landing), distance, fit) }
+    }
+
+    private fun slotEndGeometry(seed: Face, cyl: Cylinder): Pair<Vec3, Pair<Double, Double>>? {
+        val lineEdges = seed.edges.filter { it.curve is Line }
+        val endEdges = seed.edges.filterNot { it.curve is Line }
+        val walls = lineEdges.mapNotNull { e ->
+            body.facesOn(e).singleOrNull { it !== seed && it.surface is Plane && smoothAlong(e, seed, it, fit) }
+        }.distinct()
+        val normals = if (walls.size == 2 && endEdges.isNotEmpty()) {
+            walls.map { w -> (w.surface as Plane).frame.z.let { if (w.forward) it else -it } }
+        } else {
+            return null
+        }
+        val parallelWalls = (normals[0] dot normals[1]) <= -1.0 + fit.angular &&
+            normals.all { abs(it dot cyl.frame.z) <= fit.angular }
+        val axial = if (parallelWalls) axialGroup(listOf(seed), cyl.frame) else null
+        val flatEnds = axial != null && endEdges.all { isFlatSlotEnd(it, cyl, axial.zRange) }
+        val midRaw = if (flatEnds) endEdges.first().midpoint - cyl.frame.origin else return null
+        val radial = (midRaw - cyl.frame.z * (midRaw dot cyl.frame.z)).takeIf { it.length > fit.linear }?.normalized()
+        return radial?.takeIf { abs(it dot normals[0]) <= fit.angular }?.let { it to axial.zRange }
+    }
+
+    private fun isFlatSlotEnd(edge: Edge, cyl: Cylinder, zRange: Pair<Double, Double>): Boolean {
+        val c = edge.curve as? Circle ?: return false
+        val tol4 = fit.linear * 4.0
+        val z = (c.frame.origin - cyl.frame.origin) dot cyl.frame.z
+        val coaxial = (c.frame.z cross cyl.frame.z).length <= fit.angular && cyl.frame.offAxis(c.frame.origin) <= tol4
+        return coaxial && (abs(z - zRange.first) <= tol4 || abs(z - zRange.second) <= tol4)
+    }
+
+    private fun buildPlaneTrimmedSectorTool(
+        seed: Face,
+        axial: AxialGroup,
+        angSpan: Pair<Double, Double>,
+        distance: Double,
+        advance: Double,
+    ): Body? {
+        val cyl = seed.surface as Cylinder
+        val (planes, padStart, padEnd) = trimmer.sectorPlaneSideCaps(axial.pieces.toSet(), axial, cyl, angSpan)
+        val fullMargin = 0.15
+        val maxPad = 0.25
+        val endsCount = (if (padStart) 1 else 0) + (if (padEnd) 1 else 0)
+        val pad = if (planes.isEmpty() || endsCount == 0) {
+            0.0
+        } else {
+            min(maxPad, (TWO_PI - fullMargin - angSpan.second) / (endsCount * 2.0)).coerceAtLeast(0.0)
+        }
+        if (pad <= fit.angular) return null
+        val useStart = angSpan.first - if (padStart) pad else 0.0
+        val useSweep = angSpan.second + pad * endsCount
+        val backShare = 0.25
+        val back = min(abs(distance) * backShare, cyl.radius * backShare)
+        val zSpan = trimmer.paddedAxialSpan(axial.zRange, Capping.NONE, cyl.frame.z, max(abs(advance), back) + abs(distance))
+        val raw = revolvedCylinderSectorTool(seed, cyl, useStart to useSweep, Triple(advance, back, zSpan)) { false } ?: return null
+        return planes.foldIndexed(raw as Body?) { index, acc, cap ->
+            acc?.let { trimmer.trimByPlaneHalfSpace(it, cap.first, cap.second, "${seed.name.value}~pside$index") }
+                ?.takeIf { !it.isEmpty }
         }
     }
 
@@ -1335,6 +1628,63 @@ private class CapTrimmer(private val body: Body, private val fit: Tolerance) {
         return low to high
     }
 
+    /**
+     * Non-smooth, non-radial axis-parallel [Plane] walls meeting a partial-sector cylinder along `Line` edges at its
+     * start or end angle, each paired with the outward half-space direction away from [axial].samples.
+     */
+    fun sectorPlaneSideCaps(
+        pieceSet: Set<Face>,
+        axial: AxialGroup,
+        cyl: Cylinder,
+        angSpan: Pair<Double, Double>,
+    ): Triple<List<Pair<Plane, Vec3>>, Boolean, Boolean> {
+        val endAng = wrapped(angSpan.first + angSpan.second, 0.0, TWO_PI)
+        val found = LinkedHashMap<Face, Pair<Plane, Vec3>>()
+        var padStart = false
+        var padEnd = false
+        for (edge in axial.allEdges.filter { it.curve is Line }) {
+            val match = planeSideCapFor(edge, pieceSet, axial, cyl, angSpan.first to endAng) ?: continue
+            found[match.first] = match.second
+            if (match.third.first) padStart = true
+            if (match.third.second) padEnd = true
+        }
+        return Triple(found.values.toList(), padStart, padEnd)
+    }
+
+    private fun planeSideCapFor(
+        edge: Edge,
+        pieceSet: Set<Face>,
+        axial: AxialGroup,
+        cyl: Cylinder,
+        endAngles: Pair<Double, Double>,
+    ): Triple<Face, Pair<Plane, Vec3>, Pair<Boolean, Boolean>>? {
+        val piece = body.facesOn(edge).firstOrNull { it in pieceSet }
+        val adj = body.facesOn(edge).firstOrNull { it !in pieceSet }
+        val plane = adj?.surface as? Plane ?: return null
+        val rel = edge.midpoint - cyl.frame.origin
+        val radial = rel - cyl.frame.z * (rel dot cyl.frame.z)
+        if (piece == null || smoothAlong(edge, piece, adj, fit) || radial.length <= fit.linear) return null
+        val n = if (adj.forward) plane.frame.z else -plane.frame.z
+        val nonRadial = abs(n dot cyl.frame.z) <= fit.angular && abs(n dot radial.normalized()) > fit.angular
+        val tol4 = fit.linear * 4.0
+        val trimDir = if (!nonRadial) {
+            null
+        } else {
+            val minS = axial.samples.minOf { (it - plane.frame.origin) dot n }
+            val maxS = axial.samples.maxOf { (it - plane.frame.origin) dot n }
+            when {
+                maxS <= tol4 -> n
+                minS >= -tol4 -> -n
+                else -> null
+            }
+        }
+        val ang = atan2(radial dot cyl.frame.y, radial dot cyl.frame.x).let { if (it < 0.0) it + TWO_PI else it }
+        val angTol = fit.angular * 10.0
+        val atStart = abs(wrapped(ang - endAngles.first + PI, 0.0, TWO_PI) - PI) <= angTol
+        val atEnd = abs(wrapped(ang - endAngles.second + PI, 0.0, TWO_PI) - PI) <= angTol
+        return trimDir?.takeIf { atStart || atEnd }?.let { Triple(adj, plane to it, atStart to atEnd) }
+    }
+
     /** Convex non-radial generator walls (`Plane` or `Cylinder`) bounding a partial-sector cylinder along its `Line` edges. */
     fun sectorClosingSideCaps(pieceSet: Set<Face>, axial: AxialGroup, cyl: Cylinder): List<Face> {
         val tol4 = fit.linear * 4.0
@@ -1494,11 +1844,18 @@ private class CapTrimmer(private val body: Body, private val fit: Tolerance) {
         }
     }
 
-    private fun trimByPlaneFace(tool: Body, adj: Face, plane: Plane, tag: String, span: Double): Body? {
-        val n = if (adj.forward) plane.frame.z else -plane.frame.z
-        val boxFrame = Frame.fromZ(plane.frame.origin, n)
+    fun trimByPlaneHalfSpace(tool: Body, plane: Plane, trimOut: Vec3, tag: String): Body? {
+        val span = tool.bounds.size.length * 2.0 + fit.linear * 10.0
+        return trimByPlane(tool, plane, trimOut, tag, span)
+    }
+
+    private fun trimByPlaneFace(tool: Body, adj: Face, plane: Plane, tag: String, span: Double): Body? =
+        trimByPlane(tool, plane, if (adj.forward) plane.frame.z else -plane.frame.z, tag, span)
+
+    private fun trimByPlane(tool: Body, plane: Plane, trimOut: Vec3, tag: String, span: Double): Body? {
+        val boxFrame = Frame.fromZ(plane.frame.origin, trimOut)
         val center = tool.bounds.center
-        val onPlane = center - n * ((center - plane.frame.origin) dot n)
+        val onPlane = center - trimOut * ((center - plane.frame.origin) dot trimOut)
         val corner = onPlane - boxFrame.x * span - boxFrame.y * span
         val size = span * 2.0
         val halfSpace = Solids.box(Vec3(size, size, size), tag, Frame(corner, boxFrame.x, boxFrame.y), fit).orNull() ?: return null
@@ -1573,46 +1930,92 @@ private class WallAligner(private val body: Body, private val fit: Tolerance) {
         return laid?.takeIf { BodyCheck.findings(it, fit).isEmpty() && MassProperties.of(it).volume > minVol }
     }
 
+    private fun layGreedyOntoWalls(slab: Body, onto: Map<FaceName, Pair<Surface, Boolean>>): Body? {
+        if (onto.size <= 1) return null
+        var best: Body? = null
+        val accepted = LinkedHashMap<FaceName, Pair<Surface, Boolean>>()
+        for ((name, wall) in onto) {
+            val candidate = LinkedHashMap(accepted).apply { put(name, wall) }
+            val laid = applyOntoWalls(slab, candidate) ?: continue
+            accepted[name] = wall
+            best = laid
+        }
+        return best
+    }
+
+    private data class WallLimit(val maxLean: Double, val includeTorus: Boolean)
+
     /** Lays leaning analytic side walls of a [Plane] slab onto the body's adjacent walls via [OntoWalls]. */
-    fun layPlaneSlabOntoWalls(face: Face, slab: Body): Body? {
-        val facePlane = (if (face.loops.size == 1) face.surface as? Plane else null) ?: return null
+    fun layPlaneSlabOntoWalls(face: Face, slab: Body, fromDistance: Double = 0.0): Sequence<Body> = sequence {
+        val facePlane = face.surface as? Plane ?: return@sequence
+        val shift = (if (face.forward) facePlane.frame.z else -facePlane.frame.z) * fromDistance
+        val (allOnto, simpleOnto) = planeSlabWallMaps(face, slab, facePlane, shift)
+        val full = applyOntoWalls(slab, allOnto)
+        if (full != null) yield(full)
+        if (simpleOnto.size < allOnto.size) applyOntoWalls(slab, simpleOnto)?.let { yield(it) }
+        if (full == null) layGreedyOntoWalls(slab, allOnto)?.let { yield(it) }
+    }
+
+    private fun planeSlabWallMaps(
+        face: Face,
+        slab: Body,
+        facePlane: Plane,
+        shift: Vec3,
+    ): Pair<Map<FaceName, Pair<Surface, Boolean>>, Map<FaceName, Pair<Surface, Boolean>>> {
         val slabSides = slab.faces.filter { sf ->
             (sf.surface as? Plane)?.let { (it.frame.z cross facePlane.frame.z).length > fit.angular } ?: true
         }
         val allOnto = LinkedHashMap<FaceName, Pair<Surface, Boolean>>()
         val simpleOnto = LinkedHashMap<FaceName, Pair<Surface, Boolean>>()
         for (edge in face.edges) {
-            val match = planeSlabWallMatch(face, edge, slabSides) ?: continue
+            val match = planeSlabWallMatch(face, edge, slabSides, shift) ?: continue
             allOnto[match.first] = match.second
             if (edge.curve is Line || edge.curve is Circle) simpleOnto[match.first] = match.second
         }
-        return applyOntoWalls(slab, allOnto) ?: if (simpleOnto.size < allOnto.size) applyOntoWalls(slab, simpleOnto) else null
+        return allOnto to simpleOnto
     }
 
-    private fun planeSlabWallMatch(face: Face, edge: Edge, slabSides: List<Face>): Pair<FaceName, Pair<Surface, Boolean>>? {
+    private fun planeSlabWallMatch(face: Face, edge: Edge, slabSides: List<Face>, shift: Vec3): Pair<FaceName, Pair<Surface, Boolean>>? {
         val wall = body.facesOn(edge).firstOrNull { it !== face } ?: return null
         val analytic = wall.surface is Plane || wall.surface is Sphere || wall.surface is Cone || wall.surface is Cylinder
         if (!analytic || smoothAlong(edge, face, wall, fit)) return null
         val wn = wall.normalAtMiddleOf(edge)
         val lean = abs(face.normalAtMiddleOf(edge) dot wn)
         val tol4 = fit.linear * 4.0
+        val refPt = edge.midpoint + shift
         val side = if (lean > fit.angular && lean < 1.0 - fit.angular) {
-            slabSides.firstOrNull { sf -> sf.edges.any { se -> se.midpoint.distanceTo(edge.midpoint) <= tol4 } }
+            slabSides.firstOrNull { sf -> matchesPlaneSlabSide(sf, edge, refPt, shift, tol4) }
         } else {
             null
         }
-        return side?.let { it.name to (wall.surface to (wall.forward == ((wn dot it.normalAt(edge.midpoint)) > 0.0))) }
+        return side?.let { it.name to (wall.surface to (wall.forward == ((wn dot it.normalAt(refPt)) > 0.0))) }
     }
 
-    /** Lays non-steep analytic side walls of a [BSplineSurface] slab onto the body's adjacent walls via [OntoWalls]. */
-    fun layBSplineSlabOntoWalls(face: Face, slab: Body): Body? {
-        val onto = LinkedHashMap<FaceName, Pair<Surface, Boolean>>()
-        val maxLean = 0.5
-        for ((index, use) in face.loops.flatMap { it.coedges }.withIndex()) {
-            val entry = bsplineWallMatch(face, use.edge, index, slab, maxLean) ?: continue
-            onto[entry.first] = entry.second
+    private fun matchesPlaneSlabSide(sf: Face, edge: Edge, refPt: Vec3, shift: Vec3, tol4: Double): Boolean {
+        if (sf.edges.any { se -> se.midpoint.distanceTo(refPt) <= tol4 }) return true
+        val c = edge.curve.takeIf { edge.isClosed } as? Circle ?: return false
+        val origin = c.frame.origin + shift
+        return abs(sf.surface.signedDistance(refPt)) <= tol4 && sf.edges.any { se ->
+            val sc = se.curve.takeIf { se.isClosed } as? Circle ?: return@any false
+            sc.frame.origin.distanceTo(origin) <= tol4 && abs(sc.radius - c.radius) <= tol4
         }
-        return applyOntoWalls(slab, onto)
+    }
+
+    /** Lays non-smooth analytic side walls of a [BSplineSurface] slab onto the body's adjacent walls via [OntoWalls]. */
+    fun layBSplineSlabOntoWalls(face: Face, slab: Body): Sequence<Body> = sequence {
+        val allOnto = LinkedHashMap<FaceName, Pair<Surface, Boolean>>()
+        val gentleOnto = LinkedHashMap<FaceName, Pair<Surface, Boolean>>()
+        val maxLean = 0.5
+        val allLimit = WallLimit(1.0 - fit.angular, includeTorus = true)
+        val gentleLimit = WallLimit(maxLean, includeTorus = false)
+        for ((index, use) in face.loops.flatMap { it.coedges }.withIndex()) {
+            bsplineWallMatch(face, use.edge, index, slab, allLimit)?.let { allOnto[it.first] = it.second }
+            bsplineWallMatch(face, use.edge, index, slab, gentleLimit)?.let { gentleOnto[it.first] = it.second }
+        }
+        val full = applyOntoWalls(slab, allOnto)
+        if (full != null) yield(full)
+        if (gentleOnto.size < allOnto.size) applyOntoWalls(slab, gentleOnto)?.let { yield(it) }
+        if (full == null) layGreedyOntoWalls(slab, allOnto)?.let { yield(it) }
     }
 
     private fun bsplineWallMatch(
@@ -1620,12 +2023,13 @@ private class WallAligner(private val body: Body, private val fit: Tolerance) {
         edge: Edge,
         index: Int,
         slab: Body,
-        maxLean: Double,
+        limit: WallLimit,
     ): Pair<FaceName, Pair<Surface, Boolean>>? {
         val wall = (if (edge.isClosed) null else body.facesOn(edge).firstOrNull { it !== face }) ?: return null
-        val analytic = wall.surface is Plane || wall.surface is Cone || wall.surface is Cylinder || wall.surface is Sphere
+        val analytic = wall.surface is Plane || wall.surface is Cone || wall.surface is Cylinder || wall.surface is Sphere ||
+            (limit.includeTorus && wall.surface is Torus)
         val wn = wall.normalAtMiddleOf(edge)
-        val panel = if (analytic && abs(face.normalAtMiddleOf(edge) dot wn) < maxLean) {
+        val panel = if (analytic && !smoothAlong(edge, face, wall, fit) && abs(face.normalAtMiddleOf(edge) dot wn) < limit.maxLean) {
             slab.faceNamed(FaceName("${face.name.value}~bsw$index"))
         } else {
             null
@@ -1636,19 +2040,38 @@ private class WallAligner(private val body: Body, private val fit: Tolerance) {
         }
     }
 
-    /** Lays leaning coaxial [Cone] end-walls of a curved slab onto the adjacent coaxial [Cone] wall via [OntoWalls]. */
-    fun layCurvedSlabOntoCoaxialCones(face: Face, slab: Body): Body? {
+    /** Lays leaning coaxial [Cone] ends and leaning [Plane] walls of a curved slab onto adjacent walls via [OntoWalls]. */
+    fun layCurvedSlabOntoWalls(face: Face, slab: Body): Body? {
         val axis = when (val s = face.surface) {
             is Cone -> s.frame
             is Cylinder -> s.frame
-            else -> return null
+            else -> null
         }
         val onto = LinkedHashMap<FaceName, Pair<Surface, Boolean>>()
         for ((index, use) in face.loops.flatMap { it.coedges }.withIndex()) {
-            val entry = coaxialConeWallMatch(face, use.edge, index, axis, slab) ?: continue
+            val entry = axis?.let { coaxialConeWallMatch(face, use.edge, index, it, slab) }
+                ?: leaningPlaneWallMatch(face, use.edge, index, slab)
+                ?: continue
             onto[entry.first] = entry.second
         }
         return applyOntoWalls(slab, onto)
+    }
+
+    private fun leaningPlaneWallMatch(face: Face, edge: Edge, index: Int, slab: Body): Pair<FaceName, Pair<Surface, Boolean>>? {
+        val wall = if (edge.isClosed) null else body.facesOn(edge).firstOrNull { it !== face }
+        val wp = wall?.surface as? Plane ?: return null
+        val wn = wall.normalAtMiddleOf(edge)
+        val lean = abs(face.normalAtMiddleOf(edge) dot wn)
+        val maxLean = 0.5
+        val panel = if (!smoothAlong(edge, face, wall, fit) && lean > fit.angular && lean < maxLean) {
+            slab.faceNamed(FaceName("${face.name.value}~bslab$index"))
+        } else {
+            null
+        }
+        return panel?.let {
+            val sn = it.normalAt(it.edges.first().midpoint)
+            if (abs(wn dot sn) > maxLean) it.name to (wp to (wall.forward == ((wn dot sn) > 0.0))) else null
+        }
     }
 
     private fun coaxialConeWallMatch(
@@ -1686,56 +2109,94 @@ private class WallAligner(private val body: Body, private val fit: Tolerance) {
         val topCircleOf: Map<Coedge, Circle>,
     )
 
+    private data class ConePinchSetup(
+        val face: Face,
+        val cone: Cone,
+        val uses: List<Coedge>,
+        val edgeWall: Map<Coedge, Face>,
+        val baseSurf: Cone,
+        val baseCircleOf: Map<Coedge, Circle>,
+        val span: Pair<Double, Double>,
+    )
+
+    private data class ConePinchGeometry(
+        val baseVerts: Map<Vertex, Vertex>,
+        val pinchVertOfSide: Map<Coedge, Vertex>,
+        val rails: Map<Vertex, Edge>,
+        val cUse0: Coedge,
+        val ePinch: Edge,
+    )
+
     private data class ConeWallRails(val baseVerts: Map<Vertex, Vertex>, val topVerts: Map<Vertex, Vertex>, val rails: Map<Vertex, Edge>)
 
-    fun exactConeWallSlab(face: Face, fromDistance: Double, toDistance: Double): Pair<Body, Surface>? {
-        val setup = coneWallSetup(face, fromDistance, toDistance) ?: return null
-        val railInfo = coneWallVerticesAndRails(setup) ?: return null
-        return assembleConeWallSlab(setup, railInfo, toDistance > fromDistance)
+    fun exactConeWallSlab(face: Face, fromDistance: Double, toDistance: Double): Pair<Body, Surface?>? {
+        val cone = (if (abs(toDistance - fromDistance) > fit.linear && face.loops.size == 1) face.surface as? Cone else null)
+        val uses = cone?.let { face.loops.single().coedges }
+        val minSides = 4
+        val validLoop = uses != null && uses.size >= minSides && uses.size % 2 == 0 && uses.none { it.edge.isClosed }
+        val edgeWall = if (validLoop) coneWallNeighbors(face, uses) else null
+        return if (cone == null || uses == null || edgeWall == null) {
+            null
+        } else {
+            buildExactConeWallSlab(face, cone, uses, edgeWall, fromDistance to toDistance)
+        }
     }
 
-    private fun coneWallSetup(face: Face, fromDistance: Double, toDistance: Double): ConeWallSetup? {
-        val cone = (if (abs(toDistance - fromDistance) > fit.linear && face.loops.size == 1) face.surface as? Cone else null) ?: return null
-        val uses = face.loops.single().coedges
-        val minSides = 4
-        if (uses.size < minSides || uses.size % 2 != 0 || uses.any { it.edge.isClosed }) return null
-        val edgeWall = uses.associateWith { use -> body.facesOn(use.edge).firstOrNull { it !== face } ?: return null }
+    private fun coneWallNeighbors(face: Face, uses: List<Coedge>): Map<Coedge, Face>? {
+        val map = LinkedHashMap<Coedge, Face>(uses.size)
+        for (use in uses) {
+            map[use] = body.facesOn(use.edge).firstOrNull { it !== face } ?: return null
+        }
+        return map
+    }
+
+    private fun buildExactConeWallSlab(
+        face: Face,
+        cone: Cone,
+        uses: List<Coedge>,
+        edgeWall: Map<Coedge, Face>,
+        span: Pair<Double, Double>,
+    ): Pair<Body, Surface?>? {
+        val (fromDistance, toDistance) = span
         val fromAdv = if (face.forward) fromDistance else -fromDistance
         val toAdv = if (face.forward) toDistance else -toDistance
         val baseSurf = cone.copy(radius = cone.radius + fromAdv * hypot(1.0, cone.slope))
         val topSurf = cone.copy(radius = cone.radius + toAdv * hypot(1.0, cone.slope))
-        return coneWallCircles(uses, edgeWall, cone.frame, baseSurf to topSurf)
-            ?.let { (baseCircles, topCircles) -> ConeWallSetup(face, uses, edgeWall, baseSurf, topSurf, baseCircles, topCircles) }
+        val baseCircles = coaxialWallCircles(uses, edgeWall, cone.frame, baseSurf) ?: return null
+        val topCircles = coaxialWallCircles(uses, edgeWall, cone.frame, topSurf)
+        val regular = topCircles?.let { ConeWallSetup(face, uses, edgeWall, baseSurf, topSurf, baseCircles, it) }
             ?.takeIf { validConeWallSetup(it, cone.frame) }
+        return if (regular != null) {
+            coneWallVerticesAndRails(regular)?.let { assembleConeWallSlab(regular, it, toDistance > fromDistance) }
+        } else {
+            exactPinchedConeWedge(ConePinchSetup(face, cone, uses, edgeWall, baseSurf, baseCircles, span))
+        }
     }
 
-    private fun coneWallCircles(
-        uses: List<Coedge>,
-        edgeWall: Map<Coedge, Face>,
-        axisFrame: Frame,
-        surfs: Pair<Cone, Cone>,
-    ): Pair<Map<Coedge, Circle>, Map<Coedge, Circle>>? {
-        val baseCircleOf = LinkedHashMap<Coedge, Circle>()
-        val topCircleOf = LinkedHashMap<Coedge, Circle>()
+    private fun coaxialWallCircles(uses: List<Coedge>, edgeWall: Map<Coedge, Face>, axisFrame: Frame, surf: Cone): Map<Coedge, Circle>? {
+        val circleOf = LinkedHashMap<Coedge, Circle>()
         val tol4 = fit.linear * 4.0
         for (use in uses) {
             val c = use.edge.curve as? Circle ?: continue
             if ((c.frame.z cross axisFrame.z).length > fit.angular || axisFrame.offAxis(c.frame.origin) > tol4) continue
             val wallSurf = edgeWall.getValue(use).surface
-            baseCircleOf[use] = coaxialCircleBetween(surfs.first, wallSurf, axisFrame, c) ?: return null
-            topCircleOf[use] = coaxialCircleBetween(surfs.second, wallSurf, axisFrame, c) ?: return null
+            circleOf[use] = coaxialCircleBetween(surf, wallSurf, axisFrame, c) ?: return null
         }
-        return if (baseCircleOf.size == uses.size / 2) baseCircleOf to topCircleOf else null
+        return circleOf.takeIf { it.size == uses.size / 2 }
+    }
+
+    private fun validConeWalls(face: Face, uses: List<Coedge>, edgeWall: Map<Coedge, Face>, baseCircleOf: Map<Coedge, Circle>): Boolean {
+        val sideUses = uses.filterNot { it in baseCircleOf }
+        val smoothSide = sideUses.any { smoothAlong(it.edge, face, edgeWall.getValue(it), fit) }
+        val hasCurvedSide = sideUses.any { edgeWall.getValue(it).surface is BSplineSurface }
+        val hasLeaningEnd = baseCircleOf.keys.any {
+            abs(face.normalAtMiddleOf(it.edge) dot edgeWall.getValue(it).normalAtMiddleOf(it.edge)) > fit.angular
+        }
+        return !smoothSide && (hasCurvedSide || hasLeaningEnd)
     }
 
     private fun validConeWallSetup(setup: ConeWallSetup, axisFrame: Frame): Boolean {
-        val sideUses = setup.uses.filterNot { it in setup.baseCircleOf }
-        val smoothSide = sideUses.any { smoothAlong(it.edge, setup.face, setup.edgeWall.getValue(it), fit) }
-        val hasCurvedSide = sideUses.any { setup.edgeWall.getValue(it).surface is BSplineSurface }
-        val hasLeaningEnd = setup.baseCircleOf.keys.any {
-            abs(setup.face.normalAtMiddleOf(it.edge) dot setup.edgeWall.getValue(it).normalAtMiddleOf(it.edge)) > fit.angular
-        }
-        if (smoothSide || (!hasCurvedSide && !hasLeaningEnd)) return false
+        if (!validConeWalls(setup.face, setup.uses, setup.edgeWall, setup.baseCircleOf)) return false
         val circUses = setup.baseCircleOf.keys.toList()
         if (circUses.size != 2) return true
         val axis = axisFrame.z
@@ -1746,8 +2207,134 @@ private class WallAligner(private val body: Body, private val fit: Tolerance) {
         return (zb1 - zb0) * (zt1 - zt0) > 0.0
     }
 
+    /**
+     * Builds the exact 5-face pinched wedge when a 4-sided cone moving between two coaxial end walls reaches or passes
+     * the circle where those two end walls meet, eliminating the cone face into that sharp circle.
+     */
+    private fun exactPinchedConeWedge(pinch: ConePinchSetup): Pair<Body, Surface?>? {
+        if (pinch.baseCircleOf.size != 2 || !validConeWalls(pinch.face, pinch.uses, pinch.edgeWall, pinch.baseCircleOf)) return null
+        val (pinchCircle, pinchSurf) = pinchCircleAndSurface(pinch) ?: return null
+        val geom = pinchGeometry(pinch, pinchCircle, pinchSurf) ?: return null
+        return assemblePinchedConeWedge(pinch, geom)
+    }
+
+    private fun pinchCircleAndSurface(pinch: ConePinchSetup): Pair<Circle, Cone>? {
+        val circUses = pinch.baseCircleOf.keys.toList()
+        val (cUse0, cUse1) = circUses[0] to circUses[1]
+        val wall0 = pinch.edgeWall.getValue(cUse0).surface
+        val wall1 = pinch.edgeWall.getValue(cUse1).surface
+        val axis = pinch.cone.frame.z
+        val zb0 = (pinch.baseCircleOf.getValue(cUse0).frame.origin - pinch.cone.frame.origin) dot axis
+        val zb1 = (pinch.baseCircleOf.getValue(cUse1).frame.origin - pinch.cone.frame.origin) dot axis
+        val pinchCircle = if (abs(zb1 - zb0) > fit.linear) {
+            coaxialCircleBetween(wall0, wall1, pinch.cone.frame, pinch.baseCircleOf.getValue(cUse0))
+        } else {
+            null
+        } ?: return null
+        val zPinch = (pinchCircle.frame.origin - pinch.cone.frame.origin) dot axis
+        val sec = hypot(1.0, pinch.cone.slope)
+        val advPinch = (pinchCircle.radius - (pinch.cone.radius + zPinch * pinch.cone.slope)) / sec
+        val dPinch = if (pinch.face.forward) advPinch else -advPinch
+        val (fromDist, toDist) = pinch.span
+        val crosses = dPinch * toDist > 0.0 &&
+            abs(dPinch) > fit.linear &&
+            abs(dPinch) <= abs(toDist) + fit.linear &&
+            (dPinch - fromDist) * (toDist - fromDist) > 0.0 &&
+            abs(dPinch - fromDist) > fit.linear
+        return if (crosses) pinchCircle to pinch.cone.copy(radius = pinch.cone.radius + advPinch * sec) else null
+    }
+
+    private fun pinchGeometry(pinch: ConePinchSetup, pinchCircle: Circle, pinchSurf: Cone): ConePinchGeometry? {
+        val vertexUses = alternatingVertexUses(pinch.uses, pinch.baseCircleOf)
+        val vertices = pinch.uses.map { it.startVertex }.distinct()
+        val baseVerts = vertexUses?.let { solveLayerVertices(vertices, pinch.baseSurf, pinch.baseCircleOf, pinch.edgeWall, it) }
+        val pinchVertOfSide = baseVerts?.let { solvePinchVertices(pinch, pinchCircle, pinchSurf) }
+        if (vertexUses == null || baseVerts == null || pinchVertOfSide == null) return null
+        val topVerts = vertices.associateWith { v -> pinchVertOfSide.getValue(vertexUses.second.getValue(v)) }
+        val rails = solvePinchRails(pinch, vertices, vertexUses, baseVerts to topVerts) ?: return null
+        val cUse0 = pinch.baseCircleOf.keys.first()
+        val ends = topVerts.getValue(cUse0.edge.startVertex) to topVerts.getValue(cUse0.edge.endVertex)
+        return if (ends.first.position.distanceTo(ends.second.position) <= fit.linear) {
+            null
+        } else {
+            ConePinchGeometry(baseVerts, pinchVertOfSide, rails, cUse0, arcEdge(pinchCircle, ends, cUse0.edge))
+        }
+    }
+
+    private fun solvePinchVertices(pinch: ConePinchSetup, pinchCircle: Circle, pinchSurf: Cone): Map<Coedge, Vertex>? {
+        val circUses = pinch.baseCircleOf.keys.toList()
+        val (wall0, wall1) = pinch.edgeWall.getValue(circUses[0]).surface to pinch.edgeWall.getValue(circUses[1]).surface
+        val tol2 = fit.linear * FIT_MARGIN
+        return pinch.uses.filterNot { it in pinch.baseCircleOf }.associateWith { sUse ->
+            val sw = pinch.edgeWall.getValue(sUse).surface
+            val pos = solveConeWallCorner(pinchSurf, pinchCircle, sw, pinch.cone.frame, sUse.edge.midpoint)
+                ?.takeIf { abs(wall0.signedDistance(it)) <= tol2 && abs(wall1.signedDistance(it)) <= tol2 }
+                ?: return null
+            Vertex(pos)
+        }
+    }
+
+    private fun solvePinchRails(
+        pinch: ConePinchSetup,
+        vertices: List<Vertex>,
+        vertexUses: Pair<Map<Vertex, Coedge>, Map<Vertex, Coedge>>,
+        verts: Pair<Map<Vertex, Vertex>, Map<Vertex, Vertex>>,
+    ): Map<Vertex, Edge>? = vertices.associateWith { v ->
+        val cw = pinch.edgeWall.getValue(vertexUses.first.getValue(v)).surface
+        val sw = pinch.edgeWall.getValue(vertexUses.second.getValue(v)).surface
+        hermiteMeetingRail(cw, sw, verts.first.getValue(v), verts.second.getValue(v)) ?: return null
+    }
+
+    private fun assemblePinchedConeWedge(pinch: ConePinchSetup, geom: ConePinchGeometry): Pair<Body, Surface?>? {
+        val out = pinch.span.second > pinch.span.first
+        val panels = mutableListOf<Face>()
+        val baseCos = mutableListOf<Coedge>()
+        for ((idx, use) in pinch.uses.withIndex()) {
+            val (eBase, panel) = pinchedConePanel(pinch, geom, use, idx, out) ?: return null
+            panels += panel
+            baseCos += Coedge(eBase, use.forward)
+        }
+        val face = pinch.face
+        val bottomFace = if (out) {
+            Face(pinch.baseSurf, !face.forward, listOf(Loop(baseCos).reversed()), FaceName("${face.name.value}~base"))
+        } else {
+            Face(pinch.baseSurf, face.forward, listOf(Loop(baseCos)), FaceName("${face.name.value}~base"))
+        }
+        val wedge = Body(listOf(bottomFace) + panels)
+        return if (BodyCheck.findings(wedge, fit).isEmpty()) wedge to null else null
+    }
+
+    private fun pinchedConePanel(pinch: ConePinchSetup, geom: ConePinchGeometry, use: Coedge, idx: Int, out: Boolean): Pair<Edge, Face>? {
+        val edge = use.edge
+        val wall = pinch.edgeWall.getValue(use)
+        val vb = geom.baseVerts.getValue(edge.startVertex) to geom.baseVerts.getValue(edge.endVertex)
+        val rStart = geom.rails.getValue(if (use.forward) edge.startVertex else edge.endVertex)
+        val rEnd = geom.rails.getValue(if (use.forward) edge.endVertex else edge.startVertex)
+        val (eBase, delta, pLoop) = if (use in pinch.baseCircleOf) {
+            val eb = arcEdge(pinch.baseCircleOf.getValue(use), vb, edge)
+            val pinchFwd = if (use === geom.cUse0) !geom.cUse0.forward else geom.cUse0.forward
+            val loop = Loop(listOf(Coedge(eb, use.forward), Coedge(rEnd, true), Coedge(geom.ePinch, pinchFwd), Coedge(rStart, false)))
+            Triple(eb, geom.ePinch.midpoint - eb.midpoint, loop)
+        } else {
+            val eb = coneSideMeetingEdge(edge, pinch.baseSurf, wall.surface, vb)
+            val loop = Loop(listOf(Coedge(eb, use.forward), Coedge(rEnd, true), Coedge(rStart, false)))
+            Triple(eb, geom.pinchVertOfSide.getValue(use).position - eb.midpoint, loop)
+        }
+        val half = 0.5
+        val tangent = eBase.curve.derivative((eBase.start + eBase.end) * half) * (if (eBase.start <= eBase.end) 1.0 else -1.0)
+        if (tangent.length <= fit.linear || delta.length <= fit.linear) return null
+        val fwd = ((wall.surface.normal(wall.surface.parameters(eBase.midpoint)) dot (tangent cross delta)) > 0.0) == use.forward
+        val panel = Face(
+            wall.surface,
+            if (out) fwd else !fwd,
+            listOf(if (out) pLoop else pLoop.reversed()),
+            FaceName("${pinch.face.name.value}~bslab$idx"),
+        )
+        return eBase to panel
+    }
+
     private fun coneWallVerticesAndRails(setup: ConeWallSetup): ConeWallRails? {
-        val vertexUses = alternatingVertexUses(setup) ?: return null
+        val vertexUses = alternatingVertexUses(setup.uses, setup.baseCircleOf) ?: return null
         val vertices = setup.uses.map { it.startVertex }.distinct()
         val baseVerts = solveLayerVertices(vertices, setup.baseSurf, setup.baseCircleOf, setup.edgeWall, vertexUses)
         val topVerts = solveLayerVertices(vertices, setup.topSurf, setup.topCircleOf, setup.edgeWall, vertexUses)
@@ -1763,14 +2350,17 @@ private class WallAligner(private val body: Body, private val fit: Tolerance) {
         }
     }
 
-    private fun alternatingVertexUses(setup: ConeWallSetup): Pair<Map<Vertex, Coedge>, Map<Vertex, Coedge>>? {
+    private fun alternatingVertexUses(
+        uses: List<Coedge>,
+        baseCircleOf: Map<Coedge, Circle>,
+    ): Pair<Map<Vertex, Coedge>, Map<Vertex, Coedge>>? {
         val vCircUse = LinkedHashMap<Vertex, Coedge>()
         val vSideUse = LinkedHashMap<Vertex, Coedge>()
-        for (i in setup.uses.indices) {
-            val prev = setup.uses[(i + setup.uses.lastIndex) % setup.uses.size]
-            val curr = setup.uses[i]
-            val pIsC = prev in setup.baseCircleOf
-            if (pIsC == (curr in setup.baseCircleOf)) return null
+        for (i in uses.indices) {
+            val prev = uses[(i + uses.lastIndex) % uses.size]
+            val curr = uses[i]
+            val pIsC = prev in baseCircleOf
+            if (pIsC == (curr in baseCircleOf)) return null
             vCircUse[curr.startVertex] = if (pIsC) prev else curr
             vSideUse[curr.startVertex] = if (pIsC) curr else prev
         }
@@ -2711,8 +3301,7 @@ private class BSplineSlabBuilder(private val body: Body, private val fit: Tolera
         }?.let { rig -> buildBSplineLoops(rig)?.let { loops -> assembleBSplineSlab(rig, loops) } }
     }
 
-    private fun regularOffset(surf: BSplineSurface, advance: Double): Boolean =
-        abs(advance) <= fit.linear || SplineSheets(OffsetSurface(surf, advance), fit).regular()
+    private fun regularOffset(surf: BSplineSurface, advance: Double): Boolean = abs(advance) <= fit.linear || !surf.foldsOffset(advance)
 
     private fun assembleBSplineSlab(rig: BSplineSlabRig, loops: Pair<List<Loop>, List<Loop>>): Pair<Body, Surface>? {
         val (baseLoops, topLoops) = loops

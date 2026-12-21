@@ -47,7 +47,47 @@ internal class OffsetMove(
     override val closing: Boolean = false,
     override val flips: Boolean = closing,
     override val merges: Boolean = false,
+    private val foldCache: FoldCache = FoldCache(),
 ) : SurfaceMove {
+    /** Monotonic per-move cache of [BSplineSurface.foldsOffset] keyed by surface identity. */
+    internal class FoldCache {
+        private class Bounds(
+            var maxSafePos: Double = 0.0,
+            var minFoldPos: Double = Double.POSITIVE_INFINITY,
+            var maxSafeNeg: Double = 0.0,
+            var minFoldNeg: Double = Double.NEGATIVE_INFINITY,
+        )
+
+        private class Key(val surface: BSplineSurface) {
+            override fun equals(other: Any?): Boolean = other is Key && other.surface === surface
+
+            override fun hashCode(): Int = surface.net.size * HASH + surface.knotsU.size
+        }
+
+        private val bySurface = LinkedHashMap<Key, Bounds>()
+
+        fun folds(surface: BSplineSurface, along: Double): Boolean {
+            if (along == 0.0) return false
+            val bounds = bySurface.getOrPut(Key(surface)) { Bounds() }
+            return if (along > 0.0) {
+                when {
+                    along <= bounds.maxSafePos -> false
+                    along >= bounds.minFoldPos -> true
+                    else -> surface.foldsOffset(along).also { folded ->
+                        if (folded) bounds.minFoldPos = along else bounds.maxSafePos = along
+                    }
+                }
+            } else {
+                when {
+                    along >= bounds.maxSafeNeg -> false
+                    along <= bounds.minFoldNeg -> true
+                    else -> surface.foldsOffset(along).also { folded ->
+                        if (folded) bounds.minFoldNeg = along else bounds.maxSafeNeg = along
+                    }
+                }
+            }
+        }
+    }
     override fun distanceOf(face: Face): Double = distances(face)
 
     /**
@@ -96,8 +136,8 @@ internal class OffsetMove(
     private fun folds(face: Face, surface: Surface): Boolean {
         val along = distances(face) * if (face.forward) 1.0 else -1.0
         return when (surface) {
-            is BSplineSurface -> surface.foldsOffset(along)
-            is OffsetSurface -> surface.base.foldsOffset(surface.distance + along)
+            is BSplineSurface -> foldCache.folds(surface, along)
+            is OffsetSurface -> foldCache.folds(surface.base, surface.distance + along)
             else -> false
         }
     }
@@ -119,7 +159,7 @@ internal class OffsetMove(
         if (shut(face) || folds(face, surface)) {
             fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
-                "a move of one face that closes a curved face up or folds it over itself, as one moved in by its radius or more, is not built yet",
+                FOLDS,
                 faces = listOf(face.name),
             )
         }
@@ -174,7 +214,7 @@ internal class OffsetMove(
         if (abs(distances(a) - distances(b)) > tolerance.linear) {
             fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
-                "faces that meet smoothly moved by different distances are not built yet",
+                SMOOTH_DIFFERENT,
                 listOf(edge.midpoint),
             )
         }
@@ -295,6 +335,9 @@ internal class OffsetMove(
         const val HALF = 0.5
         const val HASH = 31
         const val CROSSING_STEPS = 12
+        const val FOLDS = "a move of one face that closes a curved face up or folds it over itself, " +
+            "as one moved in by its radius or more, is not built yet"
+        const val SMOOTH_DIFFERENT = "faces that meet smoothly moved by different distances are not built yet"
     }
 }
 

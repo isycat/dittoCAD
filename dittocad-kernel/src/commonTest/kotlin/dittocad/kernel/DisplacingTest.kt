@@ -1,7 +1,11 @@
 package dittocad.kernel
 
+import dittocad.kernel.diagnostics.unlessDropped
+import dittocad.kernel.diagnostics.wanting
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.DisplacingWork
 import dittocad.kernel.geometry.displaced
+import dittocad.kernel.geometry.refined
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.PI
@@ -93,5 +97,27 @@ class DisplacingTest {
         val moved = bump.displaced(rims.map { it to turned(it) }) { Vec3.ZERO }
         val missed = rims.maxOf { uv -> moved.point(uv).distanceTo(bump.point(uv) + turned(uv)) }
         assertTrue(missed <= 1e-10, "a rim point missed by $missed")
+    }
+
+    @Test
+    fun rimTargetsOnRefinedNetFactorOnlyActiveRimControls() {
+        val uKnots = (1 until 24).map { it / 24.0 }
+        val vKnots = (1 until 24).map { it / 24.0 }
+        val fine = bump.refined(uKnots, vKnots)
+        val by = Vec3(0.0, 0.0, 0.2)
+        val before = DisplacingWork.steps
+        val moved = fine.displaced(rims.map { it to by }) { Vec3.ZERO }
+        val steps = DisplacingWork.steps - before
+        val rimMiss = rims.maxOf { uv -> moved.point(uv).distanceTo(fine.point(uv) + by) }
+        val centerMove = moved.point(Vec2(0.5, 0.5)).distanceTo(fine.point(Vec2(0.5, 0.5)))
+        assertTrue(rimMiss <= 1e-10, "rim missed by $rimMiss")
+        assertTrue(centerMove <= 1e-12, "untouched interior moved by $centerMove")
+        assertTrue(steps < 250_000L, "active+RCM Cholesky took too many steps: $steps")
+    }
+
+    @Test
+    fun displacedStopsPromptlyWhenDropped() {
+        val result = unlessDropped { wanting({ false }) { bump.displaced(rims.map { it to Vec3.Z }) { Vec3.ZERO } } }
+        assertTrue(result == null, "displaced should stop when no longer wanted")
     }
 }

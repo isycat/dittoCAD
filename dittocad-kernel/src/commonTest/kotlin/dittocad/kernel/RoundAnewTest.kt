@@ -8,13 +8,20 @@ import dittocad.kernel.construct.MoveWork
 import dittocad.kernel.construct.PathPiece
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
+import dittocad.kernel.construct.RolledRound
+import dittocad.kernel.construct.RoundAnew
+import dittocad.kernel.construct.RoundWork
+import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.construct.SweepPath
+import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
@@ -28,6 +35,7 @@ import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.transformed
@@ -436,6 +444,91 @@ class RoundAnewTest {
         }
     }
 
+    /** A boss on a plate with a flat rib, the boss's foot rounded at [foot] and the rib's foot along it rounded after. */
+    private fun bossWithRib(foot: Double): Body {
+        val plate = box(40.0, 40.0, 4.0, Vec3(-20.0, -20.0, -4.0), "plate")
+        val boss = cylinder(8.0, 10.0, Frame.WORLD, "boss")
+        val rib = box(16.0, 4.0, 10.0, Vec3(0.0, -2.0, 0.0), "rib")
+        val base = Booleans.union(Booleans.union(plate, boss).orThrow(), rib).orThrow()
+        val ring = base.edges.filter { edge ->
+            edge.curve is Circle && abs(edge.midpoint.z) < ON && edge.startVertex.position.distanceTo(Vec3.ZERO) < 9.0
+        }
+        val ringed = Blends.fillet(base, ring, foot, "ring").orThrow()
+        val ribSide = ringed.faces.first { face ->
+            face.surface is Plane && face.normalAt(face.edges.first().midpoint).y > 0.5 && face.edges.first().midpoint.y < 10.0
+        }
+        val ribFoot = ribSide.edges.filter { edge ->
+            val other = ringed.facesOn(edge).first { it !== ribSide }
+            other.name.value.startsWith("ring") ||
+                other.name.value.startsWith("boss") ||
+                (other.surface is Plane && other.normalAt(edge.midpoint).z > 0.5)
+        }
+        return Blends.fillet(ringed, ribFoot, RIB_FOOT, "ribFoot").orThrow()
+    }
+
+    /**
+     * A torus fillet whose secondary pipe round (along a traced torus-plane spine) joins a cylinder fillet along the
+     * plate smoothly resizes in place: the traced spine finds where it touches the cylinder's line and the resized solid
+     * matches building at the new radius from scratch.
+     */
+    @Test
+    fun aTorusUnderASecondaryPipeRoundJoiningACylinderResizesInPlace() {
+        val body = bossWithRib(BOSS_FOOT)
+        assertTrue(
+            body.faces.any { face -> (face.surface as? Pipe)?.spine is IntersectionCurve },
+            "secondary fillet sweeps along a traced intersection curve",
+        )
+        val ring = body.faces.filter { it.name.value.startsWith("ring") && it.surface is Torus }.mapTo(LinkedHashSet()) { it.name }
+        assertTrue(ring.isNotEmpty(), "torus ring fillet")
+        listOf(BOSS_FOOT + 0.5, BOSS_FOOT - 0.3).forEach { radius ->
+            val (inPlace, fellBack) = RoundWork.inPlace to RoundWork.notInPlace
+            val resized = Rounds.resize(body, ring, radius, alone = true).orThrow()
+            assertEquals(1L, RoundWork.inPlace - inPlace, "resized in place at $radius")
+            assertEquals(0L, RoundWork.notInPlace - fellBack, "never fell back at $radius")
+            assertNear(checkedProperties(bossWithRib(radius)).volume, checkedProperties(resized).volume, what = "resized to $radius:")
+        }
+    }
+
+    /**
+     * A file's torus fillet whose first edge lies off the torus within file fit still places its centre on the torus's
+     * own spine circle rather than projecting off the stray edge midpoint.
+     */
+    @Test
+    fun aTorusWithALooseEdgePlacesItsCentreOnItsOwnSpine() {
+        val plate = box(40.0, 40.0, 4.0, Vec3(-20.0, -20.0, -4.0), "plate")
+        val boss = cylinder(8.0, 10.0, Frame.WORLD, "boss")
+        val solid = Booleans.union(plate, boss).orThrow()
+        val ringed = Blends.fillet(solid, Blends.edgesBetween(solid, FaceName("plate.top"), FaceName("boss.side0")), BOSS_FOOT, "ring")
+            .orThrow()
+        val torusFace = ringed.faces.single { it.surface is Torus }
+        val round = Rounds.roundOf(ringed, torusFace.name, Tolerance.DEFAULT)!!
+        val firstLoop = torusFace.loops.first()
+        val original = firstLoop.coedges.first().edge
+        val off = Vec3(LOOSEST_FIT / 2.0, 0.0, LOOSEST_FIT / 2.0)
+        val looseCurve = BSplineCurve(
+            2,
+            listOf(0.0, 0.0, 0.0, 1.0, 1.0, 1.0),
+            listOf(original.startVertex.position, original.midpoint + off, original.endVertex.position),
+        )
+        val looseEdge = Edge(looseCurve, 0.0, 1.0, original.startVertex, original.endVertex)
+        val perturbed = Face(
+            torusFace.surface,
+            torusFace.forward,
+            listOf(Loop(listOf(Coedge(looseEdge, true)) + firstLoop.coedges.drop(1))) + torusFace.loops.drop(1),
+            torusFace.name,
+        )
+        val sides = round.sides.first.map { ringed.faceCalled(it)!! } to round.sides.second.map { ringed.faceCalled(it)!! }
+        val resized = RolledRound(perturbed, sides, Tolerance.DEFAULT, BOSS_FOOT + 0.5).made(
+            object : RoundAnew.Placing {
+                override fun surfaceOf(face: Face): Surface = face.surface
+                override fun gone(face: Face, p: Vec3): Vec3 = Vec3.ZERO
+            },
+        )
+        val torus = resized.surface as Torus
+        assertNear(BOSS_FOOT + 0.5, torus.minor, 1e-9, "resized minor radius")
+        assertNear((torusFace.surface as Torus).major + 0.5, torus.major, 1e-9, "resized major radius")
+    }
+
     private companion object {
         const val ON = 1e-9
         const val ROOT_AT = 4
@@ -464,6 +557,10 @@ class RoundAnewTest {
 
         /** How far the first hole's axis stands from the two sides nearest it. */
         const val NEAREST = 12.0
+
+        /** Boss foot and rib foot fillet radii for in-place torus resize tests. */
+        const val BOSS_FOOT = 1.0
+        const val RIB_FOOT = 0.3
 
         /** A block 40 by 20 with a tooth gap from its top edge down to a root at (20, 8). */
         val GAP =

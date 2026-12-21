@@ -111,6 +111,40 @@ class WrongFaceCheckTest {
     }
 
     /**
+     * A block's top with a single-edge closed circular hole whose seam corner and opposite midpoint both lie inside the
+     * outline while the top of the circle bulges past the outline's edge (and the same bulging past a slanted edge so
+     * all four cardinal points also lie inside): exact [dittocad.kernel.geometry.Curve.outermost] points find both,
+     * while a hole wholly inside passes clean.
+     */
+    @Test
+    fun aSingleEdgeCircularHoleBulgingAcrossItsOutlineIsFound() {
+        val block = box(10.0, 10.0, 10.0)
+        val top = block.faces.single { it.surface is Plane && it.normalAt(it.edges.first().midpoint).z > LEVEL }
+        fun withHole(center: Vec3, radius: Double, on: Face): Body {
+            val rim = Circle(Frame(center, Vec3.X, Vec3.Y), radius)
+            val seam = Vertex(rim.point(0.0))
+            val edge = Edge(rim, 0.0, 2 * PI, seam, seam)
+            val holed = Face(on.surface, on.forward, on.loops + Loop(listOf(Coedge(edge, false))), on.name)
+            return Body(listOf(holed))
+        }
+        val inside = withHole(Vec3(5.0, 5.0, 10.0), 2.0, top)
+        assertEquals(emptyList(), BodyCheck.findings(inside).filter { "crosses another of its loops" in it.message }, "valid hole inside")
+        // Seam (7.0, 8.5) and midpoint (3.0, 8.5) both lie inside [0, 10] x [0, 10], while top (5.0, 10.5) sticks out.
+        val axisBulge = BodyCheck.findings(withHole(Vec3(5.0, 8.5, 10.0), 2.0, top))
+        assertTrue(axisBulge.any { top.name in it.faces && "crosses another of its loops" in it.message }, "axis bulge: $axisBulge")
+        // Chamfered corner x + y <= 10: all four cardinal points of circle at (3.8, 3.8) r=2 lie inside (<= 9.6),
+        // while the 45-degree extreme (5.214, 5.214) sticks past x + y = 10.
+        val corners = listOf(Vec3(0.0, 0.0, 0.0), Vec3(10.0, 0.0, 0.0), Vec3(0.0, 10.0, 0.0)).map(::Vertex)
+        val triEdges = corners.indices.map { i ->
+            val (a, b) = corners[i] to corners[(i + 1) % corners.size]
+            (b.position - a.position).let { Edge(Line(a.position, it.normalized()), 0.0, it.length, a, b) }
+        }
+        val tri = Face(Plane(Frame.WORLD), true, listOf(Loop(triEdges.map { Coedge(it, true) })), FaceName("tri"))
+        val diagBulge = BodyCheck.findings(withHole(Vec3(3.8, 3.8, 0.0), 2.0, tri))
+        assertTrue(diagBulge.any { tri.name in it.faces && "crosses another of its loops" in it.message }, "diagonal bulge: $diagBulge")
+    }
+
+    /**
      * A face on a B-spline surface, whose area is read in the surface's parameters: its boundary the right way round
      * bounds it, and the same edges the other way round bound nothing.
      */

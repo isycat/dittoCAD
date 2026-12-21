@@ -2,6 +2,7 @@ package dittocad.kernel.blend
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.stillWanted
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
@@ -16,6 +17,7 @@ import dittocad.kernel.geometry.Touch
 import dittocad.kernel.geometry.TubeSeam
 import dittocad.kernel.geometry.branchToward
 import dittocad.kernel.geometry.curveSurfaceContact
+import dittocad.kernel.geometry.hermitesThrough
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
@@ -24,6 +26,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Vertex
 import kotlin.math.abs
+import kotlin.math.max
 
 /**
  * Two blends of one kind sharing face `s` at a corner of three faces, any of them on curved faces or edges or of varying
@@ -165,7 +168,7 @@ internal class TouchingMitre(
                 to,
             )
         }
-        return touchingSeam(a.surface, b.surface, start.position, to)
+        return touchingSeam(a.surface, b.surface, start.position, to, tolerance)
     }
 
     /** The seam ends on [near]'s contact with its other face, which cuts [far] on to [farFoot] on `g`. */
@@ -210,11 +213,91 @@ internal class TouchingMitre(
  * The branch of [first] and [second]'s meeting that leaves [start], where they touch, towards [to], traced only about
  * the two, within half their distance again on every side.
  */
-internal fun touchingSeam(first: Surface, second: Surface, start: Vec3, to: Vec3): Curve {
+internal fun touchingSeam(first: Surface, second: Surface, start: Vec3, to: Vec3, tolerance: Tolerance = Tolerance.DEFAULT): Curve {
     val margin = Vec3(1.0, 1.0, 1.0) * (start.distanceTo(to) * SEAM_MARGIN)
     val low = Vec3(minOf(start.x, to.x), minOf(start.y, to.y), minOf(start.z, to.z)) - margin
     val high = Vec3(maxOf(start.x, to.x), maxOf(start.y, to.y), maxOf(start.z, to.z)) + margin
-    return branchToward(Meeting(first, second), Touch(first, second, start), to - start, Aabb(low, high))
+    val meeting = Meeting(first, second)
+    val touch = Touch(first, second, start)
+    return try {
+        branchToward(meeting, touch, to - start, Aabb(low, high))
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+        ?: fittedTouchingSeam(first to second, touch, start to to, tolerance)
+        ?: fail(
+            FailureKind.UNSUPPORTED_GEOMETRY,
+            "two blends at a corner do not meet along one curve between their ends",
+            listOf(start, to),
+        )
+}
+
+private fun fittedTouchingSeam(surfaces: Pair<Surface, Surface>, touch: Touch, ends: Pair<Vec3, Vec3>, tolerance: Tolerance): Curve? {
+    val (first, second) = surfaces
+    val (start, to) = ends
+    val chord = to - start
+    val way = touch.directions.maxByOrNull { it dot chord }?.takeIf { chord.length > tolerance.linear } ?: return null
+    val quarter = 0.25
+    val half = 0.5
+    val threeQuarters = 0.75
+    val two = 2.0
+    val cache = LinkedHashMap<Double, Vec3?>()
+    val ptAt = { s: Double ->
+        cache.getOrPut(s) {
+            stillWanted()
+            when {
+                s <= 0.0 -> start
+                s >= 1.0 -> to
+                else -> projectOntoMeeting(first, second, start + chord * s, tolerance)
+            }
+        }
+    }
+    if (listOf(quarter, half, threeQuarters).any { ptAt(it) == null }) return null
+    var broken = false
+    val pt = { s: Double ->
+        ptAt(s) ?: run {
+            broken = true
+            start + chord * s
+        }
+    }
+    val dv = { s: Double ->
+        if (s <= 0.0) {
+            way * (chord dot way)
+        } else {
+            val p = pt(s)
+            val tang = first.normal(first.parameters(p)) cross second.normal(second.parameters(p))
+            if (tang.length > tolerance.angular) {
+                val u = tang.normalized()
+                u * (chord dot u)
+            } else {
+                way * (chord dot way)
+            }
+        }
+    }
+    val curve = hermitesThrough(listOf(pt to dv), 0.0, 1.0, tolerance.linear).single()
+    val mid = curve.point(half)
+    val midErr = max(abs(first.signedDistance(mid)), abs(second.signedDistance(mid)))
+    val endErr = curve.point(0.0).distanceTo(start) + curve.point(1.0).distanceTo(to)
+    return curve.takeIf { !broken && midErr <= tolerance.linear && endErr <= tolerance.linear * two }
+}
+
+private fun projectOntoMeeting(first: Surface, second: Surface, seed: Vec3, tolerance: Tolerance): Vec3? {
+    val tight = tolerance.linear * tolerance.linear
+    val gap = { q: Vec3 -> max(abs(first.signedDistance(q)), abs(second.signedDistance(q))) }
+    val step = { q: Vec3 ->
+        val uv1 = first.parameters(q)
+        val uv2 = second.parameters(q)
+        val n1 = first.normal(uv1)
+        val n2 = second.normal(uv2)
+        val f1 = (q - first.point(uv1)) dot n1
+        val f2 = (q - second.point(uv2)) dot n2
+        val d = n1 dot n2
+        val det = 1.0 - d * d
+        (q - n1 * ((f1 - d * f2) / det) - n2 * ((f2 - d * f1) / det))
+            .takeIf { max(abs(f1), abs(f2)) > tight && det > tolerance.angular * tolerance.angular }
+    }
+    val settled = generateSequence(seed) { q -> step(q)?.takeIf { gap(it) < gap(q) } }.last()
+    return settled.takeIf { gap(it) <= tolerance.linear }
 }
 
 private const val SEAM_MARGIN = 0.5

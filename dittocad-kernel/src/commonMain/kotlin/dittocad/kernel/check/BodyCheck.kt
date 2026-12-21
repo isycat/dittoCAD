@@ -4,6 +4,7 @@ import dittocad.kernel.Tasks
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.exact.Predicates
 import dittocad.kernel.geometry.BSplineCurve
+import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
@@ -559,9 +560,10 @@ object BodyCheck {
             alone.mapNotNull { noArea(it.face, it.area, tolerance) } +
             (
                 if (crossings) {
-                    kept.changed(body).mapNotNull {
-                        it.loopsApart(tolerance) { loopsApart(it, tolerance, kept.before) }
-                    } + crossedEdges(body, tolerance, tasks, kept) + piercedFaces(body, tolerance, kept) +
+                    crossedEdges(body, tolerance, tasks, kept) +
+                        kept.changed(body).mapNotNull {
+                            it.loopsApart(tolerance) { loopsApart(it, tolerance, kept.before) }
+                        } + piercedFaces(body, tolerance, kept) +
                         ringedFaces(body, tolerance, kept)
                 } else {
                     emptyList()
@@ -738,7 +740,9 @@ object BodyCheck {
             val located = { points: List<Vec3> ->
                 points.map { it to rest.locate(it, tolerance) }.filter { it.second != Containment.BOUNDARY }
             }
-            val sides = located(loop.coedges.map { it.startVertex.position }).ifEmpty { located(loop.coedges.map { it.edge.midpoint }) }
+            val corners = loop.coedges.map { it.startVertex.position }
+            val curves = curvedLoopPoints(face, at, loop, tolerance)
+            val sides = located(corners + curves).ifEmpty { located(loop.coedges.map { it.edge.midpoint }) }
             sides.firstOrNull { it.second != sides.first().second }?.let { (at, _) ->
                 Finding("a loop of ${face.name} crosses another of its loops: its corners lie either side of it", at, listOf(face.name))
             } ?: sides.firstOrNull()?.takeIf { it.second == Containment.OUTSIDE && hole(face, loop) }?.let { (at, _) ->
@@ -1066,4 +1070,51 @@ internal class Inherited(findings: List<Finding>, private val near: Double) {
         const val MIX_Y = 19_349_663L
         val AROUND = (-1..1).flatMap { dx -> (-1..1).flatMap { dy -> (-1..1).map { dz -> Triple(dx, dy, dz) } } }
     }
+}
+
+/**
+ * Interior points along curved edges of [loop] where a curved loop can bulge across another loop while its corners
+ * still lie inside: each curved edge's midpoint, and on a plane its exact [Curve.outermost] points along the plane's
+ * axes and along the normals or centre lines of edges in other loops that the curved edge reaches ([Edge.reaching]).
+ */
+private fun curvedLoopPoints(face: Face, at: Int, loop: Loop, tolerance: Tolerance): List<Vec3> {
+    val curved = loop.coedges.map { it.edge }.filter { it.curve !is Line }
+    if (curved.isEmpty()) return emptyList()
+    val plane = face.surface as? Plane
+    return curved.flatMap { edge ->
+        val hit = face.loopTree.where(edge.reaching(tolerance.linear)).filter { it != at }
+        if (hit.isEmpty()) return@flatMap emptyList()
+        val points = mutableListOf(edge.midpoint)
+        if (plane != null) {
+            val axes = curvedProbeAxes(face, hit, edge, plane, tolerance)
+            val lo = minOf(edge.start, edge.end)
+            val hi = maxOf(edge.start, edge.end)
+            outcomeOf { edge.curve.outermost(axes, lo, hi) }.orNull().orEmpty().forEach { points += edge.curve.point(it) }
+        }
+        points
+    }
+}
+
+private fun curvedProbeAxes(face: Face, hit: List<Int>, edge: Edge, plane: Plane, tolerance: Tolerance): List<Vec3> {
+    val axes = mutableListOf(plane.frame.x, plane.frame.y)
+    fun addAxis(raw: Vec3, minLength: Double) {
+        val len = raw.length
+        if (len <= minLength) return
+        val unit = raw / len
+        if (axes.none { abs(it dot unit) > 1.0 - tolerance.angular }) axes += unit
+    }
+    val reaches = edge.reaching(tolerance.linear)
+    val circle = edge.curve as? Circle
+    hit.asSequence()
+        .flatMap { face.loops[it].coedges.asSequence() }
+        .map { it.edge }
+        .filter { reaches(it.box) }
+        .forEach { other ->
+            when (val curve = other.curve) {
+                is Line -> addAxis(plane.frame.z cross curve.direction, tolerance.angular)
+                is Circle -> if (circle != null) addAxis(curve.frame.origin - circle.frame.origin, tolerance.linear)
+                else -> Unit
+            }
+        }
+    return axes
 }

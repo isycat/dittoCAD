@@ -1,10 +1,16 @@
 package dittocad.kernel
 
+import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.construct.Axis2
+import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
@@ -13,6 +19,7 @@ import kotlin.math.acos
 import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * A flat face whose walls run on along the move goes through whatever it meets, by the slab it sweeps (the door stop's
@@ -78,6 +85,73 @@ class SlabMoveTest {
         val moved = Shells.moveFace(blind, floor.name, -3.0).orThrow()
         assertEquals(blind.faces.map { it.name }.toSet() - floor.name, moved.faces.map { it.name }.toSet(), "the hole's floor is gone")
         assertNear((40.0 * 30.0 - PI * RADIUS * RADIUS) * 20.0, checkedProperties(moved).volume, relative = 1e-9, what = "drilled through")
+    }
+
+    /** A cylindrical sector with a shallow air pocket on its side pushed inward past the pocket cleanly removes it. */
+    @Test
+    fun aCylinderWithAShallowRecessPushedPastItRemovesTheRecess() {
+        val cyl = Solids.cylinder(10.0, 20.0, "cyl").orThrow()
+        val half = Solids.box(Vec3(24.0, 12.0, 24.0), "half", Frame.WORLD.copy(origin = Vec3(-12.0, 0.0, -2.0))).orThrow()
+        val sector = Booleans.intersect(cyl, half).orThrow()
+        val pocket = Solids.box(Vec3(4.0, 2.0, 4.0), "pocket", Frame.WORLD.copy(origin = Vec3(-2.0, 9.8, 8.0))).orThrow()
+        val recessed = Booleans.subtract(sector, pocket).orThrow()
+        val wall = recessed.faces.single { it.surface is Cylinder && it.loops.size == 2 }
+        val moved = Shells.moveFace(recessed, wall.name, -0.5).orThrow()
+        assertNear(0.5 * PI * 9.5 * 9.5 * 20.0, checkedProperties(moved).volume, relative = 1e-9, what = "half cylinder of radius 9.5")
+    }
+
+    /** A flat ledge pulled out just past where a tangent fillet begins clears the graze cleanly without defects. */
+    @Test
+    fun aPlanarStepPulledJustPastATangentFilletStartMovesCleanly() {
+        val base = Solids.box(Vec3(10.0, 10.0, 10.0), "base").orThrow()
+        val topSide = Blends.edgesBetween(base, FaceName("base.top"), FaceName("base.side1"))
+        val filleted = Blends.fillet(base, topSide, 1.0, "f").orThrow()
+        val ledge = Solids.box(Vec3(4.0, 4.0, 8.5), "ledge", Frame.WORLD.copy(origin = Vec3(10.0, 3.0, 0.0))).orThrow()
+        val joined = Booleans.union(filleted, ledge).orThrow()
+        val topLedge = joined.faces.single { it.name.value == "ledge.top" }
+        val before = checkedProperties(joined).volume
+        val moved = Shells.moveFace(joined, topLedge.name, 0.502).orThrow()
+        assertTrue(checkedProperties(moved).volume > before + 4.0 * 4.0 * 0.5, "ledge raised cleanly past fillet tangent start")
+    }
+
+    /** A conical bevel between two coaxial end faces pushed past where they meet pinches cleanly into their circle. */
+    @Test
+    fun aConeBevelSectorPushedPastItsEndWallMeetingPinchesCleanly() {
+        val revFrame = Frame(Vec3.ZERO, Vec3.X, Vec3.Z)
+        val axis = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
+        val lipOutline = Profile.polygon(listOf(Vec2(0.0, 0.0), Vec2(9.0, 0.0), Vec2(7.0, 5.0), Vec2(6.7, 5.2), Vec2(0.0, 5.2)))
+        val cleanOutline = Profile.polygon(listOf(Vec2(0.0, 0.0), Vec2(9.0, 0.0), Vec2(6.92, 5.2), Vec2(0.0, 5.2)))
+        val slice = Solids.box(Vec3(4.0, 12.0, 8.0), "slice", Frame.WORLD.copy(origin = Vec3(-2.0, 0.0, -1.0))).orThrow()
+        val withLip = Booleans.intersect(Solids.revolve(lipOutline, revFrame, axis, 2.0 * PI, "lip").orThrow(), slice).orThrow()
+        val expected = Booleans.intersect(Solids.revolve(cleanOutline, revFrame, axis, 2.0 * PI, "clean").orThrow(), slice).orThrow()
+        val bevel = withLip.faces.single { it.surface is Cone && it.bounds.minZ > 4.5 }
+        val moved = Shells.moveFace(withLip, bevel.name, 0.5).orThrow()
+        assertNear(checkedProperties(expected).volume, checkedProperties(moved).volume, relative = 1e-9)
+        assertEquals(1, moved.faces.count { it.surface is Cone }, "lip bevel pinched away leaving only the outer cone")
+    }
+
+    /** A chamfered through-bore with a cross-hole widened past its end chamfers cuts cleanly through them in one shell. */
+    @Test
+    fun aChamferedBoreWithACrossHoleWidensCleanlyPastItsChamfers() {
+        val revFrame = Frame(Vec3.ZERO, Vec3.X, Vec3.Z)
+        val axis = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
+        val nutProfile = Profile.polygon(
+            listOf(Vec2(1.0, -2.5), Vec2(1.4, -2.9), Vec2(4.0, -2.9), Vec2(4.0, 2.9), Vec2(1.4, 2.9), Vec2(1.0, 2.5)),
+        )
+        val nut = Solids.revolve(nutProfile, revFrame, axis, 2.0 * PI, "nut").orThrow()
+        val cross = Solids.cylinder(0.5, 10.0, "cross", Frame(Vec3(-5.0, 0.0, 0.8), Vec3.Y, Vec3.Z)).orThrow()
+        val body = Booleans.subtract(nut, cross).orThrow()
+        val bore = body.faces.single { it.surface is Cylinder && !it.forward && (it.surface as Cylinder).radius > 0.9 }
+        val moved = Shells.moveFace(body, bore.name, -0.5).orThrow()
+        assertEquals(1, moved.shells.size, "no detached chamfer skin left behind")
+        val widened = Booleans.subtract(
+            Booleans.subtract(
+                Solids.cylinder(4.0, 5.8, "outer", Frame(Vec3(0.0, 0.0, -2.9), Vec3.X, Vec3.Y)).orThrow(),
+                Solids.cylinder(1.5, 8.0, "wide", Frame(Vec3(0.0, 0.0, -4.0), Vec3.X, Vec3.Y)).orThrow(),
+            ).orThrow(),
+            cross,
+        ).orThrow()
+        assertNear(checkedProperties(widened).volume, checkedProperties(moved).volume, relative = 1e-6)
     }
 
     private companion object {

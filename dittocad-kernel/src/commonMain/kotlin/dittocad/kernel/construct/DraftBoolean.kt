@@ -17,7 +17,9 @@ import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.asSpline
+import dittocad.kernel.geometry.hermiteThrough
 import dittocad.kernel.geometry.hermitesThrough
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
@@ -67,27 +69,41 @@ internal object DraftBoolean {
 
     private fun dispatch(body: Body, face: Face, target: Surface, targetForward: Boolean, fit: Tolerance): Body? {
         val valid = { made: Body -> BodyCheck.findingsSince(made, listOf(body), fit).isEmpty() }
+        fun attempt(build: () -> Body?): Body? = try {
+            outcomeOf { build() }.orNull()?.takeIf(valid)
+        } catch (dropped: DroppedException) {
+            throw dropped
+        } catch (_: RuntimeException) {
+            null
+        }
         val wedge = WedgeDraft(body, face, target, targetForward, fit)
         return when {
             face.surface is Plane && target is Plane ->
-                PlanarDraft(body, face, target, targetForward, fit).draft()?.takeIf(valid) ?: wedge.draftGeneralWedge()?.takeIf(valid)
+                attempt { PlanarDraft(body, face, target, targetForward, fit).draft() } ?: attempt { wedge.draftGeneralWedge() }
             (face.surface is Cylinder || face.surface is Cone) && target is Cone ->
-                CoaxialDraft(body, face, target, targetForward, fit).draft()?.takeIf(valid) ?: wedge.draftGeneralWedge()?.takeIf(valid)
+                attempt { CoaxialDraft(body, face, target, targetForward, fit).draft() } ?: attempt { wedge.draftGeneralWedge() }
+            face.surface !is Plane && target is Cone ->
+                attempt { wedge.draftGeneralWedge() } ?: attempt { wedge.draftCurvedToCone(target) }
             face.surface !is Plane && target is Plane ->
-                wedge.draftGeneralWedge()?.takeIf(valid) ?: wedge.draftCurvedToPlane(target)?.takeIf(valid)
-            else -> dispatchGeneral(wedge, target, valid)
+                attempt { wedge.draftGeneralWedge() } ?: attempt { wedge.draftCurvedToPlane(target) }
+            else -> dispatchGeneral(wedge, RuledDraft(body, face, target, targetForward, fit), target, ::attempt)
         }
     }
 
-    private fun dispatchGeneral(wedge: WedgeDraft, target: Surface, valid: (Body) -> Boolean): Body? {
+    private fun dispatchGeneral(wedge: WedgeDraft, ruledDraft: RuledDraft, target: Surface, attempt: (() -> Body?) -> Body?): Body? {
         val ruled = target as? BSplineSurface
-        return if (ruled != null && wedge.hasLeaningConvexPlane(ruled)) {
-            wedge.draftRuledSlab(ruled)?.takeIf(valid) ?: wedge.draftGeneralWedge()?.takeIf(valid)
+        return if (ruled != null && ruledDraft.hasLeaningConvexPlane(ruled)) {
+            attempt { ruledDraft.draftRuledSlab(ruled) }
+                ?: attempt { wedge.draftGeneralWedge() }
+                ?: attempt { ruledDraft.draftRuledTwoSided(ruled) }
         } else {
-            wedge.draftGeneralWedge()?.takeIf(valid) ?: ruled?.let { wedge.draftRuledSlab(it)?.takeIf(valid) }
+            attempt { wedge.draftGeneralWedge() }
+                ?: ruled?.let { attempt { ruledDraft.draftRuledSlab(it) } ?: attempt { ruledDraft.draftRuledTwoSided(it) } }
         }
     }
 }
+
+private data class WallClip(val face: Face, val keepPositive: Boolean)
 
 private class PlanarDraft(
     private val body: Body,
@@ -101,9 +117,11 @@ private class PlanarDraft(
         fun hasOut(fit: Tolerance) = maxOut > fit.linear
     }
 
+    private data class Leaning(val edge: Edge, val wall: Face, val sweepLean: Double, val keepPositive: Boolean)
+
     private data class PrismaticWalls(
-        val outPlanes: List<Face>,
-        val inPlanes: List<Face>,
+        val outPlanes: List<WallClip>,
+        val inPlanes: List<WallClip>,
         val outCones: List<Face>,
         val inCones: List<Face>,
         val outFlare: Set<Face>,
@@ -113,11 +131,12 @@ private class PlanarDraft(
             get() = outPlanes.isNotEmpty() || inPlanes.isNotEmpty() || outCones.isNotEmpty() || inCones.isNotEmpty()
     }
 
+    private data class DepthMetrics(val depth: Double, val span: Double, val scale: Double, val pad: Double)
+
     private data class HalfSpec(
         val outSide: Boolean,
-        val depth: Double,
-        val span: Double,
-        val clipPlanes: List<Face>,
+        val metrics: DepthMetrics,
+        val clipPlanes: List<WallClip>,
         val clipCones: List<Face>,
         val flareWalls: Set<Face>,
     )
@@ -126,51 +145,98 @@ private class PlanarDraft(
         val n0 = face.normalAt(face.edges.first().midpoint)
         val n1 = if (targetForward) target.frame.z else -target.frame.z
         val cosTilt = n0 dot n1
-        val samples = face.edges.flatMap { listOf(it.startVertex.position, it.midpoint) }
+        val samples = faceEdgeSamples(face)
         val d1s = samples.map { signedOutward(target, targetForward, it) }
         val range = DepthRange(d1s.max(), -d1s.min(), cosTilt)
         val beside = face.edges.mapNotNull { edge -> body.facesOn(edge).firstOrNull { it !== face }?.let { edge to it } }
         val hasDraft = range.hasIn(fit) || range.hasOut(fit)
         if (cosTilt <= fit.angular || !hasDraft || beside.isEmpty()) return null
         val walls = beside.map { it.second }.distinct()
-        val convex = if (isConvexPlanar(n0, samples, walls)) {
-            draftConvex(walls, range)?.takeIf { BodyCheck.findingsSince(it, listOf(body), fit).isEmpty() }
+        val bounded = boundedPlanarWalls(n0, samples, walls, range)
+        val convex = if (bounded != null) {
+            val (planarWalls, requireClosed) = bounded
+            draftConvex(planarWalls, range, requireClosed)?.takeIf { BodyCheck.findingsSince(it, listOf(body), fit).isEmpty() }
         } else {
             null
         }
         if (convex != null) return convex
         val sweepDir = sweepDirection(n0, n1, beside, fit)
-        val aligned = if ((sweepDir dot n0) < 1.0 - fit.angular) draftPrismatic(n0, sweepDir, beside, range) else null
-        return aligned ?: draftPrismatic(n0, n0, beside, range)
+        val tilted = (sweepDir dot n0) < 1.0 - fit.angular
+        return (if (tilted) draftPrismatic(n0, sweepDir, beside, range, clearTangent = false) else null)
+            ?: draftPrismatic(n0, n0, beside, range, clearTangent = false)
+            ?: (if (tilted) draftPrismatic(n0, sweepDir, beside, range, clearTangent = true) else null)
+            ?: draftPrismatic(n0, n0, beside, range, clearTangent = true)
     }
 
-    private fun isConvexPlanar(n0: Vec3, samples: List<Vec3>, walls: List<Face>): Boolean = face.loops.size == 1 && walls.all { wall ->
-        val plane = wall.surface as? Plane ?: return@all false
-        val wallNormal = if (wall.forward) plane.frame.z else -plane.frame.z
-        (wallNormal dot n0) < 1.0 - fit.angular && samples.all { signedOutward(plane, wall.forward, it) <= fit.linear }
+    /**
+     * Adjacent planar walls whose half-spaces bound [face] on one side (convex outer walls or concave pocket walls),
+     * together with whether non-bounding hole or wholly consumed walls were skipped so the half-space intersection must
+     * close on its own.
+     */
+    private fun boundedPlanarWalls(
+        n0: Vec3,
+        samples: List<Vec3>,
+        walls: List<Face>,
+        range: DepthRange,
+    ): Pair<List<Pair<Face, Boolean>>, Boolean>? {
+        if (face.loops.size != 1) return null
+        val pureInward = !range.hasOut(fit) && range.hasIn(fit)
+        val facePlane = face.surface as Plane
+        val bounded = mutableListOf<Pair<Face, Boolean>>()
+        var skipped = false
+        for (wall in walls) {
+            val clip = boundingPlaneSide(wall, n0, samples)
+            if (clip != null) {
+                bounded += clip
+            } else if (pureInward && isSkippableInwardWall(wall, facePlane)) {
+                skipped = true
+            } else {
+                return null
+            }
+        }
+        return if (bounded.isEmpty()) null else bounded to skipped
     }
+
+    private fun boundingPlaneSide(wall: Face, n0: Vec3, samples: List<Vec3>): Pair<Face, Boolean>? {
+        val plane = wall.surface as? Plane ?: return null
+        val wallNormal = if (wall.forward) plane.frame.z else -plane.frame.z
+        val keepPositive = when {
+            (wallNormal dot n0) >= 1.0 - fit.angular -> null
+            samples.all { signedOutward(plane, wall.forward, it) <= fit.linear } -> !wall.forward
+            samples.all { signedOutward(plane, wall.forward, it) >= -fit.linear } -> wall.forward
+            else -> null
+        }
+        return keepPositive?.let { wall to it }
+    }
+
+    private fun isSkippableInwardWall(wall: Face, facePlane: Plane): Boolean =
+        (!wall.forward && (wall.surface is Cylinder || wall.surface is Cone)) ||
+            faceEdgeSamples(wall).all { p ->
+                signedOutward(facePlane, face.forward, p) <= fit.linear &&
+                    signedOutward(target, targetForward, p) >= -fit.linear
+            }
 
     /** Exact polyhedral wedge bounded by the old face, the target plane, and the continued adjacent plane walls. */
-    private fun draftConvex(walls: List<Face>, range: DepthRange): Body? {
+    private fun draftConvex(walls: List<Pair<Face, Boolean>>, range: DepthRange, requireClosed: Boolean): Body? {
         val reach = max(range.maxIn, range.maxOut) / range.cosTilt
         val margin = reach + face.bounds.size.length
         val bounds = grown(body.bounds, margin) to margin
         val afterOut = if (range.hasOut(fit)) {
-            convexVolume(walls, bounds, out = true)?.let { Booleans.union(body, it, fit).orNull() } ?: return null
+            convexVolume(walls, bounds, out = true, requireClosed)?.let { Booleans.union(body, it, fit).orNull() } ?: return null
         } else {
             body
         }
         return if (!range.hasIn(fit)) {
             afterOut
         } else {
-            convexVolume(walls, bounds, out = false)?.let { cutter ->
+            convexVolume(walls, bounds, out = false, requireClosed)?.let { cutter ->
                 whileWanted(::wantedStill)
                 Booleans.subtract(afterOut, cutter, fit).orNull()
             }
         }
     }
 
-    private fun convexVolume(walls: List<Face>, bounds: Pair<Aabb, Double>, out: Boolean): Body? {
+    private fun convexVolume(walls: List<Pair<Face, Boolean>>, bounds: Pair<Aabb, Double>, out: Boolean, requireClosed: Boolean): Body? {
         val facePlane = face.surface as Plane
         whileWanted(::wantedStill)
         val faceTag = "${face.name.value}.${if (out) "out" else "in"}"
@@ -181,17 +247,17 @@ private class PlanarDraft(
         } else {
             null
         } ?: return null
-        for (wall in walls) {
+        for ((wall, keepPositive) in walls) {
             whileWanted(::wantedStill)
-            piece = halfSpaceBox(wall.surface as Plane, !wall.forward, bounds, "${wall.name.value}.wall", fit)
+            piece = halfSpaceBox(wall.surface as Plane, keepPositive, bounds, "${wall.name.value}.wall", fit)
                 ?.let { Booleans.intersect(piece, it, fit).orNull() }
                 ?.takeIf { it.faces.isNotEmpty() }
                 ?: return null
         }
-        return piece
+        return piece.takeIf { !requireClosed || it.faces.all { f -> f.name.value.endsWith(".bottom") } }
     }
 
-    private fun draftPrismatic(n0: Vec3, sweepDir: Vec3, beside: List<Pair<Edge, Face>>, range: DepthRange): Body? {
+    private fun draftPrismatic(n0: Vec3, sweepDir: Vec3, beside: List<Pair<Edge, Face>>, range: DepthRange, clearTangent: Boolean): Body? {
         val n1 = if (targetForward) target.frame.z else -target.frame.z
         val cosNormal = sweepDir dot n0
         val cosSweep = sweepDir dot n1
@@ -200,19 +266,24 @@ private class PlanarDraft(
             for ((edge, wall) in beside) put(edge, wall)
         }
         val walls = classifyWalls(n0, sweepDir, beside, range)
-        val padFactor = 0.05
-        val pad = max(range.maxIn, range.maxOut) * padFactor + fit.linear * 4.0
+        val padFactor = 0.15
+        val overlapPadFactor = 0.05
+        val maxSpan = max(range.maxIn, range.maxOut)
+        val pad = maxSpan * padFactor + fit.linear * 4.0
+        val overlapPad = maxSpan * overlapPadFactor + fit.linear * 4.0
         val scale = cosNormal / cosSweep
-        val span = face.bounds.size.length + max(range.maxIn, range.maxOut) * scale + pad
+        val span = face.bounds.size.length + maxSpan * scale + pad
         val denseEdgeLimit = 16
         val preferOverlap = face.loops.size > 1 || walls.hasClips || face.edges.size > denseEdgeLimit
         val prismBuilder = SweptPrismBuilder(face, n0, sweepDir, besideMap, fit)
-        val outSpec = HalfSpec(true, range.maxOut * scale + pad, span, walls.outPlanes, walls.outCones, walls.outFlare)
-        val inSpec = HalfSpec(false, range.maxIn * scale + pad, span, walls.inPlanes, walls.inCones, walls.inFlare)
-        val outOffsets = offsetsFor(range.maxOut, pad, preferOverlap, negative = true)
-        val inOffsets = offsetsFor(range.maxIn, pad, preferOverlap, negative = false)
-        val applyOut = { on: Body -> if (range.hasOut(fit)) applyHalf(on, prismBuilder, outSpec, outOffsets) else on }
-        val applyIn = { on: Body -> if (range.hasIn(fit)) applyHalf(on, prismBuilder, inSpec, inOffsets) else on }
+        val outMetrics = DepthMetrics(range.maxOut * scale + pad, span, scale, pad)
+        val inMetrics = DepthMetrics(range.maxIn * scale + pad, span, scale, pad)
+        val outSpec = HalfSpec(true, outMetrics, walls.outPlanes, walls.outCones, walls.outFlare)
+        val inSpec = HalfSpec(false, inMetrics, walls.inPlanes, walls.inCones, walls.inFlare)
+        val outOffsets = offsetsFor(range.maxOut, overlapPad, preferOverlap, negative = true)
+        val inOffsets = offsetsFor(range.maxIn, overlapPad, preferOverlap, negative = false)
+        val applyOut = { on: Body -> if (range.hasOut(fit)) applyHalf(on, prismBuilder, outSpec, outOffsets, clearTangent) else on }
+        val applyIn = { on: Body -> if (range.hasIn(fit)) applyHalf(on, prismBuilder, inSpec, inOffsets, clearTangent) else on }
         val outThenIn = applyOut(body)?.let(applyIn)
         return if (outThenIn != null || !range.hasOut(fit) || !range.hasIn(fit)) outThenIn else applyIn(body)?.let(applyOut)
     }
@@ -222,24 +293,30 @@ private class PlanarDraft(
         val sign = if (negative) -1.0 else 1.0
         val overlap = sign * min(maxDist * overlapShare, pad)
         val alt = sign * min(maxDist, pad)
-        return (if (preferOverlap) listOf(overlap, 0.0, alt) else listOf(0.0, overlap, alt)).distinct()
+        val tinyFactor = 10.0
+        val deep = if (maxDist < fit.linear * tinyFactor) {
+            listOf(sign * min(face.bounds.size.length * overlapShare, fit.linear * tinyFactor))
+        } else {
+            emptyList()
+        }
+        return ((if (preferOverlap) listOf(overlap, 0.0, alt) else listOf(0.0, overlap, alt)) + deep).distinct()
     }
 
     private class MutableWallGroup {
-        val planes = mutableListOf<Face>()
+        val planes = mutableListOf<WallClip>()
         val cones = mutableListOf<Face>()
         val flare = LinkedHashSet<Face>()
     }
 
     private fun classifyWalls(n0: Vec3, sweepDir: Vec3, beside: List<Pair<Edge, Face>>, range: DepthRange): PrismaticWalls {
-        val samples = face.edges.flatMap { listOf(it.startVertex.position, it.midpoint) }
-        val vertices = face.edges.map { it.startVertex.position }
+        val samples = faceEdgeSamples(face)
+        val vertices = face.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) }
         val outGroup = MutableWallGroup()
         val inGroup = MutableWallGroup()
         val active = beside.mapNotNull { (edge, wall) -> leaningWall(edge, wall, n0, sweepDir, samples to vertices) }
-        for ((edge, wall, sweepLean) in active) {
-            if (range.hasOut(fit)) classifySideWall(edge, wall, sweepLean, outGroup, out = true)
-            if (range.hasIn(fit)) classifySideWall(edge, wall, sweepLean, inGroup, out = false)
+        for (leaning in active) {
+            if (range.hasOut(fit)) classifySideWall(leaning, outGroup, out = true)
+            if (range.hasIn(fit)) classifySideWall(leaning, inGroup, out = false)
         }
         return PrismaticWalls(
             distinctPlanes(outGroup.planes.distinct(), fit),
@@ -251,67 +328,161 @@ private class PlanarDraft(
         )
     }
 
-    private fun leaningWall(
-        edge: Edge,
-        wall: Face,
-        n0: Vec3,
-        sweepDir: Vec3,
-        facePoints: Pair<List<Vec3>, List<Vec3>>,
-    ): Triple<Edge, Face, Double>? {
+    private fun leaningWall(edge: Edge, wall: Face, n0: Vec3, sweepDir: Vec3, facePoints: Pair<List<Vec3>, List<Vec3>>): Leaning? {
         if (wall.surface !is Plane && wall.surface !is Cone) return null
         val wn = wall.normalAtMiddleOf(edge)
         val sweepLean = wn dot sweepDir
         if ((wn dot n0) >= 1.0 - fit.angular || abs(sweepLean) <= fit.angular) return null
         val pts = if (wall.surface is Cone && !wall.forward) facePoints.second else facePoints.first
-        return Triple(edge, wall, sweepLean).takeIf { pts.all { signedOutward(wall.surface, wall.forward, it) <= fit.linear } }
+        return when {
+            pts.all { signedOutward(wall.surface, wall.forward, it) <= fit.linear } ->
+                Leaning(edge, wall, sweepLean, !wall.forward)
+            wall.surface is Plane && pts.all { signedOutward(wall.surface, wall.forward, it) >= -fit.linear } ->
+                Leaning(edge, wall, -sweepLean, wall.forward)
+            else -> null
+        }
     }
 
-    private fun classifySideWall(edge: Edge, wall: Face, sweepLean: Double, group: MutableWallGroup, out: Boolean) {
+    private fun classifySideWall(leaning: Leaning, group: MutableWallGroup, out: Boolean) {
+        val edge = leaning.edge
+        val wall = leaning.wall
         val dStart = signedOutward(target, targetForward, edge.startVertex.position)
         val dMid = signedOutward(target, targetForward, edge.midpoint)
         val dEnd = signedOutward(target, targetForward, edge.endVertex.position)
         val crosses = if (out) min(dStart, min(dMid, dEnd)) < -fit.linear else max(dStart, max(dMid, dEnd)) > fit.linear
         if (!crosses) return
-        val signedLean = if (out) sweepLean else -sweepLean
+        val signedLean = if (out) leaning.sweepLean else -leaning.sweepLean
         if (signedLean > fit.angular) {
-            if (wall.surface is Plane) group.planes += wall else group.cones += wall
+            if (wall.surface is Plane) group.planes += WallClip(wall, leaning.keepPositive) else group.cones += wall
         } else if (wall.surface is Plane && signedLean < -fit.angular) {
             group.flare += wall
         }
     }
 
-    private fun applyHalf(on: Body, builder: SweptPrismBuilder, spec: HalfSpec, offsets: List<Double>): Body? =
-        offsets.firstNotNullOfOrNull { offset -> tryHalf(on, builder, spec, offset) }
+    private fun applyHalf(on: Body, builder: SweptPrismBuilder, spec: HalfSpec, offsets: List<Double>, clearTangent: Boolean): Body? {
+        val prisms = mutableListOf<Pair<Body, Map<FaceName, Pair<Edge, Face>>>>()
+        for (offset in offsets) {
+            whileWanted(::wantedStill)
+            val built = buildClearedPrism(builder, offset, spec) ?: continue
+            finishPrismHalf(on, built.first, spec)?.let { return it }
+            if (clearTangent && !spec.outSide) prisms += built
+        }
+        return prisms.firstNotNullOfOrNull { (prism, sideWalls) ->
+            clearTangentCurvedSides(prism, sideWalls, spec.metrics.depth)?.let { finishPrismHalf(on, it, spec) }
+        }
+    }
 
-    private fun tryHalf(on: Body, builder: SweptPrismBuilder, spec: HalfSpec, offset: Double): Body? {
-        whileWanted(::wantedStill)
-        val startOff = if (spec.outSide) offset else -spec.depth
-        val endOff = if (spec.outSide) spec.depth else offset
-        val piece = buildFlaredPrism(builder, startOff, endOff, spec.flareWalls)?.let { prism ->
-            buildClipBox(prism.bounds, spec)?.let { clipBox ->
-                whileWanted(::wantedStill)
-                Booleans.intersect(prism, clipBox, fit).orNull()?.takeIf { it.faces.isNotEmpty() }
+    private fun buildClearedPrism(
+        builder: SweptPrismBuilder,
+        offset: Double,
+        spec: HalfSpec,
+    ): Pair<Body, Map<FaceName, Pair<Edge, Face>>>? {
+        val capName = FaceName("${face.name.value}.prism.${if (spec.outSide) "top" else "bottom"}")
+        val maxGrow = 3
+        tailrec fun grow(
+            step: Int,
+            depth: Double,
+            prev: Pair<Body, Map<FaceName, Pair<Edge, Face>>>?,
+        ): Pair<Body, Map<FaceName, Pair<Edge, Face>>>? {
+            val next = if (step < maxGrow) {
+                val startOff = if (spec.outSide) offset else -depth
+                val endOff = if (spec.outSide) depth else offset
+                buildFlaredPrismWithWalls(builder, startOff, endOff, spec.flareWalls)
+            } else {
+                null
             }
-        } ?: return null
+            val cap = next?.first?.faceNamed(capName) ?: return next ?: prev
+            val capPts = faceEdgeSamples(cap)
+            val overhang = if (spec.outSide) {
+                -capPts.minOf { signedOutward(target, targetForward, it) }
+            } else {
+                capPts.maxOf { signedOutward(target, targetForward, it) }
+            }
+            return if (overhang <= -fit.linear) {
+                next
+            } else {
+                grow(step + 1, depth + max(overhang * spec.metrics.scale * 2.0, spec.metrics.pad) + spec.metrics.pad, next)
+            }
+        }
+        return grow(0, spec.metrics.depth, null)
+    }
+
+    private fun finishPrismHalf(on: Body, prism: Body, spec: HalfSpec): Body? {
+        val clipBox = buildClipBox(prism.bounds, spec) ?: return null
+        whileWanted(::wantedStill)
+        val localFit = Tolerance.DEFAULT.over(prism)
+        val piece = Booleans.intersect(prism, clipBox, fit).orNull()?.takeIf { it.faces.isNotEmpty() }
+            ?: if (localFit.linear < fit.linear) {
+                Booleans.intersect(prism, clipBox, localFit).orNull()?.takeIf { it.faces.isNotEmpty() }
+            } else {
+                null
+            } ?: return null
         fun finish(tool: Body): Body? {
             whileWanted(::wantedStill)
             val res = if (spec.outSide) Booleans.union(on, tool, fit) else Booleans.subtract(on, tool, fit)
             return res.orNull()?.takeIf { BodyCheck.findingsSince(it, listOf(body), fit).isEmpty() }
         }
-        val coneClipped = if (spec.clipCones.isNotEmpty()) clipByCones(piece, spec.clipCones, spec.span)?.let(::finish) else null
+        val coneClipped = if (spec.clipCones.isNotEmpty()) clipByCones(piece, spec.clipCones, spec.metrics.span)?.let(::finish) else null
         return coneClipped ?: finish(piece)
     }
 
-    private fun buildFlaredPrism(builder: SweptPrismBuilder, startOff: Double, endOff: Double, flareWalls: Set<Face>): Body? {
-        val (rawPrism, sideWalls) = builder.build(startOff, endOff, fitCones = true)
+    private fun clearTangentCurvedSides(prism: Body, sideWalls: Map<FaceName, Pair<Edge, Face>>, depth: Double): Body? {
+        val n0 = face.normalAt(face.edges.first().midpoint)
+        val hasTangent = sideWalls.values.any { (_, wall) ->
+            when (val s = wall.surface) {
+                is Torus -> true
+                is Cylinder -> (s.frame.z cross n0).length > fit.angular
+                else -> false
+            }
+        }
+        if (!hasTangent) return null
+        val clearFrac = 0.01
+        val maxClear = 0.02
+        val minClearFactor = 10.0
+        val minPad = 0.2
+        val eps = min(depth * clearFrac, maxClear).coerceAtLeast(fit.linear * minClearFactor)
+        val singleLoop = face.loops.size == 1
+        val hasBsplineWall = sideWalls.values.any { (_, wall) -> wall.surface is BSplineSurface }
+        val boxFirst = if (singleLoop && hasBsplineWall) localInBox(depth, max(depth, minPad)) else null
+        val widened = boxFirst ?: run {
+            val allSides = sideWalls.keys
+            val move = OffsetMove({ f -> if (f.name in allSides) eps else 0.0 }, fit, closing = true)
+            outcomeOf { Resurfacing(prism, move, fit, going = ::wantedStill).result() }.orNull()
+                ?.takeIf { BodyCheck.findings(it, fit).isEmpty() }
+        }
+        return widened ?: if (singleLoop) localInBox(depth, max(depth, minPad)) else null
+    }
+
+    private fun localInBox(depth: Double, pad: Double): Body? {
+        val n0 = face.normalAt(face.edges.first().midpoint)
+        val facePlane = face.surface as Plane
+        val invFrame = Frame.fromZ(facePlane.frame.origin + n0 * pad, -n0, facePlane.frame.x)
+        val pts = faceEdgeSamples(face).map(invFrame::toLocal)
+        val minX = pts.minOf { it.x } - pad
+        val maxX = pts.maxOf { it.x } + pad
+        val minY = pts.minOf { it.y } - pad
+        val maxY = pts.maxOf { it.y } + pad
+        val profile = Profile.rectangle(maxX - minX, maxY - minY, Vec2(minX, minY))
+        return Solids.extrude(profile, invFrame, depth + pad * 2.0, "inbx", fit).orNull()
+    }
+
+    private fun buildFlaredPrismWithWalls(
+        builder: SweptPrismBuilder,
+        startOff: Double,
+        endOff: Double,
+        flareWalls: Set<Face>,
+    ): Pair<Body, Map<FaceName, Pair<Edge, Face>>>? {
+        val built = builder.build(startOff, endOff, fitCones = true)
             ?: builder.build(startOff, endOff, fitCones = false)
             ?: return null
-        if (flareWalls.isEmpty() || face.loops.size > 1) return rawPrism
+        val (rawPrism, sideWalls) = built
+        if (flareWalls.isEmpty() || face.loops.size > 1) return rawPrism to sideWalls
         val onto = flareWallMap(rawPrism, sideWalls, flareWalls)
-        if (onto.isEmpty()) return rawPrism
+        if (onto.isEmpty()) return rawPrism to sideWalls
         val laid = outcomeOf { Resurfacing(rawPrism, OntoWalls(onto, fit), fit, going = ::wantedStill).result() }.orNull()
         val minVol = fit.linear * fit.linear * fit.linear
-        return laid?.takeIf { BodyCheck.findings(it, fit).isEmpty() && MassProperties.of(it).volume > minVol } ?: rawPrism
+        val chosen = laid?.takeIf { BodyCheck.findings(it, fit).isEmpty() && MassProperties.of(it).volume > minVol } ?: rawPrism
+        return chosen to sideWalls
     }
 
     private fun flareWallMap(
@@ -332,10 +503,11 @@ private class PlanarDraft(
 
     private fun buildClipBox(prismBounds: Aabb, spec: HalfSpec): Body? {
         val targetKeep = if (spec.outSide) !targetForward else targetForward
-        var clipBox = halfSpaceBox(target, targetKeep, prismBounds to spec.span, "${face.name.value}.draft", fit) ?: return null
-        for (wall in spec.clipPlanes) {
+        var clipBox = halfSpaceBox(target, targetKeep, prismBounds to spec.metrics.span, "${face.name.value}.draft", fit) ?: return null
+        for (clip in spec.clipPlanes) {
             whileWanted(::wantedStill)
-            clipBox = halfSpaceBox(wall.surface as Plane, !wall.forward, clipBox.bounds to spec.span, "${wall.name.value}.clip", fit)
+            val boundsSpan = clipBox.bounds to spec.metrics.span
+            clipBox = halfSpaceBox(clip.face.surface as Plane, clip.keepPositive, boundsSpan, "${clip.face.name.value}.clip", fit)
                 ?.let { Booleans.intersect(clipBox, it, fit).orNull() }
                 ?.takeIf { it.faces.isNotEmpty() }
                 ?: return null
@@ -368,7 +540,7 @@ private class CoaxialDraft(
     private val revAxis = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
 
     fun draft(): Body? {
-        val samples = face.edges.flatMap { listOf(it.startVertex.position, it.midpoint) }
+        val samples = faceEdgeSamples(face)
         val zs = samples.map { (it - origin) dot axis }
         val zMin = zs.min()
         val zMax = zs.max()
@@ -583,7 +755,7 @@ private class WedgeDraft(
      * offset slabs clipped by the target half-spaces.
      */
     fun draftCurvedToPlane(planeTarget: Plane): Body? {
-        val samples = face.edges.flatMap { listOf(it.startVertex.position, it.midpoint) }
+        val samples = faceEdgeSamples(face)
         val d1s = samples.map { signedOutward(planeTarget, targetForward, it) }
         val maxIn = d1s.max()
         val maxOut = -d1s.min()
@@ -594,45 +766,127 @@ private class WedgeDraft(
         val pad = max(maxIn, maxOut) * 0.05 + fit.linear * 4.0
         val span = face.bounds.size.length + max(maxIn, maxOut) / minCos + pad
         val afterOut = if (maxOut > fit.linear) {
-            curvedToPlaneHalf(body, planeTarget, maxOut / minCos + pad, span, out = true) ?: return null
+            curvedToPlaneHalf(body, planeTarget, (maxOut / minCos + pad) to (maxOut + pad), span, out = true) ?: return null
         } else {
             body
         }
         return if (maxIn > fit.linear) {
-            curvedToPlaneHalf(afterOut, planeTarget, maxIn / minCos + pad, span, out = false)
+            curvedToPlaneHalf(afterOut, planeTarget, (maxIn / minCos + pad) to (maxIn + pad), span, out = false)
         } else {
             afterOut
         }
     }
 
-    private fun curvedToPlaneHalf(on: Body, planeTarget: Plane, dist: Double, span: Double, out: Boolean): Body? {
+    /**
+     * Drafts a curved face whose drafted target is a [Cone] across outward and inward sides using a local domain clipped
+     * by bounding adjacent planes and intersected/subtracted with the solid target cone.
+     */
+    fun draftCurvedToCone(coneTarget: Cone): Body? {
+        val samples = faceEdgeSamples(face)
+        val d1s = samples.map { signedOutward(coneTarget, targetForward, it) }
+        val maxIn = d1s.max()
+        val maxOut = -d1s.min()
+        val hasOut = maxOut > fit.linear
+        val hasIn = maxIn > fit.linear
+        if (!hasOut && !hasIn) return null
+        val tightPad = fit.linear * 4.0
+        val sz = face.bounds.size
+        val quarter = 0.25
+        val boxPad = min(sz.x, min(sz.y, sz.z)).coerceAtLeast(tightPad) * quarter
+        val outPad = max(maxOut * 0.1, boxPad) + tightPad
+        val coneMargin = max(sz.length, max(maxIn, maxOut)) * 0.5 + tightPad
+        val coneBody = coneSolid(coneTarget, grown(face.bounds, coneMargin), coneMargin, "${face.name.value}.cone", fit) ?: return null
+        val outSlabs = if (hasOut) coneCandidateDomains(maxOut + outPad, samples, coneMargin, out = true) else emptyList()
+        val inDomains = if (hasIn) {
+            coneCandidateDomains(maxIn + tightPad, samples, coneMargin, out = false, boxPad = boxPad)
+        } else {
+            emptyList()
+        }
+        val applyOut = { on: Body -> if (!hasOut) on else applyConeHalf(on, coneBody, outSlabs, out = true) }
+        val applyIn = { on: Body -> if (!hasIn) on else applyConeHalf(on, coneBody, inDomains, out = false) }
+        val outThenIn = applyOut(body)?.let(applyIn)
+        return if (outThenIn != null || !hasOut || !hasIn) outThenIn else applyIn(body)?.let(applyOut)
+    }
+
+    private fun coneCandidateDomains(
+        dist: Double,
+        samples: List<Vec3>,
+        coneMargin: Double,
+        out: Boolean,
+        boxPad: Double = dist,
+    ): List<Body> = listOfNotNull(
+        CurvedOffsetSlab.slabOf(body, face, if (out) dist else -dist, fit),
+        localClippedBox(grown(face.bounds, boxPad), samples, coneMargin),
+    )
+
+    private fun applyConeHalf(on: Body, coneBody: Body, domains: List<Body>, out: Boolean): Body? = domains.firstNotNullOfOrNull { dom ->
+        val raw = if (out == targetForward) {
+            Booleans.intersect(dom, coneBody, fit).orNull()
+        } else {
+            Booleans.subtract(dom, coneBody, fit).orNull()
+        }
+        val tool = raw?.takeIf { it.faces.isNotEmpty() } ?: return@firstNotNullOfOrNull on
         whileWanted(::wantedStill)
-        val signedDist = if (out) dist else -dist
+        val res = if (out) Booleans.union(on, tool, fit).orNull() else Booleans.subtract(on, tool, fit).orNull()
+        res?.takeIf { BodyCheck.findingsSince(it, listOf(body), fit).isEmpty() }
+    }
+
+    private fun localClippedBox(box: Aabb, samples: List<Vec3>, span: Double): Body? {
+        val frame = Frame(box.min, Vec3.X, Vec3.Y)
+        val profile = Profile.rectangle(box.max.x - box.min.x, box.max.y - box.min.y)
+        val start = Solids.extrude(profile, frame, box.max.z - box.min.z, "dom", fit).orNull() ?: return null
+        val beside = face.edges.mapNotNull { e -> body.facesOn(e).firstOrNull { it !== face } }.distinct()
+        return beside.fold(start) { solid, wall -> clipBoxByPlaneWall(solid, wall, samples, span) }
+    }
+
+    private fun clipBoxByPlaneWall(solid: Body, wall: Face, samples: List<Vec3>, span: Double): Body {
+        val plane = wall.surface as? Plane ?: return solid
+        val sMin = samples.minOf { signedOutward(plane, wall.forward, it) }
+        val sMax = samples.maxOf { signedOutward(plane, wall.forward, it) }
+        val keepPos = when {
+            sMax <= fit.linear -> !wall.forward
+            sMin >= -fit.linear -> wall.forward
+            else -> null
+        } ?: return solid
+        val hs = halfSpaceBox(plane, keepPos, solid.bounds to span, "${wall.name.value}.dom", fit) ?: return solid
+        return Booleans.intersect(solid, hs, fit).orNull()?.takeIf { it.faces.isNotEmpty() } ?: solid
+    }
+
+    private fun curvedToPlaneHalf(on: Body, planeTarget: Plane, dists: Pair<Double, Double>, span: Double, out: Boolean): Body? {
+        val (slabDist, rawDist) = dists
+        whileWanted(::wantedStill)
+        val signedDist = if (out) slabDist else -slabDist
         val back = CurvedOffsetSlab.backShiftOf(face, signedDist, fit)
-        val slab = back?.let { CurvedOffsetSlab.slabBetween(body, face, it, signedDist, fit) }
+        val curvedSlab = back?.let { CurvedOffsetSlab.slabBetween(body, face, it, signedDist, fit) }
             ?: CurvedOffsetSlab.slabOf(body, face, signedDist, fit)
-            ?: return null
         val keepPos = if (out) !targetForward else targetForward
-        val piece = halfSpaceBox(planeTarget, keepPos, slab.bounds to span, "${face.name.value}.draft", fit)
-            ?.let { Booleans.intersect(slab, it, fit).orNull() }
-            ?.takeIf { it.faces.isNotEmpty() }
-            ?: return null
-        whileWanted(::wantedStill)
-        return if (out) Booleans.union(on, piece, fit).orNull() else Booleans.subtract(on, piece, fit).orNull()
+        fun applyWith(slab: Body): Body? {
+            whileWanted(::wantedStill)
+            val piece = halfSpaceBox(planeTarget, keepPos, slab.bounds to span, "${face.name.value}.draft", fit)
+                ?.let { Booleans.intersect(slab, it, fit).orNull() }
+                ?.takeIf { it.faces.isNotEmpty() }
+                ?: return null
+            whileWanted(::wantedStill)
+            val res = if (out) Booleans.union(on, piece, fit).orNull() else Booleans.subtract(on, piece, fit).orNull()
+            return res?.takeIf { BodyCheck.findingsSince(it, listOf(body), fit).isEmpty() }
+        }
+        return curvedSlab?.let(::applyWith) ?: analyticBoundSolid(body, face, rawDist, out, fit)?.let(::applyWith)
     }
 
     /**
      * General one-sided draft wedge between any smooth face and its drafted target surface: builds a closed wedge
      * sharing neutral edges directly and uniting (outward) or subtracting (inward).
      */
-    fun draftGeneralWedge(): Body? {
+    fun draftGeneralWedge(): Body? = draftGeneralWedge(alignWalls = true) ?: draftGeneralWedge(alignWalls = false)
+
+    private fun draftGeneralWedge(alignWalls: Boolean): Body? {
         if (face.loops.isEmpty()) return null
-        val samples = face.edges.flatMap { listOf(it.startVertex.position, it.midpoint) }
+        val samples = faceEdgeSamples(face)
         val out = oneSidedDirection(samples) ?: return null
         val lifted = LinkedHashMap<Vertex, Vertex>()
         val rails = LinkedHashMap<Vertex, Edge?>()
         val topEdges = LinkedHashMap<Coedge, Coedge>()
-        val wedge = buildWedgePanels(out, lifted, rails, topEdges)
+        val wedge = buildWedgePanels(out, alignWalls, lifted, rails, topEdges)
             ?.let { assembleWedge(out, topEdges, it) }
             ?.takeIf { BodyCheck.findings(it, wedgeTolerance()).isEmpty() }
             ?: return null
@@ -652,56 +906,117 @@ private class WedgeDraft(
         }
     }
 
+    private data class PanelSpec(val out: Boolean, val index: Int, val edgePlane: Plane?, val ruledTarget: BSplineSurface?)
+
     private fun buildWedgePanels(
         out: Boolean,
+        alignWalls: Boolean,
         lifted: MutableMap<Vertex, Vertex>,
         rails: MutableMap<Vertex, Edge?>,
         topEdges: MutableMap<Coedge, Coedge>,
     ): List<Face>? {
-        val neutralSlack = fit.linear * 2.0
-        fun liftVertex(v: Vertex): Vertex = lifted.getOrPut(v) {
-            val q = target.point(target.parameters(v.position))
-            if (q.distanceTo(v.position) <= neutralSlack) v else Vertex(q)
+        val ruledTarget = if (alignWalls) {
+            (target as? BSplineSurface)?.takeIf { it.degreeV == 1 && it.weights == null && it.net.first().size == 2 }
+        } else {
+            null
         }
-        fun railOf(v: Vertex): Edge? = rails.getOrPut(v) {
-            val qv = liftVertex(v)
-            if (qv === v) null else (qv.position - v.position).let { d -> Edge(Line(v.position, d.normalized()), 0.0, d.length, v, qv) }
+        val wallByEdge = face.edges.associateWith { e -> body.facesOn(e).firstOrNull { it !== face } }
+        val wallPlaneAt = if (ruledTarget != null) collectWallPlanes(wallByEdge) else emptyMap()
+        val neutralSlack = fit.linear * 2.0
+        val liftVertex = { v: Vertex ->
+            lifted.getOrPut(v) {
+                val q = projectPointOntoTarget(v.position, ruledTarget, wallPlaneAt[v])
+                if (q.distanceTo(v.position) <= neutralSlack) v else Vertex(q)
+            }
+        }
+        val railOf = { v: Vertex ->
+            rails.getOrPut(v) {
+                val qv = liftVertex(v)
+                if (qv === v) null else (qv.position - v.position).let { d -> Edge(Line(v.position, d.normalized()), 0.0, d.length, v, qv) }
+            }
         }
         val panels = mutableListOf<Face>()
         for (use in face.loops.flatMap { it.coedges }) {
-            val e = use.edge
-            val sTop = liftVertex(e.startVertex)
-            val eTop = liftVertex(e.endVertex)
-            val midQ = target.point(target.parameters(e.midpoint))
-            val onNeutral = sTop === e.startVertex && eTop === e.endVertex && midQ.distanceTo(e.midpoint) <= neutralSlack
-            if (onNeutral) {
-                topEdges[use] = use
-            } else {
-                val (topUse, panel) = wedgePanel(use, sTop to eTop, out, panels.size, ::railOf) ?: return null
-                topEdges[use] = topUse
-                panels += panel
-            }
+            val added = appendCoedgePanel(use, out, panels, topEdges, Triple(ruledTarget, wallByEdge, liftVertex to railOf))
+            if (!added) return null
         }
         return panels
     }
 
-    private fun wedgePanel(
-        use: Coedge,
-        topVerts: Pair<Vertex, Vertex>,
-        out: Boolean,
-        panelIdx: Int,
-        railOf: (Vertex) -> Edge?,
-    ): Pair<Coedge, Face>? {
-        val e = use.edge
-        val proj = ContactCurve(e.curve, target)
-        val topEdge = if (e.isClosed) {
-            Vertex(proj.point(e.start)).let { v -> Edge(proj, e.start, e.end, v, v) }
+    private fun projectPointOntoTarget(p: Vec3, ruledTarget: BSplineSurface?, wallPlane: Plane?): Vec3 =
+        if (ruledTarget != null && wallPlane != null) {
+            projectOntoRuledInPlane(ruledTarget, p, wallPlane) ?: target.point(target.parameters(p))
         } else {
-            Edge(proj, e.start, e.end, topVerts.first, topVerts.second)
+            target.point(target.parameters(p))
+        }
+
+    private fun appendCoedgePanel(
+        use: Coedge,
+        out: Boolean,
+        panels: MutableList<Face>,
+        topEdges: MutableMap<Coedge, Coedge>,
+        ctx: Triple<BSplineSurface?, Map<Edge, Face?>, Pair<(Vertex) -> Vertex, (Vertex) -> Edge?>>,
+    ): Boolean {
+        val (ruledTarget, wallByEdge, vertexFns) = ctx
+        val (liftVertex, railOf) = vertexFns
+        val e = use.edge
+        val sTop = liftVertex(e.startVertex)
+        val eTop = liftVertex(e.endVertex)
+        val edgePlane = if (ruledTarget != null) wallByEdge[e]?.surface as? Plane else null
+        val neutralSlack = fit.linear * 2.0
+        val onNeutral = sTop === e.startVertex &&
+            eTop === e.endVertex &&
+            projectPointOntoTarget(e.midpoint, ruledTarget, edgePlane).distanceTo(e.midpoint) <= neutralSlack
+        if (onNeutral) {
+            topEdges[use] = use
+            return true
+        }
+        val spec = PanelSpec(out, panels.size, edgePlane, ruledTarget)
+        val (topUse, panel) = wedgePanel(use, sTop to eTop, spec, railOf) ?: return false
+        topEdges[use] = topUse
+        panels += panel
+        return true
+    }
+
+    private fun collectWallPlanes(wallByEdge: Map<Edge, Face?>): Map<Vertex, Plane> {
+        val map = LinkedHashMap<Vertex, Plane>()
+        for ((e, w) in wallByEdge) {
+            val wp = w?.surface as? Plane
+            if (wp != null && abs(signedOutward(target, targetForward, e.midpoint)) > fit.linear) {
+                map.getOrPut(e.startVertex) { wp }
+                map.getOrPut(e.endVertex) { wp }
+            }
+        }
+        return map
+    }
+
+    private fun projectOntoRuledInPlane(ruled: BSplineSurface, p: Vec3, plane: Plane): Vec3? {
+        val uv = ruled.parameters(p)
+        val vMin = ruled.knotsV[ruled.degreeV]
+        val vMax = ruled.knotsV[ruled.knotsV.size - ruled.degreeV - 1]
+        val p0 = ruled.point(Vec2(uv.x, vMin))
+        val p1 = ruled.point(Vec2(uv.x, vMax))
+        val d0 = plane.signedDistance(p0)
+        val d1 = plane.signedDistance(p1)
+        val denom = d1 - d0
+        if (abs(denom) <= fit.linear) return null
+        val t = -d0 / denom
+        val slack = 0.05
+        if (t < -slack || t > 1.0 + slack) return null
+        return ruled.point(Vec2(uv.x, vMin + t.coerceIn(0.0, 1.0) * (vMax - vMin)))
+    }
+
+    private fun wedgePanel(use: Coedge, topVerts: Pair<Vertex, Vertex>, spec: PanelSpec, railOf: (Vertex) -> Edge?): Pair<Coedge, Face>? {
+        val e = use.edge
+        val projCurve = projectedTopCurve(e, topVerts, spec) ?: ContactCurve(e.curve, target)
+        val topEdge = if (e.isClosed) {
+            Vertex(projCurve.point(e.start)).let { v -> Edge(projCurve, e.start, e.end, v, v) }
+        } else {
+            Edge(projCurve, e.start, e.end, topVerts.first, topVerts.second)
         }
         val topUse = Coedge(topEdge, use.forward)
-        val (sampleP, delta, wantOut) = panelOrientation(e, proj) ?: return null
-        val panelSurf = ruledPanelSurface(e, proj, sampleP, wantOut)
+        val (sampleP, delta, wantOut) = panelOrientation(e, projCurve) ?: return null
+        val panelSurf = spec.edgePlane ?: ruledPanelSurface(e, projCurve, sampleP, wantOut)
         val half = 0.5
         val nPanel = panelSurf.normal(panelSurf.parameters(sampleP + delta * half))
         val panelFwd = ((nPanel dot wantOut) > 0.0) == use.forward
@@ -710,9 +1025,67 @@ private class WedgeDraft(
         } else {
             listOf(Loop(openPanelCoedges(use, topUse, railOf)))
         }
-        val fn = FaceName("${face.name.value}.draft.s$panelIdx")
-        val finalLoops = if (out) panelLoops else panelLoops.map { it.reversed() }
-        return topUse to Face(panelSurf, if (out) panelFwd else !panelFwd, finalLoops, fn, setOf(fn))
+        val fn = FaceName("${face.name.value}.draft.s${spec.index}")
+        val finalLoops = if (spec.out) panelLoops else panelLoops.map { it.reversed() }
+        return topUse to Face(panelSurf, if (spec.out) panelFwd else !panelFwd, finalLoops, fn, setOf(fn))
+    }
+
+    private fun projectedTopCurve(e: Edge, topVerts: Pair<Vertex, Vertex>, spec: PanelSpec): BSplineCurve? {
+        val ruledTarget = spec.ruledTarget
+        if (ruledTarget == null || e.isClosed) return null
+        val shiftedEnds =
+            topVerts.first.position.distanceTo(ruledTarget.point(ruledTarget.parameters(e.startVertex.position))) > fit.linear ||
+                topVerts.second.position.distanceTo(ruledTarget.point(ruledTarget.parameters(e.endVertex.position))) > fit.linear
+        return when {
+            spec.edgePlane != null -> planarRuledTopCurve(e, ruledTarget, spec.edgePlane)
+            shiftedEnds -> blendedRuledTopCurve(e, ruledTarget, topVerts)
+            else -> null
+        }
+    }
+
+    private fun planarRuledTopCurve(e: Edge, ruled: BSplineSurface, plane: Plane): BSplineCurve? {
+        val lo = min(e.start, e.end)
+        val hi = max(e.start, e.end)
+        if (hi - lo <= fit.linear) return null
+        val fn: (Double) -> Vec3 = { t ->
+            val p = e.curve.point(t)
+            projectOntoRuledInPlane(ruled, p, plane) ?: ruled.point(ruled.parameters(p))
+        }
+        val step = (hi - lo) * 1e-4
+        val dfn: (Double) -> Vec3 = { t ->
+            val a = max(lo, t - step)
+            val b = min(hi, t + step)
+            (fn(b) - fn(a)) / (b - a)
+        }
+        return outcomeOf { hermiteThrough(fn, dfn, lo, hi, fit.linear) }.orNull()
+    }
+
+    private fun blendedRuledTopCurve(e: Edge, ruled: BSplineSurface, topVerts: Pair<Vertex, Vertex>): BSplineCurve? {
+        val lo = min(e.start, e.end)
+        val hi = max(e.start, e.end)
+        val span = hi - lo
+        if (span <= fit.linear) return null
+        val vMin = ruled.knotsV[ruled.degreeV]
+        val vMax = ruled.knotsV[ruled.knotsV.size - ruled.degreeV - 1]
+        val startAtLo = e.start <= e.end
+        val pLo = if (startAtLo) e.startVertex.position else e.endVertex.position
+        val pHi = if (startAtLo) e.endVertex.position else e.startVertex.position
+        val qLo = if (startAtLo) topVerts.first.position else topVerts.second.position
+        val qHi = if (startAtLo) topVerts.second.position else topVerts.first.position
+        val dvLo = ruled.parameters(qLo).y - ruled.parameters(pLo).y
+        val dvHi = ruled.parameters(qHi).y - ruled.parameters(pHi).y
+        val fn: (Double) -> Vec3 = { t ->
+            val s = (t - lo) / span
+            val uv = ruled.parameters(e.curve.point(t))
+            ruled.point(Vec2(uv.x, (uv.y + dvLo * (1.0 - s) + dvHi * s).coerceIn(vMin, vMax)))
+        }
+        val step = span * 1e-4
+        val dfn: (Double) -> Vec3 = { t ->
+            val a = max(lo, t - step)
+            val b = min(hi, t + step)
+            (fn(b) - fn(a)) / (b - a)
+        }
+        return outcomeOf { hermiteThrough(fn, dfn, lo, hi, fit.linear) }.orNull()
     }
 
     private fun openPanelCoedges(use: Coedge, topUse: Coedge, railOf: (Vertex) -> Edge?): List<Coedge> = buildList {
@@ -722,7 +1095,7 @@ private class WedgeDraft(
         railOf(use.startVertex)?.let { add(Coedge(it, false)) }
     }
 
-    private fun panelOrientation(e: Edge, proj: ContactCurve): Triple<Vec3, Vec3, Vec3>? {
+    private fun panelOrientation(e: Edge, proj: dittocad.kernel.geometry.Curve): Triple<Vec3, Vec3, Vec3>? {
         val fractions = listOf(0.5, 0.25, 0.75)
         val (sampleT, sampleP, delta) = fractions.map { frac ->
             val t = e.start + (e.end - e.start) * frac
@@ -735,7 +1108,7 @@ private class WedgeDraft(
         return if (rawOut.length <= fit.linear * fit.linear) null else Triple(sampleP, delta, rawOut.normalized())
     }
 
-    private fun ruledPanelSurface(e: Edge, proj: ContactCurve, sampleP: Vec3, wantOut: Vec3): Surface {
+    private fun ruledPanelSurface(e: Edge, proj: dittocad.kernel.geometry.Curve, sampleP: Vec3, wantOut: Vec3): Surface {
         val low = min(e.start, e.end)
         val high = max(e.start, e.end)
         val steps = 4
@@ -788,13 +1161,34 @@ private class WedgeDraft(
         }
         return if (faceErr > fit.linear) Tolerance(linear = max(fit.linear, faceErr * 2.0), angular = fit.angular) else fit
     }
+}
+
+/** Ruled [BSplineSurface] slab and sector-split Boolean draft when single-piece wedge resurfacing cannot build cleanly. */
+private class RuledDraft(
+    private val body: Body,
+    private val face: Face,
+    private val target: Surface,
+    private val targetForward: Boolean,
+    private val fit: Tolerance,
+) {
+    private fun oneSidedDirection(samples: List<Vec3>): Boolean? {
+        val d1s = samples.map { signedOutward(target, targetForward, it) }
+        val maxIn = d1s.max()
+        val maxOut = -d1s.min()
+        val neutralSlack = fit.linear * 2.0
+        return when {
+            maxOut > fit.linear && maxIn <= neutralSlack -> true
+            maxIn > fit.linear && maxOut <= neutralSlack -> false
+            else -> null
+        }
+    }
 
     /**
      * Whether [face] has an adjacent convex planar wall that leans relative to [ruled]'s normal, so orthogonal edge
-     * projection in [draftGeneralWedge] would leave a crease along that wall instead of lying in its plane.
+     * projection in [WedgeDraft.draftGeneralWedge] would leave a crease along that wall instead of lying in its plane.
      */
     fun hasLeaningConvexPlane(ruled: BSplineSurface): Boolean {
-        val samples = face.edges.flatMap { listOf(it.startVertex.position, it.midpoint) }
+        val samples = faceEdgeSamples(face)
         val d1s = samples.map { signedOutward(ruled, targetForward, it) }
         if (-d1s.min() <= fit.linear || d1s.max() > fit.linear * 2.0) return false
         return face.edges.any { e -> isLeaningConvexWallEdge(e, ruled, samples) }
@@ -832,6 +1226,102 @@ private class WedgeDraft(
         return if (out) Booleans.union(body, clipped, fit).orNull() else Booleans.subtract(body, clipped, fit).orNull()
     }
 
+    /**
+     * Two-sided and wrapping ruled [BSplineSurface] draft: intersects the outward and inward face offset slabs (or
+     * analytic cylinder/cone bounds) with the inward/outward ruled slabs, splitting high-sweep patches into U-sectors.
+     */
+    fun draftRuledTwoSided(ruled: BSplineSurface): Body? {
+        if (ruled.degreeV != 1 || ruled.weights != null || ruled.net.first().size != 2) return null
+        val steps = 4
+        val samples = face.edges.flatMap { e ->
+            (0..steps).map { i -> e.curve.point(e.start + (e.end - e.start) * i / steps.toDouble()) }
+        }
+        val d1s = samples.map { signedOutward(ruled, targetForward, it) }
+        val maxIn = d1s.max()
+        val maxOut = -d1s.min()
+        val sectors = if (maxIn > fit.linear || maxOut > fit.linear) ruledSectors(ruled, samples) else emptyList()
+        if (sectors.isEmpty()) return null
+        val afterOut = if (maxOut > fit.linear) applyRuledHalf(body, ruled, sectors, maxOut, out = true) else body
+        return afterOut?.let { cur -> if (maxIn > fit.linear) applyRuledHalf(cur, ruled, sectors, maxIn, out = false) else cur }
+    }
+
+    private fun applyRuledHalf(
+        on: Body,
+        ruled: BSplineSurface,
+        sectors: List<Pair<UvPatch, Pair<Vec3, Double>>>,
+        maxDist: Double,
+        out: Boolean,
+    ): Body? {
+        val pad = max(maxDist * 0.2, fit.linear * 10.0)
+        val faceSlab = CurvedOffsetSlab.slabOf(body, face, if (out) maxDist + pad else -(maxDist + pad), fit)
+            ?: analyticBoundSolid(body, face, maxDist + pad, out, fit)
+            ?: return null
+        return sectors.fold(on as Body?) { cur, (patch, dirInfo) ->
+            cur?.let { applyRuledSector(it, faceSlab, ruled, patch to dirInfo, Triple(maxDist, pad, out)) }
+        }
+    }
+
+    private fun applyRuledSector(
+        on: Body,
+        faceSlab: Body,
+        ruled: BSplineSurface,
+        sector: Pair<UvPatch, Pair<Vec3, Double>>,
+        spec: Triple<Double, Double, Boolean>,
+    ): Body? {
+        whileWanted(::wantedStill)
+        val (patch, dirInfo) = sector
+        val (outDir, minCos) = dirInfo
+        val (maxDist, pad, out) = spec
+        val depth = maxDist / minCos + pad
+        val slabDir = if (out) -outDir else outDir
+        val ruledSlab = buildRuledSlabBody(ruled, patch, slabDir, depth) ?: return null
+        val piece = Booleans.intersect(faceSlab, ruledSlab, fit).orNull()?.takeIf { it.faces.isNotEmpty() } ?: return on
+        return (if (out) Booleans.union(on, piece, fit) else Booleans.subtract(on, piece, fit)).orNull()
+    }
+
+    private fun ruledSectors(ruled: BSplineSurface, samples: List<Vec3>): List<Pair<UvPatch, Pair<Vec3, Double>>> {
+        val uvs = samples.map { ruled.parameters(it) }
+        val uMinDom = ruled.knotsU[ruled.degreeU]
+        val uMaxDom = ruled.knotsU[ruled.knotsU.size - ruled.degreeU - 1]
+        val vMinDom = ruled.knotsV[ruled.degreeV]
+        val vMaxDom = ruled.knotsV[ruled.knotsV.size - ruled.degreeV - 1]
+        val padShare = 0.15
+        val uSpan = (uvs.maxOf { it.x } - uvs.minOf { it.x }).coerceAtLeast(fit.linear)
+        val u0 = (uvs.minOf { it.x } - uSpan * padShare).coerceIn(uMinDom, uMaxDom)
+        val u1 = (uvs.maxOf { it.x } + uSpan * padShare).coerceIn(uMinDom, uMaxDom)
+        val v0 = vMinDom
+        val v1 = vMaxDom
+        if (u1 - u0 <= fit.linear || v1 - v0 <= fit.linear) return emptyList()
+        val sectorCounts = listOf(1, 2, 3, 4)
+        val minCosReq = 0.22
+        val overlapShare = 0.0
+        for (k in sectorCounts) {
+            val step = (u1 - u0) / k
+            val ov = if (k == 1) 0.0 else step * overlapShare
+            val built = (0 until k).mapNotNull { i ->
+                val a = (u0 + i * step - ov).coerceIn(uMinDom, uMaxDom)
+                val b = (u0 + (i + 1) * step + ov).coerceIn(uMinDom, uMaxDom)
+                sectorDirection(ruled, UvPatch(a, b, v0, v1, vMinDom, vMaxDom), minCosReq)
+            }
+            if (built.size == k) return built
+        }
+        return emptyList()
+    }
+
+    private fun sectorDirection(ruled: BSplineSurface, patch: UvPatch, minCosReq: Double): Pair<UvPatch, Pair<Vec3, Double>>? {
+        val sampleCount = 6
+        val vMid = (patch.v0 + patch.v1) * 0.5
+        val ns = (0..sampleCount).map { i ->
+            val u = patch.u0 + (patch.u1 - patch.u0) * i / sampleCount.toDouble()
+            ruled.normal(Vec2(u, vMid)).let { if (targetForward) it else -it }
+        }
+        val avg = ns.fold(Vec3.ZERO) { a, b -> a + b }
+        if (avg.length <= fit.angular) return null
+        val outDir = avg.normalized()
+        val minCos = ns.minOf { it dot outDir }
+        return if (minCos > minCosReq) patch to (outDir to minCos) else null
+    }
+
     private data class UvPatch(val u0: Double, val u1: Double, val v0: Double, val v1: Double, val vMinDom: Double, val vMaxDom: Double)
 
     private fun ruledPatchAndDepth(
@@ -847,11 +1337,10 @@ private class WedgeDraft(
         val vMaxDom = ruled.knotsV[ruled.knotsV.size - ruled.degreeV - 1]
         val padShare = 0.15
         val uSpan = (uvs.maxOf { it.x } - uvs.minOf { it.x }).coerceAtLeast(fit.linear)
-        val vSpan = (uvs.maxOf { it.y } - uvs.minOf { it.y }).coerceAtLeast(fit.linear)
         val u0 = (uvs.minOf { it.x } - uSpan * padShare).coerceIn(uMinDom, uMaxDom)
         val u1 = (uvs.maxOf { it.x } + uSpan * padShare).coerceIn(uMinDom, uMaxDom)
-        val v0 = (uvs.minOf { it.y } - vSpan * padShare).coerceIn(vMinDom, vMaxDom)
-        val v1 = (uvs.maxOf { it.y } + vSpan * padShare).coerceIn(vMinDom, vMaxDom)
+        val v0 = vMinDom
+        val v1 = vMaxDom
         val avgN = uvs.map { uv -> ruled.normal(uv).let { if (targetForward) it else -it } }.fold(Vec3.ZERO) { a, b -> a + b }
         if (u1 - u0 <= fit.linear || v1 - v0 <= fit.linear || avgN.length <= fit.angular) return null
         val outDir = avgN.normalized()
@@ -867,42 +1356,79 @@ private class WedgeDraft(
     }
 
     private fun buildRuledSlabBody(ruled: BSplineSurface, patch: UvPatch, dir: Vec3, depth: Double): Body? {
+        val uMinDom = ruled.knotsU[ruled.degreeU]
+        val uMaxDom = ruled.knotsU[ruled.knotsU.size - ruled.degreeU - 1]
+        val subRatio = 0.75
+        val activeRuled = if (patch.u1 - patch.u0 < (uMaxDom - uMinDom) * subRatio) {
+            trimRuledSurfaceU(ruled, patch.u0, patch.u1) ?: ruled
+        } else {
+            ruled
+        }
+        val activePatch = if (activeRuled === ruled) {
+            patch
+        } else {
+            val vLo = activeRuled.knotsV[activeRuled.degreeV]
+            val vHi = activeRuled.knotsV[activeRuled.knotsV.size - activeRuled.degreeV - 1]
+            patch.copy(vMinDom = vLo, vMaxDom = vHi)
+        }
         val delta = dir * depth
         val shift = Transform.translation(delta)
         fun isoV(v: Double): BSplineCurve {
-            val t = (v - patch.vMinDom) / (patch.vMaxDom - patch.vMinDom)
-            return BSplineCurve(ruled.degreeU, ruled.knotsU, ruled.net.map { (a, b) -> a + (b - a) * t })
+            val t = (v - activePatch.vMinDom) / (activePatch.vMaxDom - activePatch.vMinDom)
+            return BSplineCurve(activeRuled.degreeU, activeRuled.knotsU, activeRuled.net.map { (a, b) -> a + (b - a) * t })
         }
-        val p00 = ruled.point(Vec2(patch.u0, patch.v0))
-        val p10 = ruled.point(Vec2(patch.u1, patch.v0))
-        val p11 = ruled.point(Vec2(patch.u1, patch.v1))
-        val p01 = ruled.point(Vec2(patch.u0, patch.v1))
+        val p00 = activeRuled.point(Vec2(activePatch.u0, activePatch.v0))
+        val p10 = activeRuled.point(Vec2(activePatch.u1, activePatch.v0))
+        val p11 = activeRuled.point(Vec2(activePatch.u1, activePatch.v1))
+        val p01 = activeRuled.point(Vec2(activePatch.u0, activePatch.v1))
         val dU0 = p01 - p00
         val dU1 = p11 - p10
         if (dU0.length <= fit.linear || dU1.length <= fit.linear) return null
-        val cV0 = isoV(patch.v0)
-        val cV1 = isoV(patch.v1)
+        val cV0 = isoV(activePatch.v0)
+        val cV1 = isoV(activePatch.v1)
         val cU0 = Line(p00, dU0.normalized())
         val cU1 = Line(p10, dU1.normalized())
         val botVerts = listOf(Vertex(p00), Vertex(p10), Vertex(p11), Vertex(p01))
         val topVerts = listOf(Vertex(p00 + delta), Vertex(p10 + delta), Vertex(p11 + delta), Vertex(p01 + delta))
         val bEdges = listOf(
-            Edge(cV0, patch.u0, patch.u1, botVerts[0], botVerts[1]),
+            Edge(cV0, activePatch.u0, activePatch.u1, botVerts[0], botVerts[1]),
             Edge(cU1, 0.0, dU1.length, botVerts[1], botVerts[2]),
-            Edge(cV1, patch.u0, patch.u1, botVerts[3], botVerts[2]),
+            Edge(cV1, activePatch.u0, activePatch.u1, botVerts[3], botVerts[2]),
             Edge(cU0, 0.0, dU0.length, botVerts[0], botVerts[3]),
         )
         val tEdges = listOf(
-            Edge(cV0.transformed(shift), patch.u0, patch.u1, topVerts[0], topVerts[1]),
+            Edge(cV0.transformed(shift), activePatch.u0, activePatch.u1, topVerts[0], topVerts[1]),
             Edge(cU1.transformed(shift), 0.0, dU1.length, topVerts[1], topVerts[2]),
-            Edge(cV1.transformed(shift), patch.u0, patch.u1, topVerts[3], topVerts[2]),
+            Edge(cV1.transformed(shift), activePatch.u0, activePatch.u1, topVerts[3], topVerts[2]),
             Edge(cU0.transformed(shift), 0.0, dU0.length, topVerts[0], topVerts[3]),
         )
         val rails = botVerts.zip(topVerts) { a, b -> Edge(Line(a.position, dir), 0.0, depth, a, b) }
         val half = 0.5
-        val botFwd = (ruled.normal(Vec2((patch.u0 + patch.u1) * half, (patch.v0 + patch.v1) * half)) dot (-dir)) > 0.0
-        val slab = assembleRuledSlab(ruled, shift, bEdges to tEdges, rails, Triple(dir, delta, botFwd))
+        val uMid = (activePatch.u0 + activePatch.u1) * half
+        val vMid = (activePatch.v0 + activePatch.v1) * half
+        val botFwd = (activeRuled.normal(Vec2(uMid, vMid)) dot (-dir)) > 0.0
+        val slab = assembleRuledSlab(activeRuled, shift, bEdges to tEdges, rails, Triple(dir, delta, botFwd))
         return slab.takeIf { BodyCheck.findings(it, fit).isEmpty() }
+    }
+
+    private fun trimRuledSurfaceU(ruled: BSplineSurface, u0: Double, u1: Double): BSplineSurface? {
+        val vMin = ruled.knotsV[ruled.degreeV]
+        val vMax = ruled.knotsV[ruled.knotsV.size - ruled.degreeV - 1]
+        val c0Full = BSplineCurve(ruled.degreeU, ruled.knotsU, ruled.net.map { it[0] })
+        val c1Full = BSplineCurve(ruled.degreeU, ruled.knotsU, ruled.net.map { it[1] })
+        val (c0, c1) = outcomeOf {
+            hermitesThrough(
+                listOf(
+                    { u: Double -> c0Full.point(u) } to { u: Double -> c0Full.derivative(u) },
+                    { u: Double -> c1Full.point(u) } to { u: Double -> c1Full.derivative(u) },
+                ),
+                u0,
+                u1,
+                fit.linear,
+            )
+        }.orNull() ?: return null
+        val degreeU = 3
+        return BSplineSurface(degreeU, 1, c0.knots, listOf(vMin, vMin, vMax, vMax), c0.points.zip(c1.points) { a, b -> listOf(a, b) })
     }
 
     private fun assembleRuledSlab(
@@ -970,13 +1496,15 @@ private class WedgeDraft(
     private fun clipRuledSlab(rawSlab: Body, samples: List<Vec3>, span: Double): Body? {
         val beside = face.edges.mapNotNull { e -> body.facesOn(e).firstOrNull { it !== face } }.distinct()
         val convexPlanes = distinctPlanes(
-            beside.filter { w -> w.surface is Plane && samples.all { signedOutward(w.surface, w.forward, it) <= fit.linear } },
+            beside.filter { w -> w.surface is Plane && samples.all { signedOutward(w.surface, w.forward, it) <= fit.linear } }
+                .map { WallClip(it, !it.forward) },
             fit,
         )
         var slab = rawSlab
-        for (wall in convexPlanes) {
+        for (clip in convexPlanes) {
             whileWanted(::wantedStill)
-            val hs = halfSpaceBox(wall.surface as Plane, !wall.forward, slab.bounds to span, "${wall.name.value}.clip", fit) ?: continue
+            val hs = halfSpaceBox(clip.face.surface as Plane, clip.keepPositive, slab.bounds to span, "${clip.face.name.value}.clip", fit)
+                ?: continue
             val clipped = Booleans.intersect(slab, hs, fit).orNull() ?: continue
             if (clipped.faces.isEmpty()) return null
             slab = clipped
@@ -1151,6 +1679,68 @@ private class SweptPrismBuilder(
     }
 }
 
+private fun analyticBoundSolid(body: Body, face: Face, dist: Double, out: Boolean, fit: Tolerance): Body? = when (val s = face.surface) {
+    is Cylinder -> analyticCylinderBound(face, s, dist, out, fit)
+    is Cone -> analyticConeBound(body, face, s, dist to out, fit)
+    else -> null
+}
+
+private fun analyticCylinderBound(face: Face, cyl: Cylinder, dist: Double, out: Boolean, fit: Tolerance): Body? {
+    val steps = 8
+    val pts = face.edges.flatMap { e -> (0..steps).map { i -> e.curve.point(e.start + (e.end - e.start) * i / steps.toDouble()) } }
+    val zs = pts.map { (it - cyl.frame.origin) dot cyl.frame.z }
+    val z0 = zs.min()
+    val z1 = zs.max()
+    if (z1 - z0 <= fit.linear) return null
+    val backShare = 0.1
+    val back = min(cyl.radius * backShare, dist * backShare).coerceAtLeast(fit.linear * 4.0)
+    val rOut = if (out == face.forward) cyl.radius + dist else cyl.radius + back
+    val rIn = if (face.forward && out) max(0.0, cyl.radius - back) else 0.0
+    val poly = listOf(Vec2(rIn, z0), Vec2(rOut, z0), Vec2(rOut, z1), Vec2(rIn, z1))
+    val revAxis = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
+    return Solids.revolve(Profile.polygon(poly), Frame(cyl.frame.origin, cyl.frame.x, cyl.frame.z), revAxis, 2.0 * PI, "ac", fit).orNull()
+}
+
+private fun analyticConeBound(body: Body, face: Face, cone: Cone, bound: Pair<Double, Boolean>, fit: Tolerance): Body? {
+    val (dist, out) = bound
+    val steps = 8
+    val pts = face.edges.flatMap { e -> (0..steps).map { i -> e.curve.point(e.start + (e.end - e.start) * i / steps.toDouble()) } }
+    val zs = pts.map { (it - cone.frame.origin) dot cone.frame.z }
+    val zPad = min(dist * 0.25, 0.5).coerceAtLeast(fit.linear * 4.0)
+    val z0 = zs.min() - zPad
+    val z1 = zs.max() + zPad
+    if (z1 - z0 <= fit.linear) return null
+    val rPad = min(dist * 0.1, 0.2).coerceAtLeast(fit.linear * 4.0)
+    val r0 = max(fit.linear * 2.0, cone.radius + cone.slope * z0 + if (out == face.forward) dist else rPad)
+    val r1 = max(fit.linear * 2.0, cone.radius + cone.slope * z1 + if (out == face.forward) dist else rPad)
+    val poly = listOf(Vec2(0.0, z0), Vec2(r0, z0), Vec2(r1, z1), Vec2(0.0, z1))
+    val revAxis = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
+    val start = Solids.revolve(Profile.polygon(poly), Frame(cone.frame.origin, cone.frame.x, cone.frame.z), revAxis, 2.0 * PI, "ak", fit)
+        .orNull() ?: return null
+    val beside = face.edges.mapNotNull { e -> body.facesOn(e).firstOrNull { it !== face } }.distinct()
+    val span = face.bounds.size.length + dist + zPad
+    return beside.fold(start) { solid, wall ->
+        val plane = wall.surface as? Plane
+        if (plane != null && pts.all { signedOutward(plane, wall.forward, it) <= fit.linear }) {
+            val hs = halfSpaceBox(plane, !wall.forward, solid.bounds to span, "${wall.name.value}.ak", fit)
+            hs?.let { Booleans.intersect(solid, it, fit).orNull()?.takeIf { b -> b.faces.isNotEmpty() } } ?: solid
+        } else {
+            solid
+        }
+    }
+}
+
+private fun faceEdgeSamples(face: Face): List<Vec3> {
+    val curvedSteps = 8
+    return face.edges.flatMap { e ->
+        if (e.curve is Line) {
+            listOf(e.startVertex.position, e.midpoint, e.endVertex.position)
+        } else {
+            (0..curvedSteps).map { i -> e.curve.point(e.start + (e.end - e.start) * i / curvedSteps.toDouble()) }
+        }
+    }
+}
+
 private fun signedOutward(surface: Surface, forward: Boolean, p: Vec3): Double = surface.signedDistance(p) * if (forward) 1.0 else -1.0
 
 /**
@@ -1193,18 +1783,18 @@ private fun distinctPlaneNormals(beside: List<Pair<Edge, Face>>, fit: Tolerance)
     return normals
 }
 
-private fun distinctPlanes(walls: List<Face>, fit: Tolerance): List<Face> {
-    val unique = mutableListOf<Face>()
-    for (wall in walls) {
-        val plane = wall.surface as Plane
-        val normal = if (wall.forward) plane.frame.z else -plane.frame.z
+private fun distinctPlanes(walls: List<WallClip>, fit: Tolerance): List<WallClip> {
+    val unique = mutableListOf<WallClip>()
+    for (clip in walls) {
+        val plane = clip.face.surface as Plane
+        val normal = if (clip.keepPositive) plane.frame.z else -plane.frame.z
         val offset = plane.frame.origin dot normal
         val seen = unique.any { other ->
-            val op = other.surface as Plane
-            val on = if (other.forward) op.frame.z else -op.frame.z
+            val op = other.face.surface as Plane
+            val on = if (other.keepPositive) op.frame.z else -op.frame.z
             (normal dot on) > 1.0 - fit.angular && abs((op.frame.origin dot on) - offset) <= fit.linear
         }
-        if (!seen) unique += wall
+        if (!seen) unique += clip
     }
     return unique
 }

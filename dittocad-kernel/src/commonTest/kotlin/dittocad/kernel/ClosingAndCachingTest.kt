@@ -1,0 +1,296 @@
+package dittocad.kernel
+
+import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.construct.SweptSlabs
+import dittocad.kernel.construct.meetingSteps
+import dittocad.kernel.diagnostics.DroppedException
+import dittocad.kernel.diagnostics.whileStillWanted
+import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.IntersectionCurve
+import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Meet
+import dittocad.kernel.geometry.OffsetSurface
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Ruled
+import dittocad.kernel.geometry.SurfaceIntersection
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.TracingWork
+import dittocad.kernel.geometry.Wanted
+import dittocad.kernel.geometry.bendHeld
+import dittocad.kernel.geometry.forgetLately
+import dittocad.kernel.geometry.intersect
+import dittocad.kernel.geometry.splineQuadricBranches
+import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.transformed
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+/**
+ * Guards for swept slabs with non-square ends, closing poles meeting searched surfaces, offset surface evaluation
+ * caching, and wanted-box pruning during B-spline parameter-space tracing.
+ */
+class ClosingAndCachingTest {
+    @Test
+    fun sweptSlabReturnsNullWhenNoEndIsSquareToTheSweep() {
+        val block = filletedBlock()
+        val cutLeft = box(40.0, 60.0, 60.0, Vec3(-32.0, -10.0, -10.0)).transformed(Transform.rotation(Vec3.Z, 0.4))
+        val cutRight = box(40.0, 60.0, 60.0, Vec3(36.0, -10.0, -10.0)).transformed(Transform.rotation(Vec3.Z, -0.4))
+        val slanted = Booleans.subtract(Booleans.subtract(block, cutLeft).orThrow(), cutRight).orThrow()
+        val fillet = slanted.faces.first { it.name == FaceName("fillet") }
+        assertIs<BSplineSurface>(fillet.surface)
+        assertNull(SweptSlabs.moved(slanted, fillet.name, Tolerance.DEFAULT) { slanted })
+    }
+
+    @Test
+    fun closingPoleMeetingRuledSurfaceTracesWithoutFailure() {
+        val radius = 5.0
+        val turn = 40.0 * PI / 180.0
+        val apex = Vec3(3.0, -2.0, 12.0)
+        val foot = apex - Vec3.Z * radius
+        val rim = { angle: Double -> apex + Vec3(cos(angle), sin(angle), 0.0) * radius }
+        val half = turn / 2.0
+        val middle = apex + Vec3(cos(half), sin(half), 0.0) * (radius / cos(half))
+        val across = listOf(1.0, cos(half), 1.0)
+        val down = listOf(1.0, sqrt(0.5), 1.0)
+        val patch = BSplineSurface(
+            2,
+            2,
+            listOf(0.0, 0.0, 0.0, 1.0, 1.0, 1.0),
+            listOf(0.0, 0.0, 0.0, turn, turn, turn),
+            listOf(listOf(rim(0.0), middle, rim(turn)), List(3) { apex }, List(3) { foot }),
+            down.map { u -> across.map { v -> u * v } },
+        )
+        val dir = Vec3(cos(half), sin(half), 0.0)
+        val perp = Vec3(-sin(half), cos(half), 0.0)
+        val ruled = Ruled(Line(foot - dir * 2.0 - Vec3.Z * 2.0, perp), Line(foot + dir * 6.0 + Vec3.Z * 6.0, perp))
+        val region = patch.hull.grown(1.0)
+        val met = intersect(patch, ruled, Tolerance.DEFAULT, region)
+        val curves = assertIs<SurfaceIntersection.Curves>(met)
+        assertTrue(curves.curves.isNotEmpty(), "expected intersection curve through the closing pole")
+        assertTrue(
+            curves.crossings.any { it.distanceTo(foot) <= Tolerance.DEFAULT.linear },
+            "expected closing pole to be recorded as a crossing",
+        )
+        assertTrue(
+            curves.curves.any { curve ->
+                val traced = curve as IntersectionCurve
+                val mid = traced.point(traced.knots[traced.knots.size / 2])
+                val other = traced.point(traced.knots[traced.knots.size / 3])
+                abs(patch.signedDistance(mid)) <= Tolerance.DEFAULT.linear &&
+                    abs(ruled.signedDistance(mid)) <= Tolerance.DEFAULT.linear &&
+                    other.distanceTo(mid) > 0.0
+            },
+        )
+    }
+
+    @Test
+    fun offsetSurfaceCachesRepeatedQueriesAndBaseFeet() {
+        forgetLately()
+        val base = smoothPatch(spans = 4)
+        val offset = OffsetSurface(base, 1.5)
+        assertSame(offset.smoothPieces, offset.smoothPieces, "smoothPieces should be cached lazily")
+
+        val uv = Vec2(0.4, 0.5)
+        val onBase = base.point(uv)
+        val onOffset = offset.point(uv)
+        val baseSearchesBefore = base.searches
+        val foundBase = offset.parameters(onBase)
+        val searchesForBasePoint = base.searches - baseSearchesBefore
+        assertEquals(0L, searchesForBasePoint, "point on base should settle from movedSpread without full base search")
+        assertTrue(offset.point(foundBase).distanceTo(onOffset) <= 1e-4)
+
+        val settledUv = offset.parameters(onOffset)
+        val before10 = base.searches
+        val evalsBefore10 = base.evaluations
+        repeat(10) {
+            offset.parameters(onOffset)
+            offset.point(settledUv)
+            offset.normal(settledUv)
+            offset.derivatives(settledUv)
+            offset.signedDistance(onOffset)
+        }
+        val searches10 = base.searches - before10
+        val evals10 = base.evaluations - evalsBefore10
+
+        val before1000 = base.searches
+        val evalsBefore1000 = base.evaluations
+        repeat(1000) {
+            offset.parameters(onOffset)
+            offset.point(settledUv)
+            offset.normal(settledUv)
+            offset.derivatives(settledUv)
+            offset.signedDistance(onOffset)
+        }
+        val searches1000 = base.searches - before1000
+        val evals1000 = base.evaluations - evalsBefore1000
+        assertEquals(0L, searches1000, "cached offset parameter lookups should not re-search base")
+        assertEquals(0L, evals1000, "repeated evaluations at one uv should hit cache")
+        assertTrue(searches10 <= 1L && evals10 >= 0L)
+    }
+
+    @Test
+    fun wantedPruningSkipsOffFaceFormedSearchesRegardlessOfExtraSpans() {
+        fun formedSearchesFor(spans: Int): Long {
+            forgetLately()
+            val surface = smoothPatch(spans)
+            val formed = smoothPatch(spans = 2, shiftZ = 0.25, tilt = 0.35)
+            val keep = Aabb(Vec3(-0.5, -0.5, -2.0), Vec3(1.5, 2.5, 2.0))
+            val wanted = Wanted(
+                key = "span0-$spans",
+                holdsNone = { cell ->
+                    val box = Aabb(
+                        cell.centre - Vec3(cell.radius, cell.radius, cell.radius),
+                        cell.centre + Vec3(cell.radius, cell.radius, cell.radius),
+                    )
+                    !box.overlaps(keep, 0.0)
+                },
+            )
+            val region = Aabb(Vec3(-1.0, -1.0, -3.0), Vec3(spans + 1.0, 3.0, 3.0))
+            val before = formed.searches
+            val met = intersect(Meet(surface, formed, Tolerance.DEFAULT, region, past = 0.0, within = wanted.key), wanted) { true }
+            assertIs<SurfaceIntersection.Curves>(met)
+            return formed.searches - before
+        }
+        val small = formedSearchesFor(spans = 10)
+        val large = formedSearchesFor(spans = 100)
+        assertEquals(small, large, "formed.searches should not grow with off-face spans: small=$small large=$large")
+    }
+
+    @Test
+    fun planeAndSmoothSplineIntersectOverParametersWithBoundedCells() {
+        forgetLately()
+        val spline = smoothPatch(spans = 4)
+        val plane = Plane(Frame(Vec3(0.0, 0.0, 0.1), Vec3.X, Vec3.Y))
+        val before = TracingWork.cells
+        val met = intersect(plane, spline, Tolerance.DEFAULT, spline.hull.grown(1.0))
+        val cells = TracingWork.cells - before
+        val curves = assertIs<SurfaceIntersection.Curves>(met)
+        assertTrue(curves.curves.isNotEmpty())
+        assertTrue(cells > 0L)
+        curves.curves.forEach { curve ->
+            val p = curve.point(0.5)
+            assertTrue(abs(plane.signedDistance(p)) <= Tolerance.DEFAULT.linear)
+            assertTrue(abs(spline.signedDistance(p)) <= Tolerance.DEFAULT.linear)
+        }
+    }
+
+    @Test
+    fun unfilteredMeetingIsReusedAcrossDifferentFaceKeys() {
+        forgetLately()
+        val first = smoothPatch(spans = 3)
+        val second = smoothPatch(spans = 3, shiftZ = 0.25, tilt = 0.35)
+        val region = first.hull.union(second.hull).grown(1.0)
+        val beforeFirst = TracingWork.meetings
+        val a = intersect(
+            Meet(first, second, Tolerance.DEFAULT, region, past = 1e-7, within = "faceA"),
+            Wanted("faceA", holdsNone = { false }),
+        ) { true }
+        val afterFirst = TracingWork.meetings
+        assertEquals(1L, afterFirst - beforeFirst)
+        assertIs<SurfaceIntersection.Curves>(a)
+
+        val b = intersect(
+            Meet(first, second, Tolerance.DEFAULT, region, past = 2e-7, within = "faceB"),
+            Wanted("faceB", holdsNone = { false }),
+        ) { true }
+        assertEquals(0L, TracingWork.meetings - afterFirst, "unfiltered traced meeting should be reused across face keys")
+        assertSame(a, b)
+    }
+
+    @Test
+    fun offsetParametersNearAndDrawnKnotsStayConsistentAcrossEqualInstances() {
+        forgetLately()
+        val base = smoothPatch(spans = 4)
+        val first = OffsetSurface(base, 0.5)
+        val second = OffsetSurface(base.copy(), 0.5)
+        assertEquals(first, second)
+
+        val point = first.point(Vec2(1.4, 0.8))
+        val settled = first.parameters(point)
+        // Evict the 2-slot recent ring on first before querying parametersNear from a shifted seed.
+        first.parameters(first.point(Vec2(0.2, 0.3)))
+        first.parameters(first.point(Vec2(2.7, 1.5)))
+        val near = first.parametersNear(point, Vec2(1.42, 0.82), 1e-2)
+        assertEquals(settled, near, "parametersNear should return the exact cached foot from offsetParameters")
+
+        val plane = Plane(Frame(point, Vec3.X, Vec3.Y))
+        val region = first.hull.grown(1.0)
+        val met = assertIs<SurfaceIntersection.Curves>(intersect(plane, first, Tolerance.DEFAULT, region))
+        val traced = met.curves.filterIsInstance<IntersectionCurve>().first()
+        val mid = traced.knots.size / 2
+        val from = traced.knots[maxOf(1, mid - 2)]
+        val to = traced.knots[minOf(traced.knots.lastIndex - 1, mid + 2)]
+        val onFirst = traced.drawnKnots(first, from, to, 10_000)
+        val onSecond = traced.drawnKnots(second, from, to, 10_000)
+        assertNotNull(onFirst)
+        assertTrue(onFirst.isNotEmpty())
+        assertEquals(onFirst, onSecond, "drawnKnots should match for an equal OffsetSurface from a cached meeting")
+    }
+
+    @Test
+    fun splineQuadricBranchesStopsPromptlyWhenDropped() {
+        val spline = smoothPatch(spans = 4)
+        val plane = Plane(Frame(Vec3(0.0, 0.0, 0.1), Vec3.X, Vec3.Y))
+        val region = spline.hull.grown(1.0)
+        assertFailsWith<DroppedException> {
+            splineQuadricBranches(plane, spline, region, going = { false })
+        }
+        assertFailsWith<DroppedException> {
+            whileStillWanted({ false }) {
+                splineQuadricBranches(plane, spline, region)
+            }
+        }
+    }
+
+    @Test
+    fun bendHeldRejectsNonFiniteParametersWithoutLooping() {
+        val spline = smoothPatch(spans = 3)
+        assertNull(spline.bendHeld(Vec3.ZERO, Vec2(Double.NaN, Double.NaN)))
+        assertNull(spline.bendHeld(Vec3.ZERO, Vec2(Double.POSITIVE_INFINITY, 0.5)))
+    }
+
+    @Test
+    fun meetingStepsStopsOnceSettledWithinLinearTolerance() {
+        val p1 = Plane(Frame(Vec3.ZERO, Vec3.X, Vec3.Y))
+        val p2 = Plane(Frame(Vec3.ZERO, Vec3.Y, Vec3.Z))
+        val p3 = Plane(Frame(Vec3.ZERO, Vec3.Z, Vec3.X))
+        val q = meetingSteps(listOf(p1, p2, p3), Vec3(1.0, 2.0, 3.0), steps = 2)
+        assertTrue(q.length <= Tolerance.DEFAULT.linear)
+    }
+
+    private fun smoothPatch(spans: Int, shiftZ: Double = 0.0, tilt: Double = 0.0): BSplineSurface {
+        val countU = spans + 2
+        val end = spans.toDouble()
+        val knotsU = listOf(0.0, 0.0, 0.0) + (1 until spans).map { it.toDouble() } + listOf(end, end, end)
+        val knotsV = listOf(0.0, 0.0, 0.0, 2.0, 2.0, 2.0)
+        val net = (0 until countU).map { i ->
+            val x = when (i) {
+                0 -> 0.0
+                countU - 1 -> end
+                else -> i - 0.5
+            }
+            (0 until 3).map { j ->
+                val y = j.toDouble()
+                val z = shiftZ + tilt * x + 0.15 * sin(x * 0.7) + 0.2 * (y - 1.0) * (y - 1.0)
+                Vec3(x, y, z)
+            }
+        }
+        return BSplineSurface(2, 2, knotsU, knotsV, net)
+    }
+}

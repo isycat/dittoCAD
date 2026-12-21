@@ -3,6 +3,7 @@ package dittocad.model
 import dittocad.exchange.step.StepExport
 import dittocad.exchange.step.StepSolid
 import dittocad.kernel.construct.RoundWork
+import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
@@ -30,6 +31,7 @@ import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.FileSolid
 import dittocad.model.evaluation.HeldBlends
 import dittocad.model.evaluation.heldBlendsOf
+import dittocad.model.evaluation.pressingOrPulling
 import dittocad.model.exchange.StepDocuments
 import kotlin.math.PI
 import kotlin.math.abs
@@ -276,6 +278,28 @@ class HeldBlendsFollowedTest {
 
         assertHoleAlone(body, deeper.solids.values.single(), 2 * HOLE_DEPTH)
         assertEquals(0L, RoundWork.roundsIn - read0, "faces read again as fillets")
+    }
+
+    /** A conical chamfer stated by a multi-solid STEP file stays closed after a move takes it off, never recut by its row. */
+    @Test
+    fun aConicalChamferClosedByAMoveOnASecondFileSolidIsNotRecut() {
+        val plain = evaluated(Part().adding("block", block).first).solids.values.single()
+        val can = Part().adding("can", ExtrudeFeature(ProfileDefinition.Circle("15 mm"), "20 mm")).first
+        val canBody = evaluated(can).solids.values.single()
+        val wall = canBody.faces.single { it.surface is Cylinder }.name
+        val rim = EdgeReference(FaceReference(wall.value), FaceReference(topOf(canBody).value))
+        val chamfered = evaluated(can.adding("chamfer", BlendFeature(listOf(rim), "3 mm", BlendShape.CHAMFER)).first).solids.values.single()
+        val step = StepExport.write("two", listOf(StepSolid("Solid1", plain), StepSolid("Solid2", chamfered)), "")
+        val read = StepDocuments.read(step, "two.step", asDocument = false).document.parts.single()
+        val before = evaluated(read)
+        val (secondId, second, chamferFace) = before.solids.entries.firstNotNullOf { (id, solid) ->
+            solid.faces.firstOrNull { it.surface is Cone }?.let { Triple(id, solid, it) }
+        }
+        val moved = read.pressingOrPulling(chamferFace.name, "5 mm").first
+        val after = evaluated(moved)
+        val closed = after.solids.getValue(secondId)
+        assertTrue(closed.properties.volume > second.properties.volume, "closing the chamfer adds back its cut volume")
+        assertTrue(closed.faces.none { it.surface is Cone }, "the closed chamfer is not recut by its held blend row")
     }
 
     private companion object {

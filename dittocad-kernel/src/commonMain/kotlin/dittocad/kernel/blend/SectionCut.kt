@@ -14,12 +14,15 @@ import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.NormalFoot
+import dittocad.kernel.geometry.OffsetSurface
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
@@ -37,6 +40,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.locate
+import dittocad.kernel.topology.meeting
 import dittocad.kernel.topology.over
 import dittocad.kernel.topology.renamed
 import dittocad.numbers.Message
@@ -342,17 +346,27 @@ internal class SectionCut private constructor(
         }
         val closed = closesOnItself(chain)
         val ends = if (closed) null else endedOnRounds(body, chain, pieces, endsPast(chain, pieces, ::pastEnd), tolerance)
+        val spec = ChainSpec(chain, pieces, closed)
+        val mayFit = hasSplineRuled(pieces)
         return body.cutToRim(chain, pieces, ends, tolerance) { span ->
-            val cutter = ChainCut(pieces, chain.map(::blendName), closed, span, tolerance).cutter()
-            val clipped = chain.flatMap(::overrun).distinct().fold(cutter) { left, face ->
-                made(Booleans.intersect(left, sideOf(face, left, chain.first()), tolerance))
-            }
-            less(clipped).also { cut ->
-                val found = BodyCheck.newFindings(cut, listOf(this), tolerance.over(this))
-                if (found.isNotEmpty()) {
-                    fail(FailureKind.UNSUPPORTED_GEOMETRY, found.first().said, listOfNotNull(found.first().at), found.first().faces)
-                }
-            }
+            val run = { fit: Boolean -> cutChainSpan(spec, span, fit) }
+            if (mayFit) outcomeOf { run(true) }.orNull() ?: run(false) else run(false)
+        }
+    }
+
+    private fun Body.cutChainSpan(spec: ChainSpec, span: Pair<Double, Double>?, fitSplines: Boolean): Body {
+        val cutter = ChainCut(spec.pieces, spec.chain.map(::blendName), spec.closed, span, tolerance, fitSplines).cutter()
+        val clipped = spec.chain.flatMap(::overrun).distinct().fold(cutter) { left, face ->
+            made(Booleans.intersect(left, sideOf(face, left, spec.chain.first()), tolerance))
+        }
+        return less(clipped).also { cut ->
+            val over = tolerance.over(this)
+            val failed = BodyCheck.newFindings(cut, listOf(this), over).firstOrNull() ?: return@also
+            val meet = tolerance.meeting(this)
+            val keptAtFit = meet.linear > over.linear &&
+                BodyCheck.newFindings(cut, listOf(this), meet).isEmpty() &&
+                !CarriedCut.hasNewShallowAngle(this, cut)
+            if (!keptAtFit) fail(FailureKind.UNSUPPORTED_GEOMETRY, failed.said, listOfNotNull(failed.at), failed.faces)
         }
     }
 
@@ -1489,4 +1503,11 @@ private fun axialEnds(
     val from = constraints.filter { it.second }.fold(span.start) { p, cut -> maxOf(p, cut.first) }
     val to = constraints.filterNot { it.second }.fold(span.endInclusive) { p, cut -> minOf(p, cut.first) }
     return (from..to).takeIf { to - from > tolerance.linear }
+}
+
+private class ChainSpec(val chain: List<Wedge>, val pieces: List<VaryingSection>, val closed: Boolean)
+
+private fun hasSplineRuled(pieces: List<VaryingSection>): Boolean = pieces.any { piece ->
+    (piece.radius != null || piece.surface is Ruled) &&
+        listOf(piece.first.surface, piece.second.surface).any { it is BSplineSurface || it is OffsetSurface }
 }

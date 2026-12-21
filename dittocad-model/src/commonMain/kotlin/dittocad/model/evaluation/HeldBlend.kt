@@ -4,6 +4,7 @@ import dittocad.exchange.archive.PackedText
 import dittocad.exchange.step.ImportedSolid
 import dittocad.exchange.step.StepExport
 import dittocad.exchange.step.StepSolid
+import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.ChamferMoves
 import dittocad.kernel.construct.FullRounds
 import dittocad.kernel.construct.Heals
@@ -19,9 +20,12 @@ import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.keptOrCarried
 import dittocad.kernel.topology.over
 import dittocad.model.document.BlendFeature
@@ -315,24 +319,22 @@ internal class HeldBlends(
      * volume whose faces are named under that solid's scope. A delete of the solid's faces may have taken them off
      * since; the row's edges there are still the file's, sharp where the delete left them.
      */
-    fun heldOnFile(body: Body): Boolean = files().any { (scope, solid) ->
-        body.faces.any { it.name.value.startsWith(scope) } && heldByScope.getOrPut(scope) {
-            val own = definition.unscoped(scope)
-            own.edges.isNotEmpty() &&
-                HeldBlends(own, tolerance, rows.map { SizedRow(it.definition.unscoped(scope), it.size) }).of(solid.body).isNotEmpty()
-        }
+    fun heldOnFile(body: Body): Boolean = files().any { file ->
+        body.faces.any { it.name.value.startsWith(file.scope) } && heldOn(file)
     }
 
     /** Whether the row holds blends on any solid its part's [files] hold, as the file has it. */
-    fun heldOnAnyFile(): Boolean = files().any { (scope, solid) ->
-        heldByScope.getOrPut(scope) {
-            val own = definition.unscoped(scope)
-            own.edges.isNotEmpty() &&
-                HeldBlends(own, tolerance, rows.map { SizedRow(it.definition.unscoped(scope), it.size) }).of(solid.body).isNotEmpty()
-        }
+    fun heldOnAnyFile(): Boolean = files().any(::heldOn)
+
+    private fun heldOn(file: FileSolid): Boolean = heldBySolid.getOrPut(file) {
+        val own = definition.unscoped(file.scope)
+        if (own.edges.isEmpty()) return@getOrPut false
+        val unscoped = { rows.map { SizedRow(it.definition.unscoped(file.scope), it.size) } }
+        own.edges.any { edge -> statedBlendsOf(own, edge, file.solid.body, tolerance, unscoped).isNotEmpty() } ||
+            HeldBlends(own, tolerance, unscoped()).of(file.solid.body).isNotEmpty()
     }
 
-    private val heldByScope = LinkedHashMap<String, Boolean>()
+    private val heldBySolid = LinkedHashMap<FileSolid, Boolean>()
 
     /** The key a row's blends are kept with on a body by. */
     private data class HeldOn(val definition: BlendFeature, val tolerance: Tolerance, val rows: List<SizedRow>)
@@ -365,29 +367,61 @@ internal class HeldBlends(
         if (full.isNotEmpty()) return fullResized(body, full, rest.isNotEmpty(), size, second)
         // What comes off is the same whatever size the row asks: kept with the body, a search for the size that fits,
         // trying one size after another, takes it off once. Every face is read, so no body made from this one holds it.
-        val faces = rest.flatMapTo(LinkedHashSet()) { it.faces }
-        val fillet = definition.shape == BlendShape.FILLET
-        val trimmed = if (fillet) Rounds.resizedAtTrims(body, faces, size, tolerance) else null
-        return if (trimmed != null) {
-            Outcome.Done(trimmed)
-        } else if (fillet && Rounds.withLater(body, faces, tolerance).isNotEmpty()) {
-            resizeUnder(body, faces, size)
-        } else {
-            offOrResizedUnder(body, faces, size, fillet)
-        }
+        return resizeRest(body, rest, size)
     }
 
-    private fun resizeUnder(body: Body, faces: Set<FaceName>, size: Double): Outcome<Body> =
-        body.keptOrCarried(ResizedUnder(faces, size, tolerance)) {
-            Rounds.resize(body, faces, size, tolerance, alone = true) to body.faces.toSet()
-        }
+    private fun resizeRest(body: Body, rest: List<HeldBlend>, size: Double): Outcome<Body> {
+        val faces = rest.flatMapTo(LinkedHashSet()) { it.faces }
+        val validSize = definition.shape == BlendShape.FILLET && size.isFinite() && size > 0.0
+        val whole = resizeWhole(body, faces, size, validSize)
+        val smoothEnd = whole is Outcome.Done && validSize && endsSmoothlyOnUnblended(definition, body, whole.value, tolerance)
+        return if ((whole is Outcome.Done && !smoothEnd) || rest.size <= 1) whole else resizeEach(body, rest, size, whole)
+    }
 
-    private fun offOrResizedUnder(body: Body, faces: Set<FaceName>, size: Double, fillet: Boolean): Outcome<Body> {
+    private fun resizeWhole(body: Body, faces: Set<FaceName>, size: Double, validSize: Boolean): Outcome<Body> {
+        val trimmed = if (definition.shape == BlendShape.FILLET) Rounds.resizedAtTrims(body, faces, size, tolerance) else null
+        if (trimmed != null) return Outcome.Done(trimmed)
+        val direct = {
+            body.keptOrCarried(ResizedUnder(faces, size, tolerance)) {
+                Rounds.resize(body, faces, size, tolerance, alone = true) to body.faces.toSet()
+            }
+        }
+        if (validSize && Rounds.withLater(body, faces, tolerance).isNotEmpty()) return direct()
         val off = body.keptOrCarried(TakenOff(definition.shape, faces, tolerance)) {
             takenOff(definition.shape, body, faces, tolerance) to body.faces.toSet()
         }
-        val canResize = fillet && size.isFinite() && size > 0.0
-        return if (off is Outcome.Done || !canResize) off else resizeUnder(body, faces, size).takeIf { it is Outcome.Done } ?: off
+        return if (validSize && needsDirectResize(definition, body, off, tolerance)) {
+            direct().takeIf { it is Outcome.Done && of(it.value).isNotEmpty() } ?: off
+        } else {
+            off
+        }
+    }
+
+    private fun resizeEach(body: Body, rest: List<HeldBlend>, size: Double, fallback: Outcome<Body>): Outcome<Body> {
+        val faces = rest.flatMapTo(LinkedHashSet()) { it.faces }
+        val validSize = definition.shape == BlendShape.FILLET && size.isFinite() && size > 0.0
+        return body.keptOrCarried(ResizedEach(definition.shape, faces, size, tolerance)) {
+            val done = rest.fold<HeldBlend, Body?>(body) { current, blend ->
+                current?.let { at ->
+                    val present = presentFaces(body, at, blend.faces, tolerance)
+                    if (present.isEmpty()) at else (resizeGroup(at, present, size, validSize) as? Outcome.Done)?.value
+                }
+            }?.takeIf { BodyCheck.findingsSince(it, listOf(body), tolerance).isEmpty() }
+            (done?.let { Outcome.Done(it) } ?: fallback) to body.faces.toSet()
+        }
+    }
+
+    private fun resizeGroup(current: Body, present: Set<FaceName>, size: Double, validSize: Boolean): Outcome<Body> {
+        val direct = { Rounds.resize(current, present, size, tolerance, alone = true) }
+        if (validSize && Rounds.withLater(current, present, tolerance).isNotEmpty()) {
+            return direct().orElse { takenOff(definition.shape, current, present, tolerance) }
+        }
+        val off = takenOff(definition.shape, current, present, tolerance)
+        return if (validSize && needsDirectResize(definition, current, off, tolerance)) {
+            direct().takeIf { it is Outcome.Done } ?: off
+        } else {
+            off
+        }
     }
 
     /**
@@ -416,12 +450,73 @@ internal class HeldBlends(
 
     /** The key the blends [faces] of [shape] taken off a body are kept with on it by. */
     private data class TakenOff(val shape: BlendShape, val faces: Set<FaceName>, val tolerance: Tolerance)
+
+    /** The key the blend groups of [faces] resized one by one at [size] are kept with on a body by. */
+    private data class ResizedEach(val shape: BlendShape, val faces: Set<FaceName>, val size: Double, val tolerance: Tolerance)
+}
+
+/** The faces on [current] answering to [names] on [origin] that still keep the same surface shape. */
+private fun presentFaces(origin: Body, current: Body, names: Set<FaceName>, tolerance: Tolerance): Set<FaceName> =
+    names.flatMapTo(LinkedHashSet()) { name ->
+        val was = origin.faceCalled(name)
+        current.facesAnswering(name).filter { was == null || it.surface.shapedAs(was.surface, tolerance) }.map { it.name }
+    }
+
+/** [body] with each blend group in [groups] of [shape] taken off one by one; null where there is only one group or any fails. */
+private fun takenOffEach(shape: BlendShape, body: Body, groups: List<HeldBlend>, tolerance: Tolerance): Outcome<Body>? {
+    if (groups.size <= 1) return null
+    val done = groups.fold<HeldBlend, Body?>(body) { current, blend ->
+        current?.let { at ->
+            val present = presentFaces(body, at, blend.faces, tolerance)
+            if (present.isEmpty()) at else (takenOff(shape, at, present, tolerance) as? Outcome.Done)?.value
+        }
+    }?.takeIf { BodyCheck.findingsSince(it, listOf(body), tolerance).isEmpty() }
+    return done?.let { Outcome.Done(it) }
 }
 
 /** [body] with the blends of [shape] on [faces] taken off, sharp where they were. */
 private fun takenOff(shape: BlendShape, body: Body, faces: Set<FaceName>, tolerance: Tolerance): Outcome<Body> = when (shape) {
     BlendShape.FILLET -> Rounds.remove(body, faces, tolerance)
     BlendShape.CHAMFER -> Heals.deleteFaces(body, faces, tolerance)
+}
+
+/**
+ * Whether resizing [definition] on [body] needs [Rounds.resize] directly rather than re-blending [off]: where taking
+ * the blend off failed, or where a sharp edge it exposed runs smoothly into an unblended edge that a fresh fillet
+ * cannot end on.
+ */
+private fun needsDirectResize(definition: BlendFeature, body: Body, off: Outcome<Body>, tolerance: Tolerance): Boolean = when (off) {
+    is Outcome.Failed -> true
+    is Outcome.Done -> endsSmoothlyOnUnblended(definition, body, off.value, tolerance)
+}
+
+private fun endsSmoothlyOnUnblended(definition: BlendFeature, was: Body, sharp: Body, tolerance: Tolerance): Boolean {
+    val worked = tolerance.over(sharp)
+    val edgesOn = { solid: Body ->
+        definition.edgesNamed.flatMapTo(LinkedHashSet()) { ref ->
+            val byFirst = solid.facesCalled(FaceName(ref.first.value)).flatMapTo(LinkedHashSet()) { it.edges }
+            solid.facesCalled(FaceName(ref.second.value)).flatMap { it.edges }.filter { it in byFirst }
+        }
+    }
+    val prior = edgesOn(was).map { it.midpoint }
+    val blending = edgesOn(sharp).filterTo(LinkedHashSet()) { edge -> prior.none { it.distanceTo(edge.midpoint) <= tolerance.linear } }
+    return blending.any { edge ->
+        val faces = sharp.facesOn(edge)
+        listOf(edge.startVertex, edge.endVertex).any { vertex ->
+            val away = tangentLeaving(edge, vertex) ?: return@any false
+            sharp.edgesEnding(vertex).any { other ->
+                other !== edge && other !in blending && sharp.facesOn(other).any { it in faces } &&
+                    tangentLeaving(other, vertex)?.let { (away cross it).length <= worked.angular } == true
+            }
+        }
+    }
+}
+
+private fun tangentLeaving(edge: Edge, vertex: Vertex): Vec3? {
+    val atStart = vertex === edge.startVertex
+    val raw = edge.curve.derivative(if (atStart) edge.start else edge.end)
+    val sign = if (atStart == (edge.end >= edge.start)) 1.0 else -1.0
+    return (raw * sign).takeIf { it.length > 0.0 }?.normalized()
 }
 
 /**
@@ -459,11 +554,17 @@ private fun Part.withOff(row: BlendFeature, evaluator: Evaluator): Outcome<Part>
             val tolerance = Tolerance.DEFAULT.over(file.body)
             val rows = sizedRows(scope)
             val unscoped = rows.firstOrNull { it.original == row }?.row?.definition ?: row.unscoped(scope)
-            val held = heldBlendsOf(unscoped, file.body, tolerance, rows.map { it.row }).flatMapTo(LinkedHashSet()) { it.faces }
+            val groups = heldBlendsOf(unscoped, file.body, tolerance, rows.map { it.row })
+            val held = groups.flatMapTo(LinkedHashSet()) { it.faces }
             if (held.isEmpty()) return@fold at
-            val off = takenOff(row.shape, file.body, held, tolerance).orElse {
-                part.withNeighboursOff(row, scope, file.body, held, tolerance)?.let { bare -> takenOff(row.shape, bare, held, tolerance) }
-            }
+            val off = takenOff(row.shape, file.body, held, tolerance)
+                .orElse { takenOffEach(row.shape, file.body, groups, tolerance) }
+                .orElse {
+                    part.withNeighboursOff(row, scope, file.body, held, tolerance)?.let { bare ->
+                        takenOff(row.shape, bare, held, tolerance)
+                            .orElse { takenOffEach(row.shape, bare, groups, tolerance) }
+                    }
+                }
             when (off) {
                 is Outcome.Failed -> Outcome.Failed(off.failure.scoped(scope))
                 is Outcome.Done -> {

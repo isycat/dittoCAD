@@ -2,6 +2,7 @@ package dittocad.kernel.geometry
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.stillWanted
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.concurrent.Volatile
@@ -88,14 +89,12 @@ private const val IN_LINE = 1e-3
  * goes as near that as they allow, each control otherwise held lightly to how far [guess] says it goes.
  */
 private fun moves(controls: List<Vec3>, targets: List<Pair<List<Pair<Int, Double>>, Vec3>>, guess: (Vec3) -> Vec3): Array<Vec3> {
-    val count = controls.size
-    // A point is drawn by a few controls next to each other in the net, so the system is banded: it is held and solved
-    // within its band, in time and room growing with the count of controls, not its cube and square, as a file's long
-    // curve of thousands of them asks.
-    val band = targets.maxOfOrNull { (shares, _) -> reach(shares) } ?: 0
+    val result = Array(controls.size) { k -> guess(controls[k]) }
+    val (orig, reducedTargets, band) = reducedSystem(controls.size, targets)
+    val count = orig.size
     val normal = Banded(count, band)
     val right = Array(count) { Vec3.ZERO }
-    targets.forEach { (shares, by) -> normal.addTarget(right, shares, by) }
+    reducedTargets.forEach { (shares, by) -> normal.addTarget(right, shares, by) }
     val scale = (0 until count).maxOf { normal[it, it] }.takeIf { it > 0.0 }
         ?: fail(FailureKind.INVALID_INPUT, "a B-spline is displaced by no point of it")
     val held = HELD * scale
@@ -104,18 +103,177 @@ private fun moves(controls: List<Vec3>, targets: List<Pair<List<Pair<Int, Double
     // Held to the guess, the points asked for are missed by as much as the hold pulls them off: each pass holds the
     // controls to where the last put them instead, until the points are met as nearly as the net allows, the
     // controls no point pulls on still where the guess has them.
-    var at = Array(count) { k -> guess(controls[k]) }
+    var at = Array(count) { a -> result[orig[a]] }
     repeat(PASSES) {
+        stillWanted()
         val next = solved(lower, Array(count) { k -> right[k] + at[k] * held })
         val change = (0 until count).maxOf { next[it].distanceTo(at[it]) }
         at = next
-        if (change <= SETTLED) return at
+        if (change <= SETTLED) {
+            for (a in 0 until count) result[orig[a]] = at[a]
+            return result
+        }
     }
-    return at
+    for (a in 0 until count) result[orig[a]] = at[a]
+    return result
+}
+
+private data class ReducedSystem(val orig: IntArray, val targets: List<Pair<List<Pair<Int, Double>>, Vec3>>, val band: Int)
+
+/**
+ * Restricts the normal equations to controls actually touched by [targets] (untouched controls keep their guess
+ * unchanged) and applies Reverse Cuthill-McKee ordering whenever it strictly narrows the matrix band.
+ */
+private fun reducedSystem(total: Int, targets: List<Pair<List<Pair<Int, Double>>, Vec3>>): ReducedSystem {
+    val toActive = IntArray(total) { -1 }
+    var activeCount = 0
+    for ((shares, _) in targets) {
+        for ((k, a) in shares) if (a != 0.0 && toActive[k] < 0) toActive[k] = 0
+    }
+    val orig = IntArray(toActive.count { it == 0 })
+    for (k in 0 until total) {
+        if (toActive[k] == 0) {
+            toActive[k] = activeCount
+            orig[activeCount++] = k
+        }
+    }
+    if (activeCount == 0) fail(FailureKind.INVALID_INPUT, "a B-spline is displaced by no point of it")
+    val mapped = targets.map { (shares, by) ->
+        shares.mapNotNull { (k, a) -> if (a != 0.0) toActive[k] to a else null } to by
+    }
+    val rawBand = mapped.maxOfOrNull { (shares, _) -> reach(shares) } ?: 0
+    if (rawBand <= 1) return ReducedSystem(orig, mapped, rawBand)
+    val order = rcmOrder(activeCount, mapped)
+    val inv = IntArray(activeCount)
+    for (pos in 0 until activeCount) inv[order[pos]] = pos
+    val rcmBand = mapped.maxOfOrNull { (shares, _) -> reachMapped(shares, inv) } ?: 0
+    if (rcmBand >= rawBand) return ReducedSystem(orig, mapped, rawBand)
+    val reorderedOrig = IntArray(activeCount) { pos -> orig[order[pos]] }
+    val reorderedTargets = mapped.map { (shares, by) -> shares.map { (k, a) -> inv[k] to a } to by }
+    return ReducedSystem(reorderedOrig, reorderedTargets, rcmBand)
+}
+
+private fun reachMapped(shares: List<Pair<Int, Double>>, inv: IntArray): Int {
+    if (shares.isEmpty()) return 0
+    var low = Int.MAX_VALUE
+    var high = Int.MIN_VALUE
+    for ((k, _) in shares) {
+        val m = inv[k]
+        low = minOf(low, m)
+        high = maxOf(high, m)
+    }
+    return high - low
+}
+
+private fun rcmOrder(n: Int, targets: List<Pair<List<Pair<Int, Double>>, Vec3>>): IntArray {
+    val adj = buildAdjacency(n, targets)
+    val deg = IntArray(n) { adj[it].size }
+    for (u in 0 until n) adj[u].sortWith(compareBy<Int> { deg[it] }.thenBy { it })
+    val visited = BooleanArray(n)
+    val queue = IntArray(n)
+    val order = IntArray(n)
+    var outPos = 0
+    for (seed in 0 until n) {
+        if (visited[seed]) continue
+        val start = peripheralSeed(seed, adj, deg, queue, n)
+        val count = bfsComponent(start, adj, visited, queue)
+        for (k in count - 1 downTo 0) order[outPos++] = queue[k]
+    }
+    return order
+}
+
+private fun buildAdjacency(n: Int, targets: List<Pair<List<Pair<Int, Double>>, Vec3>>): Array<ArrayList<Int>> {
+    val adj = Array(n) { ArrayList<Int>() }
+    for ((shares, _) in targets) addCliqueEdges(shares, adj)
+    dedupAdjacency(adj, n)
+    return adj
+}
+
+private fun addCliqueEdges(shares: List<Pair<Int, Double>>, adj: Array<ArrayList<Int>>) {
+    for (i in shares.indices) {
+        val u = shares[i].first
+        for (j in i + 1 until shares.size) {
+            val v = shares[j].first
+            if (u != v) {
+                adj[u].add(v)
+                adj[v].add(u)
+            }
+        }
+    }
+}
+
+private fun dedupAdjacency(adj: Array<ArrayList<Int>>, n: Int) {
+    val stamp = IntArray(n)
+    var mark = 0
+    for (u in 0 until n) {
+        val raw = adj[u]
+        if (raw.size <= 1) continue
+        mark++
+        var write = 0
+        for (v in raw) {
+            if (stamp[v] != mark) {
+                stamp[v] = mark
+                raw[write++] = v
+            }
+        }
+        while (raw.size > write) raw.removeAt(raw.lastIndex)
+    }
+}
+
+private fun bfsComponent(start: Int, adj: Array<ArrayList<Int>>, visited: BooleanArray, queue: IntArray): Int {
+    var head = 0
+    var tail = 0
+    visited[start] = true
+    queue[tail++] = start
+    while (head < tail) {
+        val u = queue[head++]
+        for (v in adj[u]) {
+            if (!visited[v]) {
+                visited[v] = true
+                queue[tail++] = v
+            }
+        }
+    }
+    return tail
+}
+
+private fun peripheralSeed(seed: Int, adj: Array<ArrayList<Int>>, deg: IntArray, queue: IntArray, n: Int): Int {
+    val seen = BooleanArray(n)
+    var head = 0
+    var tail = 0
+    seen[seed] = true
+    queue[tail++] = seed
+    var layerStart = 0
+    while (head < tail) {
+        layerStart = head
+        val layerEnd = tail
+        tail = expandLayer(head, layerEnd, adj, seen, queue)
+        head = layerEnd
+    }
+    var best = queue[layerStart]
+    for (i in layerStart + 1 until tail) {
+        val v = queue[i]
+        if (deg[v] < deg[best] || (deg[v] == deg[best] && v < best)) best = v
+    }
+    return best
+}
+
+private fun expandLayer(from: Int, to: Int, adj: Array<ArrayList<Int>>, seen: BooleanArray, queue: IntArray): Int {
+    var tail = to
+    for (i in from until to) {
+        for (v in adj[queue[i]]) {
+            if (!seen[v]) {
+                seen[v] = true
+                queue[tail++] = v
+            }
+        }
+    }
+    return tail
 }
 
 /** How far apart the first and the last of the controls [shares] names lie in the net. */
 private fun reach(shares: List<Pair<Int, Double>>): Int {
+    if (shares.isEmpty()) return 0
     var low = Int.MAX_VALUE
     var high = Int.MIN_VALUE
     for ((k, _) in shares) {
@@ -197,10 +355,12 @@ private class Banded(val size: Int, val band: Int) {
 private fun cholesky(a: Banded): Banded {
     val lower = Banded(a.size, a.band)
     for (i in 0 until a.size) {
-        for (j in a.from(i)..i) {
+        stillWanted()
+        val from = a.from(i)
+        for (j in from..i) {
             var sum = a[i, j]
-            DisplacingWork.steps += j - a.from(i) + 1
-            for (k in a.from(i) until j) sum -= lower[i, k] * lower[j, k]
+            DisplacingWork.steps += j - from + 1
+            for (k in from until j) sum -= lower[i, k] * lower[j, k]
             lower[i, j] = if (i == j) {
                 sqrt(sum.takeIf { it > 0.0 } ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, "a patch's net cannot be moved to fit its rims"))
             } else {

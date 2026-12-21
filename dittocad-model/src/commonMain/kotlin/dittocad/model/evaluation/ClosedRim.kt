@@ -4,6 +4,7 @@ import dittocad.kernel.blend.Blends
 import dittocad.kernel.construct.GrooveContact
 import dittocad.kernel.construct.InterruptedRim
 import dittocad.kernel.construct.RaisedFloor
+import dittocad.kernel.construct.RefilledSlot
 import dittocad.kernel.construct.SectorSupport
 import dittocad.kernel.construct.changedRims
 import dittocad.kernel.construct.grooveContacts
@@ -26,6 +27,7 @@ internal data class RimPaths(
     val continued: Map<FaceName, List<FaceName>> = emptyMap(),
     val carried: Map<FaceName, List<Edge>> = emptyMap(),
     val floor: RaisedFloor? = null,
+    val slot: RefilledSlot? = null,
 )
 
 internal data class ClosedRim(
@@ -47,6 +49,7 @@ internal data class ClosedRim(
         return sector?.rounded(body, wall, radius(), name)
             ?: orbit?.rounded(body, wall, radius(), name)
             ?: paths.floor?.rounded(body, wall, radius(), name)
+            ?: paths.slot?.rounded(body, wall, radius(), name)
     }
 
     fun continuedOn(body: Body, id: BodyId, definition: BlendFeature): List<Edge>? {
@@ -67,7 +70,8 @@ internal data class ClosedRim(
 
     fun appliesTo(body: Body, id: BodyId, definition: BlendFeature): Boolean {
         val anchored = filletWall(id, definition)?.let { wall ->
-            sector?.supports(body, wall) == true || orbit?.supports(body, wall) == true || paths.floor?.supports(body, wall) == true
+            paths.slot?.supports(body, wall) == true || sector?.supports(body, wall) == true ||
+                orbit?.supports(body, wall) == true || paths.floor?.supports(body, wall) == true
         }
         return anchored == true || consumed(id, definition) || continuedOn(body, id, definition) != null
     }
@@ -119,12 +123,18 @@ internal fun Volume.afterMove(before: Body, move: FaceMoveFeature, distance: Dou
 internal fun Volume.afterShift(before: Body, location: FaceLocation, tolerance: Tolerance): Volume {
     val name = FaceName(location.face.value)
     val picked = before.facesAnswering(name).singleOrNull()?.takeIf { solid !== before && it.surface is Plane } ?: return this
-    val raised = RaisedFloor.of(before, solid, picked, tolerance)
-    if (solid.facesAnswering(name).isNotEmpty()) return carriedAlong(before, picked, null, raised, tolerance)
-    val gone = before.facesBeside(picked).mapNotNullTo(mutableSetOf()) { wall ->
-        wall.name.takeIf { solid.facesAnswering(it).isEmpty() }
+    val slot = RefilledSlot.of(before, solid, picked, tolerance)
+    return when {
+        slot != null -> afterClosure(ClosedRim(name, emptySet(), emptyMap(), RimPaths(slot = slot)))
+        solid.facesAnswering(name).isNotEmpty() ->
+            carriedAlong(before, picked, null, RaisedFloor.of(before, solid, picked, tolerance), tolerance)
+        else -> {
+            val gone = before.facesBeside(picked).mapNotNullTo(mutableSetOf()) { wall ->
+                wall.name.takeIf { solid.facesAnswering(it).isEmpty() }
+            }
+            afterRemoval(before, picked, name, gone, tolerance)
+        }
     }
-    return afterRemoval(before, picked, name, gone, tolerance)
 }
 
 private fun Volume.afterRemoval(

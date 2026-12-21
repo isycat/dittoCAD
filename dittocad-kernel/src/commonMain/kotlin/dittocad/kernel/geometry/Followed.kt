@@ -224,8 +224,8 @@ private class Following(
      * where a point of the curve is not settled on.
      */
     private fun seededAlong(patch: Patch, from: Vec2, to: Vec2): Boolean {
-        val pending = ArrayDeque<Pair<Vec2, Vec2>>()
-        pending += from to to
+        val pending = ArrayDeque<LineSegment>()
+        pending += LineSegment(from, to, pointOf(patch.surface, from), pointOf(patch.surface, to))
         var last: Vec3? = null
         while (pending.isNotEmpty()) {
             val piece = LinePiece(patch, pending.removeLast())
@@ -234,8 +234,8 @@ private class Following(
             val seeded = when (piece.holds) {
                 Holds.NONE -> true
                 Holds.SPLIT -> {
-                    pending += piece.middle to piece.high
-                    pending += piece.low to piece.middle
+                    pending += LineSegment(piece.middle, piece.high, piece.centre, piece.end)
+                    pending += LineSegment(piece.low, piece.middle, piece.start, piece.centre)
                     true
                 }
                 Holds.ONE ->
@@ -252,21 +252,33 @@ private class Following(
     /** What a piece of a line of parameters holds of the other surface. */
     private enum class Holds { NONE, ONE, SPLIT, AT_MOST_FINE }
 
-    /** A piece [ends] of a line of [patch]'s parameters, its points, middle and reach. */
-    private inner class LinePiece(private val patch: Patch, ends: Pair<Vec2, Vec2>) {
-        val low = ends.first
-        val high = ends.second
+    /** A parameter segment [low]..[high] with its surface endpoints already evaluated. */
+    private class LineSegment(val low: Vec2, val high: Vec2, val start: Vec3, val end: Vec3)
+
+    /** A piece [segment] of a line of [patch]'s parameters, its points, middle and reach. */
+    private inner class LinePiece(private val patch: Patch, segment: LineSegment) {
+        val low = segment.low
+        val high = segment.high
+        val start = segment.start
+        val end = segment.end
         val middle = (low + high) * HALF
-        private val start = pointOf(patch.surface, low)
-        private val end = pointOf(patch.surface, high)
         val centre = pointOf(patch.surface, middle)
-        val radius = boundedReach(patch.surface, centre, maxOf(centre.distanceTo(start), centre.distanceTo(end)))
+        private val halfChord = maxOf(centre.distanceTo(start), centre.distanceTo(end))
+        var radius = halfChord * FAR
+            private set
         val holds: Holds = holding()
 
         private fun holding(): Holds {
+            val maxRadius = halfChord * FAR
+            if (outside(patch.side.extent, centre) > maxRadius || outside(patch.against.extent, centre) > maxRadius) {
+                return Holds.NONE
+            }
+            val dist = patch.against.surface.signedDistance(centre)
+            if (abs(dist) > maxRadius) return Holds.NONE
+            radius = boundedReach(patch.surface, centre, halfChord)
             val outside = along.any { it.nearTouch(centre, radius) } ||
                 outside(patch.side.extent, centre) > radius || outside(patch.against.extent, centre) > radius
-            val meets = if (outside) null else Meets(patch.against.surface, centre, radius)
+            val meets = if (outside) null else Meets(patch.against.surface, centre, radius, dist)
             return when {
                 // A piece outside either face's box, or whose middle is further from the other surface than it reaches, holds none.
                 meets == null || meets.far -> Holds.NONE
@@ -320,8 +332,7 @@ private class Following(
      * sharply it may bend within the ball, where the distance is [smooth] there, each ball's point nearest one point of
      * the surface, which bends within reach no more than half as sharply as that far off.
      */
-    private class Meets(surface: Surface, val centre: Vec3, val radius: Double) {
-        val distance = surface.signedDistance(centre)
+    private class Meets(surface: Surface, val centre: Vec3, val radius: Double, val distance: Double = surface.signedDistance(centre)) {
         val far = abs(distance) > radius
         private val curvature = if (far) 0.0 else surface.curvatureBound(centre, 2 * (abs(distance) + radius))
         val smooth = !far && curvature * (abs(distance) + radius) <= SMOOTH

@@ -6,10 +6,12 @@ import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.locate
 
 /**
  * One blend ending at a corner of four faces where each of its faces runs on smoothly into a face beyond, across an edge
@@ -28,8 +30,14 @@ internal fun Corners.runOnStop(vertex: Vertex, ending: Ending, turns: List<Turn>
     val own = { face: Face -> face === ending.first || face === ending.second }
     val sides = onward.map { (face, border, beyond) ->
         val end = Vertex(crossingNear(ending.contactOn(face), plane, at, ending.size, tolerance))
-        Triple(if (border.distanceTo(end.position) <= tolerance.linear) beyond else face, border, end)
+        Triple(if (border.distanceTo(end.position) <= fit.linear) beyond else face, border, end)
     }
+    val crossedBeyond = onward.zip(sides).any { (step, side) ->
+        own(side.first) &&
+            side.first.locate(side.third.position, fit) == Containment.OUTSIDE &&
+            step.third.locate(side.third.position, fit) == Containment.INSIDE
+    }
+    if (crossedBeyond) return null
     // An end on the edge into the face beyond is joined to the corner along that edge, which lies in the plane there.
     val toCorner = sides.map { (onFace, border, end) ->
         when {

@@ -318,7 +318,8 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
         // of the same edges take one height, the least, so the two sort by their windings alone.
         val worked = heights()
         val sameEdges = rings.groupBy { ring -> ring.loop.coedges.map { it.edge }.toSet() }
-        val heightOf = rings.associateWith { ring -> sameEdges.getValue(ring.loop.coedges.map { it.edge }.toSet()).minOf(worked) }
+        val groupHeight = sameEdges.mapValues { (_, group) -> group.minOf(worked) }
+        val heightOf = rings.associateWith { ring -> groupHeight.getValue(ring.loop.coedges.map { it.edge }.toSet()) }
         val height = { ring: Traced -> heightOf.getValue(ring) }
         val sorted = rings.sortedWith(compareBy(height, { it.windings }))
         val closings = ringEnds.map { if (surface.splineBase != null) it.level else surface.scan(0.0).height(it.point) }

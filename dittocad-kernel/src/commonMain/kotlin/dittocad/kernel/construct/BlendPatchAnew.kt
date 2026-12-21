@@ -20,12 +20,15 @@ import dittocad.kernel.geometry.intersect
 import dittocad.kernel.geometry.refined
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Vertex
 import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.sqrt
 
 /** Where a move puts the faces round a patch made anew, and the corners where they meet it ([BlendPatchAnew]). */
 internal interface PatchPlacing : RoundAnew.Placing {
@@ -271,32 +274,164 @@ internal class BlendPatchAnew(
 
         override val surface: Surface by lazy {
             val was = this@BlendPatchAnew.surface
-            // Points along each rim, each with how far it goes.
-            val rimsMoved = neighbours.map { (edge, _) ->
-                (0..RIM_POINTS).map { edge.start + (edge.end - edge.start) * it / RIM_POINTS }.map { t ->
-                    (if (rims.getValue(edge) is BSplineCurve) splines.getValue(edge) else edge.curve).point(t)
-                        .let { p -> p to onRim(rims.getValue(edge), edge, t) - p }
-                }
-            }
-            val targets = rimsMoved.flatten().map { (p, by) -> was.parameters(p) to by }
+            val baseRims = sampleRims(RIM_POINTS)
             // Inside its rims the patch goes as its rims go, each the more the nearer: how far the nearest point of
             // each rim went, weighed by the inverse square of how far off that rim is.
             val inside = { c: Vec3 ->
-                val weights = rimsMoved.map { points ->
+                val weights = baseRims.map { points ->
                     val (p, by) = points.minBy { it.first.distanceTo(c) }
                     val far = p.distanceTo(c)
                     1.0 / (far * far + tolerance.linear * tolerance.linear) to by
                 }
                 weights.fold(Vec3.ZERO) { sum, (weight, by) -> sum + by * weight } / weights.sumOf { it.first }
             }
-            val fit = tolerance.linear * FIT
-            val (us, vs) = targets.map { it.first.x } to targets.map { it.first.y }
-            // A net too coarse to follow the rims is made finer where the patch lies, a knot in each piece there.
-            generateSequence(was) { it.refined(halves(it.knotsU, us.min(), us.max()), halves(it.knotsV, vs.min(), vs.max())) }
-                .take(REFINES + 1)
-                .map { net -> net.displaced(targets, inside) }
-                .firstOrNull { moved -> targets.all { (uv, by) -> moved.point(uv).distanceTo(was.point(uv) + by) <= fit } }
+            val baseUvs = baseRims.flatten().map { (p, _) -> was.parameters(p) }
+            val bounds = baseUvs.map { it.x } to baseUvs.map { it.y }
+            val angular = maxOf(sqrt(tolerance.linear), baseNormalError(baseRims))
+            val context = PatchContext(was, baseRims, bounds, inside, tolerance.linear * FIT, angular)
+            // A net too coarse to follow the rims and stay tangent to smooth neighbours is made finer where the patch lies.
+            val nets = generateSequence(was) {
+                val uMid = halves(it.knotsU, bounds.first.min(), bounds.first.max())
+                val vMid = halves(it.knotsV, bounds.second.min(), bounds.second.max())
+                it.refined(uMid, vMid)
+            }.take(REFINES + 1).toList()
+            fitNets(nets, context)
                 ?: notBuilt("a patch where rounds meet cannot be made to follow its rims where the move puts them")
+        }
+
+        private fun baseNormalError(baseRims: List<List<Pair<Vec3, Vec3>>>): Double = neighbours.indices.maxOfOrNull { idx ->
+            val (edge, beside) = neighbours[idx]
+            if (!smoothAlong(edge, patch, beside, tolerance)) return@maxOfOrNull 0.0
+            baseRims[idx].maxOf { (p, _) -> (patch.normalAt(p) cross beside.normalAt(p)).length }
+        } ?: 0.0
+
+        private fun fitNets(nets: List<BSplineSurface>, context: PatchContext): BSplineSurface? {
+            var best: Pair<BSplineSurface, Double>? = null
+            for (net in nets) {
+                val found = fitSingleNet(net, context) ?: continue
+                if (found.second <= context.angular) return found.first
+                if (best == null || found.second < best.second) best = found
+            }
+            return best?.first
+        }
+
+        private fun fitSingleNet(net: BSplineSurface, context: PatchContext): Pair<BSplineSurface, Double>? {
+            val samples = if (net === context.was) RIM_POINTS else maxOf(RIM_POINTS, net.net.size * 2, net.net.first().size * 2)
+            val rimsMoved = if (samples == RIM_POINTS) context.baseRims else sampleRims(samples)
+            val rimUvs = rimsMoved.map { points -> points.map { (p, _) -> context.was.parameters(p) } }
+            val targets = rimUvs.zip(rimsMoved).flatMap { (uvs, moved) -> uvs.zip(moved) { uv, (_, by) -> uv to by } }
+            val pinBoundary = clampedBoundaries(net, targets)
+            val rimNormals = if (pinBoundary.any) smoothRimNormals(context.was, net, rimsMoved, rimUvs, context.bounds) else emptyList()
+            val problem = PatchFit(context.was, targets, rimNormals, context.fit, context.angular)
+            val g0 = net.displaced(targets, context.inside)
+            val g0Fit = g0.takeIf(problem::fits)?.let { it to if (rimNormals.isEmpty()) 0.0 else problem.maxNormalError(it) }
+            if (rimNormals.isEmpty() || (g0Fit != null && g0Fit.second <= context.angular)) return g0Fit
+            val g1Fit = smoothed(g0, pinBoundary, problem)?.let { it to problem.maxNormalError(it) }
+            return listOfNotNull(g0Fit, g1Fit).minByOrNull { it.second }
+        }
+
+        private fun sampleRims(count: Int): List<List<Pair<Vec3, Vec3>>> = neighbours.map { (edge, _) ->
+            (0..count).map { edge.start + (edge.end - edge.start) * it / count }.map { t ->
+                (if (rims.getValue(edge) is BSplineCurve) splines.getValue(edge) else edge.curve).point(t)
+                    .let { p -> p to onRim(rims.getValue(edge), edge, t) - p }
+            }
+        }
+
+        private fun smoothRimNormals(
+            was: BSplineSurface,
+            net: BSplineSurface,
+            rimsMoved: List<List<Pair<Vec3, Vec3>>>,
+            rimUvs: List<List<Vec2>>,
+            bounds: Pair<List<Double>, List<Double>>,
+        ): List<RimNormal> {
+            val (us, vs) = bounds
+            val uSpan = (us.max() - us.min()).coerceAtLeast(tolerance.linear)
+            val vSpan = (vs.max() - vs.min()).coerceAtLeast(tolerance.linear)
+            val uvMid = Vec2((us.min() + us.max()) / 2.0, (vs.min() + vs.max()) / 2.0)
+            val uStep = minSpan(net.knotsU, us.min(), us.max()) * FIT
+            val vStep = minSpan(net.knotsV, vs.min(), vs.max()) * FIT
+            return neighbours.indices.flatMap { idx ->
+                val (edge, beside) = neighbours[idx]
+                if (!smoothAlong(edge, patch, beside, tolerance)) return@flatMap emptyList()
+                val on = placing.standsFor(beside)
+                val uvs = rimUvs[idx]
+                val moved = rimsMoved[idx]
+                (1 until moved.lastIndex).mapNotNull { i ->
+                    val dUv = uvs[i + 1] - uvs[i - 1]
+                    val (tx, ty) = (dUv.x / uSpan) to (dUv.y / vSpan)
+                    val len = hypot(tx, ty)
+                    if (len <= tolerance.angular) return@mapNotNull null
+                    val uv = uvs[i]
+                    val inward = ((uvMid.x - uv.x) / uSpan) * (-ty / len) + ((uvMid.y - uv.y) / vSpan) * (tx / len)
+                    val sign = if (inward < 0.0) -1.0 else 1.0
+                    val uvIn = Vec2(
+                        (uv.x + (-ty / len) * sign * uStep).coerceIn(was.knotsU.first(), was.knotsU.last()),
+                        (uv.y + (tx / len) * sign * vStep).coerceIn(was.knotsV.first(), was.knotsV.last()),
+                    )
+                    val (p, by) = moved[i]
+                    val nOld = patch.normalAt(p)
+                    val nOn = on.normal(on.parameters(p + by)).let { if ((it dot nOld) < 0.0) it * -1.0 else it }
+                    RimNormal(uv, uvIn, nOn)
+                }
+            }
+        }
+
+        private fun smoothed(g0: BSplineSurface, pinBoundary: Pinned, problem: PatchFit): BSplineSurface? {
+            val zeroTargets = problem.targets.map { (uv, _) -> uv to Vec3.ZERO }
+            var cur = g0
+            var best: BSplineSurface? = null
+            var bestErr = problem.maxNormalError(g0)
+            repeat(SETTLING) {
+                val ribbon = problem.rimNormals.map { rn ->
+                    val at = cur.point(rn.uv)
+                    val atIn = cur.point(rn.uvIn)
+                    val nCur = cur.normal(rn.uv).let { if ((it dot rn.normal) < 0.0) it * -1.0 else it }
+                    val dIn = atIn - at
+                    val corr = rn.normal * ((dIn dot nCur) - (dIn dot rn.normal))
+                    rn.uvIn to corr
+                }
+                val shifted = cur.displaced(zeroTargets + ribbon) { Vec3.ZERO }
+                val next = restoreBoundary(shifted, g0, pinBoundary)
+                val err = problem.maxNormalError(next)
+                if (problem.fits(next)) {
+                    if (err <= problem.angular) return next
+                    if (err < bestErr) {
+                        best = next
+                        bestErr = err
+                    }
+                }
+                cur = next
+            }
+            return best
+        }
+
+        private fun clampedBoundaries(s: BSplineSurface, targets: List<Pair<Vec2, Vec3>>): Pinned {
+            val u0 = s.knotsU.first()
+            val u1 = s.knotsU.last()
+            val v0 = s.knotsV.first()
+            val v1 = s.knotsV.last()
+            val epsU = (u1 - u0) * tolerance.linear
+            val epsV = (v1 - v0) * tolerance.linear
+            return Pinned(
+                s.knotsU.count { it == u0 } > s.degreeU && targets.any { abs(it.first.x - u0) <= epsU },
+                s.knotsU.count { it == u1 } > s.degreeU && targets.any { abs(it.first.x - u1) <= epsU },
+                s.knotsV.count { it == v0 } > s.degreeV && targets.any { abs(it.first.y - v0) <= epsV },
+                s.knotsV.count { it == v1 } > s.degreeV && targets.any { abs(it.first.y - v1) <= epsV },
+            )
+        }
+
+        private fun restoreBoundary(s: BSplineSurface, ref: BSplineSurface, pin: Pinned): BSplineSurface {
+            if (!pin.any) return s
+            val rows = s.net.size
+            val cols = s.net.first().size
+            val fixed = List(rows) { i ->
+                List(cols) { j ->
+                    val onBorder = (pin.uLow && i == 0) || (pin.uHigh && i == rows - 1) ||
+                        (pin.vLow && j == 0) || (pin.vHigh && j == cols - 1)
+                    if (onBorder) ref.net[i][j] else s.net[i][j]
+                }
+            }
+            return BSplineSurface(s.degreeU, s.degreeV, s.knotsU, s.knotsV, fixed, s.weights)
         }
 
         /**
@@ -399,6 +534,9 @@ private const val CROSSING_STEPS = 8
 private fun halves(knots: List<Double>, from: Double, to: Double): List<Double> =
     knots.zipWithNext().filter { (a, b) -> b > a && b > from && a < to }.map { (a, b) -> (a + b) / 2 }
 
+private fun minSpan(knots: List<Double>, from: Double, to: Double): Double =
+    knots.zipWithNext().filter { (a, b) -> b > a && b > from && a < to }.minOfOrNull { (a, b) -> b - a } ?: (to - from)
+
 /** The point of [on] nearest [p]. */
 private fun footOn(on: Surface, p: Vec3): Vec3 = on.point(on.parameters(p))
 
@@ -446,4 +584,31 @@ private fun nearestStep(rows: List<Vec3>, values: List<Double>): Vec3 {
         solved[row] = (right[row] - (row + 1 until size).sumOf { gram[row][it] * solved[it] }) / gram[row][row]
     }
     return rows.indices.fold(Vec3.ZERO) { step, i -> step + rows[i] * solved[i] }
+}
+
+private data class RimNormal(val uv: Vec2, val uvIn: Vec2, val normal: Vec3)
+
+private data class Pinned(val uLow: Boolean, val uHigh: Boolean, val vLow: Boolean, val vHigh: Boolean) {
+    val any: Boolean get() = uLow || uHigh || vLow || vHigh
+}
+
+private class PatchContext(
+    val was: BSplineSurface,
+    val baseRims: List<List<Pair<Vec3, Vec3>>>,
+    val bounds: Pair<List<Double>, List<Double>>,
+    val inside: (Vec3) -> Vec3,
+    val fit: Double,
+    val angular: Double,
+)
+
+private class PatchFit(
+    val was: BSplineSurface,
+    val targets: List<Pair<Vec2, Vec3>>,
+    val rimNormals: List<RimNormal>,
+    val fit: Double,
+    val angular: Double,
+) {
+    fun fits(s: BSplineSurface): Boolean = targets.all { (uv, by) -> s.point(uv).distanceTo(was.point(uv) + by) <= fit }
+
+    fun maxNormalError(s: BSplineSurface): Double = rimNormals.maxOf { rn -> (s.normal(rn.uv) cross rn.normal).length }
 }

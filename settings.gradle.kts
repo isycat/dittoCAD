@@ -21,7 +21,6 @@ dependencyResolutionManagement {
             content { includeGroupByRegex("""androidx\..*""") }
         }
         // What compose-lib's components depend on beyond Maven Central, as cardSTUDIO resolves them.
-        maven("https://maven.pkg.jetbrains.space/public/p/compose/dev")
         maven("https://jogamp.org/deployment/maven")
         maven("https://jitpack.io")
     }

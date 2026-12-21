@@ -47,10 +47,16 @@ internal fun shared(one: Wedge, other: Wedge): Vertex =
     listOf(one.edge.startVertex, one.edge.endVertex).first { it === other.edge.startVertex || it === other.edge.endVertex }
 
 /** Whether [chain] closes on itself: one closed edge, or its last edge runs on into its first. */
-internal fun closesOnItself(chain: List<Wedge>): Boolean = if (chain.size == 1) {
-    chain.single().edge.isClosed
-} else {
-    listOf(chain.first().edge.startVertex, chain.first().edge.endVertex).any { runOnAt(chain.last().edge, chain.first().edge, it) }
+internal fun closesOnItself(chain: List<Wedge>): Boolean = when (chain.size) {
+    1 -> chain.single().edge.isClosed
+    2 -> {
+        val (first, last) = chain.first().edge to chain.last().edge
+        first.startVertex !== first.endVertex &&
+            listOf(first.startVertex, first.endVertex).all { runOnAt(last, first, it) }
+    }
+    else -> listOf(chain.first().edge.startVertex, chain.first().edge.endVertex).any {
+        runOnAt(chain.last().edge, chain.first().edge, it)
+    }
 }
 
 /**

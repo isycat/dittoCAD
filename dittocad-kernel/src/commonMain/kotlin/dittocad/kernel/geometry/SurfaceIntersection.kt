@@ -15,6 +15,7 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.math.ulp
 
 /** How two surfaces meet. */
 sealed interface SurfaceIntersection {
@@ -55,6 +56,22 @@ fun intersect(
     going: () -> Boolean = { true },
 ): SurfaceIntersection = intersect(Meet(a, b, tolerance, region, past), null, going)
 
+/** The reach past a surface's border that a search actually looks to, clamped to [region]'s border margins. */
+private fun effectivePast(region: Aabb, past: Double?): Double? {
+    if (past == null) return null
+    val margin = region.size.length * PAST_BORDER
+    return minOf(margin, maxOf(past, margin * NEAR_JUMP))
+}
+
+/**
+ * The face-independent ask for [asked] when its search did not depend on which faces it was asked on: skips
+ * face-specific plane paths and keeps the clamped reach [effectivePast] that traces actually use.
+ */
+private fun wholeAsk(asked: Meet): Meet? = when {
+    asked.within == null || asked.region == null || asked.a is Plane || asked.b is Plane -> null
+    else -> asked.copy(within = null, past = effectivePast(asked.region, asked.past))
+}
+
 /**
  * [intersect] as [asked], its traced curves sought only where [wanted] says they may lie on the faces they are wanted
  * on: a curve of the surfaces that keeps off those faces is not found.
@@ -62,8 +79,19 @@ fun intersect(
 internal fun intersect(asked: Meet, wanted: Wanted?, going: () -> Boolean): SurfaceIntersection {
     val memory = meetings.get()
     memory[asked]?.let { return it }
+    val whole = if (wanted?.through == null && wanted?.from == null) wholeAsk(asked) else null
+    whole?.let(memory::get)?.let { return it }
     TracingWork.meetings += 1
-    return worked(asked, going, wanted).also { if (going()) memory[asked] = it }
+    var restricted = whole == null
+    val result = worked(asked, going, wanted) { restricted = true }
+    if (going()) {
+        if (whole != null && !restricted && result is SurfaceIntersection.Curves) {
+            memory[whole] = result
+        } else {
+            memory[asked] = result
+        }
+    }
+    return result
 }
 
 /**
@@ -97,7 +125,9 @@ internal fun SurfaceIntersection.onto(a: Surface, b: Surface, asA: Surface, asB:
 }
 
 /** What this thread kept of [intersect] asked so ([remember]), if it kept it: the answer asked here would give. */
-internal fun remembered(asked: Meet): SurfaceIntersection? = meetings.get()[asked]
+internal fun remembered(asked: Meet): SurfaceIntersection? = meetings.get().let { memory ->
+    memory[asked] ?: wholeAsk(asked)?.let(memory::get)
+}
 
 /** Keeps [meeting] as this thread's answer to [intersect] asked so, where it was worked out on another thread's copies of [a] and [b]. */
 internal fun remember(asked: Meet, meeting: SurfaceIntersection) {
@@ -173,18 +203,19 @@ internal class Cell(val centre: Vec3, val radius: Double, val surface: Surface, 
 /** The intersections each thread worked out lately: an edit's every step meets again the surfaces it left alone. */
 private val meetings = perThread { Recent<Meet, SurfaceIntersection>(MEETINGS_KEPT) { _, meeting -> knotsHeld(meeting) } }
 
-private const val MEETINGS_KEPT = 512
+internal const val MEETINGS_KEPT = 512
 
-private fun worked(asked: Meet, going: () -> Boolean, wanted: Wanted?): SurfaceIntersection = with(asked) {
+private fun worked(asked: Meet, going: () -> Boolean, wanted: Wanted?, onRestricted: () -> Unit = {}): SurfaceIntersection = with(asked) {
     when {
-        b is Plane && a !is Plane -> worked(copy(a = b, b = a), going, wanted)
-        a is Plane -> sweepAcross(a, b, tolerance) ?: withPlane(a, b, tolerance, region, going, past, wanted)
+        b is Plane && a !is Plane -> worked(copy(a = b, b = a), going, wanted, onRestricted)
+        a is Plane -> sweepAcross(a, b, tolerance) ?: withPlane(a, b, tolerance, region, going, past, wanted).also { onRestricted() }
         a is Cylinder && b is Cylinder -> cylinderCylinder(a, b, tolerance)
         a is Sphere && b is Sphere -> sphereSphere(a, b, tolerance)
         a is Sphere && b is Cylinder -> cylinderSphere(b, a, tolerance)
         a is Cylinder && b is Sphere -> cylinderSphere(a, b, tolerance)
         a is Pipe && b is Pipe && apart(a, b, tolerance) -> NO_CURVES
-        else -> untraced(a, b, tolerance, region, going) ?: traced(a, b, tolerance, region, going, past, wanted, ends, followedPast)
+        else -> untraced(a, b, tolerance, region, going)
+            ?: traced(a, b, tolerance, region, going, past, wanted, ends, followedPast, onRestricted)
     }
 }
 
@@ -340,11 +371,46 @@ private fun Surface.liesOnQuadric(quadric: Surface, tolerance: Tolerance, reach:
     this is BSplineSurface && liesOn(quadric, tolerance, reach)
 
 /**
- * Whether [a] is a B-spline that keeps to one side of [b], a quadric, crossing it nowhere within [region] ([keepsToOneSideOf]):
+ * Whether [a] is a B-spline or offset of one that keeps to one side of [b], crossing it nowhere within [region]:
  * where it runs on past its border by [reach], from as far out as that.
  */
-private fun beside(a: Surface, b: Surface, tolerance: Tolerance, reach: Double, region: Aabb): Boolean =
-    a is BSplineSurface && a.keepsToOneSideOf(b, tolerance, reach, region.grown(reach))
+private fun beside(a: Surface, b: Surface, tolerance: Tolerance, reach: Double, region: Aabb): Boolean = when {
+    a is BSplineSurface -> (b is Plane && hullClearOfPlane(a.hull, b, reach, tolerance)) ||
+        a.keepsToOneSideOf(b, tolerance, reach, region.grown(reach))
+    a is OffsetSurface && b is Plane -> offsetClearOfPlane(a, b, tolerance, reach, region)
+    else -> false
+}
+
+/** Whether two bounded surfaces' hulls, each grown by [reach], keep apart by more than [tolerance]. */
+private fun hullsApart(a: Surface, b: Surface, tolerance: Tolerance, reach: Double): Boolean {
+    val first = (a as? BSplineSurface)?.hull ?: (a as? OffsetSurface)?.hull ?: return false
+    val second = (b as? BSplineSurface)?.hull ?: (b as? OffsetSurface)?.hull ?: return false
+    return !first.grown(reach).overlaps(second.grown(reach), tolerance.linear)
+}
+
+/** Whether [hull] grown by [reach] lies strictly on one side of [plane] beyond [tolerance]. */
+private fun hullClearOfPlane(hull: Aabb, plane: Plane, reach: Double, tolerance: Tolerance): Boolean {
+    val n = plane.frame.z
+    val extent = (abs(n.x) * hull.size.x + abs(n.y) * hull.size.y + abs(n.z) * hull.size.z) / 2.0 + reach
+    return abs(plane.signedDistance(hull.center)) > extent + tolerance.linear
+}
+
+/** Whether [offset] keeps strictly off [plane] within [region], reaching [reach] past its border. */
+private fun offsetClearOfPlane(offset: OffsetSurface, plane: Plane, tolerance: Tolerance, reach: Double, region: Aabb): Boolean {
+    if (hullClearOfPlane(offset.hull, plane, reach, tolerance)) return true
+    val margin = abs(offset.distance) + reach
+    val shift = margin + tolerance.linear * 2.0
+    val near = region.grown(margin)
+    val n = plane.frame.z
+    val plus = Plane(Frame(plane.frame.origin + n * shift, plane.frame.x, plane.frame.y))
+    val minus = Plane(Frame(plane.frame.origin - n * shift, plane.frame.x, plane.frame.y))
+    return offset.base.keepsOff(plus, tolerance, natural = true, near) ||
+        offset.base.keepsOff(minus, tolerance, natural = false, near)
+}
+
+/** Whether [a] and [b] keep strictly apart within [region], reaching [reach] past their borders. */
+private fun apartIn(a: Surface, b: Surface, tolerance: Tolerance, reach: Double, region: Aabb): Boolean =
+    beside(a, b, tolerance, reach, region) || beside(b, a, tolerance, reach, region) || hullsApart(a, b, tolerance, reach)
 
 /** Branches traced within [region], for a pair with no closed form. */
 private fun traced(
@@ -357,21 +423,39 @@ private fun traced(
     wanted: Wanted? = null,
     ends: List<Vec3> = emptyList(),
     followedPast: Double = 0.0,
+    onRestricted: () -> Unit = {},
 ): SurfaceIntersection = when {
     region == null -> SurfaceIntersection.Unsupported("a curve with no closed form is traced only within the region where it is wanted")
     a.coincidesWith(b, tolerance, region.center) ||
         proven(past, tolerance) { a.liesOnQuadric(b, tolerance, it) || b.liesOnQuadric(a, tolerance, it) } ->
         SurfaceIntersection.Coincident
-    proven(past, tolerance) { beside(a, b, tolerance, it, region) || beside(b, a, tolerance, it, region) } -> NO_CURVES
-    else -> intersectionOrGap {
+    proven(past, tolerance) { apartIn(a, b, tolerance, it, region) } ->
+        (grazingSaddle(a, b, tolerance, region, wanted) ?: NO_CURVES).also { onRestricted() }
+    else -> tracedInRegion(a, b, tolerance, region, going, past, wanted, ends, followedPast, onRestricted)
+}
+
+private fun tracedInRegion(
+    a: Surface,
+    b: Surface,
+    tolerance: Tolerance,
+    region: Aabb,
+    going: () -> Boolean,
+    past: Double? = null,
+    wanted: Wanted? = null,
+    ends: List<Vec3> = emptyList(),
+    followedPast: Double = 0.0,
+    onRestricted: () -> Unit = {},
+): SurfaceIntersection {
+    val found = intersectionOrGap {
         val smooth = smoothPieces(a).size == 1 && smoothPieces(b).size == 1
-        smooth.takeIf { it }?.let { splineQuadricBranches(a, b, region, past) }
-            ?: wanted?.takeIf { smooth }?.let { followedAsWanted(a, b, tolerance, region, it) }
+        smooth.takeIf { it }?.let { splineQuadricBranches(a, b, region, past, going) }
+            ?: wanted?.takeIf { smooth }?.let { followedAsWanted(a, b, tolerance, region, it) }?.also { onRestricted() }
             ?: tracedBySmoothPieces(a, b, tolerance, region) { one, other, within ->
-                (if (smooth) null else splineQuadricBranches(one, other, within, past))
-                    ?: tracedBranches(one, other, within, going, past, wanted, ends, followedPast)
+                (if (smooth) null else splineQuadricBranches(one, other, within, past, going))
+                    ?: tracedBranches(one, other, within, going, past, wanted, ends, followedPast, onRestricted)
             }
     }
+    return if (found is SurfaceIntersection.Unsupported) saddleBranches(a, b, tolerance, region, wanted) ?: found else found
 }
 
 /**
@@ -1030,8 +1114,10 @@ private fun touchingLineOf(cone: Cone, other: Surface, tolerance: Tolerance, reg
     val (x, y, z) = Triple(cone.frame.x, cone.frame.y, cone.frame.z)
     val (hc, hs) = cos(line) to sin(line)
     val normal = z * h.c0 + x * ((h.c1 * hc - h.s1 * hs) / cone.slope) + y * ((h.c1 * hs + h.s1 * hc) / cone.slope)
-    val plane = Plane(Frame.fromZ(apex - normal * (2 * c / (normal dot normal)), normal.normalized()))
-    val rest = withPlane(plane, cone, tolerance, region, going) as? SurfaceIntersection.Curves ?: return null
+    val rest = normal.takeIf { it.length > tolerance.angular }
+        ?.let { Plane(Frame.fromZ(apex - it * (2 * c / (it dot it)), it.normalized())) }
+        ?.let { withPlane(it, cone, tolerance, region, going) as? SurfaceIntersection.Curves }
+        ?: return null
     // The conic lies on the cone's nappe, and on the other quadric, but where that is a cone, maybe on its other nappe:
     // a stretch of the conic is on one nappe of it all along, or it would run through its apex, which is on the line.
     val onOther = { curve: Curve -> abs(other.signedDistance(somePointOf(curve))) <= tolerance.linear }
@@ -1259,4 +1345,93 @@ private fun planeCone(plane: Plane, cone: Cone, tolerance: Tolerance): SurfaceIn
     val radius = cone.radius + cone.slope * height
     if (radius <= tolerance.linear) return NO_CURVES
     return SurfaceIntersection.Curves(listOf(Circle(Frame(cone.frame.origin + cone.frame.z * height, cone.frame.x, cone.frame.y), radius)))
+}
+
+/** The plane and smooth single-piece B-spline from [a] and [b], or null for any other pair. */
+private fun planeAndSmoothSpline(a: Surface, b: Surface): Pair<Plane, BSplineSurface>? = when {
+    a is Plane && b is BSplineSurface -> a to b
+    b is Plane && a is BSplineSurface -> b to a
+    else -> null
+}?.takeIf { (_, spline) -> smoothPieces(spline).size == 1 }
+
+/**
+ * Branches leaving an interior saddle where a plane and a smooth B-spline touch within [region]; null where no such
+ * tangent saddle lies on the plane.
+ */
+private fun saddleBranches(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb, wanted: Wanted?): SurfaceIntersection.Curves? =
+    planeAndSmoothSpline(a, b)?.let { (plane, spline) ->
+        val seeds = saddleSeeds(spline, wanted?.follow?.stops.orEmpty())
+        val saddle = seeds.firstNotNullOfOrNull { interiorSaddle(plane, spline, it, tolerance) }
+            ?.takeIf { region.contains(it, tolerance.linear) }
+        val touch = saddle?.let { Touch(a, b, it) }?.takeIf { it.directions.size >= 2 }
+        val branches = touch?.let { (outcomeOf { touchingBranches(Meeting(a, b), listOf(it), region) } as? Outcome.Done)?.value }
+        branches?.takeIf { it.isNotEmpty() }?.let { SurfaceIntersection.Curves(it, crossings = listOf(saddle)) }
+    }
+
+private fun saddleSeeds(spline: BSplineSurface, stops: List<Vec3>): List<Vec2> = buildList {
+    if (stops.isNotEmpty()) {
+        val uvs = stops.map(spline::parameters)
+        add(Vec2(uvs.sumOf { it.x } / uvs.size, uvs.sumOf { it.y } / uvs.size))
+    }
+    add(Vec2((spline.spanU.start + spline.spanU.endInclusive) / 2.0, (spline.spanV.start + spline.spanV.endInclusive) / 2.0))
+}
+
+/**
+ * Where a plane grazes a B-spline at an interior saddle within [tolerance] so [beside] would return no curves, yet the
+ * face already holds at least two distinct exact crossing stops on its boundary: follows the saddle's branches and keeps
+ * those closing the crossing stops so adjacent cuts do not terminate inside the plane.
+ */
+private fun grazingSaddle(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb, wanted: Wanted?): SurfaceIntersection.Curves? {
+    val stops = wanted?.follow?.stops ?: return null
+    val (plane, spline) = planeAndSmoothSpline(a, b) ?: return null
+    val exact = minOf(tolerance.linear, Tolerance.DEFAULT.linear)
+    val crossing = stops.filter { abs(plane.signedDistance(it)) <= exact && abs(spline.signedDistance(it)) <= exact }
+    val parted = crossing.size >= 2 && crossing.maxOf { p -> crossing.maxOf { q -> p.distanceTo(q) } } > tolerance.linear
+    val all = if (parted) saddleBranches(a, b, tolerance, region, wanted) else null
+    val kept = all?.curves?.filter { curve -> crossing.any { s -> curve.point(curve.parameter(s)).distanceTo(s) <= tolerance.linear } }
+    return kept?.takeIf { it.size >= 2 && it.size % 2 == 0 }?.let { SurfaceIntersection.Curves(it, crossings = all.crossings) }
+}
+
+/**
+ * An interior tangent point where [plane] meets [spline] with vanishing gradient of the plane height along the spline,
+ * found by Newton steps from [seed]; null where no stationary point lies on the plane within [tolerance].
+ */
+private fun interiorSaddle(plane: Plane, spline: BSplineSurface, seed: Vec2, tolerance: Tolerance): Vec3? {
+    val (u0, u1) = spline.spanU.start to spline.spanU.endInclusive
+    val (v0, v1) = spline.spanV.start to spline.spanV.endInclusive
+    val z = plane.frame.z
+    var u = seed.x.coerceIn(u0, u1)
+    var v = seed.y.coerceIn(v0, v1)
+    var prevNorm = Double.POSITIVE_INFINITY
+    while (true) {
+        val at = spline.curved(Vec2(u, v))
+        val fu = at.du dot z
+        val fv = at.dv dot z
+        val norm = hypot(fu, fv)
+        val step = if (norm.isFinite()) saddleStep(at, z, fu, fv) else null
+        if (step == null) break
+        val nextU = (u - step.x).coerceIn(u0, u1)
+        val nextV = (v - step.y).coerceIn(v0, v1)
+        val settled = abs(nextU - u) <= maxOf(abs(u).ulp, (u1 - u0) * Tolerance.DEFAULT.angular) &&
+            abs(nextV - v) <= maxOf(abs(v).ulp, (v1 - v0) * Tolerance.DEFAULT.angular)
+        u = nextU
+        v = nextV
+        if (settled || norm >= prevNorm) break
+        prevNorm = norm
+    }
+    val uv = Vec2(u, v)
+    val point = spline.point(uv)
+    val parallel = (spline.normal(uv) cross z).length <= tolerance.angular
+    return point.takeIf { abs(plane.signedDistance(it)) <= tolerance.linear && parallel }
+}
+
+private fun saddleStep(at: BSplineSurface.Curved, z: Vec3, fu: Double, fv: Double): Vec2? {
+    val fuu = at.duu dot z
+    val fuv = at.duv dot z
+    val fvv = at.dvv dot z
+    val det = fuu * fvv - fuv * fuv
+    if (det == 0.0) return null
+    val du = (fvv * fu - fuv * fv) / det
+    val dv = (-fuv * fu + fuu * fv) / det
+    return Vec2(du, dv).takeIf { du.isFinite() && dv.isFinite() }
 }

@@ -142,7 +142,8 @@ internal class PieceFans(
             val x = maxOf(columns[c] - p.x, 0.0, p.x - columns[c + AXES])
             val y = maxOf(columns[c + 1] - p.y, 0.0, p.y - columns[c + AXES + 1])
             val z = maxOf(columns[c + 2] - p.z, 0.0, p.z - columns[c + AXES + 2])
-            if (sqrt(x * x + y * y + z * z) - columns[c + COLUMN_REACH] < enough) near = near or (1L shl column)
+            val reach = enough + columns[c + COLUMN_REACH]
+            if (reach > 0.0 && x * x + y * y + z * z < reach * reach) near = near or (1L shl column)
         }
         return near
     }
@@ -165,7 +166,10 @@ internal class PieceFans(
         val dx = numbers[k + AT] - p.x
         val dy = numbers[k + AT + 1] - p.y
         val dz = numbers[k + AT + 2] - p.z
-        val far = sqrt(dx * dx + dy * dy + dz * dz) - numbers[k + REACH_AT]
+        val d2 = dx * dx + dy * dy + dz * dz
+        val reach = numbers[k + REACH_AT]
+        val bound = enough + reach
+        val far = if (!nx.isNaN() && bound >= 0.0 && d2 >= bound * bound) enough else sqrt(d2) - reach
         if (nx.isNaN() || far >= enough) return far
         // Asked of tens of millions of points by a collision search: worked out in numbers alone.
         val ny = numbers[k + NORMAL + 1]

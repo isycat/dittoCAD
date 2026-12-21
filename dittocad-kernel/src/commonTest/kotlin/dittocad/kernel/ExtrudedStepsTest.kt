@@ -44,6 +44,18 @@ class ExtrudedStepsTest {
     }
 
     @Test
+    fun afterTheWallPassesThroughTheBlankOnlyTheTwoSidesRemain() {
+        val part = blank()
+        val picked = part.faces.single { it.surface is BSplineSurface }
+        val step = ExtrudedSteps(part, picked, fit)
+        val cut = assertNotNull(step.moved(-1.5))
+        assertNull(cut.faceCalled(picked.name))
+        // Each end is a triangle of height one, spanning from the cut's normal at x = 0.5 to x = 3.
+        assertNear(height * 2.5, checkedProperties(cut).volume)
+        assertEquals(2, cut.shells.size)
+    }
+
+    @Test
     fun offsetAreaUsesLengthAndTurningAngle() {
         val part = blank()
         val picked = part.faces.single { it.surface is BSplineSurface }
@@ -61,16 +73,18 @@ class ExtrudedStepsTest {
     fun onlyTheEndFacesAreAskedFor() {
         val part = blank()
         val picked = part.faces.single { it.surface is BSplineSurface }
-        fun reads(count: Int): Int {
+        fun reads(count: Int, by: Double): Int {
             val others = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (100.0 * it), "far$it").faces }
             val group = Body(part.faces + others)
             var seen = 0
             val change = ExtrudedSteps(group, picked, fit) { edge -> group.facesOn(edge).also { seen++ } }
-            val made = assertNotNull(change.moved(distance))
+            val made = assertNotNull(change.moved(by))
             assertSame(others.last(), made.faceCalled(others.last().name))
             return seen
         }
-        assertEquals(2, reads(10))
-        assertEquals(2, reads(1000))
+        listOf(distance, -1.5).forEach { by ->
+            assertEquals(2, reads(10, by))
+            assertEquals(2, reads(1000, by))
+        }
     }
 }

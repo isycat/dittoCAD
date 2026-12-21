@@ -91,13 +91,18 @@ internal class ShiftMove(
     private fun slidesAlong(face: Face, edge: Edge): Boolean = face.surface.runsAlong(along, tolerance, edge.midpoint)
 
     /**
-     * A face of [faces] made anew with one of them it runs into along its length, where there is such a pair: a round
-     * before a patch where rounds meet, which takes its corners from the rounds.
+     * A face of [faces] already made anew in [done] with one of them it runs into along its length, where there is
+     * such a pair: a round before a patch where rounds meet, which takes its corners from the rounds, and a round
+     * rolled on another round at this corner before the one it rolls on, so the pair does not depend on face order.
      */
-    private fun touching(faces: List<Face>): Pair<Face, Face>? = faces.filter { it.name in rounds }.sortedBy {
-        rounds.getValue(it.name) is BlendPatchAnew
-    }.firstNotNullOfOrNull { round ->
-        faces.firstOrNull { it !== round && rounds.getValue(round.name).touches(it) }?.let { round to it }
+    private fun touching(done: Map<FaceName, RoundAnew.Made>, faces: List<Face>): Pair<Face, Face>? {
+        val madeHere = faces.filter { it.name in done }
+        return madeHere.sortedWith(
+            compareBy<Face> { rounds.getValue(it.name) is BlendPatchAnew }
+                .thenBy { round -> madeHere.any { other -> other !== round && rounds.getValue(other.name).touches(round) } },
+        ).firstNotNullOfOrNull { round ->
+            faces.firstOrNull { it !== round && rounds.getValue(round.name).touches(it) }?.let { round to it }
+        }
     }
 
     override val flips: Boolean get() = true
@@ -135,7 +140,7 @@ internal class ShiftMove(
         val placed = patch?.let { done[it.name]?.footNear(p, surfaceWith(done, it)) } ?: ballFoot(done, faces, p)
             ?: parting(done, faces, p)?.let { (line, other) -> crossing(line, surfaceWith(done, other), p) }
         if (placed != null) return placed
-        touching(faces)?.let { return onRound(done, it, faces, p) }
+        touching(done, faces)?.let { return onRound(done, it, faces, p) }
         return if (faces.any(::carries)) p + by else faces.firstNotNullOfOrNull { done[it.name] }?.let { p + it.gone(p) }
     }
 
@@ -170,7 +175,11 @@ internal class ShiftMove(
         val made = done[round.name] ?: return null
         val on = surfaceWith(done, beside)
         val rest = faces.filter { it !== round && it !== beside }
-        val other = rest.filter { smoothAt(round, it, p) }.firstNotNullOfOrNull { spineWith(done, it) }
+        // A round rolled on another round ends on its own smooth neighbour, not on a support wall the inner round rolls on.
+        val besideRound = rounds[beside.name]
+        val other = rest.filter { smoothAt(round, it, p) && besideRound?.touches(it) != true }
+            .firstNotNullOfOrNull { spineWith(done, it) }
+            ?: rest.filter { smoothAt(round, it, p) }.firstNotNullOfOrNull { spineWith(done, it) }
         val foot = made.footNear(p, on, other)
         val across = rest.singleOrNull()?.takeIf { other == null && !smoothAt(round, it, p) }
         return across?.let { crossingAlong(made.spine, on, surfaceWith(done, it), foot) } ?: foot
@@ -237,7 +246,8 @@ internal class ShiftMove(
      */
     override fun smooth(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Curve {
         val staying = listOf(a, b).filterNot(::carries)
-        val anew = touching(listOf(a, b))?.let { (round, beside) -> made.getValue(round.name).touching(edge, beside, surfaceOf(beside)) }
+        val anew = touching(made, listOf(a, b))
+            ?.let { (round, beside) -> made.getValue(round.name).touching(edge, beside, surfaceOf(beside)) }
             ?: listOf(a, b).firstOrNull { it.name in rounds }?.let { ended(edge, made.getValue(it.name), a, b) }
         return when {
             anew != null -> anew
@@ -259,16 +269,26 @@ internal class ShiftMove(
 
     /** The middle line of [face] with the faces [done] made anew: never asking for one not among them. */
     private fun spineWith(done: Map<FaceName, RoundAnew.Made>, face: Face): Curve? =
-        done[face.name]?.spine ?: axisOf(surfaceWith(done, face))
+        done[face.name]?.spine ?: axisOf(surfaceWith(done, face)) ?: writtenSpine(face)
 
     private fun axisOf(surface: Surface): Curve? = when (surface) {
         is Cylinder -> Line(surface.frame.origin, surface.frame.z)
         is Torus -> Circle(surface.frame.copy(), surface.major)
+        is Pipe -> surface.spine
         else -> null
     }
 
+    /** The middle line of a staying B-spline round written as a cylinder or torus. */
+    private fun writtenSpine(face: Face): Curve? =
+        if (carries(face) || face.surface !is BSplineSurface) null else writtenRound(face)?.let(::axisOf)
+
     /** Whether [a] and [b] run smoothly into each other at [p], a point of both. */
     private fun smoothAt(a: Face, b: Face, p: Vec3): Boolean = a.normalAt(p).distanceTo(b.normalAt(p)) <= SMOOTH
+
+    private fun fitFor(face: Face, edge: Edge): Double {
+        val stray = if (face.name !in rounds && !carries(face) && face.surface is BSplineSurface) face.strays[edge] ?: 0.0 else 0.0
+        return if (stray <= LOOSEST_FIT) maxOf(tolerance.linear, stray) else tolerance.linear
+    }
 
     /**
      * The curve of [edge] where a round made [anew] ends smoothly beside a face it does not run between, one of [a] and
@@ -278,7 +298,7 @@ internal class ShiftMove(
         val other = listOf(a, b).first { made[it.name] !== anew }
         val lies = { curve: Curve ->
             listOf(edge.start, (edge.start + edge.end) / 2, edge.end).map(curve::point).all { at ->
-                listOf(a, b).all { abs(surfaceOf(it).signedDistance(at)) <= tolerance.linear }
+                listOf(a, b).all { abs(surfaceOf(it).signedDistance(at)) <= fitFor(it, edge) }
             }
         }
         // A round left as it was beside one made anew parts from it where its middle line touches the new one's.
@@ -303,21 +323,21 @@ internal class ShiftMove(
         return curve
     }
 
-    private companion object {
+    internal companion object {
         /** How far apart two unit normals may be at a point for their faces to run smoothly into each other there. */
         const val SMOOTH = 1e-4
 
         /** In how many steps the lines of the rounds at a ball's corner are brought to where they meet. */
-        const val MEETING_STEPS = 60
+        private const val MEETING_STEPS = 60
 
         // Newton steps along a line to where a surface crosses it.
-        const val CROSSING_STEPS = 8
+        private const val CROSSING_STEPS = 8
 
         // How far along a round's middle line, in millimetres, the search for where a face crosses it takes its first stride.
-        const val SECANT = 0.01
+        private const val SECANT = 0.01
 
         // How many strides, each twice the last, that search takes: past them a crossing is metres off.
-        const val CROSSING_STRIDES = 24
+        private const val CROSSING_STRIDES = 24
     }
 }
 
@@ -468,7 +488,7 @@ private class Remaking(
 }
 
 /** Whether [round] runs smoothly into [other] along [edge] and along its own length there, not across its end. */
-private fun lengthwise(edge: Edge, round: Face, other: Face, tolerance: Tolerance): Boolean {
+internal fun lengthwise(edge: Edge, round: Face, other: Face, tolerance: Tolerance): Boolean {
     if (!smoothAlong(edge, round, other, tolerance)) return false
     val uv = round.surface.parameters(edge.midpoint)
     val runs = when (val surface = round.surface) {
@@ -487,7 +507,9 @@ private fun lengthwise(edge: Edge, round: Face, other: Face, tolerance: Toleranc
  * a file's edges between them lie off it as loosely as the file fits them.
  */
 internal fun bySurface(faces: List<Face>, tolerance: Tolerance): List<List<Face>> = faces.fold(emptyList()) { groups, face ->
-    val at = groups.indexOfFirst { it.first().surface.coincidesWith(face.surface, tolerance, pointOn(face)) }
+    val at = groups.indexOfFirst {
+        it.first().surface == face.surface || it.first().surface.coincidesWith(face.surface, tolerance, pointOn(face))
+    }
     if (at < 0) groups.plusElement(listOf(face)) else groups.mapIndexed { index, group -> if (index == at) group + face else group }
 }
 

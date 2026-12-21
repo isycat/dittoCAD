@@ -357,7 +357,7 @@ internal class RollingBall(
     fun requireRoom(
         ended: Set<Edge> = emptySet(),
         handed: Set<Vertex> = emptySet(),
-        endsAt: Map<Vertex, Vec3> = emptyMap(),
+        endsAt: Map<Vertex, List<Vec3>> = emptyMap(),
         smooth: (Edge) -> Boolean = { false },
     ) {
         val ends = setOf(edge.startVertex, edge.endVertex)
@@ -390,7 +390,7 @@ internal class RollingBall(
      * runs along, lies anywhere the ball rolls: one of its ends does, or the edge passes the ball at the blended edge's
      * middle.
      */
-    private fun liesWhereRolled(other: Edge, handed: Set<Vertex>, endsAt: Map<Vertex, Vec3>): Boolean {
+    private fun liesWhereRolled(other: Edge, handed: Set<Vertex>, endsAt: Map<Vertex, List<Vec3>>): Boolean {
         if (listOf(other.startVertex, other.endVertex).any { rolledOver(it.position, handed, endsAt) }) return true
         val passing = other.parameterOf(middle)
         return passing > other.start && passing < other.end && rolledOver(other.curve.point(passing), handed, endsAt)
@@ -441,23 +441,43 @@ internal class RollingBall(
      * handed on stops where the corner ends the ball, by where it touches the faces there ([endsAt]): a corner ball sets
      * it back from the corner, short of where the ball would reach an edge below the corner.
      */
-    private fun rolledOver(p: Vec3, handed: Set<Vertex>, endsAt: Map<Vertex, Vec3>): Boolean {
+    private fun rolledOver(p: Vec3, handed: Set<Vertex>, endsAt: Map<Vertex, List<Vec3>>): Boolean {
         if (edge.isClosed) return true
         val at = { q: Vec3 -> path.parameter(q) }
-        val endOf = { corner: Vertex -> at(endsAt[corner] ?: corner.position) }
-        val (from, to, middle) = Triple(endOf(edge.startVertex), endOf(edge.endVertex), at(this.middle))
-        val margin = size / maxOf(path.derivative(middle).length, tolerance.linear)
-        val (atStart, atEnd) = listOf(edge.startVertex, edge.endVertex).map { if (it in handed || it in vanishing) 0.0 else margin }
+        val mid = at(this.middle)
+        val margin = size / maxOf(path.derivative(mid).length, tolerance.linear)
         val period = path.period
-            ?: return if (from <= to) at(p) in from - atStart..to + atEnd else at(p) in to - atEnd..from + atStart
-        // Round a closed path the stretch is the way from one end to the other that the edge runs, from its start past its
-        // middle: where the corners end the ball short of the edge's own ends, as on an edge shorter than their set-backs,
-        // the ends so given may both lie before its middle.
+        if (period == null) return rolledOverOpen(p, margin, handed, endsAt)
         val (start, end) = at(edge.startVertex.position) to at(edge.endVertex.position)
-        val forward = wrapped(middle - start, 0.0, period) <= wrapped(end - start, 0.0, period)
+        val forward = wrapped(mid - start, 0.0, period) <= wrapped(end - start, 0.0, period)
+        val endOf = { corner: Vertex ->
+            val pts = endsAt[corner].orEmpty()
+            if (pts.isNotEmpty()) at(pts.reduce(Vec3::plus) / pts.size.toDouble()) else at(corner.position)
+        }
+        val (from, to) = endOf(edge.startVertex) to endOf(edge.endVertex)
+        val (atStart, atEnd) = listOf(edge.startVertex, edge.endVertex).map {
+            if (it in handed || it in vanishing || it in endsAt) 0.0 else margin
+        }
         val (low, high) = if (forward) from to to else to to from
         val (before, after) = if (forward) atStart to atEnd else atEnd to atStart
         return wrapped(at(p) - low, -before, period) <= wrapped(high - low, 0.0, period) + after
+    }
+
+    private fun rolledOverOpen(p: Vec3, margin: Double, handed: Set<Vertex>, endsAt: Map<Vertex, List<Vec3>>): Boolean {
+        val forward = path.parameter(edge.startVertex.position) <= path.parameter(edge.endVertex.position)
+        val low = openLimit(if (forward) edge.startVertex else edge.endVertex, true, margin, handed, endsAt)
+        val high = openLimit(if (forward) edge.endVertex else edge.startVertex, false, margin, handed, endsAt)
+        return path.parameter(p) in low..high
+    }
+
+    private fun openLimit(corner: Vertex, low: Boolean, margin: Double, handed: Set<Vertex>, endsAt: Map<Vertex, List<Vec3>>): Double {
+        val pts = endsAt[corner].orEmpty()
+        return when {
+            pts.isNotEmpty() && corner in handed -> pts.map(path::parameter).average()
+            pts.isNotEmpty() -> if (low) pts.minOf(path::parameter) else pts.maxOf(path::parameter)
+            corner in handed || corner in vanishing -> path.parameter(corner.position)
+            else -> path.parameter(corner.position) + if (low) -margin else margin
+        }
     }
 
     private fun closedEdge(curve: Curve): Edge {

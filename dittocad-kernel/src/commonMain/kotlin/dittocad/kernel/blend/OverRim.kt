@@ -28,8 +28,10 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.over
 import dittocad.kernel.topology.withLoops
 import dittocad.numbers.Message
 import kotlin.math.PI
@@ -101,9 +103,73 @@ internal class OverRoll(val edge: Edge, uses: List<Pair<Face, Coedge>>, over: Ov
             (meeting as? SurfaceIntersection.Curves)?.curves.orEmpty()
                 .minByOrNull { it.point(it.parameter(nearCentre)).distanceTo(nearCentre) }
                 ?.takeIf { it.point(it.parameter(nearCentre)).distanceTo(nearCentre) <= size }
+                ?: fittedPath()
                 ?: noRoll("no path holds its centre a radius from both", middle)
         }
     }
+
+    /**
+     * The centre path along [rim] when surface intersection cannot trace it: at each rim parameter `t`, the ball centre
+     * in the rim's normal plane at distance [size] from the rim and on [offset], found by Newton's steps from the tangent
+     * plane guess ([centreThrough]), with its exact derivative along `v × n` where `v = c - q` and `n` is [offset]'s normal.
+     */
+    private fun fittedPath(): Curve? = outcomeOf {
+        val low = minOf(rim.start, rim.end)
+        val high = maxOf(rim.start, rim.end)
+        val stateAt = { t: Double ->
+            val q = rim.curve.point(t)
+            val dc = rim.curve.derivative(t)
+            val speed = dc.length
+            val d = dc / speed
+            val guess = centreThrough(q, d)
+            val u = (guess - q).normalized()
+            val w = d cross u
+            val onRing = { theta: Double -> q + (u * kotlin.math.cos(theta) + w * kotlin.math.sin(theta)) * size }
+            val ringTan = { theta: Double -> (-u * kotlin.math.sin(theta) + w * kotlin.math.cos(theta)) * size }
+            val theta = newton(
+                0.0,
+                { a -> offset.signedDistance(onRing(a)) },
+                { a -> onRing(a).let { p -> offset.normal(offset.parameters(p)) } dot ringTan(a) },
+                tolerance,
+            ) ?: noRoll("no path holds its centre a radius from both", q)
+            val c = onRing(theta)
+            val v = c - q
+            val n = offset.normal(offset.parameters(c))
+            val dir = v cross n
+            val rate = dir dot d
+            if (abs(rate) <= tolerance.angular) noRoll("no path holds its centre a radius from both", q)
+            val scale = speed * (1.0 - (v dot rim.curve.curvature(t))) / rate
+            c to (dir * scale)
+        }
+        val spline = hermiteThrough({ stateAt(it).first }, { stateAt(it).second }, low, high, tolerance.linear)
+        val (s0, v0) = stateAt(low)
+        val (s1, v1) = stateAt(high)
+        val w0 = spline.knots[spline.degree + 1] - low
+        val w1 = high - spline.knots[spline.knots.size - spline.degree - 2]
+        val a0 = (spline.points[2] - spline.points[1] * 2.0 + spline.points[0]) * (6.0 / (w0 * w0))
+        val last = spline.points.lastIndex
+        val a1 = (spline.points[last - 2] - spline.points[last - 1] * 2.0 + spline.points[last]) * (6.0 / (w1 * w1))
+        val pad0 = minOf(size / v0.length, if (a0.length > tolerance.linear) v0.length / (2.0 * a0.length) else Double.POSITIVE_INFINITY)
+        val pad1 = minOf(size / v1.length, if (a1.length > tolerance.linear) v1.length / (2.0 * a1.length) else Double.POSITIVE_INFINITY)
+        val t0 = low - pad0
+        val t1 = high + pad1
+        val third = 1.0 / spline.degree.toDouble()
+        val twoThirds = 2.0 * third
+        val beforePts = listOf(
+            s0 - v0 * pad0 + a0 * (pad0 * pad0 * 0.5),
+            s0 - v0 * (pad0 * twoThirds) + a0 * (pad0 * pad0 / 6.0),
+            s0 - v0 * (pad0 * third),
+        )
+        val afterPts = listOf(
+            s1 + v1 * (pad1 * third),
+            s1 + v1 * (pad1 * twoThirds) + a1 * (pad1 * pad1 / 6.0),
+            s1 + v1 * pad1 + a1 * (pad1 * pad1 * 0.5),
+        )
+        val innerKnots = spline.knots.subList(spline.degree + 1, spline.knots.size - spline.degree - 1)
+        val newKnots = List(spline.degree + 1) { t0 } + List(spline.degree) { low } + innerKnots +
+            List(spline.degree) { high } + List(spline.degree + 1) { t1 }
+        dittocad.kernel.geometry.BSplineCurve(spline.degree, newKnots, beforePts + spline.points + afterPts)
+    }.orNull()
 
     val floorContact: Curve = footOf(path, floor.surface, tolerance)
 
@@ -175,6 +241,7 @@ internal class OverRims private constructor(
     val edges: List<Edge>,
     private val split: Splitting,
     private val radius: Double,
+    private val name: String,
     private val tolerance: Tolerance,
 ) {
     val body: Body = split.body
@@ -200,6 +267,11 @@ internal class OverRims private constructor(
     val taken: Map<Face, Set<Edge>> = over.entries.groupBy({ it.value.wall }, { setOf(it.key, it.value.rim) })
         .mapValues { (_, sets) -> sets.flatten().toSet() }
 
+    private val stoppedOnWall = LinkedHashMap<Face, MutableSet<Edge>>()
+
+    /** All edges of [face] taken by the rolled-over fillet, including wall-side edges shared with stopped end caps. */
+    fun takenOn(face: Face): Set<Edge> = taken[face].orEmpty() + stoppedOnWall[face].orEmpty()
+
     private val joints = LinkedHashMap<Vertex, Joint?>()
 
     /**
@@ -223,12 +295,14 @@ internal class OverRims private constructor(
             vertex in split.handovers -> handedOver(vertex, here)
             vertex in split.caps -> capped(vertex, rolls.getValue(here.single()))
             here.size == 2 -> metOverRims(vertex, rolls.getValue(here[0]), rolls.getValue(here[1]))
-            else -> cutBySide(vertex, rolls.getValue(here.single())) ?: fail(
-                FailureKind.UNSUPPORTED_GEOMETRY,
-                "a fillet rolling over the top of a wall ending at this corner is not built yet",
-                listOf(vertex.position),
-                rolls.getValue(here.first()).let { listOf(it.floor.name, it.wall.name) },
-            )
+            else -> cutBySide(vertex, rolls.getValue(here.single()))
+                ?: stoppedSide(vertex, rolls.getValue(here.single()))
+                ?: fail(
+                    FailureKind.UNSUPPORTED_GEOMETRY,
+                    "a fillet rolling over the top of a wall ending at this corner is not built yet",
+                    listOf(vertex.position),
+                    rolls.getValue(here.first()).let { listOf(it.floor.name, it.wall.name) },
+                )
         }
     }
 
@@ -262,6 +336,76 @@ internal class OverRims private constructor(
             blendEnds = mapOf(roll.edge to listOf(end)),
             gone = setOf(up),
         )
+    }
+
+    /**
+     * Where a stretch rolled over a rim ends at a corner where [roll]'s wall runs on smoothly into a third face not
+     * filleted: capped by the plane through [vertex], the rim's end `top` along the straight wall seam `up`, and the
+     * floor contact `onFloor` of the ball at `top`. `up` stays on the third face and bounds the cap, while it is taken
+     * from the covered wall.
+     */
+    private fun stoppedSide(vertex: Vertex, roll: OverRoll): Joint? {
+        val (side, up, top) = smoothWallSeam(vertex, roll) ?: return null
+        val centre = outcomeOf { roll.centreAt(top.position) }.orNull()
+        val onFloorPos = centre?.let { roll.floor.surface.point(roll.floor.surface.parameters(it)) }
+        val plane = onFloorPos?.let { stoppedPlane(vertex, roll, top.position, it) } ?: return null
+        val onFloor = Vertex(onFloorPos)
+        val cap = stoppedCapEdge(roll.surfaceOver(listOf(checkNotNull(centre), roll.nearCentre)), plane, onFloor, top, vertex.position)
+        val floorEdge = stoppedFloorEdge(roll.floor.surface, plane, onFloor, vertex)
+        return if (cap != null && floorEdge != null) {
+            val capName = FaceName(listOf(roll.floor, roll.wall, side).map { it.name.value }.sorted().joinToString("|", "$name[", "].end"))
+            val capFace = Face(plane, true, listOf(closedLoop(listOf(cap, floorEdge, up), plane, true)), capName)
+            stoppedOnWall.getOrPut(roll.wall) { LinkedHashSet() }.add(up)
+            Joint(
+                contacts = mapOf((roll.edge to roll.floor) to onFloor, (roll.edge to roll.wall) to top),
+                links = mapOf(roll.floor to listOf(floorEdge)),
+                blendEnds = mapOf(roll.edge to listOf(cap)),
+                corners = listOf(capFace),
+            )
+        } else {
+            null
+        }
+    }
+
+    private fun smoothWallSeam(vertex: Vertex, roll: OverRoll): Triple<Face, Edge, Vertex>? {
+        val faces = body.facesAt[vertex].orEmpty()
+        val side = faces.singleOrNull { it !== roll.floor && it !== roll.wall }
+            ?.takeIf { faces.size == CORNER_FACES && touchingAt(roll.wall, it, vertex.position, radius, tolerance.over(body)) }
+            ?: return null
+        val up = body.edgesEnding(vertex).singleOrNull { edge ->
+            body.usesOf[edge].orEmpty().map { it.first }.let { roll.wall in it && side in it }
+        }?.takeIf { it.curve is Line } ?: return null
+        val top = (if (up.startVertex === vertex) up.endVertex else up.startVertex)
+            .takeIf { it === roll.rim.startVertex || it === roll.rim.endVertex }
+        return top?.let { Triple(side, up, it) }
+    }
+
+    private fun stoppedPlane(vertex: Vertex, roll: OverRoll, top: Vec3, onFloor: Vec3): Plane? {
+        val raw = (top - vertex.position) cross (onFloor - vertex.position)
+        if (raw.length <= tolerance.linear * tolerance.linear) return null
+        val into = if (vertex === roll.edge.startVertex) {
+            roll.edge.curve.derivative(roll.edge.start).normalized()
+        } else {
+            -roll.edge.curve.derivative(roll.edge.end).normalized()
+        }
+        val outward = raw.normalized().let { if ((it dot into) > 0.0) -it else it }
+        return Plane(Frame.fromZ(vertex.position, outward))
+    }
+
+    private fun stoppedCapEdge(surface: Surface, plane: Plane, onFloor: Vertex, top: Vertex, near: Vec3): Edge? = when (surface) {
+        is Pipe -> pipePlaneSection(surface, plane, onFloor, top, tolerance)
+        else -> outcomeOf {
+            sectionNear(surface, plane, top.position, radius, tolerance, listOf(onFloor.position, top.position))
+        }.orNull()?.let { along(it, onFloor, top, near) }
+    }
+
+    private fun stoppedFloorEdge(floorSurface: Surface, plane: Plane, onFloor: Vertex, vertex: Vertex): Edge? = if (floorSurface is Plane) {
+        segment(onFloor, vertex)
+    } else {
+        val mid = (onFloor.position + vertex.position) * 0.5
+        outcomeOf {
+            sectionNear(floorSurface, plane, vertex.position, radius, tolerance, listOf(onFloor.position, vertex.position))
+        }.orNull()?.let { along(it, onFloor, vertex, mid) }
     }
 
     /**
@@ -433,7 +577,7 @@ internal class OverRims private constructor(
             val found = edges.distinct().flatMap { edge -> reaches(body, edge, radius, name, tolerance) }
             if (found.isEmpty()) return null
             return Splitting(body, found, radius, tolerance).let { split ->
-                OverRims(edges.flatMap(split::piecesOf), split, radius, tolerance)
+                OverRims(edges.flatMap(split::piecesOf), split, radius, name, tolerance)
             }
         }
 

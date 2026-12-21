@@ -236,18 +236,27 @@ internal class Basis(val degree: Int, knots: List<Double>) {
      */
     fun stretchesNear(t: Double): List<Pair<Int, Double>> = stretches.near(t, reach)
 
+    private var lastSpan = degree
+
     /**
      * The piece [t] lies in, as the index of the knot it starts at; a parameter outside the domain is in the nearest.
      * A knot is in the piece it starts, or with [before] in the piece it ends: the two differ in their derivatives.
      */
     fun span(t: Double, before: Boolean = false): Int {
         if (t >= to) return lastPiece
+        val s = lastSpan
+        if (s in degree..lastPiece) {
+            val lo = knots[s]
+            val hi = knots[s + 1]
+            if (if (before) t > lo && t <= hi else t >= lo && t < hi) return s
+        }
         var low = degree
         var high = count
         while (high - low > 1) {
             val middle = (low + high) / 2
             if (knots[middle] < t || (!before && knots[middle] == t)) low = middle else high = middle
         }
+        lastSpan = low
         return low
     }
 
@@ -273,14 +282,14 @@ internal class Basis(val degree: Int, knots: List<Double>) {
      */
     fun fill(t: Double, order: Int, before: Boolean, into: DoubleArray, at: Int): Int {
         val size = (order + 1) * width
-        val thread = evaluatingThread()
-        val known = kept?.takeIf { it.owner === thread && it.t == t && it.before == before && it.size >= size }
-        if (known != null) {
-            known.values.copyInto(into, at, 0, size)
-            return known.span
+        val existing = kept
+        if (existing != null && existing.matches(t, before, size)) {
+            existing.values.copyInto(into, at, 0, size)
+            return existing.span
         }
         val span = worked(t, order, before, into, at)
         if (t == seenT && before == seenBefore) {
+            val thread = evaluatingThread()
             (kept?.takeIf { it.owner === thread } ?: KeptFunctions(thread).also { kept = it }).keep(t, before, span).from(into, at, size)
         }
         seenT = t
@@ -303,6 +312,7 @@ internal class Basis(val degree: Int, knots: List<Double>) {
     private fun worked(t: Double, order: Int, before: Boolean, into: DoubleArray, at: Int): Int {
         BasisWork.filled++
         val span = span(t, before)
+        if (order <= 2 && workedLowDegree(t, order, span, into, at)) return span
         val derived = minOf(order, degree)
         into.fill(0.0, at, at + (order + 1) * width)
         into[at] = 1.0
@@ -323,6 +333,114 @@ internal class Basis(val degree: Int, knots: List<Double>) {
             for (q in degree - d + 1..degree) raise(into, at + d * width, q, span)
         }
         return span
+    }
+
+    private fun workedLowDegree(t: Double, order: Int, span: Int, into: DoubleArray, at: Int): Boolean = when (degree) {
+        1 -> {
+            workedDegree1(t, order, span, into, at)
+            true
+        }
+        2 -> {
+            workedDegree2(t, order, span, into, at)
+            true
+        }
+        DERIVED -> {
+            workedDegree3(t, order, span, into, at)
+            true
+        }
+        else -> false
+    }
+
+    private fun workedDegree1(t: Double, order: Int, span: Int, into: DoubleArray, at: Int) {
+        val inv1 = overGaps[knots.size + span]
+        into[at] = (knots[span + 1] - t) * inv1
+        into[at + 1] = (t - knots[span]) * inv1
+        if (order >= 1) {
+            val d1 = at + width
+            into[d1] = -inv1
+            into[d1 + 1] = inv1
+            if (order >= 2) {
+                val d2 = d1 + width
+                into[d2] = 0.0
+                into[d2 + 1] = 0.0
+            }
+        }
+    }
+
+    private fun workedDegree2(t: Double, order: Int, span: Int, into: DoubleArray, at: Int) {
+        val n = knots.size
+        val k0 = knots[span - 1]
+        val k1 = knots[span]
+        val k2 = knots[span + 1]
+        val k3 = knots[span + 2]
+        val inv1 = overGaps[n + span]
+        val inv20 = overGaps[2 * n + span - 1]
+        val inv21 = overGaps[2 * n + span]
+        val s0 = (k2 - t) * inv1 * inv20
+        val s1 = (t - k1) * inv1 * inv21
+        into[at] = (k2 - t) * s0
+        into[at + 1] = (t - k0) * s0 + (k3 - t) * s1
+        into[at + 2] = (t - k1) * s1
+        if (order >= 1) {
+            val d1 = at + width
+            val two = 2.0
+            into[d1] = -two * s0
+            into[d1 + 1] = two * (s0 - s1)
+            into[d1 + 2] = two * s1
+            if (order >= 2) {
+                val d2 = d1 + width
+                val d20 = two * inv1 * inv20
+                val d21 = two * inv1 * inv21
+                into[d2] = d20
+                into[d2 + 1] = -(d20 + d21)
+                into[d2 + 2] = d21
+            }
+        }
+    }
+
+    private fun workedDegree3(t: Double, order: Int, span: Int, into: DoubleArray, at: Int) {
+        val n = knots.size
+        val step3 = degree
+        val k0 = knots[span - 2]
+        val k1 = knots[span - 1]
+        val k2 = knots[span]
+        val k3 = knots[span + 1]
+        val k4 = knots[span + 2]
+        val k5 = knots[span + step3]
+        val inv1 = overGaps[n + span]
+        val inv20 = overGaps[2 * n + span - 1]
+        val inv21 = overGaps[2 * n + span]
+        val inv30 = overGaps[step3 * n + span - 2]
+        val inv31 = overGaps[step3 * n + span - 1]
+        val inv32 = overGaps[step3 * n + span]
+        val q0 = (k3 - t) * inv1 * inv20
+        val q1 = (t - k2) * inv1 * inv21
+        val r0 = (k3 - t) * q0 * inv30
+        val r1 = ((t - k1) * q0 + (k4 - t) * q1) * inv31
+        val r2 = (t - k2) * q1 * inv32
+        into[at] = (k3 - t) * r0
+        into[at + 1] = (t - k0) * r0 + (k4 - t) * r1
+        into[at + 2] = (t - k1) * r1 + (k5 - t) * r2
+        into[at + step3] = (t - k2) * r2
+        if (order >= 1) {
+            val d1 = at + width
+            val scale1 = degree.toDouble()
+            into[d1] = -scale1 * r0
+            into[d1 + 1] = scale1 * (r0 - r1)
+            into[d1 + 2] = scale1 * (r1 - r2)
+            into[d1 + step3] = scale1 * r2
+            if (order >= 2) {
+                val d2 = d1 + width
+                val scale2 = (degree * (degree - 1)).toDouble()
+                val p0 = scale2 * q0 * inv30
+                val p1 = scale2 * (q0 - q1) * inv31
+                val p2 = scale2 * q1 * inv32
+                into[d2] = p0
+                into[d2 + 1] = -(p0 + p1)
+                into[d2 + 2] = p1 - p2
+                into[d2 + step3] = p2
+            }
+        }
     }
 
     /** The q functions of degree `q - 1` at [row] of [values] become the q + 1 derivatives of those of degree [q], last first. */
@@ -361,6 +479,9 @@ private class KeptFunctions(val owner: Any) {
         private set
 
     /** Keeps the functions at [t], of the piece [span], on its side [before]; [from] says where they stand. */
+    fun matches(t: Double, before: Boolean, size: Int): Boolean =
+        this.t == t && this.before == before && this.size >= size && owner === evaluatingThread()
+
     fun keep(t: Double, before: Boolean, span: Int): KeptFunctions = apply {
         this.t = t
         this.before = before
@@ -1576,6 +1697,7 @@ data class BSplineSurface(
         val w = sums[WEIGHT]
         val wu = sums[ALONG_U + WEIGHT]
         val wv = sums[ALONG_V + WEIGHT]
+        val framed = if (!beforeU && !beforeV) kept.keeping(u, v) else null
         for (k in 0 until AXES) {
             val p = sums[k] / w
             val du = (sums[ALONG_U + k] - p * wu) / w
@@ -1583,6 +1705,11 @@ data class BSplineSurface(
             into[CurvedAt.POINT + k] = p
             into[CurvedAt.ALONG_U + k] = du
             into[CurvedAt.ALONG_V + k] = dv
+            if (framed != null) {
+                framed[Framed.POINT + k] = p
+                framed[Framed.ALONG_U + k] = du
+                framed[Framed.ALONG_V + k] = dv
+            }
             into[CurvedAt.UU + k] = (sums.sumAt(2, 0, k) - du * (2.0 * wu) - p * sums.weight(2, 0)) / w
             into[CurvedAt.UV + k] = (sums.sumAt(1, 1, k) - du * wv - dv * wu - p * sums.weight(1, 1)) / w
             into[CurvedAt.VV + k] = (sums.sumAt(0, 2, k) - dv * (2.0 * wv) - p * sums.weight(0, 2)) / w
@@ -1591,7 +1718,7 @@ data class BSplineSurface(
 
     /** The larger of the two principal curvatures at [uv], whichever way each bends. */
     internal fun curvature(uv: Vec2): Double =
-        DoubleArray(CurvedAt.SIZE).also { curvedInto(uv.x, uv.y, it) }.let { largestCurvature(it, normal(uv)) }
+        bendScratch.get().also { curvedInto(uv.x, uv.y, it) }.let { largestCurvature(it, normal(uv)) }
 
     /**
      * What [runOnPastBorders] last made of this surface, and for how far and to what tolerance: each step of a drag of a
@@ -1639,22 +1766,6 @@ data class BSplineSurface(
     private var movedFrom: Pair<BSplineSurface, Transform>? = null
 
     /**
-     * [distanceHessian]'s form along [along], `aᵀ H a`, worked number by number: a point's every step onto a curve two
-     * surfaces meet in asks it of both, and the matrices, pairs and lists each made were most of the garbage a collision
-     * search's traces left. Past a side, where [hessian] measures the bend, that measure's form.
-     */
-    internal fun distanceBendAlong(p: Vec3, along: Vec3): Double {
-        val uv = parameters(p)
-        val at = bendScratch.get().also { curvedInto(uv.x, uv.y, it) }
-        val normal = normal(uv)
-        val offset = Vec3(p.x - at[CurvedAt.POINT], p.y - at[CurvedAt.POINT + 1], p.z - at[CurvedAt.POINT + 2])
-        val pastU = periodU == null && (uv.x <= spanU.start || uv.x >= spanU.endInclusive)
-        val pastV = uv.y <= spanV.start || uv.y >= spanV.endInclusive
-        if ((pastU || pastV) && standsSideways(offset, normal, p)) return hessian(p).form(along)
-        return distanceBendAlong(at, normal, offset dot normal, along)
-    }
-
-    /**
      * The gradient of the signed distance at [p]: the normal at the nearest point, and past a border more. Out there the
      * nearest point runs along the border as [p] moves, and the normal it carries turns with it: by that turn, over how
      * far [p] lies out along the surface's slope, the distance changes besides. Given [near], the nearest of a point
@@ -1662,31 +1773,8 @@ data class BSplineSurface(
      * measured about a point ([hessian]), the whole surface never searched again. Given [uv], the nearest's parameters
      * as they were just asked for, it is taken there.
      */
-    internal fun distanceGradient(p: Vec3, near: Vec2? = null, uv: Vec2 = near?.let { searchedFrom(p, it) } ?: parameters(p)): Vec3 {
-        val pastU = periodU == null && (uv.x <= spanU.start || uv.x >= spanU.endInclusive)
-        val pastV = uv.y <= spanV.start || uv.y >= spanV.endInclusive
-        if (pastU == pastV) return normal(uv)
-        val at = DoubleArray(CurvedAt.SIZE).also { curvedInto(uv.x, uv.y, it) }
-        val du = at.vectorAt(CurvedAt.ALONG_U)
-        val dv = at.vectorAt(CurvedAt.ALONG_V)
-        val cross = du cross dv
-        if (cross.length == 0.0) return normal(uv)
-        val normal = cross.normalized()
-        val along = if (pastU) dv else du
-        val bend = at.vectorAt(if (pastU) CurvedAt.VV else CurvedAt.UU)
-        val across = if (pastU) du else dv
-        val mixed = at.vectorAt(CurvedAt.UV)
-        val offset = Vec3(p.x - at[CurvedAt.POINT], p.y - at[CurvedAt.POINT + 1], p.z - at[CurvedAt.POINT + 2])
-        val e = along dot along
-        val f = along dot across
-        val g = across dot across
-        val a = offset dot along
-        val b = offset dot across
-        val inAlong = (g * a - f * b) / (e * g - f * f)
-        val inAcross = (e * b - f * a) / (e * g - f * f)
-        val turned = -(inAlong * (normal dot bend) + inAcross * (normal dot mixed))
-        return normal + along * (turned / (e - (offset dot bend)))
-    }
+    internal fun distanceGradient(p: Vec3, near: Vec2? = null, uv: Vec2 = near?.let { searchedFrom(p, it) } ?: parameters(p)): Vec3 =
+        borderGradient(this, p, uv)
 
     /** The parameters its columns close over, where every row of the net ends at the point it starts from. */
     override val periodV: Double? by lazy {
@@ -1703,7 +1791,11 @@ data class BSplineSurface(
      * kept before it is let go, so what is asked next is evaluated as it would have been; unless told to [keep] it, as
      * [point] keeps it, for a point that is asked about next.
      */
-    internal fun framed(u: Double, v: Double, into: DoubleArray, keep: Boolean = false) {
+    internal fun framed(u: Double, v: Double, into: DoubleArray, keep: Boolean = false, secondOrder: Boolean = false) {
+        if (secondOrder) {
+            curvedInto(u, v, into)
+            return
+        }
         if (keep) {
             evaluate(u, v).copyInto(into, endIndex = Framed.SIZE)
             return
@@ -1739,10 +1831,14 @@ data class BSplineSurface(
      * The surface at its spread of parameters and what is laid out round them ([SpreadShape]), read once of its shape
      * and shared with its copies ([shapeRead]), evaluated on a copy of its own that no search is made on.
      */
+    private var spreadHeld: SpreadShape? = null
+
     private val spread: SpreadShape
-        get() = shapeRead.spread ?: copy().let { clean ->
-            SpreadShape(basisU, basisV) { uv -> clean.evaluated(uv, beforeU = false, beforeV = false) }
-        }.also { shapeRead.spread = it }
+        get() = spreadHeld ?: (
+            shapeRead.spread ?: copy().let { clean ->
+                SpreadShape(basisU, basisV) { uv -> clean.evaluated(uv, beforeU = false, beforeV = false) }
+            }.also { shapeRead.spread = it }
+            ).also { spreadHeld = it }
 
     /** The surface at the [i]-th of its spread of parameters along u and the [j]-th along v, kept once worked out. */
     private fun spreadAt(i: Int, j: Int): Value = spread.valueAt(i, j)
@@ -1755,20 +1851,33 @@ data class BSplineSurface(
      */
     private fun nearestSeed(p: Vec3): Seed {
         val across = basisV.pieces.size
+        if (basisU.pieces.size == 1 && across == 1) {
+            return seedIn(0, 0, p).let { Seed(it.first, maxOf(it.second - coverOf(0, 0), 0.0), 0, 0) }
+        }
         var nearest = Double.POSITIVE_INFINITY
+        var bestAt = -1
+        var bestUv: Vec2? = null
         val weighed = seedsWeighed.get().also { it.clear() }
         val piece = checkNotNull(
             pieceTree.nearestByGap(p) { at, gap ->
-                // Its seed is needed only where it is the nearest yet: the clearance is worked out after.
-                seedLeast(at, p, nearest).also {
-                    weighed.add(at, gap, coverOf(at / across, at % across), it, nearest)
-                    nearest = minOf(nearest, it)
+                val dist = if (highU && highV) {
+                    spread.rows.least(at, p, nearest)
+                } else {
+                    seedIn(at / across, at % across, p, nearest).also {
+                        if (it.second < nearest) {
+                            bestAt = at
+                            bestUv = it.first
+                        }
+                    }.second
                 }
+                weighed.add(at, gap, coverOf(at / across, at % across), dist, nearest)
+                nearest = minOf(nearest, dist)
+                dist
             },
         )
-        // The clearance, the same whichever order the pieces were weighed in.
         val clearance = clearOf(nearest, weighed) { at, ceiling -> seedLeast(at, p, ceiling) }
-        return Seed(seedIn(piece / across, piece % across, p).first, maxOf(clearance, 0.0), piece / across, piece % across)
+        val uv = bestUv.takeIf { piece == bestAt } ?: seedIn(piece / across, piece % across, p).first
+        return Seed(uv, maxOf(clearance, 0.0), piece / across, piece % across)
     }
 
     /** Whether a piece of the surface may turn more often between its ends than the spread of a low degree's points sees. */
@@ -1816,16 +1925,19 @@ data class BSplineSurface(
      * where none comes within [ceiling], one no nearer than that. A piece straight one way is searched along the lines
      * between its ends that way, which are the surface's own.
      */
-    private fun seedIn(a: Int, b: Int, p: Vec3, ceiling: Double = Double.POSITIVE_INFINITY): Pair<Vec2, Double> = when {
-        basisV.degree == 1 -> basisV.endsOf(b).let { (low, high) ->
-            basisU.samplesOf(a).nearestLine(p, { spreadAt(it, low).point }) { spreadAt(it, high).point }
-                .let { i -> onLine(seed(i, low), seed(i, high), p) }
+    private fun seedIn(a: Int, b: Int, p: Vec3, ceiling: Double = Double.POSITIVE_INFINITY): Pair<Vec2, Double> {
+        val sp = spread
+        return when {
+            basisV.degree == 1 -> basisV.endsOf(b).let { (low, high) ->
+                basisU.samplesOf(a).nearestLine(p, { sp.valueAt(it, low).point }) { sp.valueAt(it, high).point }
+                    .let { i -> onLine(seed(i, low), seed(i, high), p) }
+            }
+            basisU.degree == 1 -> basisU.endsOf(a).let { (low, high) ->
+                basisV.samplesOf(b).nearestLine(p, { sp.valueAt(low, it).point }) { sp.valueAt(high, it).point }
+                    .let { j -> onLine(seed(low, j), seed(high, j), p) }
+            }
+            else -> sp.rows.nearest(a * basisV.pieces.size + b, p, ceiling)
         }
-        basisU.degree == 1 -> basisU.endsOf(a).let { (low, high) ->
-            basisV.samplesOf(b).nearestLine(p, { spreadAt(low, it).point }) { spreadAt(high, it).point }
-                .let { j -> onLine(seed(low, j), seed(high, j), p) }
-        }
-        else -> spread.rows.nearest(a * basisV.pieces.size + b, p, ceiling)
     }
 
     /** How far [seedIn] finds the nearest of piece [at], `[a * pieces along v + b]`, lies: most pieces of most surfaces without a pair or point made. */
@@ -1865,7 +1977,7 @@ data class BSplineSurface(
      */
     internal fun clearance(p: Vec3): Double = found(p).clear
 
-    private fun found(p: Vec3): FoundNearest = last.of(p) ?: nearest(p).also(last::keep)
+    private fun found(p: Vec3, hint: Vec2? = null): FoundNearest = last.of(p) ?: nearest(p, hint).also(last::keep)
 
     /** How many nearest points have been searched for from the whole spread: the work [parametersNear] spares. */
     internal val searches: Long get() = searched.count
@@ -1874,23 +1986,47 @@ data class BSplineSurface(
 
     /**
      * The parameters of [p], searched for first from [near], as a point beside it along an edge has them: where that
-     * comes to a point of the surface [within] of [p], that is taken, and the spread is not read. A file's edge lies off
-     * its face by up to its writer's fit, and a sheet of the surface nearer still than that is the same place at that
-     * fit. Else as [parameters] finds them. Those found from [near] are [kept] as the point's own, asked for next.
+     * comes to a point of the surface [within] of [p], that is taken, and the spread is not read. When [hint] is true,
+     * [near] only hints the starting point of the full search.
      */
-    internal fun parametersNear(p: Vec3, near: Vec2, within: Double, kept: Boolean = true): Vec2 =
+    internal fun parametersNear(p: Vec3, near: Vec2, within: Double, kept: Boolean = true, hint: Boolean = false): Vec2 = if (hint) {
+        settledNear?.takeIf { it.first == p }?.second ?: found(p, near).uv
+    } else {
         searchedFrom(p, near).takeIf { point(it).distanceTo(p) <= within }?.also { if (kept) settledNear = p to it } ?: found(p).uv
+    }
+
+    /**
+     * The parameters of the nearest point to [p] where the surface comes within [within] of [p], searched from [hint]
+     * first; null where no piece of the surface lies that near [p].
+     */
+    internal fun parametersWithin(p: Vec3, within: Double, hint: Vec2? = null): Vec2? {
+        settledNear?.takeIf { it.first == p }?.let { return it.second }
+        last.of(p)?.let { return it.uv }
+        val first = hint?.takeIf { !highDegree }?.let {
+            stillWanted()
+            searched.add()
+            searchedFrom(p, it)
+        }
+        val gap = first?.let { steppings.settledGap(it.x, it.y) { point(it).distanceTo(p) } } ?: Double.POSITIVE_INFINITY
+        return when {
+            gap <= Tolerance.DEFAULT.linear -> FoundNearest(p, checkNotNull(first), 0.0).also(last::keep).uv
+            gap <= within -> FoundNearest(p, fromDips(p, checkNotNull(first) to gap, emptyList()), 0.0).also(last::keep).uv
+            pieceTree.holding(p, within).isEmpty() -> null
+            else -> found(p, hint).uv
+        }
+    }
 
     /**
      * The nearest searched for from the nearest of the spread, and where that is further than nothing could lie, from
      * every other of the spread that may lie nearer still ([dips]): a wall that doubles back holds a nearest on each of
      * its turns, and the spread's nearest may stand on the wrong one.
      */
-    private fun nearest(p: Vec3): FoundNearest {
+    private fun nearest(p: Vec3, hint: Vec2? = null): FoundNearest {
         stillWanted()
         searched.add()
         val seed = nearestSeed(p)
-        val first = searchedFrom(p, seed.uv)
+        val start = if (hint != null && point(hint).distanceTo(p) <= point(seed.uv).distanceTo(p)) hint else seed.uv
+        val first = searchedFrom(p, start)
         val gap = steppings.settledGap(first.x, first.y) { point(first).distanceTo(p) }
         val nearest = if (gap <= seed.clear + Tolerance.DEFAULT.linear) first else fromDips(p, first to gap, others(p, seed, first))
         return FoundNearest(p, nearest, seed.clear)
@@ -2059,14 +2195,17 @@ data class BSplineSurface(
      */
     private fun searchedFrom(p: Vec3, start: Vec2): Vec2 {
         // A surface smooth throughout, as most of a file's are, has one piece to search: no lists made for it.
-        val alone = searchU.stretches.size == 1 && searchV.stretches.size == 1 && !(closedU && nearSeam(start.x))
+        // Across a smooth closed seam, settled() wraps automatically whenever within() reaches the seam; only a creased
+        // seam needs an upfront search from the opposite side.
+        val creasedSeam = closedU && seamTurns && nearSeam(start.x)
+        val alone = searchU.stretches.size == 1 && searchV.stretches.size == 1 && !creasedSeam
         if (alone && basisU.reaches(start.x) && basisV.reaches(start.y)) {
             val u = offRestU(WHOLE, start.x.coerceIn(basisU.from, basisU.to))
             val v = offRestV(WHOLE, start.y.coerceIn(basisV.from, basisV.to))
             return settled(p, WHOLE, within(WHOLE, p, u, v), MAX_HOPS)
         }
         val alongU = searchU.near(start.x) + when {
-            !closedU -> emptyList()
+            !closedU || !seamTurns -> emptyList()
             start.x - basisU.from <= basisU.reach -> listOf(searchU.stretches.lastIndex to basisU.to)
             basisU.to - start.x <= basisU.reach -> listOf(0 to basisU.from)
             else -> emptyList()
@@ -2278,26 +2417,10 @@ data class BSplineSurface(
 
     private val piecesOnce: Lazy<List<BSplineSurface>> = lazy {
         val (alongU, alongV) = basisU.slices(turnsAlongU()) to basisV.slices(transposed().turnsAlongU())
-        if (parted !== this) {
-            parted.smoothPieces
-        } else if (alongU.size == 1 && alongV.size == 1) {
-            listOf(this)
-        } else {
-            alongU.flatMap { (inU, row) ->
-                alongV.map { (inV, column) ->
-                    val (rows, columns) = (row until row + inU.size - degreeU - 1) to (column until column + inV.size - degreeV - 1)
-                    BSplineSurface(
-                        degreeU,
-                        degreeV,
-                        inU,
-                        inV,
-                        net.slice(rows).map {
-                            it.slice(columns)
-                        },
-                        weights?.slice(rows)?.map { it.slice(columns) },
-                    )
-                }
-            }
+        when {
+            parted !== this -> parted.smoothPieces
+            alongU.size == 1 && alongV.size == 1 -> listOf(this)
+            else -> slicedIntoPieces(alongU, alongV)
         }
     }
 
@@ -2350,29 +2473,8 @@ data class BSplineSurface(
         } else {
             val middle = (basisU.from + basisU.to) / 2
             val at = basisU.breaks.drop(1).dropLast(1).minByOrNull { abs(it - middle) } ?: middle
-            (basisU.multiplicity(at) until degreeU).fold(this) { surface, _ -> surface.withKnotAlongU(at) }
+            (basisU.multiplicity(at) until degreeU).fold(this) { surface, _ -> surface.withKnotAlongU(at, surface.basisU.inserting(at)) }
         }
-    }
-
-    /** The same surface with one more knot at [t] along u: its rows of control points remade, in their weights' space. */
-    private fun withKnotAlongU(t: Double): BSplineSurface {
-        val lifted = net.indices.map { i -> net[i].indices.map { j -> (weights?.get(i)?.get(j) ?: 1.0).let { net[i][j] * it to it } } }
-        val remade = basisU.inserting(t).mapIndexed { i, share ->
-            val (here, before) = lifted.getOrNull(i).takeIf { share > 0.0 } to lifted.getOrNull(i - 1).takeIf { share < 1.0 }
-            when {
-                before == null -> checkNotNull(here)
-                here == null -> before
-                else -> here.zip(before) { (p, w), (q, x) -> p * share + q * (1.0 - share) to w * share + x * (1.0 - share) }
-            }
-        }
-        return BSplineSurface(
-            degreeU,
-            degreeV,
-            (knotsU + t).sorted(),
-            knotsV,
-            remade.map { row -> row.map { (p, w) -> p / w } },
-            weights?.let { remade.map { row -> row.map { it.second } } },
-        )
     }
 
     /** The parameters where the surface's pieces meet along u, the span's ends among them. */
@@ -2417,8 +2519,12 @@ data class BSplineSurface(
     internal fun piecesMet(origin: Vec3, direction: Vec3, length: Double, margin: Double): List<Pair<Vec2, Vec2>> =
         pieceTree.meeting(origin, direction, length, margin).map(::pieceAt)
 
+    @Volatile
+    private var movedSpreadKept: MovedSpread? = null
+
     /** The surface's spread of points moved along its normal, as an offset's are, searched through [pieceTree] ([MovedSpread]). */
-    internal val movedSpread: MovedSpread get() = MovedSpread(pieceTree, basisU, basisV, ::spreadAt)
+    internal val movedSpread: MovedSpread
+        get() = movedSpreadKept ?: MovedSpread(pieceTree, basisU, basisV, ::spreadAt).also { movedSpreadKept = it }
 
     private fun pieceAt(at: Int): Pair<Vec2, Vec2> {
         val (i, j) = basisU.pieces[at / basisV.pieces.size] to basisV.pieces[at % basisV.pieces.size]
@@ -2472,7 +2578,7 @@ internal class Matrix2(val a: Double, val b: Double, val c: Double, val d: Doubl
  */
 private inline fun IntRange.nearestLine(p: Vec3, from: (Int) -> Vec3, to: (Int) -> Vec3): Int {
     var nearest = first
-    var least = Double.POSITIVE_INFINITY
+    var leastSq = Double.POSITIVE_INFINITY
     for (k in this) {
         val start = from(k)
         val end = to(k)
@@ -2485,9 +2591,9 @@ private inline fun IntRange.nearestLine(p: Vec3, from: (Int) -> Vec3, to: (Int) 
         val gapX = start.x + x * along - p.x
         val gapY = start.y + y * along - p.y
         val gapZ = start.z + z * along - p.z
-        val distance = sqrt(gapX * gapX + gapY * gapY + gapZ * gapZ)
-        if (distance < least) {
-            least = distance
+        val distSq = gapX * gapX + gapY * gapY + gapZ * gapZ
+        if (distSq < leastSq) {
+            leastSq = distSq
             nearest = k
         }
     }
@@ -3061,8 +3167,8 @@ private class KeptLevel {
 
     /** Into [sums] from [at], the row sums at [v] that [key] names where this thread keeps them: whether it does. */
     fun read(sums: DoubleArray, v: Double, key: Int, at: Int): Boolean {
-        val thread = evaluatingThread()
-        val known = level?.takeIf { it.owner === thread && it.v == v && it.key == key } ?: return false
+        val known = level ?: return false
+        if (known.v != v || known.key != key || known.owner !== evaluatingThread()) return false
         known.rows.copyInto(sums, at)
         return true
     }
@@ -3096,26 +3202,364 @@ private class WeightedNet(net: List<List<Vec3>>, weights: List<List<Double>>?, p
      * Summed whole for each derivative, the net was read six times over.
      */
     fun rows(sums: DoubleArray, first: Int, inV: Int, rows: Int, order: Int) {
+        val weights = ws
+        if (weights == null) {
+            rowsUnweighted(sums, first, inV, rows, order)
+            return
+        }
+        when (order) {
+            1 -> rowsOrder1(sums, weights, first, inV, rows)
+            2 -> rowsOrder2(sums, weights, first, inV, rows)
+            else -> rowsGeneral(sums, first, inV, rows, order)
+        }
+    }
+
+    private fun rowsOrder1(sums: DoubleArray, weights: DoubleArray, first: Int, inV: Int, rows: Int) {
+        val strideV = degreeV + 1
+        val rowStride = 2 * HOMOGENEOUS
+        for (i in 0..degreeU) {
+            val start = first + i * columns
+            val o0 = rows + i * rowStride
+            val o1 = o0 + HOMOGENEOUS
+            var x0 = 0.0
+            var y0 = 0.0
+            var z0 = 0.0
+            var w0 = 0.0
+            var x1 = 0.0
+            var y1 = 0.0
+            var z1 = 0.0
+            var w1 = 0.0
+            for (j in 0..degreeV) {
+                val idx = start + j
+                val x = xs[idx]
+                val y = ys[idx]
+                val z = zs[idx]
+                val w = weights[idx]
+                val n0 = sums[inV + j]
+                val n1 = sums[inV + strideV + j]
+                x0 += x * n0
+                y0 += y * n0
+                z0 += z * n0
+                w0 += w * n0
+                x1 += x * n1
+                y1 += y * n1
+                z1 += z * n1
+                w1 += w * n1
+            }
+            sums.writeHomogeneous(o0, x0, y0, z0, w0)
+            sums.writeHomogeneous(o1, x1, y1, z1, w1)
+        }
+    }
+
+    private fun rowsOrder2(sums: DoubleArray, weights: DoubleArray, first: Int, inV: Int, rows: Int) {
+        val strideV = degreeV + 1
+        val rowStride = DERIVED * HOMOGENEOUS
+        for (i in 0..degreeU) {
+            val start = first + i * columns
+            val o0 = rows + i * rowStride
+            val o1 = o0 + HOMOGENEOUS
+            val o2 = o1 + HOMOGENEOUS
+            var x0 = 0.0
+            var y0 = 0.0
+            var z0 = 0.0
+            var w0 = 0.0
+            var x1 = 0.0
+            var y1 = 0.0
+            var z1 = 0.0
+            var w1 = 0.0
+            var x2 = 0.0
+            var y2 = 0.0
+            var z2 = 0.0
+            var w2 = 0.0
+            for (j in 0..degreeV) {
+                val idx = start + j
+                val x = xs[idx]
+                val y = ys[idx]
+                val z = zs[idx]
+                val w = weights[idx]
+                val n0 = sums[inV + j]
+                val n1 = sums[inV + strideV + j]
+                val n2 = sums[inV + 2 * strideV + j]
+                x0 += x * n0
+                y0 += y * n0
+                z0 += z * n0
+                w0 += w * n0
+                x1 += x * n1
+                y1 += y * n1
+                z1 += z * n1
+                w1 += w * n1
+                x2 += x * n2
+                y2 += y * n2
+                z2 += z * n2
+                w2 += w * n2
+            }
+            sums.writeHomogeneous(o0, x0, y0, z0, w0)
+            sums.writeHomogeneous(o1, x1, y1, z1, w1)
+            sums.writeHomogeneous(o2, x2, y2, z2, w2)
+        }
+    }
+
+    private fun rowsGeneral(sums: DoubleArray, first: Int, inV: Int, rows: Int, order: Int) {
+        val strideV = degreeV + 1
         for (i in 0..degreeU) {
             for (alongV in 0..order) {
                 row(
                     sums,
                     rows + (i * (order + 1) + alongV) * HOMOGENEOUS,
                     first + i * columns,
-                    inV + alongV * (degreeV + 1),
+                    inV + alongV * strideV,
                 )
             }
         }
     }
 
+    private fun rowsUnweighted(sums: DoubleArray, first: Int, inV: Int, rows: Int, order: Int) {
+        when (order) {
+            1 -> rowsUnweightedOrder1(sums, first, inV, rows)
+            2 -> rowsUnweightedOrder2(sums, first, inV, rows)
+            else -> rowsGeneral(sums, first, inV, rows, order)
+        }
+    }
+
+    private fun rowsUnweightedOrder1(sums: DoubleArray, first: Int, inV: Int, rows: Int) {
+        val strideV = degreeV + 1
+        val rowStride = 2 * HOMOGENEOUS
+        for (i in 0..degreeU) {
+            val start = first + i * columns
+            val o0 = rows + i * rowStride
+            val o1 = o0 + HOMOGENEOUS
+            var x0 = 0.0
+            var y0 = 0.0
+            var z0 = 0.0
+            var w0 = 0.0
+            var x1 = 0.0
+            var y1 = 0.0
+            var z1 = 0.0
+            var w1 = 0.0
+            for (j in 0..degreeV) {
+                val idx = start + j
+                val x = xs[idx]
+                val y = ys[idx]
+                val z = zs[idx]
+                val n0 = sums[inV + j]
+                val n1 = sums[inV + strideV + j]
+                x0 += x * n0
+                y0 += y * n0
+                z0 += z * n0
+                w0 += n0
+                x1 += x * n1
+                y1 += y * n1
+                z1 += z * n1
+                w1 += n1
+            }
+            sums.writeHomogeneous(o0, x0, y0, z0, w0)
+            sums.writeHomogeneous(o1, x1, y1, z1, w1)
+        }
+    }
+
+    private fun rowsUnweightedOrder2(sums: DoubleArray, first: Int, inV: Int, rows: Int) {
+        val strideV = degreeV + 1
+        val rowStride = DERIVED * HOMOGENEOUS
+        for (i in 0..degreeU) {
+            val start = first + i * columns
+            val o0 = rows + i * rowStride
+            val o1 = o0 + HOMOGENEOUS
+            val o2 = o1 + HOMOGENEOUS
+            var x0 = 0.0
+            var y0 = 0.0
+            var z0 = 0.0
+            var w0 = 0.0
+            var x1 = 0.0
+            var y1 = 0.0
+            var z1 = 0.0
+            var w1 = 0.0
+            var x2 = 0.0
+            var y2 = 0.0
+            var z2 = 0.0
+            var w2 = 0.0
+            for (j in 0..degreeV) {
+                val idx = start + j
+                val x = xs[idx]
+                val y = ys[idx]
+                val z = zs[idx]
+                val n0 = sums[inV + j]
+                val n1 = sums[inV + strideV + j]
+                val n2 = sums[inV + 2 * strideV + j]
+                x0 += x * n0
+                y0 += y * n0
+                z0 += z * n0
+                w0 += n0
+                x1 += x * n1
+                y1 += y * n1
+                z1 += z * n1
+                w1 += n1
+                x2 += x * n2
+                y2 += y * n2
+                z2 += z * n2
+                w2 += n2
+            }
+            sums.writeHomogeneous(o0, x0, y0, z0, w0)
+            sums.writeHomogeneous(o1, x1, y1, z1, w1)
+            sums.writeHomogeneous(o2, x2, y2, z2, w2)
+        }
+    }
+
     /** The rows' sums from [rows] on summed across u under the functions [sums] holds from [inU], into the head of [sums]. */
     fun across(sums: DoubleArray, inU: Int, rows: Int, order: Int) {
+        when (order) {
+            1 -> acrossOrder1(sums, inU, rows)
+            2 -> acrossOrder2(sums, inU, rows)
+            else -> acrossGeneral(sums, inU, rows, order)
+        }
+    }
+
+    private fun acrossOrder1(sums: DoubleArray, inU: Int, rows: Int) {
+        val strideU = degreeU + 1
+        val stride = 2 * HOMOGENEOUS
+        var x00 = 0.0
+        var y00 = 0.0
+        var z00 = 0.0
+        var w00 = 0.0
+        var x01 = 0.0
+        var y01 = 0.0
+        var z01 = 0.0
+        var w01 = 0.0
+        var x10 = 0.0
+        var y10 = 0.0
+        var z10 = 0.0
+        var w10 = 0.0
+        for (i in 0..degreeU) {
+            val n0 = sums[inU + i]
+            val n1 = sums[inU + strideU + i]
+            val at0 = rows + i * stride
+            val rx0 = sums[at0]
+            val ry0 = sums[at0 + 1]
+            val rz0 = sums[at0 + 2]
+            val rw0 = sums[at0 + WEIGHT]
+            x00 += rx0 * n0
+            y00 += ry0 * n0
+            z00 += rz0 * n0
+            w00 += rw0 * n0
+            x10 += rx0 * n1
+            y10 += ry0 * n1
+            z10 += rz0 * n1
+            w10 += rw0 * n1
+            val at1 = at0 + HOMOGENEOUS
+            x01 += sums[at1] * n0
+            y01 += sums[at1 + 1] * n0
+            z01 += sums[at1 + 2] * n0
+            w01 += sums[at1 + WEIGHT] * n0
+        }
+        sums.writeHomogeneous(0, x00, y00, z00, w00)
+        sums.writeHomogeneous(HOMOGENEOUS, x01, y01, z01, w01)
+        sums.writeHomogeneous(DERIVED * HOMOGENEOUS, x10, y10, z10, w10)
+    }
+
+    private fun acrossOrder2(sums: DoubleArray, inU: Int, rows: Int) {
+        acrossOrder2AlongU(sums, inU, rows)
+        acrossOrder2HigherV(sums, inU, rows)
+    }
+
+    private fun acrossOrder2AlongU(sums: DoubleArray, inU: Int, rows: Int) {
+        val strideU = degreeU + 1
+        val stride = DERIVED * HOMOGENEOUS
+        var x00 = 0.0
+        var y00 = 0.0
+        var z00 = 0.0
+        var w00 = 0.0
+        var x10 = 0.0
+        var y10 = 0.0
+        var z10 = 0.0
+        var w10 = 0.0
+        var x20 = 0.0
+        var y20 = 0.0
+        var z20 = 0.0
+        var w20 = 0.0
+        for (i in 0..degreeU) {
+            val n0 = sums[inU + i]
+            val n1 = sums[inU + strideU + i]
+            val n2 = sums[inU + 2 * strideU + i]
+            val at0 = rows + i * stride
+            val rx0 = sums[at0]
+            val ry0 = sums[at0 + 1]
+            val rz0 = sums[at0 + 2]
+            val rw0 = sums[at0 + WEIGHT]
+            x00 += rx0 * n0
+            y00 += ry0 * n0
+            z00 += rz0 * n0
+            w00 += rw0 * n0
+            x10 += rx0 * n1
+            y10 += ry0 * n1
+            z10 += rz0 * n1
+            w10 += rw0 * n1
+            x20 += rx0 * n2
+            y20 += ry0 * n2
+            z20 += rz0 * n2
+            w20 += rw0 * n2
+        }
+        sums.writeHomogeneous(0, x00, y00, z00, w00)
+        sums.writeHomogeneous(DERIVED * HOMOGENEOUS, x10, y10, z10, w10)
+        sums.writeHomogeneous(2 * DERIVED * HOMOGENEOUS, x20, y20, z20, w20)
+    }
+
+    private fun acrossOrder2HigherV(sums: DoubleArray, inU: Int, rows: Int) {
+        val strideU = degreeU + 1
+        val stride = DERIVED * HOMOGENEOUS
+        var x01 = 0.0
+        var y01 = 0.0
+        var z01 = 0.0
+        var w01 = 0.0
+        var x11 = 0.0
+        var y11 = 0.0
+        var z11 = 0.0
+        var w11 = 0.0
+        var x02 = 0.0
+        var y02 = 0.0
+        var z02 = 0.0
+        var w02 = 0.0
+        for (i in 0..degreeU) {
+            val n0 = sums[inU + i]
+            val n1 = sums[inU + strideU + i]
+            val at1 = rows + i * stride + HOMOGENEOUS
+            val rx1 = sums[at1]
+            val ry1 = sums[at1 + 1]
+            val rz1 = sums[at1 + 2]
+            val rw1 = sums[at1 + WEIGHT]
+            x01 += rx1 * n0
+            y01 += ry1 * n0
+            z01 += rz1 * n0
+            w01 += rw1 * n0
+            x11 += rx1 * n1
+            y11 += ry1 * n1
+            z11 += rz1 * n1
+            w11 += rw1 * n1
+            val at2 = at1 + HOMOGENEOUS
+            x02 += sums[at2] * n0
+            y02 += sums[at2 + 1] * n0
+            z02 += sums[at2 + 2] * n0
+            w02 += sums[at2 + WEIGHT] * n0
+        }
+        sums.writeHomogeneous(HOMOGENEOUS, x01, y01, z01, w01)
+        sums.writeHomogeneous(2 * HOMOGENEOUS, x02, y02, z02, w02)
+        sums.writeHomogeneous((DERIVED + 1) * HOMOGENEOUS, x11, y11, z11, w11)
+    }
+
+    private fun acrossGeneral(sums: DoubleArray, inU: Int, rows: Int, order: Int) {
+        val strideU = degreeU + 1
+        val stride = (order + 1) * HOMOGENEOUS
         for (alongU in 0..order) {
             for (alongV in 0..order - alongU) {
                 val into = (alongU * DERIVED + alongV) * HOMOGENEOUS
-                across(sums, into, rows + alongV * HOMOGENEOUS, (order + 1) * HOMOGENEOUS, inU + alongU * (degreeU + 1))
+                across(sums, into, rows + alongV * HOMOGENEOUS, stride, inU + alongU * strideU)
             }
         }
+    }
+
+    private fun DoubleArray.writeHomogeneous(at: Int, x: Double, y: Double, z: Double, w: Double) {
+        this[at] = x
+        this[at + 1] = y
+        this[at + 2] = z
+        this[at + WEIGHT] = w
     }
 
     /** Into [sums] at [into], the row of the net from [start] on under the functions [sums] holds from [functions]. */
@@ -3164,5 +3608,84 @@ fun BSplineSurface.readTo(accuracy: Double): BSplineSurface = copy().also {
     it.fileAccuracy = accuracy
 }
 
+private fun BSplineSurface.slicedIntoPieces(
+    alongU: List<Pair<List<Double>, Int>>,
+    alongV: List<Pair<List<Double>, Int>>,
+): List<BSplineSurface> = alongU.flatMap { (inU, row) ->
+    alongV.map { (inV, column) ->
+        val (rows, columns) = (row until row + inU.size - degreeU - 1) to (column until column + inV.size - degreeV - 1)
+        BSplineSurface(
+            degreeU,
+            degreeV,
+            inU,
+            inV,
+            net.slice(rows).map { it.slice(columns) },
+            weights?.slice(rows)?.map { it.slice(columns) },
+        )
+    }
+}
+
+private fun BSplineSurface.withKnotAlongU(t: Double, shares: List<Double>): BSplineSurface {
+    val lifted = net.indices.map { i -> net[i].indices.map { j -> (weights?.get(i)?.get(j) ?: 1.0).let { net[i][j] * it to it } } }
+    val remade = shares.mapIndexed { i, share ->
+        val (here, before) = lifted.getOrNull(i).takeIf { share > 0.0 } to lifted.getOrNull(i - 1).takeIf { share < 1.0 }
+        when {
+            before == null -> checkNotNull(here)
+            here == null -> before
+            else -> here.zip(before) { (p, w), (q, x) -> p * share + q * (1.0 - share) to w * share + x * (1.0 - share) }
+        }
+    }
+    return BSplineSurface(
+        degreeU,
+        degreeV,
+        (knotsU + t).sorted(),
+        knotsV,
+        remade.map { row -> row.map { (p, w) -> p / w } },
+        weights?.let { remade.map { row -> row.map { it.second } } },
+    )
+}
+
 /** Whether this is [other] run on past its borders, or both are one surface run on. */
 internal fun BSplineSurface.runsOn(other: BSplineSurface): Boolean = ranOnFrom.let { it != null && (it == other || it == other.ranOnFrom) }
+
+/**
+ * [distanceHessian]'s form along [along], `aᵀ H a`, worked number by number: a point's every step onto a curve two
+ * surfaces meet in asks it of both, and the matrices, pairs and lists each made were most of the garbage a collision
+ * search's traces left. Past a side, where [hessian] measures the bend, that measure's form.
+ */
+internal fun BSplineSurface.distanceBendAlong(p: Vec3, along: Vec3): Double {
+    val uv = parameters(p)
+    val at = bendScratch.get().also { framed(uv.x, uv.y, it, secondOrder = true) }
+    val normal = normal(uv)
+    val offset = Vec3(p.x - at[CurvedAt.POINT], p.y - at[CurvedAt.POINT + 1], p.z - at[CurvedAt.POINT + 2])
+    val pastU = periodU == null && (uv.x <= spanU.start || uv.x >= spanU.endInclusive)
+    val pastV = uv.y <= spanV.start || uv.y >= spanV.endInclusive
+    if ((pastU || pastV) && standsSideways(offset, normal, p)) return hessian(p).form(along)
+    return distanceBendAlong(at, normal, offset dot normal, along)
+}
+
+private fun borderGradient(surface: BSplineSurface, p: Vec3, uv: Vec2): Vec3 {
+    val pastU = surface.periodU == null && (uv.x <= surface.spanU.start || uv.x >= surface.spanU.endInclusive)
+    val pastV = uv.y <= surface.spanV.start || uv.y >= surface.spanV.endInclusive
+    if (pastU == pastV) return surface.normal(uv)
+    val at = bendScratch.get().also { surface.framed(uv.x, uv.y, it, secondOrder = true) }
+    val du = at.vectorAt(CurvedAt.ALONG_U)
+    val dv = at.vectorAt(CurvedAt.ALONG_V)
+    val cross = du cross dv
+    if (cross.length == 0.0) return surface.normal(uv)
+    val normal = cross.normalized()
+    val along = if (pastU) dv else du
+    val bend = at.vectorAt(if (pastU) CurvedAt.VV else CurvedAt.UU)
+    val across = if (pastU) du else dv
+    val mixed = at.vectorAt(CurvedAt.UV)
+    val offset = Vec3(p.x - at[CurvedAt.POINT], p.y - at[CurvedAt.POINT + 1], p.z - at[CurvedAt.POINT + 2])
+    val e = along dot along
+    val f = along dot across
+    val g = across dot across
+    val a = offset dot along
+    val b = offset dot across
+    val inAlong = (g * a - f * b) / (e * g - f * f)
+    val inAcross = (e * b - f * a) / (e * g - f * f)
+    val turned = -(inAlong * (normal dot bend) + inAcross * (normal dot mixed))
+    return normal + along * (turned / (e - (offset dot bend)))
+}

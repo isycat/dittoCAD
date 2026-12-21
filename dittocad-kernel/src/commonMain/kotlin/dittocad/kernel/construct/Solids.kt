@@ -114,6 +114,21 @@ object Solids {
     }
 
     /**
+     * A solid lofted through [sections] in order: planar [Profile]s placed on frames and an optional apex [LoftSection.Point]
+     * at either end. Consecutive coaxial circles produce exact cylinders or cones, coplanar straight segments exact planes,
+     * and general shapes clamped tensor-product B-spline surfaces (ruled when [ruled], smooth otherwise, with optional
+     * end tangencies [startEnd] and [finishEnd]).
+     */
+    fun loft(
+        sections: List<LoftSection>,
+        name: String,
+        ruled: Boolean = false,
+        startEnd: LoftEnd = LoftEnd.Free,
+        finishEnd: LoftEnd = LoftEnd.Free,
+        tolerance: Tolerance = Tolerance.DEFAULT,
+    ): Outcome<Body> = Lofts.loft(sections, name, ruled, startEnd, finishEnd, tolerance)
+
+    /**
      * [profile], drawn in [frame]'s xy plane, carried along [path] and kept square to it: along a line it moves straight,
      * round an arc it turns about the arc's axis. The path starts on the profile's plane, square to it, to either side,
      * and each piece leaves as the last arrived. An open path is closed by the profile at either end ([SweepRoles]); one

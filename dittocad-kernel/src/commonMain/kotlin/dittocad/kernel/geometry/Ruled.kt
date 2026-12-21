@@ -306,7 +306,11 @@ data class Ruled(val first: Curve, val second: Curve, val within: ClosedFloating
      * face; then on the nearest of segments spread over the face's stretch.
      */
     private fun start(p: Vec3): Vec2 {
-        val u = (first as? ChordSide)?.roughParameter(p) ?: first.parameter(p)
+        val u = when (first) {
+            is ChordSide -> first.roughParameter(p)
+            is ContactCurve -> first.roughParameter(p)
+            else -> first.parameter(p)
+        }
         val kept = held(u)
         val spread = within?.takeIf { wrappedNear(u) != kept }?.let { range ->
             (0..WITHIN_SEEDS).map { range.start + (range.endInclusive - range.start) * it / WITHIN_SEEDS }

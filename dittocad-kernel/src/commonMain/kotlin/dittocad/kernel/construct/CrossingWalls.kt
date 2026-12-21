@@ -41,7 +41,7 @@ internal class CrossingWalls(private val body: Body, private val seed: Face, pri
             val edges = uses.filterValues { it == 1 }.keys
             val repaired = walls.mapValues { (_, wall) -> boundary.rebuilt(wall, edges) }
             val moved = caps.flatMap(trimmed::getValue)
-            if (caps.isNotEmpty() && moved.isEmpty()) return@outcomeOf null
+            if (moved.isEmpty() && steps.none { trimmed.getValue(it).isNotEmpty() }) return@outcomeOf null
             val changed = obstacles.filterNot { it === trimmed[it]?.singleOrNull() }.associateWith(trimmed::getValue)
             val replacements = changed + repaired + (seed to moved)
             val made = carriedBody(body, replacements, steps.flatMap(trimmed::getValue))
@@ -58,13 +58,48 @@ internal class CrossingWalls(private val body: Body, private val seed: Face, pri
 
         fun kept(): Map<Face, List<Face>>? {
             if (faces.none { cuts.crossings(it).isNotEmpty() }) return null
-            return faces.associateWith { face ->
+            val parts = faces.associateWith { face ->
                 val seams = cuts.crossings(face).map { edge -> oriented(face, edge) ?: return null }
                 val rim = face.loops.flatMap { loop ->
                     val uses = loop.coedges.flatMap(cuts::piecesOf)
                     surviving(uses, seams) ?: return null
                 }
                 if (seams.isEmpty() && face.edges.all(cuts::keepsWhole)) listOf(face) else regions(face, rim + seams)
+            }
+            return continued(parts)
+        }
+
+        // Every piece shared across a cut wall determines the side of its untouched neighbour.
+        private fun continued(parts: Map<Face, List<Face>>): Map<Face, List<Face>>? {
+            val queue = ArrayDeque<Pair<Face, Boolean>>()
+            seedContinued(parts, queue)
+            val found = mutableMapOf<Face, Boolean>()
+            while (queue.isNotEmpty()) {
+                val (face, keep) = queue.removeFirst()
+                val earlier = found[face]
+                if (earlier != null) {
+                    if (earlier != keep) return null
+                    continue
+                }
+                found[face] = keep
+                parts.getValue(face).forEach { part -> part.edges.forEach { enqueueAcross(queue, face, it, keep) } }
+            }
+            return parts.mapValues { (face, pieces) -> if (found[face] == false) emptyList() else pieces }
+        }
+
+        private fun seedContinued(parts: Map<Face, List<Face>>, queue: ArrayDeque<Pair<Face, Boolean>>) {
+            for ((face, pieces) in parts) {
+                if (cuts.crossings(face).isEmpty()) continue
+                val kept = pieces.flatMapTo(mutableSetOf()) { it.edges }
+                face.loops.forEach { loop ->
+                    loop.coedges.flatMap(cuts::piecesOf).forEach { enqueueAcross(queue, face, it.edge, it.edge in kept) }
+                }
+            }
+        }
+
+        private fun enqueueAcross(queue: ArrayDeque<Pair<Face, Boolean>>, face: Face, piece: Edge, keep: Boolean) {
+            for (other in owners.getValue(piece)) {
+                if (other !== face && cuts.crossings(other).isEmpty()) queue.add(other to keep)
             }
         }
 

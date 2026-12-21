@@ -13,13 +13,16 @@ import dittocad.kernel.topology.Vertex
  * the same face or one tangent to it there; where none does, or more than one, the chain stops there.
  * The edges keep the order they were given in, the ones added after them; only edges [joins] accepts are added.
  */
-internal fun tangentChains(body: Body, edges: List<Edge>, joins: (Edge) -> Boolean = { true }): List<Edge> {
+internal fun tangentChains(body: Body, edges: List<Edge>, joins: (Edge) -> Boolean = { true }): List<Edge> =
+    tangentChains(body, edges, joins, SMOOTH)
+
+internal fun tangentChains(body: Body, edges: List<Edge>, joins: (Edge) -> Boolean, smooth: Double): List<Edge> {
     if (edges.isEmpty()) return edges
     val chained = LinkedHashSet(edges)
     val waiting = ArrayDeque(edges.filterNot(Edge::isClosed))
     while (waiting.isNotEmpty()) {
         val edge = waiting.removeFirst()
-        listOf(edge.startVertex, edge.endVertex).mapNotNull { body.continuation(edge, it) }
+        listOf(edge.startVertex, edge.endVertex).mapNotNull { body.continuation(edge, it, smooth) }
             .filter { joins(it) && chained.add(it) }
             .forEach(waiting::add)
     }
@@ -27,21 +30,21 @@ internal fun tangentChains(body: Body, edges: List<Edge>, joins: (Edge) -> Boole
 }
 
 // A branch stops the chain even when only one of its continuations is selected.
-private fun Body.continuation(edge: Edge, vertex: Vertex): Edge? {
+private fun Body.continuation(edge: Edge, vertex: Vertex, smooth: Double): Edge? {
     val out = leaving(edge, vertex)
     val sides = facesOn(edge)
     return edgesEnding(vertex).filter {
-        it !== edge && !it.isClosed && runsOn(out, leaving(it, vertex)) && continues(sides, facesOn(it), vertex)
+        it !== edge && !it.isClosed && runsOn(out, leaving(it, vertex), smooth) && continues(sides, facesOn(it), vertex, smooth)
     }.singleOrNull()
 }
 
 /** Whether an edge leaving a vertex [out] runs on into one leaving it [other]: they leave it in opposite directions. */
-private fun runsOn(out: Vec3, other: Vec3): Boolean = (out dot other) < 0.0 && (out cross other).length <= SMOOTH
+private fun runsOn(out: Vec3, other: Vec3, smooth: Double): Boolean = (out dot other) < 0.0 && (out cross other).length <= smooth
 
 /** Whether the faces beside one edge, [sides], go on as [next]'s at [vertex]: two each, paired off the same or tangent there. */
-private fun continues(sides: List<Face>, next: List<Face>, vertex: Vertex): Boolean {
+private fun continues(sides: List<Face>, next: List<Face>, vertex: Vertex, smooth: Double): Boolean {
     if (sides.size != 2 || next.size != 2) return false
-    val alike = { a: Face, b: Face -> a === b || (a.normalAt(vertex.position) - b.normalAt(vertex.position)).length <= SMOOTH }
+    val alike = { a: Face, b: Face -> a === b || (a.normalAt(vertex.position) - b.normalAt(vertex.position)).length <= smooth }
     return (alike(sides[0], next[0]) && alike(sides[1], next[1])) || (alike(sides[0], next[1]) && alike(sides[1], next[0]))
 }
 

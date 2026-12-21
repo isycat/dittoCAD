@@ -10,6 +10,8 @@ import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Frame
@@ -105,5 +107,62 @@ class MovedLipTest {
         assertFalse(move.follows(row, held, fit, setOf(first)) { setOf(it) })
         assertFalse(move.follows(row.copy(size = "rim"), held, fit, names) { setOf(it) })
         assertFalse(move.follows(row, held, fit, names) { setOf(first) })
+
+        val pieceOne = FaceName("left.piece1")
+        val pieceTwo = FaceName("left.piece2")
+        val splitHeld = HeldBlend(setOf(pieceOne, pieceTwo, second), 1.0, 1.0, setOf(pieceOne) to setOf(second))
+        assertTrue(move.follows(row, splitHeld, fit, names) { if (it == second) setOf(second) else setOf(first) })
+
+        val third = FaceName("corner")
+        val extra = FaceName("other")
+        val wider = MovedLip(setOf(first, second, third), 1.0, "0.25 mm")
+        val partOne = HeldBlend(setOf(first), 1.0, 1.0, setOf(first) to setOf(second))
+        val partTwo = HeldBlend(setOf(second, third), 1.0, 1.0, setOf(second) to setOf(third))
+        val foreign = HeldBlend(setOf(first, extra), 1.0, 1.0, setOf(first) to setOf(extra))
+        fun subsetCount(n: Int): Int {
+            val filed = setOf(first, second, third) + List(n) { FaceName("pad$it") }
+            var read = 0
+            val from = { name: FaceName -> setOf(name).also { read++ } }
+            assertTrue(wider.follows(row, partOne, fit, filed, from))
+            assertTrue(wider.follows(row, partTwo, fit, filed, from))
+            return read
+        }
+
+        assertEquals(3, subsetCount(10))
+        assertEquals(3, subsetCount(1000))
+        assertFalse(wider.follows(row, foreign, fit, setOf(first, second, third, extra)) { setOf(it) })
+    }
+
+    @Test
+    fun aMovedCornerSphereFollowsAcrossSplitRows() {
+        val stock = Solids.extrude(Profile.rectangle(20.0, 20.0), Frame.WORLD, 20.0, "box").orThrow()
+        val corner = stock.vertices.first { it.position.x > 1.0 && it.position.y > 1.0 && it.position.z > 1.0 }
+        val meeting = stock.edgesEnding(corner)
+        assertEquals(3, meeting.size)
+        val rounded = Blends.fillet(stock, meeting, 2.0, "corner").orThrow()
+        val step = StepExport.write("box", listOf(StepSolid("box", rounded)), "")
+        val opened = StepDocuments.read(step, "box.step", asDocument = false).document.parts.single()
+        val base = Evaluator().evaluate(opened)
+        assertTrue(base.problems.isEmpty(), "${base.problems}")
+        val body = base.bodies.values.single().laidOut()
+        val ball = body.faces.single { it.surface is Sphere }
+        val row = opened.features.single { it.definition is BlendFeature }
+        val blend = row.definition as BlendFeature
+        assertEquals(3, blend.edges.size)
+        val split = opened.updating(row.id) { it.copy(definition = blend.copy(edges = blend.edges.take(1))) }
+            .adding("Fillet 2", blend.copy(edges = blend.edges.drop(1))).first
+
+        val moved = split.pressingOrPulling(ball.name, "-0.5 mm").first
+        val after = Evaluator().evaluate(moved)
+        assertTrue(after.problems.isEmpty(), "${after.problems}")
+        val made = after.bodies.values.single().laidOut()
+        assertTrue(BodyCheck.findings(made).isEmpty())
+        val resizedBall = made.faces.single { it.surface is Sphere }.surface as Sphere
+        assertTrue(resizedBall.radius > 2.0 + 0.5, "corner sphere radius grew: ${resizedBall.radius}")
+        val cylinders = made.faces.mapNotNull { it.surface as? Cylinder }
+        assertEquals(3, cylinders.size)
+        cylinders.forEach { assertEquals(resizedBall.radius, it.radius, fit) }
+        val expected = Blends.fillet(stock, meeting, resizedBall.radius, "check").orThrow()
+        assertEquals(MassProperties.of(expected).volume, MassProperties.of(made).volume, 1e-4)
     }
 }
