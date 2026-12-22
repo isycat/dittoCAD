@@ -56,6 +56,7 @@ picker-open-which-project = Open which project?
 picker-export-as = Export as { $form }
 picker-could-not-be-read = { $path } could not be read: { $why }
 picker-could-not-be-written = { $path } could not be written: { $why }
+picker-project-not-put-back = { $why }. Not put back yet: { $files }. Opening the project again puts its files right.
 picker-not-there-any-more = { $path } is not there any more
 picker-dittocad-projects = dittoCAD projects
 picker-dittocad-documents = dittoCAD documents, STEP, DXF and Fusion 360 files

@@ -75,16 +75,17 @@ internal object Arranged {
 
     /** [wall] made again of [pieces] of its surface: each edge two of them share, run both ways, is no longer a boundary. */
     private fun rebuilt(wall: Face, pieces: List<SupportOutlines.Region>, rims: Map<Edge, Edge>, tolerance: Tolerance): Face {
+        val surface = pieces.firstOrNull { !it.inWall }?.face?.surface ?: wall.surface
         val loops = if (pieces.size == 1) {
             pieces.single().face.loops
         } else {
             val uses = pieces.flatMap { piece -> piece.face.loops.flatMap { it.coedges } }
             val shared = uses.groupBy { it.edge }.filterValues { both -> both.size == 2 && both[0].forward != both[1].forward }.keys
-            RegionTracer(wall.surface, wall.forward, tolerance).trace(uses.filterNot { it.edge in shared }, emptyList())
+            RegionTracer(surface, wall.forward, tolerance).trace(uses.filterNot { it.edge in shared }, emptyList())
                 .singleOrNull()
                 ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, "a wall beside the face is not left in one piece", faces = listOf(wall.name))
         }
-        return Face(wall.surface, wall.forward, loops.map { restored(wall, it, rims) }, wall.name, wall.origins)
+        return Face(surface, wall.forward, loops.map { restored(wall, it, rims) }, wall.name, wall.origins)
     }
 
     /** [loop] with each edge of [wall] that it holds every piece of given back as that same edge, so the faces beyond it still meet the wall there. */

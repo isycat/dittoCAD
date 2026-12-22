@@ -1,6 +1,5 @@
 package dittocad.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
@@ -29,7 +27,6 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material.icons.outlined.Widgets
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -581,11 +578,7 @@ private fun Status(session: Session, modifier: Modifier) {
         // The warnings wait here, never written on the model (regression case 573).
         // Composed only where there are warnings: with none, an edit composes none of it again.
         if (session.warnings().isNotEmpty()) WarningsSign(session)
-        if (session.evaluating) {
-            CircularProgressIndicator(Modifier.size(STATUS_SPINNER), strokeWidth = 1.5.dp, color = colors.primary)
-        } else {
-            Box(Modifier.size(STATUS_DOT).background(if (problems.isEmpty()) Included else colors.error, CircleShape))
-        }
+        StatusMark(session)
         val first = problems.firstOrNull()?.let { session.failureOf(it, fixing = false) }
         val state = when {
             session.evaluating -> Language.spoken.evaluatingTheLastResultIsShown()
@@ -741,8 +734,6 @@ private val STATUS_WIDTH = 420.dp
 
 // Where the heads-up readout sits: at the top of the viewport, under the bar there.
 private val HEADS_UP_TOP = 56.dp
-private val STATUS_DOT = 8.dp
-private val STATUS_SPINNER = 10.dp
 private val PATH_ARROW = 18.dp
 
 /** How far a notice stands from the edge of what it is over. */

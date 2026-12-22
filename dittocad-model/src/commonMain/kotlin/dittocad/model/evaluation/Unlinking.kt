@@ -8,6 +8,7 @@ import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
+import dittocad.model.document.DraftFeature
 import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceLink
@@ -16,6 +17,7 @@ import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.FixedPlane
 import dittocad.model.document.Link
+import dittocad.model.document.LoftFeature
 import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Part
 import dittocad.model.document.PlaneCutFeature
@@ -53,8 +55,16 @@ private fun Part.frozenDefinition(feature: FeatureId, link: Link, evaluation: Ev
                 fixedAxis(definition.axis, it.sketch, evaluation)
             }?.let { definition.copy(profile = outline, axis = it) }
         }
-        is MirrorFeature -> fixed?.let { definition.copy(plane = PlaneReference.Fixed(it)) }
-        is PlaneCutFeature -> fixed?.let { definition.copy(plane = PlaneReference.Fixed(it)) }
+        // Each profile freezes as the loft ran through it, whatever the loft or a later element did to its face since.
+        is LoftFeature -> (evaluation.outcomes[feature] as? FeatureOutcome.Done)?.profiles
+            ?.takeIf { it.size == definition.profiles.size }?.let { outlines ->
+                definition.copy(
+                    profiles = definition.profiles.mapIndexed { index, profile ->
+                        if (linkOf(profile, null) == link) outlines[index].copy(from = link) else profile
+                    },
+                )
+            }
+        is MirrorFeature, is PlaneCutFeature, is DraftFeature -> fixed?.let { definition.reading(PlaneReference.Fixed(it)) }
         is SketchFeature -> fixed?.let {
             definition.copy(sketch = definition.sketch.copy(face = null, faceLink = null, on = null, fixed = it))
         }
@@ -90,8 +100,8 @@ fun Part.frozenOf(feature: FeatureId): List<Link> = when (val definition = featu
         (definition.extent as? Extent.UpToFixed)?.plane?.from,
     )
     is RevolveFeature -> listOfNotNull((definition.profile as? ProfileDefinition.Frozen)?.from)
-    is MirrorFeature -> listOfNotNull((definition.plane as? PlaneReference.Fixed)?.plane?.from)
-    is PlaneCutFeature -> listOfNotNull((definition.plane as? PlaneReference.Fixed)?.plane?.from)
+    is LoftFeature -> definition.profiles.mapNotNull { (it as? ProfileDefinition.Frozen)?.from }
+    is MirrorFeature, is PlaneCutFeature, is DraftFeature -> listOfNotNull((definition.planeHeld as? PlaneReference.Fixed)?.plane?.from)
     is SketchFeature -> listOfNotNull(definition.sketch.fixed?.from)
     is ConstructionFeature -> listOfNotNull(
         (definition.datum as? Datum.Fixed)?.plane?.from,
@@ -111,20 +121,14 @@ fun Part.relinking(feature: FeatureId, link: Link): Part? =
     }
 
 private fun linkedDefinition(definition: FeatureDefinition, link: Link): FeatureDefinition? = when (definition) {
-    is ExtrudeFeature -> if ((definition.profile as? ProfileDefinition.Frozen)?.from == link) {
-        profileOf(link)?.let { definition.copy(profile = it) }
-    } else {
-        when (link) {
-            is Link.Plane -> Extent.UpTo(link.plane)
-            is Link.Face -> Extent.UpToFace(link.face)
-            is Link.Sketch -> null
-        }?.let { definition.copy(extent = it) }
-    }
+    is ExtrudeFeature -> linkedExtrusion(definition, link)
     is RevolveFeature -> profileOf(link)?.let {
         definition.copy(profile = it, axis = (link as? Link.Sketch)?.axis ?: definition.axis)
     }
-    is MirrorFeature -> planeOf(link)?.let { definition.copy(plane = it) }
-    is PlaneCutFeature -> planeOf(link)?.let { definition.copy(plane = it) }
+    is LoftFeature -> profileOf(link)?.let { linked ->
+        definition.copy(profiles = definition.profiles.map { if ((it as? ProfileDefinition.Frozen)?.from == link) linked else it })
+    }
+    is MirrorFeature, is PlaneCutFeature, is DraftFeature -> planeOf(link)?.let(definition::reading)
     is SketchFeature -> when (link) {
         is Link.Plane -> definition.sketch.copy(fixed = null, on = link.plane)
         is Link.Face -> definition.sketch.copy(fixed = null, faceLink = link.face)
@@ -139,6 +143,18 @@ private fun linkedDefinition(definition: FeatureDefinition, link: Link): Feature
     }
     else -> null
 }
+
+/** [definition] with the profile it swept, or else the end it ran up to, read through [link] again. */
+private fun linkedExtrusion(definition: ExtrudeFeature, link: Link): ExtrudeFeature? =
+    if ((definition.profile as? ProfileDefinition.Frozen)?.from == link) {
+        profileOf(link)?.let { definition.copy(profile = it) }
+    } else {
+        when (link) {
+            is Link.Plane -> Extent.UpTo(link.plane)
+            is Link.Face -> Extent.UpToFace(link.face)
+            is Link.Sketch -> null
+        }?.let { definition.copy(extent = it) }
+    }
 
 private fun profileOf(link: Link): ProfileDefinition? = when (link) {
     is Link.Sketch -> ProfileDefinition.Sketched(link.sketch, link.regions)

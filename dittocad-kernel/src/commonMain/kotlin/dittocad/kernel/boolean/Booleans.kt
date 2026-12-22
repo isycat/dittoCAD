@@ -236,6 +236,15 @@ internal object BooleanWork {
     }
 }
 
+// Each part encloses a solid, so a point outside every part's extent is outside the compound.
+internal class CompoundTool(private val parts: List<Body>) {
+    val body = Body(parts.flatMap { it.faces })
+
+    fun subtractFrom(target: Body, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> = outcomeOf {
+        BooleanOperation(BooleanKind.SUBTRACTION, target, body, tolerance.meeting(target, body), tolerance).run(parts)
+    }
+}
+
 /** Where a split face of one operand lies relative to the other operand. */
 private enum class Side { INSIDE, OUTSIDE, SHARED_SAME, SHARED_OPPOSITE }
 
@@ -262,11 +271,11 @@ private class BooleanOperation(
     var taken: List<Body> = emptyList()
         private set
 
-    fun run(): Body {
+    fun run(parts: List<Body> = emptyList()): Body {
         stillWanted()
         if (target.isEmpty || tool.isEmpty || !target.bounds.overlaps(tool.bounds, tolerance.linear)) return disjoint()
         // The faces of each solid the other cannot reach lie outside it whole, and are carried over or left as they are.
-        val far = farFaces(target, tool) + farFaces(tool, target)
+        val far = farFaces(target, tool, parts) + farFaces(tool, target)
         if (far.isNotEmpty()) {
             val (nearTarget, nearTool) = listOf(target, tool).map { body ->
                 if (body.faces.none(far::contains)) body else Body(body.faces.filterNot(far::contains))
@@ -385,11 +394,33 @@ private class BooleanOperation(
      * A pin cut into a file's part of five hundred faces arranged all five hundred, met by none of them but a few, and
      * two parts of hundreds of faces each that collide where they touch were intersected whole.
      */
-    private fun farFaces(solid: Body, other: Body): Set<Face> {
+    private fun farFaces(solid: Body, other: Body, parts: List<Body> = emptyList()): Set<Face> {
         val margin = farReach(tolerance, target, tool)
         val reach = other.extent
-        val far = solid.faces.filterTo(LinkedHashSet()) { !it.extent.overlaps(reach, margin) }
+        val near = if (parts.size > 1 && !localTolerance && solid.fit <= tolerance.linear) {
+            nearComponents(solid, parts, margin)
+        } else {
+            null
+        }
+        val far = solid.faces.filterIndexedTo(LinkedHashSet()) { index, face ->
+            if (near != null) index !in near else !face.extent.overlaps(reach, margin)
+        }
         return if (far.size == solid.faces.size) emptySet() else far
+    }
+
+    private fun nearComponents(solid: Body, parts: List<Body>, margin: Double): Set<Int>? {
+        val tree = solid.faceTree
+        val near = parts.flatMapTo(LinkedHashSet()) { part ->
+            stillWanted()
+            if (part.isEmpty) emptyList() else tree.overlapping(part.extent, margin)
+        }
+        if (near.isEmpty()) return null
+        // Tiling can split shared edges before arrangement, so keep its original operands.
+        val tiled = tree.overlapping(tool.extent, margin).any { index ->
+            val face = solid.faces[index]
+            face.tiled || face.surface is Sphere
+        }
+        return near.takeUnless { tiled }
     }
 
     /**

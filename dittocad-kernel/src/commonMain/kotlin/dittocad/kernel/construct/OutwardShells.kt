@@ -46,14 +46,22 @@ object OutwardShells {
     fun shell(body: Body, thickness: Double, open: Set<FaceName>, name: String, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> {
         val valid = outcomeOf { checkInputs(body, thickness, open, tolerance) }
         if (valid is Outcome.Failed) return valid
+        val tryDeMorganFirst = shouldTryDeMorganFirst(body, thickness, open)
+        if (tryDeMorganFirst) {
+            DeMorganShell.outward(body, thickness, open, name, tolerance)?.let { return Outcome.Done(it) }
+        }
         val tried = directShell(body, thickness, open, name, tolerance)
         val fallback = if (tried is Outcome.Failed && tried.failure.kind != FailureKind.INVALID_INPUT) {
             closedOutsideOpened(body, thickness, open, name, tolerance)
-                ?: DeMorganShell.outward(body, thickness, open, name, tolerance)
+                ?: if (!tryDeMorganFirst) DeMorganShell.outward(body, thickness, open, name, tolerance) else null
         } else {
             null
         }
         return fallback?.let { Outcome.Done(it) } ?: tried
+    }
+
+    private fun shouldTryDeMorganFirst(body: Body, thickness: Double, open: Set<FaceName>): Boolean = body.faces.any { f ->
+        f.name !in open && (f.surface as? BSplineSurface)?.foldsOffset(if (f.forward) thickness else -thickness) == true
     }
 
     private fun checkInputs(body: Body, thickness: Double, open: Set<FaceName>, tolerance: Tolerance) {

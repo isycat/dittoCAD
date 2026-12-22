@@ -9,10 +9,15 @@ fun PartView.seeThrough(body: String): Boolean = drawing.seeThrough(body) || Bod
  * [seeThrough] for the view as it is now, read once: asked of every body of a scene, it reads the drawing and the ghosts
  * once, and boxes no body's id (each of 558 parts' bodies at each result, 2026-11-24).
  */
-internal fun PartView.seesThrough(): (String) -> Boolean {
+internal fun PartView.seesThrough(): SeenThrough {
     val drawing = drawing
     val ghosts = ghosts.mapTo(HashSet()) { it.value }
-    return if (ghosts.isEmpty()) drawing::seeThrough else { body -> drawing.seeThrough(body) || body in ghosts }
+    return SeenThrough(if (ghosts.isEmpty()) drawing.toolIds else drawing.toolIds + ghosts)
+}
+
+/** Which bodies are painted see-through: those of [ids]. */
+internal class SeenThrough(val ids: Set<String>) : (String) -> Boolean {
+    override fun invoke(body: String): Boolean = body in ids
 }
 
 /**

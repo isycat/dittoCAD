@@ -103,7 +103,7 @@ fun DittoLocals(workspace: Workspace, content: @Composable () -> Unit) {
 
 /**
  * What runs while dittoCAD's window is open, whatever window holds it: its files and reports served, imports watched,
- * held keys recognised, the code theme and file types looked at, and keys the platform delivers no event for taken.
+ * held keys recognised, work kept till the model shows handed on, the code theme and file types looked at, and keys the platform delivers no event for taken.
  */
 @Composable
 fun DittoServices(workspace: Workspace) {
@@ -117,6 +117,7 @@ fun DittoServices(workspace: Workspace) {
         LaunchedEffect(reporting) { reporting.serve { workspace.notices.notify(workspace.shown, it) } }
     }
     LaunchedEffect(workspace.git) { workspace.git.serve() }
+    LaunchedEffect(workspace) { workspace.handOnOncePictured() }
     // A tool's key still down at the hold time chosen is a hold (docs/ux-standards.md §2).
     val pressing = workspace.heldKeys.held
     val longPress = workspace.holdTime.chosen.millis

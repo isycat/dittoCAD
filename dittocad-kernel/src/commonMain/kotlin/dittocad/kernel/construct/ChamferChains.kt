@@ -22,7 +22,7 @@ import kotlin.math.abs
  * A chamfer that turns round corners, moved by one of its faces: each stretch runs smoothly on into the next, flat
  * along a straight edge and a cone round a rounded corner, all cut the one distance back from the edge. A face of it
  * moved is the whole chamfer cut that much smaller or larger: it is taken off, its sharp edge back ([Heals]), and cut
- * again at its new size ([Blends.chamfer]), each stretch under the name it had.
+ * again at its new size ([Blends.chamferAll]), each stretch under the name it had.
  */
 internal object ChamferChains {
     /** A chamfer round corners read off [body]: its [stretches], the body [sharp] without it, and its [size]. */
@@ -87,7 +87,7 @@ internal object ChamferChains {
     private fun cut(chain: Chain, size: Double, distance: Double, fine: Tolerance, tolerance: Tolerance): Body {
         val sides = chain.stretches.flatMap { stretch -> stretch.first.flatMap { a -> stretch.second.map { b -> a to b } } }.distinct()
         val edges = sides.flatMap { (a, b) -> Blends.edgesBetween(chain.sharp, a, b) }.distinct()
-        val made = Blends.chamfer(chain.sharp, edges, size, CUT, tolerance).orFail()
+        val made = Blends.chamferAll(chain.sharp, edges, size, CUT, tolerance).orFail()
         val stretches = chain.body.facesCalledAny(chain.names)
         val named = made.faces.map { new ->
             if (!new.name.value.startsWith(CUT)) return@map new

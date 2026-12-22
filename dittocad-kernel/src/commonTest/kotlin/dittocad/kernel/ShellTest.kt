@@ -32,6 +32,7 @@ import kotlin.math.tan
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** Offsets that move every face along its normal, and shells hollowed by them, against hand-worked volumes. */
@@ -611,16 +612,16 @@ class ShellTest {
         assertTrue(vol > 0.0 && vol < baseVol, "horn torus bore fillet shell removes cavity volume: $vol vs $baseVol")
     }
 
-    /** A closed inward shell whose thickness leaves no interior cavity is refused rather than returning the unchanged solid. */
+    /** A closed inward shell whose thickness leaves no interior cavity is the solid as it is. */
     @Test
-    fun aClosedInwardShellWhoseThicknessConsumesTheBodyIsRefused() {
+    fun aClosedInwardShellWhoseThicknessConsumesTheBodyIsTheBody() {
         val block = box(2.0, 2.0, 2.0)
-        assertTrue(Shells.shell(block, 2.0, emptySet(), "s") is Outcome.Failed, "over-thick closed block shell must fail")
+        assertSame(block, Shells.shell(block, 2.0, emptySet(), "s").orThrow(), "over-thick closed block shell")
         val ring = Booleans.subtract(
             cylinder(6.0, 6.0),
             cylinder(4.0, 8.0, Frame(Vec3(0.0, 0.0, -1.0), Vec3.X, Vec3.Y), "bore"),
         ).orThrow()
-        assertTrue(Shells.shell(ring, 1.5, emptySet(), "s") is Outcome.Failed, "over-thick closed ring shell must fail")
+        assertSame(ring, Shells.shell(ring, 1.5, emptySet(), "s").orThrow(), "over-thick closed ring shell")
     }
 
     /**

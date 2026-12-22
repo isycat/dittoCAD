@@ -20,7 +20,9 @@ import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
+import dittocad.model.document.PlaneReference
 import dittocad.model.document.SketchFeature
+import dittocad.model.document.SketchPlane
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -47,7 +49,7 @@ class VectorFieldsTest {
         onNodeWithTag("$XYZ_FIELD:Through:z").performTextReplacement("5")
         onNodeWithTag("$XYZ_FIELD:Through:z").performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
-        assertEquals(listOf("0 mm", "0 mm", "5 mm"), (definitionOf(draft) as DraftFeature).origin)
+        assertEquals(PlaneReference.Principal(SketchPlane.XY, listOf("0 mm", "0 mm", "5 mm")), (definitionOf(draft) as DraftFeature).plane)
     }
 
     @Test

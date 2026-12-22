@@ -1118,10 +1118,6 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemTheFaceItMovesIs(a[0]) },
     "the face it runs up to{} is not there now" to
         { s, a -> s.problemTheFaceItRunsUp(a[0]) },
-    "the face it takes as neutral plane is not a face of the solid it drafts" to
-        { s, a -> s.problemTheFaceItTakesAs() },
-    "the face it takes as neutral plane is not flat" to
-        { s, a -> s.problemTheFaceItTakesAs2() },
     "the face it turns{} is not there" to
         { s, a -> s.problemTheFaceItTurnsIs(a[0]) },
     "the faces {} no longer meet, so {} has no edge to round" to
@@ -1453,6 +1449,8 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemTheOutwardShellCouldNotBeMadeSound() },
     "the bores do not share one row of round lips" to
         { s, a -> s.problemTheBoresDoNotShareOneRow() },
+    "the resized round misses its seam" to
+        { s, a -> s.problemTheResizedRoundMissesItsSeam() },
     "the round does not follow both sides of the slot" to
         { s, a -> s.problemTheRoundDoesNotFollowBothSides() },
     "the slot has no common mitre" to
@@ -1493,4 +1491,16 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemTheOutwardShellFailed() },
     "could not open outward shell face" to
         { s, a -> s.problemCouldNotOpenOutwardShellFace() },
+    "a loft runs through two profiles or more" to
+        { s, a -> s.problemALoftRunsThroughTwo() },
+    "pick another sketch region or flat face for it to run through" to
+        { s, a -> s.problemPickAnotherForTheLoft() },
+    "profile {} of the loft has {} regions, and it runs through one at each profile" to
+        { s, a -> s.problemProfileOfTheLoftHasRegions(a[0], a[1]) },
+    "pick one region there" to
+        { s, a -> s.problemPickOneRegionThere() },
+    "profile 1 of the loft has {} holes and profile {} has {}, and a hole runs the whole way through" to
+        { s, a -> s.problemProfilesOfTheLoftHoles(a[0], a[1], a[2]) },
+    "give each profile the same number of holes" to
+        { s, a -> s.problemGiveEachProfileSameHoles() },
 )

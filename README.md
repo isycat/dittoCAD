@@ -149,7 +149,8 @@ the Hosting site) is kept out of git, in `hosting.local.properties` (`googleProj
 
 ```
 ./gradlew hostingSetup   adds Firebase and the Hosting site to the project (once)
-./gradlew deployApp      builds the site for hosting (build/hosted) and deploys it
+./gradlew deployApp      builds the site for hosting (build/hosted), opens it in a headless browser, and deploys it if it
+                         starts
 ```
 
 The page and the modules are asked about on every load; each .wasm is named by its content in the hosted copy and kept

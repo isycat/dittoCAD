@@ -32,13 +32,20 @@ import kotlin.test.assertTrue
 @Alone
 class EditStepComposesWhatChangedTest {
     private val panels = HashMap<String, Int>()
+
+    // Every composable that ran, by its name.
+    private val bodies = HashMap<String, Int>()
     private var counting = false
 
     private val tracer = object : CompositionTracer {
         private var depth = 0
 
         override fun traceEventStart(key: Int, dirty1: Int, dirty2: Int, info: String) {
-            if (counting && depth == 0) info.substringBefore(" (").let { panels[it] = (panels[it] ?: 0) + 1 }
+            if (counting) {
+                val name = info.substringBefore(" (")
+                bodies[name] = (bodies[name] ?: 0) + 1
+                if (depth == 0) panels[name] = (panels[name] ?: 0) + 1
+            }
             depth++
         }
 
@@ -55,13 +62,16 @@ class EditStepComposesWhatChangedTest {
     @Test
     fun aChamferEditedStepByStepComposesTheViewTheStatusTheSizeFieldAndItsHandleOnly() {
         val bytes = composedEditing(inspecting = null)
-        // The size field's own text box lays its new value out once a step, in a pass of its own.
-        val expected = setOf(VIEWPORT, STATUS, SIZE_FIELD, SIZE_TEXT, SIZE_HANDLE)
+        val expected = setOf(VIEWPORT, STATUS, SIZE_FIELD, SIZE_HANDLE)
         assertTrue(panels.keys.all { it in expected }, "needless panels composed: ${panels.keys - expected} ($panels)")
         listOf(VIEWPORT, STATUS, SIZE_FIELD).forEach { panel ->
             assertEquals(STEPS, panels[panel], "$panel composed again once a step: $panels")
         }
-        println("a chamfer's size edited: the window allocated $bytes bytes a step; composed $panels")
+        println("a chamfer's size edited: the window allocated $bytes bytes a step; composed $panels, ${bodies.values.sum()} bodies")
+        // The size set anew is laid out and drawn again in the box it stands in, which composes nothing.
+        assertEquals(emptyMap(), bodies.filterKeys { it in VALUE_BOX }, "the size's box composed again")
+        // The mark beside the status is drawn again, never composed.
+        assertEquals(null, bodies[MARK], "the status mark composed again")
     }
 
     @Test
@@ -97,7 +107,8 @@ class EditStepComposesWhatChangedTest {
             session.beginGesture()
             var step = 0
             val edit = {
-                val size = "%.2f mm".format(SMALLEST + STEP * (++step % SIZES))
+                // Written as a drag writes it, no nought at its end.
+                val size = "%.2f".format(SMALLEST + STEP * (++step % SIZES)).trimEnd('0') + " mm"
                 session.update(chamfer) { feature ->
                     (feature.definition as? BlendFeature)?.let { feature.copy(definition = it.copy(size = size)) } ?: feature
                 }
@@ -137,6 +148,7 @@ class EditStepComposesWhatChangedTest {
         const val STATUS = "dittocad.ui.Status"
         const val SIZE_FIELD = "dittocad.ui.DefinitionEditor"
         const val SIZE_HANDLE = "dittocad.ui.SizesAndHandles"
-        const val SIZE_TEXT = "androidx.compose.foundation.text.CoreTextFieldRootBox"
+        const val MARK = "dittocad.ui.StatusMark"
+        val VALUE_BOX = setOf("dittocad.ui.ValueBox", "dittocad.ui.ValueField", "androidx.compose.foundation.text.BasicTextField")
     }
 }

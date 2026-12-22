@@ -12,15 +12,27 @@ import kotlin.math.sqrt
  * so a body of thousands of faces finds the few by a point in a few dozen tests.
  */
 class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
-    private sealed interface Node {
+    internal val leafSize: Int get() = LEAF_SIZE
+
+    internal sealed interface Node {
         val box: Aabb
 
         /** The most any of the node's boxes may give [largest]: without bound where none was given. */
         val most: Double
+
+        fun anyOverlapping(box: Aabb, margin: Double): Boolean
     }
 
     /** A leaf of boxes [indices] names, their corners read into [corners] in the same order, least then most, number by number. */
     private class Leaf(override val box: Aabb, val indices: IntArray, override val most: Double, val corners: DoubleArray) : Node {
+        override fun anyOverlapping(box: Aabb, margin: Double): Boolean {
+            if (!this.box.overlaps(box, margin)) return false
+            for (k in indices.indices) {
+                if (overlaps(corners, k * CORNER_NUMBERS, box, margin)) return true
+            }
+            return false
+        }
+
         /** How many of its boxes the segment [BoxTree.countMeeting] asks about meets, whose index [counted] holds for. */
         fun count(origin: Vec3, direction: Vec3, length: Double, counted: IndexTest): Int {
             var found = 0
@@ -55,6 +67,9 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
 
     private class Split(override val box: Aabb, val low: Node, val high: Node) : Node {
         override val most: Double = maxOf(low.most, high.most)
+
+        override fun anyOverlapping(box: Aabb, margin: Double): Boolean =
+            this.box.overlaps(box, margin) && (low.anyOverlapping(box, margin) || high.anyOverlapping(box, margin))
     }
 
     /**
@@ -62,7 +77,7 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
      * points, tens of thousands to a tree, kept each point twice over and a box round it besides, and the trees of
      * many surfaces in one search filled the memory a test may take.
      */
-    private val root: Node? = if (boxes.isEmpty()) null else build(boxes, IntArray(boxes.size) { it }, 0, boxes.size)
+    internal val root: Node? = if (boxes.isEmpty()) null else build(boxes, IntArray(boxes.size) { it }, 0, boxes.size)
 
     init {
         BoxTreeWork.boxes += boxes.size
@@ -152,8 +167,12 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
     }
 
     /** The indices, in increasing order, of the boxes holding [point] within [margin]. */
-    fun holding(point: Vec3, margin: Double): List<Int> =
-        found({ it.contains(point, margin) }) { corners, k -> holds(corners, k, point, margin) }
+    fun holding(point: Vec3, margin: Double): List<Int> {
+        val node = root ?: return emptyList()
+        val hits = Hits()
+        visitHolding(node, point, margin, hits)
+        return hits.sorted()
+    }
 
     /**
      * The indices, in increasing order, of the boxes [near] holds for: it must hold for a box holding any box it holds
@@ -162,8 +181,12 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
     fun where(near: (Aabb) -> Boolean): List<Int> = found(near)
 
     /** The indices, in increasing order, of the boxes meeting [box] within [margin]. */
-    fun overlapping(box: Aabb, margin: Double): List<Int> =
-        found({ it.overlaps(box, margin) }) { corners, k -> overlaps(corners, k * CORNER_NUMBERS, box, margin) }
+    fun overlapping(box: Aabb, margin: Double): List<Int> {
+        val node = root ?: return emptyList()
+        val hits = Hits()
+        visitOverlapping(node, box, margin, hits)
+        return hits.sorted()
+    }
 
     /** The indices, in increasing order, of the boxes the segment from [origin] along unit [direction] for [length] passes within [margin] of. */
     fun meeting(origin: Vec3, direction: Vec3, length: Double, margin: Double): List<Int> =
@@ -188,27 +211,24 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
      * nearest found is asked, whatever order the tree is gone through in.
      */
     fun nearestByGap(point: Vec3, distance: IndexGapValue): Int? {
-        var best = -1
-        var bestDistance = Double.POSITIVE_INFINITY
-        fun offer(leaf: Leaf, k: Int) {
-            // A box farther than the nearest found yet is not asked its distance: asking may cost far more than a box.
-            val boxGap = gap(leaf.corners, k * CORNER_NUMBERS, point)
-            if (boxGap > bestDistance * (1 + ROUNDING)) return
-            val i = leaf.indices[k]
-            val d = distance.of(i, boxGap)
-            if (d < bestDistance || (d == bestDistance && i < best)) {
-                best = i
-                bestDistance = d
-            }
-        }
+        val start = root ?: return null
+        val search = NearestSearch(point, distance)
+        search.visit(start, gapSq(start.box, point))
+        return search.best.takeIf { it >= 0 }
+    }
 
-        // Each node's gap is worked out once, by the node above, which orders its halves by them.
-        fun visit(node: Node, nodeGap: Double) {
-            if (nodeGap > bestDistance * (1 + ROUNDING)) return
+    private class NearestSearch(private val point: Vec3, private val distance: IndexGapValue) {
+        var best = -1
+        private var bestDistance = Double.POSITIVE_INFINITY
+        private var limitSq = Double.POSITIVE_INFINITY
+
+        fun visit(node: Node, nodeGapSq: Double) {
+            if (nodeGapSq > limitSq) return
             when (node) {
                 is Leaf -> for (k in node.indices.indices) offer(node, k)
                 is Split -> {
-                    val (low, high) = gap(node.low.box, point) to gap(node.high.box, point)
+                    val low = gapSq(node.low.box, point)
+                    val high = gapSq(node.high.box, point)
                     if (low <= high) {
                         visit(node.low, low)
                         visit(node.high, high)
@@ -219,8 +239,19 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
                 }
             }
         }
-        root?.let { visit(it, gap(it.box, point)) }
-        return best.takeIf { it >= 0 }
+
+        private fun offer(leaf: Leaf, k: Int) {
+            val boxGapSq = gapSq(leaf.corners, k * CORNER_NUMBERS, point)
+            if (boxGapSq > limitSq) return
+            val i = leaf.indices[k]
+            val d = distance.of(i, sqrt(boxGapSq))
+            if (d < bestDistance || (d == bestDistance && i < best)) {
+                best = i
+                bestDistance = d
+                val limit = d * (1 + ROUNDING)
+                limitSq = limit * limit
+            }
+        }
     }
 
     /**
@@ -453,33 +484,33 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
             point.z <= corners[at + MOST + 2] + margin
     }
 
-    /** Whether the box whose corners start at [at] in [corners] meets [box] within [margin]: as [Aabb.overlaps], number for number. */
-    private fun overlaps(corners: DoubleArray, at: Int, box: Aabb, margin: Double): Boolean = corners[at] <= box.maxX + margin &&
-        box.minX <= corners[at + MOST] + margin &&
-        corners[at + 1] <= box.maxY + margin &&
-        box.minY <= corners[at + MOST + 1] + margin &&
-        corners[at + 2] <= box.maxZ + margin &&
-        box.minZ <= corners[at + MOST + 2] + margin
-
     /** The box [k] of a leaf's [corners]. */
     private fun boxAt(corners: DoubleArray, k: Int): Aabb = (k * CORNER_NUMBERS).let { at ->
         Aabb(Vec3(corners[at], corners[at + 1], corners[at + 2]), Vec3(corners[at + MOST], corners[at + MOST + 1], corners[at + MOST + 2]))
     }
 
-    /** How far [point] lies outside the box whose corners start at [k] in [corners]: as [gap] of the box itself, number for number. */
-    private fun gap(corners: DoubleArray, k: Int, point: Vec3): Double {
-        val x = maxOf(corners[k] - point.x, 0.0, point.x - corners[k + MOST])
-        val y = maxOf(corners[k + 1] - point.y, 0.0, point.y - corners[k + MOST + 1])
-        val z = maxOf(corners[k + 2] - point.z, 0.0, point.z - corners[k + MOST + 2])
-        return sqrt(x * x + y * y + z * z)
+    private fun visitHolding(node: Node, point: Vec3, margin: Double, hits: Hits) {
+        if (!node.box.contains(point, margin)) return
+        when (node) {
+            is Leaf -> for (k in node.indices.indices) if (holds(node.corners, k, point, margin)) hits.add(node.indices[k])
+            is Split -> {
+                visitHolding(node.low, point, margin, hits)
+                visitHolding(node.high, point, margin, hits)
+            }
+        }
     }
 
-    /** How far [point] lies outside [box]: nothing inside it. */
-    private fun gap(box: Aabb, point: Vec3): Double {
-        val x = maxOf(box.minX - point.x, 0.0, point.x - box.maxX)
-        val y = maxOf(box.minY - point.y, 0.0, point.y - box.maxY)
-        val z = maxOf(box.minZ - point.z, 0.0, point.z - box.maxZ)
-        return sqrt(x * x + y * y + z * z)
+    private fun visitOverlapping(node: Node, box: Aabb, margin: Double, hits: Hits) {
+        if (!node.box.overlaps(box, margin)) return
+        when (node) {
+            is Leaf -> for (k in node.indices.indices) {
+                if (overlaps(node.corners, k * CORNER_NUMBERS, box, margin)) hits.add(node.indices[k])
+            }
+            is Split -> {
+                visitOverlapping(node.low, box, margin, hits)
+                visitOverlapping(node.high, box, margin, hits)
+            }
+        }
     }
 
     /**
@@ -534,6 +565,28 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
 
         /** The share by which a gap computed in floating point may exceed the distance it bounds. */
         const val ROUNDING = 1e-12
+
+        /** Whether the box whose corners start at [at] in [corners] meets [box] within [margin]: as [Aabb.overlaps], number for number. */
+        fun overlaps(corners: DoubleArray, at: Int, box: Aabb, margin: Double): Boolean = corners[at] <= box.maxX + margin &&
+            box.minX <= corners[at + MOST] + margin &&
+            corners[at + 1] <= box.maxY + margin &&
+            box.minY <= corners[at + MOST + 1] + margin &&
+            corners[at + 2] <= box.maxZ + margin &&
+            box.minZ <= corners[at + MOST + 2] + margin
+
+        fun gapSq(corners: DoubleArray, k: Int, point: Vec3): Double {
+            val x = maxOf(corners[k] - point.x, 0.0, point.x - corners[k + MOST])
+            val y = maxOf(corners[k + 1] - point.y, 0.0, point.y - corners[k + MOST + 1])
+            val z = maxOf(corners[k + 2] - point.z, 0.0, point.z - corners[k + MOST + 2])
+            return x * x + y * y + z * z
+        }
+
+        fun gapSq(box: Aabb, point: Vec3): Double {
+            val x = maxOf(box.minX - point.x, 0.0, point.x - box.maxX)
+            val y = maxOf(box.minY - point.y, 0.0, point.y - box.maxY)
+            val z = maxOf(box.minZ - point.z, 0.0, point.z - box.maxZ)
+            return x * x + y * y + z * z
+        }
     }
 }
 
@@ -558,6 +611,12 @@ fun interface IndexGapValue {
  * that box, so a node farther than the nearest found yet holds none nearer.
  */
 fun BoxTree.nearest(point: Vec3, distance: IndexValue): Int? = nearestByGap(point) { i, _ -> distance.of(i) }
+
+/** Whether any box in this tree holds [point] within [margin], with no list allocated. */
+fun BoxTree.hasHolding(point: Vec3, margin: Double): Boolean = any(point, margin, { false }) { true }
+
+/** Whether any box in this tree meets [box] within [margin], with no list allocated. */
+fun BoxTree.hasOverlapping(box: Aabb, margin: Double): Boolean = root?.anyOverlapping(box, margin) ?: false
 
 /** Whether a value holds, asked of a number with nothing boxed, as a function's type boxes each. */
 fun interface ValueTest {

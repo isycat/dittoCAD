@@ -81,11 +81,10 @@ fun PartView.holds(picked: Selection): Set<BodyId> = when (picked) {
  * volume. Isolating a cut shows the volumes it cut, never an empty view (owner).
  */
 private fun PartView.actedOnBy(feature: FeatureId): Set<BodyId> {
-    val made = bodiesByMaker[feature].orEmpty()
+    val made = bodiesMadeBy(feature)
     val changed = session.evaluation.featureBodies[feature]?.keys.orEmpty()
     if (changed.isEmpty()) return made
-    val drawn = drawnBodies
-    return made + changed.filter { it in drawn }
+    return made + changed.filter { it in DrawnIds(drawing.ownAlone) }
 }
 
 /**

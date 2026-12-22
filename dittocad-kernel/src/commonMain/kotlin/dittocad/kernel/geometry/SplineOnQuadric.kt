@@ -469,7 +469,8 @@ internal fun product(patch: List<List<Homogeneous>>, form: Form): List<DoubleArr
             val alongV = shareV[v]
             var sum = 0.0
             for (i in maxOf(0, u - p)..minOf(p, u)) {
-                val (row, other) = patch[i] to patch[u - i]
+                val row = patch[i]
+                val other = patch[u - i]
                 var across = 0.0
                 for (j in maxOf(0, v - q)..minOf(q, v)) across += alongV[j] * form.at(row[j], other[v - j])
                 sum += alongU[i] * across

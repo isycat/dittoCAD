@@ -13,6 +13,7 @@ import dittocad.model.document.BodyId
 import dittocad.model.document.CodeFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
+import dittocad.model.document.DraftFeature
 import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
@@ -154,8 +155,8 @@ internal object ConstructionPicks {
 }
 
 /**
- * Runs extrusion [feature] up to the plane of [face], or mirrors [feature] in it, linked to the face by how it was made
- * so it follows the face; a face that is not flat has no plane, and one of a tool volume is no body's to follow: either
+ * Runs extrusion [feature] up to the plane of [face], mirrors or cuts [feature] in it, or drafts [feature] about it,
+ * linked to the face by how it was made so it follows the face; a face that is not flat has no plane, and one of a tool volume is no body's to follow: either
  * changes nothing.
  */
 fun Session.facePicked(feature: FeatureId, face: FaceKey) {
@@ -172,6 +173,7 @@ fun Session.facePicked(feature: FeatureId, face: FaceKey) {
             is ExtrudeFeature -> current.copy(definition = definition.copy(extent = Extent.UpToFace(link)))
             is MirrorFeature -> current.copy(definition = definition.copy(plane = PlaneReference.Face(link)))
             is PlaneCutFeature -> current.copy(definition = definition.copy(plane = PlaneReference.Face(link)))
+            is DraftFeature -> current.copy(definition = definition.copy(plane = PlaneReference.Face(link)))
             is CodeFeature -> view.pickingInput?.let { input ->
                 current.copy(
                     definition = definition.copy(

@@ -104,7 +104,7 @@ built on them until then.
   was picked, another part's geometry included.
 
 Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01 to COMP-11 in
-[backlog.md](backlog.md)) and [design/construction-links.md](design/construction-links.md) (tasks CON-01 to CON-05).
+dittoSPACE) and [design/construction-links.md](design/construction-links.md) (tasks CON-01 to CON-05).
 
 - **Fillets that meet are made together.** Fillet rows of one element whose edges meet at a corner are made as one
   fillet, each edge by its own row's radius, so the corner is a ball or a set-back patch, the same whatever order the
@@ -344,4 +344,6 @@ Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01
   element stores (an attribute of the same element, with a format bump and an upgrade for older files); it adds no
   element kind. A face or plane named this way is read through the same reference and link mechanism every other
   dependency uses, so the Draft follows it when it moves. Model rules it complies with: elements have attributes and
-  no operation is stored; one link mechanism for dependencies. Work: OWN-10.
+  no operation is stored; one link mechanism for dependencies. Work: OWN-10. As built (format 152): the Draft holds
+  the same plane reference a mirror and a cut by a plane hold, so a plane element, a flat face of any solid and a
+  principal plane are one attribute, picked in one field, unlinked and linked again as theirs are.

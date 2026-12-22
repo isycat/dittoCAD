@@ -55,6 +55,10 @@ class InterfaceWarmUp(evaluations: Evaluations = EvaluateNow) {
     }
 }
 
+/** Runs the warm-up as [InterfaceWarmUp.run] does until [workspace] opens a file, and not at all where it has one open. */
+suspend fun InterfaceWarmUp.runUntilOpened(workspace: Workspace, between: suspend () -> Unit) =
+    run(stop = { workspace.documents.isNotEmpty() || workspace.files?.opening == true }, between)
+
 /** The warm-up ([InterfaceWarmUp]) of the sample model evaluated on the calling thread. */
 suspend fun warmInterface(stop: () -> Boolean = { false }, between: suspend () -> Unit) = InterfaceWarmUp().run(stop, between)
 

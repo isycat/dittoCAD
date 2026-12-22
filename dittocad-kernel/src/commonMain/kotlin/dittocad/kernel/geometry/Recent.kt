@@ -14,12 +14,14 @@ internal class Recent<K : Any, V : Any>(private val kept: Int, private val weigh
         lately.get() += this
     }
 
-    operator fun get(asked: K): V? = next[asked] ?: last[asked]?.also { set(asked, it) }
+    operator fun get(asked: K): V? = next[asked] ?: if (last.isEmpty()) null else last[asked]?.also { set(asked, it) }
 
     operator fun set(asked: K, answer: V) {
         if (next.size >= kept) {
+            val recycled = last
+            recycled.clear()
             last = next
-            next = LinkedHashMap()
+            next = recycled
         }
         next[asked] = answer
     }

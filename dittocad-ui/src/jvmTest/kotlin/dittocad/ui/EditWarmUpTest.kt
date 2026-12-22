@@ -14,14 +14,13 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * The edit warm-up makes every edit it sets out to, each holding, so the code a user's first cut, pull and fillet resize
- * run is the code it ran; after it, those first edits on another model load next to no classes (counted, never timed).
+ * The edit warm-up makes every edit it sets out to, each holding, so the code a user's first cut, chamfer, pull and
+ * fillet resize run is the code it ran; after it, those first edits on another model load next to no classes (counted, never timed).
  */
 class EditWarmUpTest {
     @Test
     fun everyEditOfTheWarmUpHolds() {
-        val each = listOf(EditWarmUp.CUT, EditWarmUp.PULL, EditWarmUp.RESIZE)
-        assertEquals(EditWarmUp.SIZES.flatMap { each }, EditWarmUp.run())
+        assertEquals(EditWarmUp.SIZES.flatMap { EditWarmUp.EDITS }, EditWarmUp.run())
         assertTrue(EditWarmUp.madeHolding())
     }
 

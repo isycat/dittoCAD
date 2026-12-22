@@ -35,6 +35,8 @@ internal fun Surface.gradient(p: Vec3): Vec3 {
 internal inline fun Surface.bendAbout(p: Vec3, reach: Double, out: () -> Double = { beyond(p) }): Double =
     (this as? BSplineSurface)?.carriedBound(p, reach, out) ?: curvatureBound(p, reach)
 
+internal val Surface.hasBorder: Boolean get() = this is Ruled || this is Pipe || splineBase != null
+
 /**
  * How far [p] lies past the border of a surface that has one, a B-spline's or its offset's, or past the end of a pipe's
  * open spine, measured along the surface's slope there:
@@ -235,10 +237,16 @@ internal class Meeting(val first: Surface, val second: Surface) {
         // A point within a settled step of a point of each sheet, each sheet's nearest found from where the steps left
         // it, is no further from either, as its nearest over the whole spread would say: that spread is not searched.
         val onSheets = { p: Vec3 -> (SETTLED * (1.0 + p.largestComponent)).let { onFirst.holds(p, it) && onSecond.holds(p, it) } }
-        return settled(near, inPlane(near, direction, onFirst, onSecond))?.takeIf { onSheets(it) || settledOnBoth(it) }?.let {
-            onFirst.settle(it)
-            onSecond.settle(it)
-            OnSheets(it, onFirst.uv, onSecond.uv)
+        return settled(near, inPlane(near, direction, onFirst, onSecond))?.let { p ->
+            when {
+                onSheets(p) -> {
+                    onFirst.settle(p)
+                    onSecond.settle(p)
+                    OnSheets(p, onFirst.uv, onSecond.uv)
+                }
+                settledOnBoth(p) -> OnSheets(p)
+                else -> null
+            }
         }
     }
 

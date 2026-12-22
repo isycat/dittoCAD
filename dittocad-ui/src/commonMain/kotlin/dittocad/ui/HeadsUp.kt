@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import dittocad.model.document.CodeFeature
+import dittocad.model.document.DraftFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.MirrorFeature
 import dittocad.model.document.PatternFeature
@@ -58,6 +59,7 @@ fun HeadsUp(session: Session, modifier: Modifier, told: (Notice) -> Unit = {}) {
                     ?: when (session.part.featureOrNull(view.pickingFace)?.definition) {
                         is MirrorFeature -> MIRROR_IN_FACE
                         is PlaneCutFeature -> CUT_WITH_FACE
+                        is DraftFeature -> DRAFT_ABOUT_FACE
                         is CodeFeature -> Language.spoken.aFlatFaceFor(view.pickingInput.toString())
                         is PatternFeature -> ROUND_TO_REPEAT_ROUND
                         is RevolveFeature -> ROUND_TO_TURN_ABOUT
@@ -126,6 +128,7 @@ private val UP_TO_FACE: String get() = Language.spoken.upToAFlatFace()
 private val PICK_PATH: String get() = Language.spoken.alongTheCurvesPicked()
 private val MIRROR_IN_FACE: String get() = Language.spoken.clickAFlatFaceOrA()
 private val CUT_WITH_FACE: String get() = Language.spoken.cutWithAFlatFace()
+private val DRAFT_ABOUT_FACE: String get() = Language.spoken.clickAFlatFaceOrA2()
 private val ROUND_TO_REPEAT_ROUND: String get() = Language.spoken.clickARoundFaceToRepeat()
 private val ROUND_TO_TURN_ABOUT: String get() = Language.spoken.aRoundFaceToRotateAbout()
 

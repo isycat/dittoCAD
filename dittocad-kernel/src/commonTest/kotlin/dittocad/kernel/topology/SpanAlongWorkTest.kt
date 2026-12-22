@@ -2,8 +2,11 @@ package dittocad.kernel.topology
 
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.IntersectionCurve
+import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.TracingWork
 import dittocad.kernel.math.Frame
@@ -58,15 +61,51 @@ class SpanAlongWorkTest {
     }
 
     @Test
+    fun overlappingCornersNeedNoCurveReadsHoweverManyHoles() {
+        val axis = Vec3(1.0, 1.0, 1.0).normalized()
+        for (count in listOf(10, 1000)) {
+            val plate = Solids.box(Vec3(2.0 * count, 2.0, 1.0), "plate").orThrow()
+            val top = plate.faces.maxBy { it.bounds.minZ }
+            val bottom = plate.faces.minBy { it.bounds.maxZ }
+            var reads = 0
+            val holes = List(count) { i ->
+                val circle = Circle(Frame(Vec3(2.0 * i + 1.0, 1.0, 1.0), Vec3.X, Vec3.Y), 0.5)
+                val seam = Vertex(circle.point(0.0))
+                val curve = object : Lazy<Curve> {
+                    override val value: Curve get() = circle.also { reads++ }
+
+                    override fun isInitialized() = true
+                }
+                Loop(listOf(Coedge(Edge(curve, 0.0, TWO_PI, seam, seam), false)))
+            }
+            var visited = 0
+            val loops = object : AbstractList<Loop>() {
+                override val size = holes.size + 1
+
+                override fun get(index: Int): Loop = if (index == 0) top.loops.single() else holes[index - 1].also { visited++ }
+            }
+            val pierced = Face(top.surface, top.forward, loops, top.name)
+            val before = reads
+            val apart = pierced.apartAlong(bottom, axis, Tolerance.DEFAULT.linear)
+            assertEquals(0, visited, "inner loops visited with $count holes")
+            assertEquals(0, reads - before, "curve reads with $count holes")
+            assertEquals(false, apart)
+            assertEquals(apartBySpans(pierced, bottom, axis), apart)
+        }
+    }
+
+    @Test
     fun facesAreToldApartAsTheirSpansAre() {
         val body = grooved()
         val axes = listOf(Vec3(1.0, 2.0, 2.0), Vec3(0.0, 1.0, 1.0), Vec3(3.0, -1.0, 5.0)).map(Vec3::normalized)
         val pairs = body.faces.flatMap { face -> body.faces.filter { it !== face }.map { face to it } }
+        val before = TracingWork.extremeSearches
         pairs.flatMap { pair -> axes.map { pair to it } }.forEach { (pair, axis) ->
             val (face, other) = pair
             val said = face.apartAlong(other, axis, Tolerance.DEFAULT.linear)
             assertEquals(apartBySpans(face, other, axis), said, "${face.name} and ${other.name} along $axis")
         }
+        assertEquals(0L, TracingWork.extremeSearches - before, "the ring searched for every turn to tell the faces apart")
     }
 
     // Whether the two faces' whole spans along [axis] overlap by no more than the tolerance, each longer than it.

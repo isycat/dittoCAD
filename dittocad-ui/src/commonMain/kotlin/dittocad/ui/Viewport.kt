@@ -162,7 +162,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         // while one is edited. Drawing in 3D, its points are held to the faces, edges and corners clicked, so the model
         // stays in reach.
         val inSpace = sketching != null && session.view.sketch.threeD
-        val reach = if (sketching == null || inSpace) session.view.reacher() else PicksReach.ofBodies { false }
+        val reach = if (sketching == null || inSpace) session.view.reacher() else PicksReach.NONE
         val failed = session.failedFaces()
         val lineWidth = with(density) { EDGE_WIDTH.toPx().toDouble() }
         val pickedFeature = (session.view.selection as? Selection.Feature)?.id
@@ -1106,7 +1106,7 @@ private class ViewportGestures(private val session: Session, private val picture
         session.view.cut != null -> cutterClicked(primary, at)
         // A sketch's curve clicked picks the sketch, for a tool waiting for one to sweep.
         primary && !double && session.view.waiting != null && curveUnder(at) != null ->
-            true.also { session.view.select(Selection.Feature(checkNotNull(curveUnder(at)).sketch)) }
+            true.also { session.view.select(session.besideWaiting(Selection.Feature(checkNotNull(curveUnder(at)).sketch))) }
         primary && !double -> true.also { session.view.constructClicked(picture().pickAt(at)) }
         else -> false
     }
@@ -1215,7 +1215,7 @@ private class ViewportGestures(private val session: Session, private val picture
     private fun toggleSelected(pick: Pick?): Boolean {
         val feature = (session.view.selection as? Selection.Feature)?.id?.takeIf { session.definitionOf(it)?.let(::facesOf) != null }
         val input = feature?.let { session.inputAt(it, Under(pick)) }?.takeIf {
-            it is Input.Edge || it is Input.Edges || it is Input.Face ||
+            it is Input.Edge || it is Input.Edges || it is Input.Face || it is Input.Profile ||
                 it is Input.Volume
         }
         input?.let { session.toggleInput(checkNotNull(feature), it) }

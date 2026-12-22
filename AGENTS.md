@@ -106,8 +106,8 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
   named number not in `docs/arbitrary-numbers.tsv`, the list of those still to be replaced, which only shrinks.
 - No floating-point artifact ever reaches a user. A value a user defines is stored as defined, exactly; an
   approximation may be cached beside it, but replacing the definition with a number happens only when the user asks.
-  Geometric decisions are exact, never a tolerance guess. Every number a user sees goes through the one formatter. The
-  plan's *Numbers* section says how, and where the slice does not comply yet.
+  Geometric decisions are exact, never a tolerance guess. Every number a user sees goes through the one formatter.
+  [docs/numbers.md](docs/numbers.md) says how, and where the code does not comply yet.
 - Comments: none by default; one line at most, in the present tense, for what the code cannot say (where a tolerance
   comes from, an order that matters). No history, no narration, no figurative wording.
 - Kernel, model, constraints and viewport are common code (`commonMain`) and build for the JVM and Wasm. Platform code
@@ -135,7 +135,8 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
 - **Every test suite runs in the cloud, never on maintainer PC.** The check before a push is `tools/check.sh`, run in
   the thread's cloud container: lint and JVM tests of the changed modules and every module that uses them, the Wasm
   compile of the common ones, the V8 tests and link only for browser code, the kernel gate and the face recount when
-  the kernel's code changed, then `tools/check-submodules.sh`. It ends with the work it did (Gradle tasks executed,
+  the kernel's code changed, the browser app opened in a headless browser (`:dittocad-web:startCheck`) when its code or
+  the libraries' versions changed, then `tools/check-submodules.sh`. It ends with the work it did (Gradle tasks executed,
   tests run). Green: push.
 - The PC runs only what needs it: building and installing the exe and its window checks (`tools/deploy`), the
   and the pointer-rate check. Work made on the PC goes to a work branch; the thread
@@ -144,8 +145,9 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
   (deploys excepted while they are building).
 - One check per batch: commits in the same area share one `tools/check.sh` run and one push, not one each.
 - The daily check, `tools/check.sh --full` on `dev` in the cloud, runs everything else once a day: every module, the
-  V8 tests, `config/daily-tests.txt`, the optimised site, in four Gradle runs with the daemons stopped between them
-  (compile and lint, the site, JVM tests, V8 tests) so a 15 GB container holds it. A failure there is fixed like any failing test.
+  V8 tests, `config/daily-tests.txt`, the optimised site opened in a headless browser, in four Gradle
+  runs with the daemons stopped between them (compile and lint, the site, JVM tests, V8 tests) so a 15 GB container
+  holds it. A failure there is fixed like any failing test.
 - A test that counts the bytes its thread allocates is tagged with its module's `@Alone`: the build runs each such class
   after the rest, in a JVM of its own, since the tests before it change what the JIT compiles. The build fails a test
   that reads allocated bytes without it.

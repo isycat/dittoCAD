@@ -9,10 +9,13 @@ import dittocad.ui.Tab
 import dittocad.ui.Workspace
 import dittocad.ui.faultWords
 import dittocad.ui.open
+import dittocad.ui.projectRootOf
 import dittocad.ui.recoveryState
+import dittocad.ui.rejoinsProject
 import dittocad.ui.restoreRecovery
 import dittocad.viewport.Camera
 import dittocad.viewport.Projection
+import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Properties
@@ -53,6 +56,7 @@ internal class Recovery(private val folder: Path, private val now: () -> Long = 
             kept["$index.$SAVED"] = saved.toString()
             kept["$index.$TITLE"] = session.title
             session.place?.let { kept["$index.$PLACE"] = it }
+            kept["$index.$PROJECT"] = (workspace.files?.projectRootOf(session.place) != null).toString()
             kept["$index.$CAMERA"] = cameraWords(session.view.worldCamera)
             val state = folder.resolve("$index-state.yaml").also { it.writeText(session.recoveryState()) }
             kept["$index.$STATE"] = state.toString()
@@ -74,10 +78,14 @@ internal class Recovery(private val folder: Path, private val now: () -> Long = 
                 val saved =
                     kept.getProperty("$index.$SAVED")?.let { DocumentFormat.decode(Path.of(it).readText()) } ?: return@mapNotNull null
                 val now = kept.getProperty("$index.$NOW")?.let { DocumentFormat.decode(Path.of(it).readText()) } ?: saved
+                val inProject = kept.getProperty("$index.$PROJECT").toBoolean()
+                // A project that cannot be read any more is saved where the user says, never over it as one file.
+                val place = kept.getProperty("$index.$PLACE")
+                    ?.takeIf { !inProject || runBlocking { workspace.files?.rejoinsProject(it) == true } }
                 Session(
                     saved,
                     kept.getProperty("$index.$TITLE").orEmpty(),
-                    kept.getProperty("$index.$PLACE"),
+                    place,
                     evaluations,
                 ).also { session ->
                     if (now != saved) session.changeDocument(now)
@@ -133,6 +141,7 @@ internal class Recovery(private val folder: Path, private val now: () -> Long = 
         private const val SAVED = "saved"
         private const val TITLE = "title"
         private const val PLACE = "place"
+        private const val PROJECT = "project"
         private const val CAMERA = "camera"
         private const val STATE = "state"
         private const val CAMERA_NUMBERS = 7

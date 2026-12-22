@@ -7,6 +7,7 @@ import dittocad.code.Drive
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -25,6 +26,7 @@ import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ImportedFeature
+import dittocad.model.document.LoftFeature
 import dittocad.model.document.MirrorFeature
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.PlaneCutFeature
@@ -150,8 +152,9 @@ enum class Over {
  * part: each on the edge whose size would be drawn over what is least in the way, as [over] says, then on a seen edge
  * of the outline, set off outwards; a circle's radius from its centre on the end the viewer sees. Where [onFace] is
  * given, only the sizes of that face's own edges, set off in its plane, away from it. A blend's size, a fillet's radius
- * or a chamfer's distance, on a face it made in [scene], as [blendSizes] places it. None where a number does not
- * evaluate to a length: the feature's failure says why.
+ * or a chamfer's distance, on a face it made in [scene], as [blendSizes] places it. A draft's angle stands on its neutral
+ * plane: [plane], where it follows a plane or a flat face. None where a number does not evaluate to a length: the
+ * feature's failure says why.
  */
 fun drivenSizes(
     feature: Feature,
@@ -165,8 +168,9 @@ fun drivenSizes(
     tool: Body? = null,
     scope: Transform = Transform.IDENTITY,
     motion: Transform? = null,
-): List<DrivenSize> =
-    drivenSlots(feature, parameters, onFace, scene, sketches, tool, scope, motion).at(SizeView(camera, visible = visible, over = over))
+    plane: Frame? = null,
+): List<DrivenSize> = drivenSlots(feature, parameters, onFace, scene, sketches, tool, scope, motion, plane)
+    .at(SizeView(camera, visible = visible, over = over))
 
 /**
  * [drivenSizes], found once for what is made and selected: what each size is, and every place it could go; only which
@@ -181,6 +185,7 @@ internal fun drivenSlots(
     tool: Body? = null,
     scope: Transform = Transform.IDENTITY,
     motion: Transform? = null,
+    plane: Frame? = null,
 ): ByView<List<DrivenSize>> {
     val choosing = Choosing(onFace) { labelOf(it, parameters) }
     // What sizes stand on: the part's bodies the scene draws, and the prism the feature adds or takes away; never another
@@ -203,12 +208,12 @@ internal fun drivenSlots(
         is RevolveFeature -> unturned(listOfNotNull(scene?.let { turnSize(feature, parameters, it, sketches) }))
         is PatternFeature -> scene?.let { repeatSizes(feature, parameters, it) } ?: unturned(emptyList())
         is ShellFeature -> listOfNotNull(scene?.let { wallSize(feature, parameters, it) }).each()
-        is DraftFeature -> listOfNotNull(scene?.let { draftSize(feature, parameters, it) }).each()
+        is DraftFeature -> listOfNotNull(scene?.let { draftSize(feature, parameters, it, plane) }).each()
         // A code volume's sizes are its script's numbers' (codeSizes); a mirror and a cut by a plane have only a plane;
         // a sketch's sizes are its own, construction geometry has a place, not a size, and an import is as its file gives it.
         is CodeFeature, is MirrorFeature, is PlaneCutFeature, is SketchFeature,
-        // A sweep's sizes are its sketches'.
-        is ConstructionFeature, is SweepFeature, is FaceDeleteFeature,
+        // A sweep's and a loft's sizes are their sketches'.
+        is ConstructionFeature, is SweepFeature, is LoftFeature, is FaceDeleteFeature,
         // A face constraint is only read from an older file, and made a link as it opens.
         is FaceConstraintFeature,
         -> unturned(emptyList())

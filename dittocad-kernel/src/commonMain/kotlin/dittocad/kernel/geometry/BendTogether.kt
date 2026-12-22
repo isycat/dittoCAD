@@ -224,20 +224,31 @@ private fun BSplineSurface.boundsOver(part: ParameterSpan, normal: Vec3): Pair<S
             },
         )
     }
-    val allBounds = pieces.map {
+    val paired = pieces.map {
         stillWanted()
-        it.bounds(Order.THIRD.ordinal)
+        it.boundsAndAlong(Order.THIRD.ordinal, normal)
     }
-    val normalBounds = pieces.map {
-        stillWanted()
-        it.bounds(Order.THIRD.ordinal, normal)
-    }
-    return most(allBounds) to most(normalBounds)
+    return most(paired.map { it.first }) to most(paired.map { it.second })
 }
 
 /** True when no knot strictly inside ([from], [to]) repeats so often that the surface's second derivatives jump there. */
-private fun smoothWithin(knots: List<Double>, degree: Int, from: Double, to: Double): Boolean =
-    knots.filter { it > from && it < to }.groupingBy { it }.eachCount().values.all { it <= degree - 2 }
+private fun smoothWithin(knots: List<Double>, degree: Int, from: Double, to: Double): Boolean {
+    val limit = degree - 2
+    var prev = Double.NaN
+    var count = 0
+    for (k in knots) {
+        if (k <= from) continue
+        if (k >= to) break
+        if (k == prev) {
+            count++
+        } else {
+            prev = k
+            count = 1
+        }
+        if (count > limit) return false
+    }
+    return true
+}
 
 /** The index in [spans] of the span holding [uv] (spans run along v within each u row), or null outside them. */
 private fun BSplineSurface.spanIndexAt(uv: Vec2): Int? {
@@ -282,26 +293,33 @@ private class Chart(
     /** This chart with the base's derivative bounds over a box ([bounds], [alongNormal]) read along its axes. */
     fun bounded(bounds: SpanPatch.Bounds, alongNormal: SpanPatch.Bounds): Chart {
         val third = { of: SpanPatch.Bounds ->
-            Array(2) { i -> Array(2) { j -> DoubleArray(2) { k -> most(of, intArrayOf(i, j, k)) } } }
+            Array(2) { i -> Array(2) { j -> DoubleArray(2) { k -> most3(of, i, j, k) } } }
         }
-        val seconds = Array(2) { i -> DoubleArray(2) { j -> most(bounds, intArrayOf(i, j)) } }
+        val seconds = Array(2) { i -> DoubleArray(2) { j -> most2(bounds, i, j) } }
         return Chart(first, second, l, seconds, third(bounds), third(alongNormal))
     }
 
-    /** The most a derivative along the chart's axes [ways] can be, from bounds on the parameter derivatives. */
-    private fun most(of: SpanPatch.Bounds, ways: IntArray): Double {
-        var sum = 0.0
-        for (code in 0 until (1 shl ways.size)) {
-            var factor = 1.0
-            var alongU = 0
-            for (k in ways.indices) {
-                val a = (code shr k) and 1
-                factor *= abs(l[a][ways[k]])
-                if (a == 0) alongU++
-            }
-            sum += factor * of.of(alongU, ways.size - alongU)
-        }
+    private fun most2(of: SpanPatch.Bounds, i: Int, j: Int): Double {
+        val l0i = abs(l[0][i])
+        val l1i = abs(l[1][i])
+        val l0j = abs(l[0][j])
+        val l1j = abs(l[1][j])
+        val sum = l0i * l0j * of.of(2, 0) + (l0i * l1j + l1i * l0j) * of.of(1, 1) + l1i * l1j * of.of(0, 2)
         return sum * (1.0 + THREE_ROUNDINGS)
+    }
+
+    private fun most3(of: SpanPatch.Bounds, i: Int, j: Int, k: Int): Double {
+        val l0i = abs(l[0][i])
+        val l1i = abs(l[1][i])
+        val l0j = abs(l[0][j])
+        val l1j = abs(l[1][j])
+        val l0k = abs(l[0][k])
+        val l1k = abs(l[1][k])
+        val c30 = l0i * l0j * l0k * of.of(Order.THIRD.ordinal, 0)
+        val c21 = (l0i * l0j * l1k + l0i * l1j * l0k + l1i * l0j * l0k) * of.of(2, 1)
+        val c12 = (l0i * l1j * l1k + l1i * l0j * l1k + l1i * l1j * l0k) * of.of(1, 2)
+        val c03 = l1i * l1j * l1k * of.of(0, Order.THIRD.ordinal)
+        return (c30 + c21 + c12 + c03) * (1.0 + THREE_ROUNDINGS)
     }
 
     /** How far in u and in v a box of chart half-widths [withinA], [withinB] reaches. */
@@ -339,61 +357,17 @@ private class Chart(
      * How far the Hessian can move from the chart's point over a box of chart half-widths [withinA], [withinB], in the
      * centred (mean-value) form: the sum over each axis of the most its derivative can be in the box times the width.
      */
-    fun moved(withinA: Double, withinB: Double, along: Double, side: Double): Moved? {
-        val within = doubleArrayOf(withinA, withinB)
-        val sides = sides(within)
-        val sidesBy = List(2) { k -> List(2) { i -> secondNear(i, k, within) } }
-        val crossed = sides[0] cross sides[1]
-        val length = Near(crossed.m.length, crossed.r).inverse()
-        val normal = crossed.unit()
-        val metric = NearSquare(sides[0] dot sides[0], sides[0] dot sides[1], sides[1] dot sides[0], sides[1] dot sides[1])
-        val metricInverse = metric.inverse()
-        if (length == null || normal == null || metricInverse == null) return null
-        val normalBy = List(2) { k ->
-            val by = (sidesBy[k][0] cross sides[1]) + (sides[0] cross sidesBy[k][1])
-            (by + normal * ((normal dot by) * -1.0)) * length
-        }
-        val metricBy = List(2) { k ->
-            NearSquare.of { i, j -> (sidesBy[k][i] dot sides[j]) + (sides[i] dot sidesBy[k][j]) }
-        }
-        val seconds = List(2) { i -> List(2) { j -> secondNear(i, j, within) } }
-        val most = checkNotNull(thirdMost)
-        val alongNormal = checkNotNull(normalThird)
-        val formBy = List(2) { k ->
-            NearSquare.of { i, j -> Near(0.0, alongNormal[i][j][k] + most[i][j][k] * normal.r) + (seconds[i][j] dot normalBy[k]) }
-        }
-        val middleNormal = first[0] cross first[1]
-        val form = NearSquare.of { i, j ->
-            Near(second[i][j] dot middleNormal, (0..1).sumOf { k -> formBy[k][i, j].let { abs(it.m) + it.r } * within[k] })
-        }
-        val turn = metricInverse * form * -1.0
-        val carried = (NearSquare.IDENTITY + turn * along).inverse() ?: return null
-        val seen = turn * carried * metricInverse
-        val back = carried * metricInverse
-        var spread = 0.0
-        val rowsMoved = DoubleArray(2)
-        for (k in 0..1) {
-            val inverseBy = metricInverse * metricBy[k] * metricInverse * -1.0
-            val turnBy = (inverseBy * form + metricInverse * formBy[k]) * -1.0
-            val carriedBy = carried * (turnBy * along) * carried * -1.0
-            val seenBy = turnBy * carried * metricInverse + turn * carriedBy * metricInverse + turn * carried * inverseBy
-            var by = NearMatrix(Matrix3.ZERO, 0.0)
-            for (i in 0..1) {
-                for (j in 0..1) {
-                    by += sides[i].outer(sides[j]) * (seenBy[i, j] * side)
-                    by += (sidesBy[k][i].outer(sides[j]) + sides[i].outer(sidesBy[k][j])) * (seen[i, j] * side)
-                }
-            }
-            spread += by.frobenius * within[k]
-            val backBy = carriedBy * metricInverse + carried * inverseBy
-            for (row in 0..1) {
-                val rowBy = sides[0] * backBy[row, 0] + sides[1] * backBy[row, 1] +
-                    sidesBy[k][0] * back[row, 0] + sidesBy[k][1] * back[row, 1]
-                rowsMoved[row] += (rowBy.m.length + rowBy.r) * within[k]
-            }
-        }
-        return Moved(spread * (1.0 + ROUNDING), rowsMoved)
-    }
+    fun moved(withinA: Double, withinB: Double, along: Double, side: Double): Moved? =
+        MovedCalc(this, withinA, withinB, along, side).compute()
+
+    internal fun sideNear(i: Int, withinA: Double, withinB: Double): NearVec =
+        NearVec(first[i], secondMost?.let { it[i][0] * withinA + it[i][1] * withinB } ?: 0.0)
+
+    internal fun secondNear(i: Int, j: Int, withinA: Double, withinB: Double): NearVec =
+        NearVec(second[i][j], thirdMost?.let { it[i][j][0] * withinA + it[i][j][1] * withinB } ?: 0.0)
+
+    internal val thirdBound: Array<Array<DoubleArray>> get() = checkNotNull(thirdMost)
+    internal val normalThirdBound: Array<Array<DoubleArray>> get() = checkNotNull(normalThird)
 
     companion object {
         /** The chart at a point of a surface with these derivatives; null where the sides are (nearly) parallel. */
@@ -473,6 +447,207 @@ private class NearMatrix(val mid: Matrix3, val radius: Double) {
     )
 
     val frobenius: Double get() = mid.frobenius + radius
+}
+
+/** Mutable 3×3 ball-matrix accumulator for [Chart.moved], matching [NearMatrix] arithmetic without allocating per term. */
+private class MovedCalc(
+    private val chart: Chart,
+    private val withinA: Double,
+    private val withinB: Double,
+    private val along: Double,
+    private val side: Double,
+) {
+    private val s0 = chart.sideNear(0, withinA, withinB)
+    private val s1 = chart.sideNear(1, withinA, withinB)
+    private val d00 = chart.secondNear(0, 0, withinA, withinB)
+    private val d01 = chart.secondNear(0, 1, withinA, withinB)
+    private val d10 = chart.secondNear(1, 0, withinA, withinB)
+    private val d11 = chart.secondNear(1, 1, withinA, withinB)
+    private val accum = MatrixAccum()
+    private val rowsMoved = DoubleArray(2)
+    private lateinit var metricInverse: NearSquare
+    private lateinit var form: NearSquare
+    private lateinit var turn: NearSquare
+    private lateinit var carried: NearSquare
+    private lateinit var turnCarried: NearSquare
+    private lateinit var back: NearSquare
+    private lateinit var seen: NearSquare
+
+    fun compute(): Moved? {
+        val crossed = s0 cross s1
+        val length = Near(crossed.m.length, crossed.r).inverse()
+        val normal = crossed.unit()
+        val inv = NearSquare(s0 dot s0, s0 dot s1, s1 dot s0, s1 dot s1).inverse()
+        if (length == null || normal == null || inv == null) return null
+        metricInverse = inv
+        val normalBy0 = normalDeriv(d00, d10, normal, length)
+        val normalBy1 = normalDeriv(d01, d11, normal, length)
+        val metricBy0 = metricDeriv(d00, d10)
+        val metricBy1 = metricDeriv(d01, d11)
+        val formBy0 = formDeriv(0, normalBy0, normal.r)
+        val formBy1 = formDeriv(1, normalBy1, normal.r)
+        val middleNormal = chart.first[0] cross chart.first[1]
+        form = NearSquare(
+            formEntry(0, 0, middleNormal, formBy0.a, formBy1.a),
+            formEntry(0, 1, middleNormal, formBy0.b, formBy1.b),
+            formEntry(1, 0, middleNormal, formBy0.c, formBy1.c),
+            formEntry(1, 1, middleNormal, formBy0.d, formBy1.d),
+        )
+        turn = metricInverse * form * -1.0
+        carried = if (along == 0.0) NearSquare.IDENTITY else (NearSquare.IDENTITY + turn * along).inverse() ?: return null
+        back = if (along == 0.0) metricInverse else carried * metricInverse
+        turnCarried = if (along == 0.0) turn else turn * carried
+        seen = turnCarried * metricInverse
+        val spread0 = axisSpread(d00, d10, metricBy0, formBy0, withinA)
+        val spread1 = axisSpread(d01, d11, metricBy1, formBy1, withinB)
+        return Moved((spread0 + spread1) * (1.0 + ROUNDING), rowsMoved)
+    }
+
+    private fun normalDeriv(d0: NearVec, d1: NearVec, normal: NearVec, length: Near): NearVec {
+        val by = (d0 cross s1) + (s0 cross d1)
+        return (by + normal * ((normal dot by) * -1.0)) * length
+    }
+
+    private fun metricDeriv(d0: NearVec, d1: NearVec): NearSquare = NearSquare(
+        (d0 dot s0) + (s0 dot d0),
+        (d0 dot s1) + (s0 dot d1),
+        (d1 dot s0) + (s1 dot d0),
+        (d1 dot s1) + (s1 dot d1),
+    )
+
+    private fun formDeriv(k: Int, normalBy: NearVec, normalR: Double): NearSquare {
+        val most = chart.thirdBound
+        val alongNormal = chart.normalThirdBound
+        return NearSquare(
+            Near(0.0, alongNormal[0][0][k] + most[0][0][k] * normalR) + (d00 dot normalBy),
+            Near(0.0, alongNormal[0][1][k] + most[0][1][k] * normalR) + (d01 dot normalBy),
+            Near(0.0, alongNormal[1][0][k] + most[1][0][k] * normalR) + (d10 dot normalBy),
+            Near(0.0, alongNormal[1][1][k] + most[1][1][k] * normalR) + (d11 dot normalBy),
+        )
+    }
+
+    private fun formEntry(i: Int, j: Int, middleNormal: Vec3, by0: Near, by1: Near): Near =
+        Near(chart.second[i][j] dot middleNormal, (abs(by0.m) + by0.r) * withinA + (abs(by1.m) + by1.r) * withinB)
+
+    private fun axisSpread(d0: NearVec, d1: NearVec, metricBy: NearSquare, formBy: NearSquare, width: Double): Double {
+        val inverseBy = metricInverse * metricBy * metricInverse * -1.0
+        val turnBy = (inverseBy * form + metricInverse * formBy) * -1.0
+        val seenBy: NearSquare
+        val backBy: NearSquare
+        if (along == 0.0) {
+            seenBy = turnBy * metricInverse + turn * inverseBy
+            backBy = inverseBy
+        } else {
+            val carriedBy = carried * (turnBy * along) * carried * -1.0
+            seenBy = turnBy * back + turn * carriedBy * metricInverse + turnCarried * inverseBy
+            backBy = carriedBy * metricInverse + carried * inverseBy
+        }
+        accum.clear()
+        accum.addOuterScaled(s0, s0, seenBy.a * side)
+        accum.addPairOuterScaled(d0, s0, s0, d0, seen.a * side)
+        accum.addOuterScaled(s0, s1, seenBy.b * side)
+        accum.addPairOuterScaled(d0, s1, s0, d1, seen.b * side)
+        accum.addOuterScaled(s1, s0, seenBy.c * side)
+        accum.addPairOuterScaled(d1, s0, s1, d0, seen.c * side)
+        accum.addOuterScaled(s1, s1, seenBy.d * side)
+        accum.addPairOuterScaled(d1, s1, s1, d1, seen.d * side)
+        val row0 = s0 * backBy.a + s1 * backBy.b + d0 * back.a + d1 * back.b
+        val row1 = s0 * backBy.c + s1 * backBy.d + d0 * back.c + d1 * back.d
+        rowsMoved[0] += (row0.m.length + row0.r) * width
+        rowsMoved[1] += (row1.m.length + row1.r) * width
+        return accum.frobenius() * width
+    }
+}
+
+private class MatrixAccum {
+    private var m00 = 0.0
+    private var m01 = 0.0
+    private var m02 = 0.0
+    private var m10 = 0.0
+    private var m11 = 0.0
+    private var m12 = 0.0
+    private var m20 = 0.0
+    private var m21 = 0.0
+    private var m22 = 0.0
+    private var radius = 0.0
+
+    fun clear() {
+        m00 = 0.0
+        m01 = 0.0
+        m02 = 0.0
+        m10 = 0.0
+        m11 = 0.0
+        m12 = 0.0
+        m20 = 0.0
+        m21 = 0.0
+        m22 = 0.0
+        radius = 0.0
+    }
+
+    fun addOuterScaled(u: NearVec, v: NearVec, k: Near) {
+        val ul = u.m.length
+        val vl = v.m.length
+        val or = ul * v.r + vl * u.r + u.r * v.r + ul * vl * ROUNDING
+        val u00 = u.m.x * v.m.x
+        val u01 = u.m.x * v.m.y
+        val u02 = u.m.x * v.m.z
+        val u10 = u.m.y * v.m.x
+        val u11 = u.m.y * v.m.y
+        val u12 = u.m.y * v.m.z
+        val u20 = u.m.z * v.m.x
+        val u21 = u.m.z * v.m.y
+        val u22 = u.m.z * v.m.z
+        val ofrob = sqrt((u00 * u00 + u01 * u01 + u02 * u02) + (u10 * u10 + u11 * u11 + u12 * u12) + (u20 * u20 + u21 * u21 + u22 * u22))
+        val km = k.m
+        val akm = abs(km)
+        m00 += u00 * km
+        m01 += u01 * km
+        m02 += u02 * km
+        m10 += u10 * km
+        m11 += u11 * km
+        m12 += u12 * km
+        m20 += u20 * km
+        m21 += u21 * km
+        m22 += u22 * km
+        radius += or * akm + ofrob * k.r + or * k.r + ofrob * akm * ROUNDING + midFrob() * ROUNDING
+    }
+
+    fun addPairOuterScaled(u1: NearVec, v1: NearVec, u2: NearVec, v2: NearVec, k: Near) {
+        val l1 = u1.m.length
+        val lv1 = v1.m.length
+        val r1 = l1 * v1.r + lv1 * u1.r + u1.r * v1.r + l1 * lv1 * ROUNDING
+        val l2 = u2.m.length
+        val lv2 = v2.m.length
+        val r2 = l2 * v2.r + lv2 * u2.r + u2.r * v2.r + l2 * lv2 * ROUNDING
+        val s00 = u1.m.x * v1.m.x + u2.m.x * v2.m.x
+        val s01 = u1.m.x * v1.m.y + u2.m.x * v2.m.y
+        val s02 = u1.m.x * v1.m.z + u2.m.x * v2.m.z
+        val s10 = u1.m.y * v1.m.x + u2.m.y * v2.m.x
+        val s11 = u1.m.y * v1.m.y + u2.m.y * v2.m.y
+        val s12 = u1.m.y * v1.m.z + u2.m.y * v2.m.z
+        val s20 = u1.m.z * v1.m.x + u2.m.z * v2.m.x
+        val s21 = u1.m.z * v1.m.y + u2.m.z * v2.m.y
+        val s22 = u1.m.z * v1.m.z + u2.m.z * v2.m.z
+        val sfrob = sqrt((s00 * s00 + s01 * s01 + s02 * s02) + (s10 * s10 + s11 * s11 + s12 * s12) + (s20 * s20 + s21 * s21 + s22 * s22))
+        val sr = r1 + r2 + sfrob * ROUNDING
+        val km = k.m
+        val akm = abs(km)
+        m00 += s00 * km
+        m01 += s01 * km
+        m02 += s02 * km
+        m10 += s10 * km
+        m11 += s11 * km
+        m12 += s12 * km
+        m20 += s20 * km
+        m21 += s21 * km
+        m22 += s22 * km
+        radius += sr * akm + sfrob * k.r + sr * k.r + sfrob * akm * ROUNDING + midFrob() * ROUNDING
+    }
+
+    fun frobenius(): Double = midFrob() + radius
+
+    private fun midFrob(): Double =
+        sqrt((m00 * m00 + m01 * m01 + m02 * m02) + (m10 * m10 + m11 * m11 + m12 * m12) + (m20 * m20 + m21 * m21 + m22 * m22))
 }
 
 /** A 2×2 matrix of [Near] entries, row by row. */

@@ -109,6 +109,7 @@ class WaitingToolsTest {
             Commands.TURN_FACE, Commands.MAKE_PARALLEL, Commands.LINK_DISTANCE, Commands.MAKE_COINCIDENT,
             Commands.MAKE_CONCENTRIC, Commands.MAKE_TANGENT, Commands.JOIN, Commands.ADD_STOPS, Commands.PATTERN,
             Commands.MIRROR, SketchCommands.EXTRUDE, SketchCommands.CUT, SketchCommands.REVOLVE, SketchCommands.SWEEP,
+            SketchCommands.LOFT,
             MoveCommands.MOVE, MoveCommands.ROTATE, MoveCommands.SCALE, MoveCommands.SET_ORIGIN,
         )
     }

@@ -1,5 +1,7 @@
 package dittocad.ui
 
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
@@ -42,11 +44,11 @@ class LiveValueEscapeTest {
         val edit = edit()
         edit.type("35")
         assertEquals("35 mm", distance())
-        // A later pause takes the next value from a new box, as the definition changed under it.
-        val next = edit().also { it.goOnFrom(edit) }
-        next.type("36")
+        // A later pause takes the next value from the box going on, as the definition changed under it.
+        edit.goOn(distance(), distance())
+        edit.type("36")
         assertEquals("36 mm", distance())
-        next.putBack()
+        edit.putBack()
         assertEquals("20 mm", distance())
         assertEquals(emptyList(), session.undoSteps, "nothing of the edit left to undo")
     }
@@ -67,6 +69,18 @@ class LiveValueEscapeTest {
         assertEquals(emptyList(), session.undoSteps, "nothing of the edit left to undo")
         edit.type("36")
         assertEquals("36 mm", distance(), "and it goes on taking what is typed")
+    }
+
+    /** A value set from elsewhere while its box holds it selected whole, as a drag's each step sets it, stays selected whole. */
+    @Test
+    fun aValueSelectedWholeStaysSoAsItIsSetAnew() {
+        val edit = edit()
+        edit.value = edit.value.copy(selection = valueRange(distance()))
+        edit.goOn("20.35 mm", "20.35 mm")
+        assertEquals(TextFieldValue("20.35 mm", TextRange(0, "20.35".length)), edit.value)
+        edit.value = edit.value.copy(selection = TextRange(1))
+        edit.goOn("7 mm", "7 mm")
+        assertEquals(TextRange(1), edit.value.selection, "a caret stays where it was")
     }
 
     @Test

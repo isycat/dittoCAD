@@ -32,30 +32,34 @@ internal class CurveStretch(val curve: Curve, val from: Double, val to: Double, 
 
     /** The parameter of the [k]-th of its points. */
     fun parameter(k: Int): Double = from + (to - from) * k / samples
-
-    override fun equals(other: Any?): Boolean = other is CurveStretch && other.curve === curve && sameStretch(other)
-
-    private fun sameStretch(other: CurveStretch) = other.from == from && other.to == to && other.samples == samples
-
-    // Of the stretch alone: a curve's own hash reads all of it, and stretches of two curves alike are told apart by [equals].
-    override fun hashCode(): Int = from.hashCode() xor to.hashCode() xor samples
 }
 
-/**
- * The surface's [level] at each point of [along], by its index: a B-spline's signed distances, and an offset's base's,
- * are each read once and kept with the surface ([ShapeRead.along]), so an offset of it by any distance reads none again.
- */
+internal class StretchLevels(stretch: CurveStretch) {
+    private val curve = Weak(stretch.curve)
+    private val from = stretch.from
+    private val to = stretch.to
+    private val levels = DoubleArray(stretch.samples + 1) { Double.NaN }
+
+    val sampleCount: Int get() = levels.size
+
+    fun matches(stretch: CurveStretch): Boolean = curve.get() === stretch.curve &&
+        from == stretch.from && to == stretch.to && sampleCount == stretch.samples + 1
+
+    inline fun at(k: Int, read: () -> Double): Double = levels[k].takeUnless(Double::isNaN) ?: read().also { levels[k] = it }
+}
+
+// An offset reads its base's signed distances and subtracts its own distance.
 internal fun Surface.levelsAlong(along: CurveStretch): (Int) -> Double {
     val (read, less) = when (this) {
         is OffsetSurface -> base to distance
         else -> this to 0.0
     }
     val kept = (read as? BSplineSurface)?.shapeRead?.let { shape ->
-        shape.along?.get(along)
-            ?: DoubleArray(along.samples + 1) { Double.NaN }.also { shape.along = shape.along.orEmpty() + (along to it) }
+        shape.along?.takeIf { it.matches(along) } ?: StretchLevels(along).also { shape.along = it }
     }
-    return { k ->
-        val held = kept?.get(k)?.takeUnless(Double::isNaN)
-        (held ?: read.signedDistance(along.point(k)).also { kept?.set(k, it) }) - less
+    return if (kept == null) {
+        { k -> read.signedDistance(along.point(k)) - less }
+    } else {
+        { k -> kept.at(k) { read.signedDistance(along.point(k)) } - less }
     }
 }

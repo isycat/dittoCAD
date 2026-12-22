@@ -53,8 +53,8 @@ class BallBesideSplitWallTest {
         val side = { names: Set<FaceName> -> if (wall in names) names - wall + parted else names }
         val chain = Rounds.of(rounded).map { Round(it.face, side(it.sides.first) to side(it.sides.second), it.arc, it.rails, it.chain) }
         val ball = rounded.faces.single { it.surface is Sphere }
-        val reach = BallReach.of(ball, ball.surface as Sphere, chain.filter { ball.name in it.chain }, bored, Tolerance.DEFAULT)
-        assertNotNull(reach, "the ball beside the parted wall rounds no corner of three faces")
-        assertNear(sqrt(3.0) - 1.0, reach, what = "the ball's middle stands from the square corner, for each unit of radius:")
+        val contact = BallReach.of(ball, ball.surface as Sphere, chain.filter { ball.name in it.chain }, bored, Tolerance.DEFAULT)
+        assertNotNull(contact, "the ball beside the parted wall rounds no corner of three faces")
+        assertNear(sqrt(3.0) - 1.0, contact.reach, what = "the ball's middle stands from the square corner, for each unit of radius:")
     }
 }

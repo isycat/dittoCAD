@@ -9,7 +9,6 @@ import dittocad.kernel.math.ValueTest
 import dittocad.kernel.math.Vec3
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sqrt
 
 /**
  * How sharply a B-spline surface bends, proven: its knot spans' patches, [pieces], each a tree of pieces with a bound on
@@ -27,6 +26,19 @@ internal class SurfaceBends private constructor(
     private val ownClosings: List<Vec3>,
     private val into: Transform? = null,
 ) {
+    val identity = Any()
+
+    fun clearOf(other: Surface, region: Aabb, reach: Double, fit: Tolerance): Boolean {
+        if (!other.hasConvexDistance) return false
+        val local = into?.let { Aabb.of(region.corners.map(it::point)) } ?: region
+        val surface = into?.let { other.transformed(it) } ?: other
+        // Cover the curve search past the spline border even where a trim reaches farther between edge samples.
+        val margin = max(reach, region.size.length * PAST_BORDER) + fit.linear
+        val check = OffsetClearance(surface, reading.distance, margin)
+        val near = pieces.tree.overlapping(local, reading.reach + margin)
+        return near.all { check.clear(pieces.root(it)) }
+    }
+
     /** The points its net closes to, where the surface now lies. */
     val closings: List<Vec3> = into?.inverse()?.let { back -> ownClosings.map(back::point) } ?: ownClosings
 
@@ -39,6 +51,7 @@ internal class SurfaceBends private constructor(
      * bound asked, searching the spans and, in each span near, its pieces.
      */
     fun bound(p: Vec3, reach: Double): Double {
+        stillWanted()
         TracingWork.bendSearches++
         val at = read(p)
         return pieces.tree.largestOf(at, reach + reading.reach, Asked(at, reach)).let { if (it > 0.0) it else 0.0 }
@@ -48,12 +61,20 @@ internal class SurfaceBends private constructor(
      * A bound asked: of the spans near, each read as the most of its own pieces near, none of them halved that cannot
      * raise the most found in the spans read before it.
      */
-    private inner class Asked(val p: Vec3, val reach: Double) : LargestOf {
+    private inner class Asked(val p: Vec3, val reach: Double) :
+        BendWalk(this@SurfaceBends.reading, this@SurfaceBends.pieces),
+        LargestOf {
         private var best = Double.NEGATIVE_INFINITY
 
-        override fun holds(box: Aabb): Boolean = nearest(box, p) <= reach + reading.reach
+        override fun holds(box: Aabb): Boolean {
+            val near = reach + reading.reach
+            return nearestSq(box, p) <= near * near
+        }
 
-        override fun of(index: Int): Double = most(reading, pieces.root(index), p, reach, best).also { best = it }
+        override fun of(index: Int): Double {
+            if (holds(pieces.hulls[index])) best = most(root(index), p, reach, best)
+            return best
+        }
     }
 
     /**
@@ -61,10 +82,13 @@ internal class SurfaceBends private constructor(
      * own bound fits is not halved, and the first too sharp settled piece answers.
      */
     fun fits(p: Vec3, reach: Double, fits: ValueTest): Boolean = (reach + reading.reach).let { near ->
+        stillWanted()
+        val nearSq = near * near
         val q = read(p)
+        val walk = BendWalk(reading, pieces)
         !pieces.tree.any(q, near, { false }) { at ->
-            nearest(pieces.hulls[at], q) <= near &&
-                !fitsIn(reading, pieces.root(at), q, reach, fits)
+            nearestSq(pieces.hulls[at], q) <= nearSq &&
+                !walk.fitsIn(walk.root(at), q, reach, fits)
         }
     }
 
@@ -75,11 +99,14 @@ internal class SurfaceBends private constructor(
      * has no such bound, as about a point a side closes to, or the surface is read offset.
      */
     fun along(directions: List<Vec3>, p: Vec3, reach: Double, wanted: Double): BendAlong? {
+        stillWanted()
         if (reading.distance != 0.0) return null
         val found = AlongFound(into?.let { directions.map(it::direction) } ?: directions, wanted)
         val q = read(p)
+        val walk = BendWalk(reading, pieces)
+        val reachSq = reach * reach
         pieces.tree.any(q, reach, { false }) { at ->
-            nearest(pieces.hulls[at], q) <= reach && !alongIn(reading, pieces.root(at), q, reach, found)
+            nearestSq(pieces.hulls[at], q) <= reachSq && !walk.alongIn(walk.root(at), q, reach, found)
         }
         return found.bend
     }
@@ -90,9 +117,12 @@ internal class SurfaceBends private constructor(
      * and not settled. False where any piece left is not shown clear.
      */
     fun clearOf(p: Vec3, reach: Double): Boolean = (reach + reading.reach).let { near ->
+        stillWanted()
+        val nearSq = near * near
         val q = read(p)
+        val walk = BendWalk(reading, pieces)
         !pieces.tree.any(q, near, { false }) { at ->
-            nearest(pieces.hulls[at], q) <= near && !clearIn(reading, pieces.root(at), q, reach)
+            nearestSq(pieces.hulls[at], q) <= nearSq && !walk.clearIn(walk.root(at), q, reach)
         }
     }
 
@@ -143,9 +173,33 @@ private class SpanPieces(private val spans: List<SpanPatch>, val piecing: Piecin
     val tree = BoxTree(hulls)
     private val roots = arrayOfNulls<Piece>(spans.size)
 
+    // Each query checks on entry, then at each new root and each new subdivision in Piece.halves.
     fun root(at: Int): Piece = roots[at] ?: run {
         stillWanted()
         piecing.root(spans[at]).also { roots[at] = it }
+    }
+}
+
+private open class BendWalk(val reading: Offset, val pieces: SpanPieces) {
+    private var left = pieces.tree.leafSize
+
+    // Poll once per leaf of cached work. Creating a root or a pair of children checks separately.
+    private fun visit() {
+        if (left == 0) {
+            stillWanted()
+            left = pieces.tree.leafSize
+        }
+        left--
+    }
+
+    fun root(index: Int): Piece {
+        visit()
+        return pieces.root(index)
+    }
+
+    fun halves(piece: Piece): Array<Piece> {
+        visit()
+        return piece.halves()
     }
 }
 
@@ -158,20 +212,20 @@ private class SpanPieces(private val spans: List<SpanPatch>, val piecing: Piecin
  * over where it cannot raise what that one found: about a point a side closes to, whose pieces have no bound, the first
  * piece read answers.
  */
-private fun most(reading: Offset, piece: Piece, p: Vec3, reach: Double, best: Double): Double {
+private fun BendWalk.most(piece: Piece, p: Vec3, reach: Double, best: Double): Double {
     val bend = reading.bend(piece)
     return when {
         reading.clear(piece, p, reach) || bend <= best -> best
         reading.settled(piece) || piece.size <= reach -> bend
-        else -> min(bend, mostOfHalves(reading, piece, p, reach, best))
+        else -> min(bend, mostOfHalves(piece, p, reach, best))
     }
 }
 
 /** The larger of [best] and the most of [piece]'s halves' settled pieces ([most]), the more sharply bent read first. */
-private fun mostOfHalves(reading: Offset, piece: Piece, p: Vec3, reach: Double, best: Double): Double {
-    val halves = piece.halves()
+private fun BendWalk.mostOfHalves(piece: Piece, p: Vec3, reach: Double, best: Double): Double {
+    val halves = halves(piece)
     val sharper = if (halves[1].found > halves[0].found) 1 else 0
-    return most(reading, halves[1 - sharper], p, reach, most(reading, halves[sharper], p, reach, best))
+    return most(halves[1 - sharper], p, reach, most(halves[sharper], p, reach, best))
 }
 
 /**
@@ -179,20 +233,23 @@ private fun mostOfHalves(reading: Offset, piece: Piece, p: Vec3, reach: Double, 
  * fits is not halved, nor one no wider than the reach, and of two halves the more sharply bent is asked first, which
  * fails soonest where either does.
  */
-private fun fitsIn(reading: Offset, piece: Piece, p: Vec3, reach: Double, fits: ValueTest): Boolean = when {
+private fun BendWalk.fitsIn(piece: Piece, p: Vec3, reach: Double, fits: ValueTest): Boolean = when {
     reading.clear(piece, p, reach) || fits.holds(reading.bend(piece)) -> true
     reading.settled(piece) || piece.size <= reach -> false
-    else -> piece.halves().let { halves ->
+    else -> {
+        val halves = halves(piece)
         val sharper = if (halves[1].found > halves[0].found) 1 else 0
-        fitsIn(reading, halves[sharper], p, reach, fits) && fitsIn(reading, halves[1 - sharper], p, reach, fits)
+        fitsIn(halves[sharper], p, reach, fits) && fitsIn(halves[1 - sharper], p, reach, fits)
     }
 }
 
 /** Whether every point of [piece], as [reading] reads it, lies further than [reach] from [p] ([SurfaceBends.clearOf]). */
-private fun clearIn(reading: Offset, piece: Piece, p: Vec3, reach: Double): Boolean = when {
+private fun BendWalk.clearIn(piece: Piece, p: Vec3, reach: Double): Boolean = when {
     reading.clear(piece, p, reach) -> true
     reading.settled(piece) || piece.size <= reach -> false
-    else -> piece.halves().all { clearIn(reading, it, p, reach) }
+    else -> {
+        halves(piece).all { clearIn(it, p, reach) }
+    }
 }
 
 /** The settled pieces read so far, each with its angle off a direction within m of any of [directions]; null once one has no such bound. */
@@ -232,13 +289,13 @@ private class AlongFound(private val directions: List<Vec3>, val wanted: Double)
  * bent along its fold's axis by 0.14 per mm, under the 0.17 of the surface's flat bend, was not halved for steps that
  * asked a thousandth of that, and the steps along the pleat came out a micron long.
  */
-private fun alongIn(reading: Offset, piece: Piece, p: Vec3, reach: Double, found: AlongFound): Boolean {
+private fun BendWalk.alongIn(piece: Piece, p: Vec3, reach: Double, found: AlongFound): Boolean {
     if (reading.clear(piece, p, reach)) return true
     val along = piece.curvatures?.along
     val done = along == null || along.fits(found.wanted, found.wanted / PIECE_BEND) || along.settled(min(reading.flat, found.wanted))
     if (piece.fixed || piece.size <= reach || done) return found.take(along)
-    return piece.halves().let { halves ->
-        alongIn(reading, halves[0], p, reach, found) && alongIn(reading, halves[1], p, reach, found)
+    return halves(piece).let { halves ->
+        alongIn(halves[0], p, reach, found) && alongIn(halves[1], p, reach, found)
     }
 }
 
@@ -249,16 +306,18 @@ private fun alongIn(reading: Offset, piece: Piece, p: Vec3, reach: Double, found
  * it, though the offset of a piece moves across the axis alone, and each search read the whole tube.
  */
 private fun Offset.clear(piece: Piece, p: Vec3, reach: Double): Boolean {
-    if (nearest(piece.box, p) > reach + this.reach) return true
-    val facing = piece.curvatures ?: return false
-    val normal = facing.normal ?: return false
-    return nearest(piece.box, p - normal * distance) > reach + this.reach * facing.turn
+    val outer = reach + this.reach
+    if (nearestSq(piece.box, p) > outer * outer) return true
+    val facing = piece.curvatures
+    val normal = facing?.normal ?: return false
+    val turned = reach + this.reach * facing.turn
+    return nearestSq(piece.box, p - normal * distance) > turned * turned
 }
 
-/** How far the point of [box] nearest [p] lies from it: nothing inside it. */
-private fun nearest(box: Aabb, p: Vec3): Double {
+/** Squared distance from the point of [box] nearest [p] to [p]: zero inside it. */
+private fun nearestSq(box: Aabb, p: Vec3): Double {
     val x = maxOf(box.minX - p.x, 0.0, p.x - box.maxX)
     val y = maxOf(box.minY - p.y, 0.0, p.y - box.maxY)
     val z = maxOf(box.minZ - p.z, 0.0, p.z - box.maxZ)
-    return sqrt(x * x + y * y + z * z)
+    return x * x + y * y + z * z
 }

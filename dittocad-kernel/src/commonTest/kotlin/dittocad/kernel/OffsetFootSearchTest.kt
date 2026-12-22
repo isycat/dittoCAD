@@ -6,6 +6,7 @@ import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -61,6 +62,44 @@ class OffsetFootSearchTest {
         }
         val stepped = offset.steps - before
         assertTrue(stepped <= MOST_OFF_STEPS, "$stepped steps for ${POINTS - 1} points off the offset")
+    }
+
+    @Test
+    fun aSkewBorderFindsTheSameFootFromEitherEnd() {
+        val knots = listOf(0.0, 0.0, 1.0, 1.0)
+        val ends = listOf(0.0, 2.0)
+        for (swap in listOf(false, true)) {
+            val net = ends.map { a ->
+                ends.map { b -> Vec3(if (swap) b - a else a - b, if (swap) a else b, a * b) }
+            }
+            val wall = OffsetSurface(BSplineSurface(1, 1, knots, knots, net), 0.0)
+            fun onSide(t: Double) = if (swap) Vec2(0.0, t) else Vec2(t, 0.0)
+            val foot = wall.point(onSide(0.5))
+            val past = foot + Vec3(1.8, -1.8, -1.8)
+            for (start in listOf(0.0, 0.4, 0.6, 1.0)) {
+                val uv = wall.followed(past, onSide(start))
+                assertTrue(wall.point(uv).distanceTo(foot) <= ON, "foot from $start at $uv")
+            }
+            assertTrue(abs(wall.signedDistance(past)) <= ON)
+        }
+    }
+
+    @Test
+    fun followingOneBorderSkipsUnrelatedSpans() {
+        fun steps(spans: Int): Long {
+            val ends = (0..spans).map(Int::toDouble)
+            val along = listOf(ends.first()) + ends + ends.last()
+            val across = listOf(0.0, 0.0, 1.0, 1.0)
+            val net = ends.map { u -> listOf(Vec3(u, 0.0, 0.0), Vec3(u - 1.0, 1.0, u)) }
+            val base = BSplineSurface(1, 1, along, across, net)
+            val wall = OffsetSurface(base, 0.0)
+            val foot = wall.point(Vec2(0.5, 0.0))
+            val uv = wall.followed(foot + Vec3(1.0, -1.0, -0.5), Vec2(0.4, 0.0))
+            assertTrue(wall.point(uv).distanceTo(foot) <= ON)
+            assertEquals(0L, base.searches)
+            return wall.steps
+        }
+        assertEquals(steps(10), steps(1_000))
     }
 
     private companion object {

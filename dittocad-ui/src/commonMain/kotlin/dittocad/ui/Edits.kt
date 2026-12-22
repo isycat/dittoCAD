@@ -26,6 +26,7 @@ import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ImportedFeature
+import dittocad.model.document.LoftFeature
 import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
@@ -302,7 +303,7 @@ fun Session.shell(open: List<FaceKey>, bodies: List<BodyId>) = add(
  * and YZ planes that every face can be drafted from, so the draft is made rather than failing; the XY plane where none.
  */
 fun Session.draft(faces: List<FaceKey>) =
-    add(DRAFT, DraftFeature(faces.map { FaceReference(it.name.value) }, DRAFT_ANGLE, plane = neutralFor(faces)))
+    add(DRAFT, DraftFeature(faces.map { FaceReference(it.name.value) }, DRAFT_ANGLE, PlaneReference.Principal(neutralFor(faces))))
 
 /**
  * The first of the part's planes square to a pull that drafts every one of [faces]: a flat face runs along the pull, a
@@ -396,7 +397,7 @@ private fun FeatureDefinition.withOrigin(axis: Int, expression: String): Feature
         )
         is CodeFeature -> copy(origin = origin.with(axis))
         is ImportedFeature -> copy(origin = origin.with(axis))
-        is DraftFeature -> copy(origin = origin.with(axis))
+        is DraftFeature -> copy(plane = plane.withOrigin(axis))
         is PatternFeature -> copy(
             placement =
             (placement as? Placement.Around)?.let { it.copy(origin = it.origin.with(axis)) } ?: placement,
@@ -404,7 +405,7 @@ private fun FeatureDefinition.withOrigin(axis: Int, expression: String): Feature
         is MirrorFeature -> copy(plane = plane.withOrigin(axis))
         is PlaneCutFeature -> copy(plane = plane.withOrigin(axis))
         is FaceMoveFeature, is FaceConstraintFeature, is BlendFeature, is RevolveFeature, is ShellFeature,
-        is SweepFeature, is FaceDeleteFeature,
+        is SweepFeature, is LoftFeature, is FaceDeleteFeature,
         -> this
     }
 }

@@ -56,6 +56,7 @@ picker-open-which-project = Vilket projekt ska öppnas?
 picker-export-as = Exportera som { $form }
 picker-could-not-be-read = { $path } kunde inte läsas: { $why }
 picker-could-not-be-written = { $path } kunde inte skrivas: { $why }
+picker-project-not-put-back = { $why }. Ännu inte återställda: { $files }. När projektet öppnas igen rättas filerna till.
 picker-not-there-any-more = { $path } finns inte längre
 picker-dittocad-projects = dittoCAD-projekt
 picker-dittocad-documents = dittoCAD-dokument samt STEP-, DXF- och Fusion 360-filer

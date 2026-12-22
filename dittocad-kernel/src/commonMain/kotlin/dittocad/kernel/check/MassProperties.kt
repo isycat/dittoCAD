@@ -155,6 +155,12 @@ private fun Face.roundsATube(): Boolean = surface is Torus && roundTube() != nul
  * What is summed roughly is kept with the edge and on the thread too, as a sum in full is, and given again.
  */
 private fun Face.roughly(coedge: Coedge, base: Double, rough: Rough) {
+    val plane = surface as? Plane
+    val line = coedge.edge.curve as? Line
+    if (plane != null && line != null) {
+        roughlyPlaneLine(plane, line, coedge, base, rough)
+        return
+    }
     val (from, to) = coedge.startParameter to coedge.endParameter
     val asked = Summed(surface, forward, true, base, coedge.edge.curve, from, to, coedge.startVertex.position, coedge.endVertex.position)
     val summing = Summing(surface, forward, coedge.forward, alone = true, rough = true)
@@ -217,6 +223,12 @@ private class Rough {
     /** Adds what was summed exactly, or kept from a full sum. */
     fun exactly(sum: Integrals) = add(sum, Integrals.ZERO)
 
+    /** Adds an exact [area] and [sweep] contribution without allocating an [Integrals]. */
+    fun addExact(area: Double, sweep: Double) {
+        this.area += area
+        this.sweep += sweep
+    }
+
     /** Adds [sum], over which two rules [spread] as far as it says. */
     fun add(sum: Integrals, spread: Integrals) {
         area += sum.area
@@ -231,6 +243,31 @@ private class Rough {
         val fine = gauss(a, b, FOUR_POINT, f)
         add(fine, Integrals(0.0, abs(fine.area - coarse.area), Vec3.ZERO, sweep = abs(fine.sweep - coarse.sweep)))
     }
+}
+
+private fun Face.roughlyPlaneLine(plane: Plane, line: Line, coedge: Coedge, base: Double, rough: Rough) {
+    val p0 = line.point(coedge.startParameter)
+    val p1 = line.point(coedge.endParameter)
+    val sign = if (forward) 1.0 else -1.0
+    val ox = plane.frame.origin.x
+    val oy = plane.frame.origin.y
+    val oz = plane.frame.origin.z
+    val xx = plane.frame.x.x
+    val xy = plane.frame.x.y
+    val xz = plane.frame.x.z
+    val yx = plane.frame.y.x
+    val yy = plane.frame.y.y
+    val yz = plane.frame.y.z
+    fun segment(a: Vec3, b: Vec3) {
+        val du = (b.x - a.x) * xx + (b.y - a.y) * xy + (b.z - a.z) * xz
+        if (du != 0.0) {
+            val midV = ((a.x + b.x) / 2 - ox) * yx + ((a.y + b.y) / 2 - oy) * yy + ((a.z + b.z) / 2 - oz) * yz - base
+            rough.addExact(sign * midV * du, du)
+        }
+    }
+    if (coedge.edge.endGap > BRIDGED) segment(coedge.startVertex.position, p0)
+    segment(p0, p1)
+    if (coedge.edge.endGap > BRIDGED) segment(p1, coedge.endVertex.position)
 }
 
 /** How many times over two rules' spread a rough sum must clear what it is asked against ([boundsClearlyMoreThan]). */

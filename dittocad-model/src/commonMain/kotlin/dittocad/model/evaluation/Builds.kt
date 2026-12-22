@@ -25,6 +25,7 @@ internal enum class Builds(val read: (String) -> String, val fix: (String, Strin
     TURNS_ABOUT({ "turns about $it" }, { r, _ -> "turn $r about another edge or line" }),
     MIRRORS_IN({ "mirrors in $it" }, { r, _ -> "mirror $r in another plane" }),
     CUTS_ALONG({ "cuts along $it" }, { r, _ -> "cut along another plane with $r" }),
+    DRAFTS_ABOUT({ "drafts about $it" }, { r, _ -> "draft about another plane with $r" }),
     DRAWN_ON({ "is drawn on a face of $it" }, { r, _ -> "draw the sketch $r sweeps on another face or plane" }),
     READS_MOVED({ "reads a face $it moves" }, { _, o -> "move another face with $o" }),
     COMES_AFTER({ "comes after $it, which may change the volume it reads" }, { r, o -> "drag $r above $o" }),

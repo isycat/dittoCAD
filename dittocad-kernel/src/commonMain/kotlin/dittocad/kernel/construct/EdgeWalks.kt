@@ -16,6 +16,18 @@ internal class EdgeWalks(body: Body, private val takes: (Edge) -> Boolean) {
     /** Whether one edge of the body, taken or not, joins [from] and [to]. */
     fun joined(from: Vertex, to: Vertex): Boolean = atVertex[from].orEmpty().any { far(it, from) === to }
 
+    /** The run from [from] to another of [ends], through none of them, however long, where there is but one way on all along; null where not. */
+    fun only(from: Vertex, ends: Set<Vertex>): List<Edge>? {
+        val run = LinkedHashSet<Edge>()
+        var at = from
+        do {
+            val edge = atVertex[at].orEmpty().filter { it !in run && takes(it) }.distinct().singleOrNull() ?: return null
+            run += edge
+            at = far(edge, at)
+        } while (at !in ends)
+        return run.toList().takeIf { at !== from }
+    }
+
     /** Each run of at most [most] edges from [from] to another of [ends], through none of them. */
     fun runs(from: Vertex, ends: Set<Vertex>, most: Int): List<List<Edge>> {
         val found = ArrayList<List<Edge>>()

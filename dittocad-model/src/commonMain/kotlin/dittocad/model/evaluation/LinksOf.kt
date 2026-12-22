@@ -1,5 +1,6 @@
 package dittocad.model.evaluation
 
+import dittocad.code.units.Dimension
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
@@ -8,6 +9,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
+import dittocad.model.document.DraftFeature
 import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceLink
@@ -16,6 +18,7 @@ import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.FixedPlane
 import dittocad.model.document.Link
+import dittocad.model.document.LoftFeature
 import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Part
 import dittocad.model.document.PlaneCutFeature
@@ -30,16 +33,20 @@ import dittocad.model.document.SweepFeature
 import dittocad.model.document.standsIn
 
 /**
- * What [feature] reads from other geometry and follows: the sketch an extrusion or a revolve sweeps, the face an
- * extrusion sweeps or runs up to, the plane it runs up to, the face or plane a mirror reflects in or a cut by a plane
- * cuts with, the face or plane a sketch is drawn on. A child sketch's place in its parent is not a link: it moves with it until taken out.
+ * What [feature] reads from other geometry and follows: the sketch an extrusion or a revolve sweeps, each sketch and
+ * face a loft runs through, the face an
+ * extrusion sweeps or runs up to, the plane it runs up to, the face or plane a mirror reflects in, a cut by a plane
+ * cuts with or a draft drafts about, the face or plane a sketch is drawn on. A child sketch's place in its parent is not
+ * a link: it moves with it until taken out.
  */
 fun Part.linksOf(feature: FeatureId): List<Link> = when (val definition = feature(feature).definition) {
     is ExtrudeFeature -> listOfNotNull(linkOf(definition.profile, null), linkOf(definition.extent))
     is RevolveFeature -> listOfNotNull(linkOf(definition.profile, definition.axis))
     is SweepFeature -> listOfNotNull(linkOf(definition.profile, null))
+    is LoftFeature -> definition.profiles.mapNotNull { linkOf(it, null) }
     is MirrorFeature -> listOfNotNull(linkOf(definition.plane))
     is PlaneCutFeature -> listOfNotNull(linkOf(definition.plane))
+    is DraftFeature -> listOfNotNull(linkOf(definition.plane))
     is SketchFeature -> listOfNotNull(linkOf(definition.sketch))
     is ConstructionFeature -> listOfNotNull(definition.datum.lyingOn?.let(Link::Face))
     else -> emptyList()
@@ -81,6 +88,19 @@ internal fun planeRead(link: Link, evaluation: Evaluation): Frame? = when (link)
         planeOf(link.face, mapOf(link.face.body to volume.solid))?.let(volume::plane)
     }
     is Link.Sketch -> null
+}
+
+/**
+ * Where the plane [feature] reads lies in this evaluation, in the part: a principal plane through its point where the
+ * feature's element stands, a construction plane, a flat face's, its normal pointing out of its solid, or one fixed.
+ * Null for a feature that reads no plane, or whose plane is not there.
+ */
+fun Evaluation.planeReadBy(part: Part, feature: FeatureId): Frame? = when (val plane = part.featureOrNull(feature)?.planeRead) {
+    is PlaneReference.Principal ->
+        frameOn(plane.plane, Locating.vectorOf(plane.origin, Dimension.LENGTH, parameters.inScope)).transformed(placeOf(part, feature))
+    is PlaneReference.Fixed -> plane.plane.frame().transformed(placeOf(part, feature))
+    is PlaneReference.Construction, is PlaneReference.Face -> linkOf(plane)?.let { planeRead(it, this) }
+    null -> null
 }
 
 /** Where the element [feature] stands in stands in [evaluation]: what takes its own coordinates to the part's. */

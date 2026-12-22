@@ -2,6 +2,7 @@ package dittocad.kernel.geometry
 
 import java.lang.reflect.Modifier
 import java.util.IdentityHashMap
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * About how many bytes [from] holds, by everything it reaches but [apart]: each object's header and fields, eight bytes
@@ -55,6 +56,10 @@ private fun shallow(of: Any, reach: (Any) -> Unit): Long {
         of is Collection<*> && type.name.startsWith("java.") -> {
             of.forEach { it?.let(reach) }
             aligned(HEADER + 2L * REFERENCE) + aligned(ARRAY_HEADER + REFERENCE.toLong() * of.size)
+        }
+        of is AtomicReference<*> -> {
+            of.get()?.let(reach)
+            aligned(HEADER + REFERENCE.toLong())
         }
         type.name.startsWith("java.") -> aligned(HEADER.toLong())
         else -> fieldsBytes(of, type, reach)

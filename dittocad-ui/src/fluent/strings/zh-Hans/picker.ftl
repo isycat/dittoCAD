@@ -56,6 +56,7 @@ picker-open-which-project = 打开哪个项目？
 picker-export-as = 导出为 { $form }
 picker-could-not-be-read = 无法读取 { $path }：{ $why }
 picker-could-not-be-written = 无法写入 { $path }：{ $why }
+picker-project-not-put-back = { $why }。尚未还原：{ $files }。再次打开该项目即可修复其文件。
 picker-not-there-any-more = { $path } 已不存在
 picker-dittocad-projects = dittoCAD 项目
 picker-dittocad-documents = dittoCAD 文档、STEP、DXF 和 Fusion 360 文件

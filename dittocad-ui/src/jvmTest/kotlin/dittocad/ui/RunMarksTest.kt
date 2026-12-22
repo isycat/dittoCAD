@@ -140,6 +140,41 @@ class RunMarksTest {
     }
 
     /**
+     * The marks of a scene's own bodies laid over those kept from before an edit are those made anew, whichever body the
+     * edit drew anew and whichever is lit, and say that only the bodies drawn anew or lit may be marked otherwise.
+     */
+    @Test
+    fun theMarksOfAScenesOwnBodiesAreLaidOverThoseBeforeAnEdit() {
+        val bodies = (0 until 6).map { index ->
+            val solid = Solids.box(Vec3(10.0, 10.0, 10.0), "box $index").orThrow()
+            SceneBody("box $index", solid, Tessellator(0.01).mesh(solid).orThrow(), Rgb(200, 200, 200))
+        }
+        val found = SceneBodies(bodies)
+        val again = { at: Int -> bodies[at].let { SceneBody(it.id, it.body, it.mesh, Rgb(10, 10, 10)) } }
+        val kept = MarksKept()
+        val reach = PicksReach.ofBodies(listOf("all but box 4")) { it != "box 4" }
+        val seen = SeenThrough(setOf("box 5"))
+        val lit = { body: Int ->
+            Highlights(listOf(FaceKey(bodies[body].id, bodies[body].body.faces[1])), emptyList(), emptySet(), whole = false)
+        }
+        val scenes =
+            listOf(found, checkNotNull(found.patched(listOf(again(2)))), checkNotNull(found.patched(listOf(again(3)))).then(emptyList()))
+        var last: List<Mark?> = emptyList()
+        for (own in scenes) {
+            for (body in listOf(0, 2, 4)) {
+                val scene = Scene(own, SceneBodies.NONE)
+                val marks = marksOf(scene, lit(body), reach, DittoColorScheme, seen, kept)
+                assertEquals(marksOf(scene, lit(body), reach, DittoColorScheme, seen).toList(), marks.toList(), "box $body lit")
+                val first = own.firstAt(1) + 1
+                val alike = (marks as MarkRuns).markedAs(last, first, first + bodies[1].mesh.faces.size - 1)
+                assertEquals(last.isNotEmpty(), alike, "box 1, neither drawn anew nor lit, marked as before")
+                last = marks
+            }
+        }
+        assertEquals(6L + 3 + 5 + 6, kept.ownMarked, "each body once, then those lit or drawn anew")
+    }
+
+    /**
      * Marks say a body's faces are marked as before only where every face of it has the very mark it had: so the view
      * passes by the faces of the bodies not lit, and the bodies drawn after the scene's own whole while they are kept.
      */

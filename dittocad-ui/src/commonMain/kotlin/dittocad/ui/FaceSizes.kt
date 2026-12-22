@@ -21,6 +21,7 @@ import dittocad.model.document.BlendFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.evaluation.makerOf
+import dittocad.model.evaluation.planeReadBy
 import dittocad.numbers.Notation
 import dittocad.viewport.Annotation
 import dittocad.viewport.FaceKey
@@ -311,6 +312,7 @@ fun Session.faceSizeFields(face: FaceKey): List<Pair<Annotation, DrivenSize?>> {
             scene = view.shown,
             scope = evaluation.frameOf(it.element),
             motion = ownMotionOf(it.id)?.carry,
+            plane = evaluation.planeReadBy(part, it.id),
         )
     }.orEmpty()
     // A curved face's sizes are those of its feature that lie on it: a cylinder's radius and height.

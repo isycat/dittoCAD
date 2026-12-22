@@ -1,6 +1,8 @@
 package dittocad.bench
 
 import dittocad.exchange.fileText
+import dittocad.kernel.geometry.AtRest
+import dittocad.kernel.geometry.forgetLately
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
@@ -39,13 +41,14 @@ fun main(args: Array<String>) {
     val limit = args[LIMIT_ARG]
     val step = File(args[2])
     val opened = StepDocuments.read(fileText(step.readBytes()), step.name)
+    forgetLately()
     val evaluator = opened.solids ?: Evaluator()
     val document = opened.document
     val running = Running(document, evaluator, limit.toLong())
     val worker = Executors.newSingleThreadExecutor { Thread(it).apply { isDaemon = true } }
     val patience = maxOf(limit.toLong() * HUNG_LIMITS, HUNG_LEAST_MS)
     File(args[0]).apply { parentFile?.mkdirs() }.printWriter().use { writer ->
-        cases.forEach { case ->
+        running.sequentially(cases) { case ->
             val made = worker.submit<List<Any>> { running.line(case) }
             val line = try {
                 made.get(patience, TimeUnit.MILLISECONDS)
@@ -78,9 +81,30 @@ internal class Running(val document: Document, val evaluator: Evaluator, val lim
 
     private val bases = HashMap<PartId, Evaluation>()
 
+    private fun source(case: FaceMoveCorpus.Case): Part? = byName[case.part]?.firstOrNull()?.let { document.part(document.sourceOf(it.id)) }
+
+    // Only the single worker can release shared indexes between cases. Parallel lanes rest after joining.
+    fun sequentially(cases: List<FaceMoveCorpus.Case>, run: (FaceMoveCorpus.Case) -> Unit) {
+        var current: PartId? = null
+        cases.forEach { case ->
+            val next = source(case)?.id
+            if (next != null && next != current) {
+                AtRest.comeToRest { }
+                current = next
+            }
+            run(case)
+        }
+    }
+
+    fun line(case: FaceMoveCorpus.Case): List<Any> = try {
+        result(case)
+    } finally {
+        forgetLately()
+    }
+
     /** A linked instance reads the source's features, so the case edits and evaluates that same source. */
-    fun line(case: FaceMoveCorpus.Case): List<Any> {
-        val part = byName[case.part]?.firstOrNull()?.let { document.part(document.sourceOf(it.id)) }
+    private fun result(case: FaceMoveCorpus.Case): List<Any> {
+        val part = source(case)
         val base = part?.let { bases.getOrPut(it.id) { evaluator.evaluate(document, it.id) } }
         val found = base?.bodies?.values?.asSequence()?.map { it.laidOut() }
             ?.firstNotNullOfOrNull { body -> body.faceNamed(FaceName(case.face))?.let { body to it } }

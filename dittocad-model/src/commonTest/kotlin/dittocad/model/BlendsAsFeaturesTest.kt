@@ -166,6 +166,18 @@ class BlendsAsFeaturesTest {
         assertSameVolume(expected, bodyOf(edited).properties.volume)
     }
 
+    /** A fillet of radius 0 is none: the file's edges it held rounded are sharp, and nothing is a problem. */
+    @Test
+    fun aHeldBlendOfSize0LeavesItsEdgesSharp() {
+        val start = Part().adding("block", block).first
+        BlendShape.entries.forEach { shape ->
+            val read = readBack(start.adding("round", BlendFeature(topEdges, "3 mm", shape)).first)
+            val row = read.rows().single()
+            val edited = read.updating(row) { it.copy(definition = (it.definition as BlendFeature).copy(size = "0 mm")) }
+            assertSameVolume(bodyOf(start).properties.volume, bodyOf(edited).properties.volume)
+        }
+    }
+
     /** A 20 mm long rib [half] each side of x 0, standing 15 mm to where one full round of [half] spans its top. */
     private fun roundTopped(half: Double): Body {
         val outline = Profile(

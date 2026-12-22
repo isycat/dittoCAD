@@ -98,7 +98,7 @@ for the user to learn: what a person sees is volumes, sketches and construction 
 | --- | --- |
 | sketch | curves on a plane that volumes are made from |
 | construction | a construction plane, line or point that others are placed on |
-| extrude, revolve, sweep, blend | a volume, or the material its tool volume adds or takes away |
+| extrude, revolve, sweep, loft, blend | a volume, or the material its tool volume adds or takes away |
 | imported, code | a solid read from a file, or a volume a script declares |
 | pattern, mirror | the copies, which are volumes of their own |
 | shell, draft, plane-cut, press-pull, delete-faces | the changed shape of a volume, kept as what changes it, depended on by what follows: a shell, a draft, a cut by a plane, an extension or cut of a face (which also holds the rotation of a face split after what made it), deleted faces |
@@ -1160,6 +1160,16 @@ The cut follows it (CutToolTest); the move tool follows it, with its handles as 
    notice says what failed and where (`Workspace.caught`, FaultsTest).
 11. **Nothing is a state a tool passes through** (owner, 2026-11-20). Every size a tool sets starts at 0 (an
    extrusion's distance, a plane's offset), and 0 is no failure: it makes and changes nothing until dragged or typed.
+   So does any edit whose right answer is the part as it is: a fillet or chamfer of an edge with no corner, a shell whose
+   walls leave no room for a hollow. An element made before stays, says no problem, and acts once it has something to
+   change. An edit that has something to change and cannot is a failure, never a part left as it was
+   (NothingToChangeTest).
+   **What changes nothing leaves no trace** (NoTraceTest): no step to undo, what there was to redo still there, nothing
+   unsaved, no element. So for a value set to what it is, a drag or a live value that comes back, a tool applied with all
+   as it was, and an operation applied as it is made that changes nothing, which is not made, the heads-up saying so
+   ("Nothing to change: no fillet made"). One whose size a parameter or a link sets is made, as it acts once that changes.
+   So is a cutter with a size that meets nothing yet: it is a shape to see and move.
+   A tool cancelled gives back what there was to redo.
    Nothing picked is no failure either: a Ctrl or Shift
    click takes out a tool's last pick as any other (a fillet's or chamfer's last edge), and the tool stays open. Every tool that works on picked geometry shows how many are
    picked and a small × beside them that lets go of them all without closing it, one shared row (`ToolPicksRow`,
@@ -1260,7 +1270,7 @@ has a test:
 - **Every menu is the app's** (owner, 2026-11-24). A menu the platform gives, as a text field's Cut, Copy, Paste and
   Select all, works as the platform's does and is drawn in the app's menu colours (`PlatformMenus`), never white.
 - **One selector for one thing** (report 672). Choosing one of the part's things (a plane, an axis, a path) is one
-  select field: it shows what is chosen, and its list holds every option, the chosen one ticked, and last, where the
+  select field, the same for every tool that reads one (a mirror's plane, a cut's, a draft's neutral plane): it shows what is chosen, and its list holds every option, the chosen one ticked, and last, where the
   thing can be picked on the model, "Pick ... on the model", after which the field says it waits. What is chosen is
   shown whole, on more lines where it is long. No button beside it, and no row of pills for a choice of things
   (`SelectField`).
@@ -1296,6 +1306,13 @@ sketch's row or region clicked with Ctrl beside faces, is kept with the rest. Se
 and Sweep, each made of every profile in one step to undo. The tool asks for what is missing: a straight edge picked
 with them is the axis they revolve about and edges picked the path they sweep along; with none, each revolves about its
 own axis, and a sweep waits for the path clicked next, which every profile then takes. Held by ProfilesTogetherTest.
+
+**A loft runs through the profiles picked together.** Two or more sketches, regions and flat faces, with no edge beside
+them, offer Loft, which makes one volume through them all; two faces that share an edge do not, as nothing runs between
+them. Parallel profiles are run through by where they lie, however they were picked; others in the order picked. It opens
+as a tool: every sketch's regions are drawn over the model, and a click on one, or on a flat face, adds it or takes it
+out, another region of a sketch it has taking that one's place. Its inspector lists its profiles in order, each put
+earlier or later or taken out. Held by LoftToolTest.
 
 **A selected sketch's points are picked as vertices are** (CON-03). While a sketch is selected and not open, its points
 are drawn as small dots over the model; a click within a vertex's reach of one picks that point in place of the region
@@ -1355,7 +1372,7 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | straight edge and vertex off it | Frame selection, Plane through line and point, Plane normal to line at point, Point at centroid, Line normal to line at point, Line parallel through point |
 | flat face | Edit, Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Cut with this face, Move, Plane on face, Point at centroid, Sketch on it, Extrude, Cut, Sweep, Rotate, Create line from ..., Revolve, Add box, Add cylinder, Add prism, Cut with a box, Add a box onto it |
 | 2 flat faces meeting | Edit, Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Rotate face, Make parallel, Swap roles, Line where 2 planes meet, Point at centroid, Cut, Create plane from ..., Extrude, Revolve, Sweep |
-| 2 parallel flat faces | Edit, Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Link distance, Swap roles, Make coincident, Plane midway between 2 planes, Point at centroid, Cut, Create line from ..., Extrude, Revolve, Sweep |
+| 2 parallel flat faces | Edit, Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Link distance, Swap roles, Make coincident, Plane midway between 2 planes, Point at centroid, Cut, Create line from ..., Extrude, Revolve, Sweep, Loft |
 | 3 flat faces meeting | Edit, Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Point at centroid, Point where 3 planes meet, Cut, Extrude, Revolve, Sweep |
 | cylindrical face | Edit, Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move, Line from cylinder, Point at centre, Cut, Create plane from ... |
 | flat and cylindrical face | Edit, Delete, Frame selection, Hide, Isolated view, Fillet, Chamfer, Shell, Draft, Move face, Rotate face, Make tangent, Swap roles, Point at centroid, Cut |
@@ -1531,6 +1548,18 @@ computer is kept in the browser under its own name, numbered where the name is t
 - **What cannot be read says why.** A directory that cannot be read says so in the foot's line, and why; on macOS a
   refusal to read the desktop, documents or downloads says where to allow it (System Settings, Privacy & Security,
   Files and Folders). There is no Delete: the picker chooses files, it does not manage them.
+
+## 17. Saves and crashes
+
+- **A save is all or nothing.** A project's save leaves every one of its files as it was or as saved. One that fails
+  puts back what it changed and says why, naming any file it could not. One cut off by a kill or a power cut is settled
+  the next time the project is opened or saved: finished where every new file was on the disk already, else undone
+  (`ProjectSave`). A saved file is flushed to the disk before the save says it is done.
+- **Unsaved work outlives a crash.** Each document with work unsaved, a file or a project, has a copy written every
+  minute it changed in, under `~/.dittocad`, never beside the document. The next start offers it back in one bar: open
+  it, one step to undo back to what was saved, or let it go. Saving, closing or quitting takes the copy away.
+- **One window, one work.** A window never offers what another still has open, and what several offer goes to the first
+  that opens it. Work that cannot be opened is kept, and where it is is said.
 
 ## What is still to build
 

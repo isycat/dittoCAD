@@ -6,6 +6,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.withLoops
 
 /**
@@ -37,13 +38,17 @@ internal class EdgeCollapses(private val body: Body, private val gone: List<Edge
                 if (start === edge.startVertex && end === edge.endVertex) edge else Edge(edge.curve, edge.start, edge.end, start, end)
             }
         }
-        return Body(
-            body.faces.map { face ->
-                val loops = face.loops.map { loop ->
+        val incident = corners.keys.flatMapTo(LinkedHashSet()) { body.facesAt.getValue(it) }
+        val replacements = incident.associateWith { face ->
+            val loops = face.loops.map { loop ->
+                if (loop.coedges.none { it.startVertex in corners || it.endVertex in corners }) {
+                    loop
+                } else {
                     Loop(loop.coedges.filterNot { it.edge in out }.map { Coedge(rebuilt(it.edge), it.forward) })
                 }
-                face.withLoops(loops)
-            },
-        )
+            }
+            listOf(face.withLoops(loops))
+        }
+        return carriedBody(body, replacements, emptyList())
     }
 }

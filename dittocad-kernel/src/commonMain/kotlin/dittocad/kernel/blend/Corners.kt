@@ -109,9 +109,11 @@ internal class Corners(
         val edge = edges.filter { it in sweeps || it in arcs || it in alone }.singleOrNull()
             ?.takeIf { faces.size == CORNER_FACES && edges.size == CORNER_FACES }
         val sweep = edge?.let(sweeps::get)
-        val arc = edge?.let(arcs::get)?.takeUnless { it.swallows || it.closesToApex }
+        val arc = edge?.let(arcs::get)
+        val openArc = arc?.takeUnless { it.swallows }
+        if (openArc != null && openArc.closesToApex) return pinnedEnd(vertex, openArc, turns, edges, faces)
         val lone = edge?.let(alone::get)
-        val section = sweep?.section ?: arc?.section ?: lone?.section
+        val section = sweep?.section ?: openArc?.section ?: lone?.section
         val onward = if (edge != null && section != null) onwardFrom(vertex, turns, edges, edge, section) else null
         val sides = sidesOf(edge)
         return onward?.let { (way, plane) ->
@@ -573,7 +575,7 @@ internal class Corners(
         val g = edges.single { it !== arc.edge && it !== partner }
         val angle = arc.wallCircle.parameter(vertex.position)
         val onPlane = arc.apex ?: arcs[partner]?.apex ?: Vertex(arc.planeCircle.point(angle))
-        val onWall = Vertex(arc.wallCircle.point(angle))
+        val onWall = Vertex(arc.wallContactAt(g, vertex.position))
         val section = arc.sectionAt(onPlane, onWall, vertex.position)
         return Joint(
             ends = mapOf(g to onWall),

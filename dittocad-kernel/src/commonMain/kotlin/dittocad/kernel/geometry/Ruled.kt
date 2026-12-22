@@ -691,11 +691,12 @@ data class Ruled(val first: Curve, val second: Curve, val within: ClosedFloating
  * that changes along the spine by no more than the spine moves. Null for any other curve.
  */
 internal fun Curve.boxOver(range: ClosedFloatingPointRange<Double>): Aabb? = when (this) {
-    is Line, is Circle, is Ellipse -> {
-        val axes = listOf(Vec3(1.0, 0.0, 0.0), Vec3(0.0, 1.0, 0.0), Vec3(0.0, 0.0, 1.0))
-        val at = listOf(range.start, range.endInclusive) + axes.flatMap { extremes(it, range.start, range.endInclusive) }
-        Aabb.of(at.map(::point))
+    is Line -> point(range.start).let { a ->
+        point(range.endInclusive).let { b ->
+            Aabb(minOf(a.x, b.x), minOf(a.y, b.y), minOf(a.z, b.z), maxOf(a.x, b.x), maxOf(a.y, b.y), maxOf(a.z, b.z))
+        }
     }
+    is Circle, is Ellipse -> analyticBoxOver(range.start, range.endInclusive)
     is NormalFoot -> edge.boxOver(range)?.grown(distance)
     is ChordSide -> contact.boxOver(range)?.grown(lift)
     is ContactCurve -> spine.boxOver(range)?.takeIf { surface.measures }?.let { box ->
@@ -703,10 +704,59 @@ internal fun Curve.boxOver(range: ClosedFloatingPointRange<Double>): Aabb? = whe
         box.grown(offset + box.min.distanceTo(box.max)).takeIf { offset.isFinite() }
     }
     is IntersectionCurve -> boxOver(range)
-    is BSplineCurve -> takeIf { range.start >= from && range.endInclusive <= to && weights?.all { it > 0.0 } != false }
-        ?.let { Aabb.of(points) }
+    is BSplineCurve -> splineBoxOver(range.start, range.endInclusive)
     else -> null
 }
+
+private fun Curve.analyticBoxOver(start: Double, end: Double): Aabb {
+    val a = point(start)
+    val b = point(end)
+    var minX = minOf(a.x, b.x)
+    var minY = minOf(a.y, b.y)
+    var minZ = minOf(a.z, b.z)
+    var maxX = maxOf(a.x, b.x)
+    var maxY = maxOf(a.y, b.y)
+    var maxZ = maxOf(a.z, b.z)
+    for (axis in BOX_AXES) {
+        for (t in extremes(axis, start, end)) {
+            val p = point(t)
+            minX = minOf(minX, p.x)
+            minY = minOf(minY, p.y)
+            minZ = minOf(minZ, p.z)
+            maxX = maxOf(maxX, p.x)
+            maxY = maxOf(maxY, p.y)
+            maxZ = maxOf(maxZ, p.z)
+        }
+    }
+    return Aabb(minX, minY, minZ, maxX, maxY, maxZ)
+}
+
+private fun BSplineCurve.splineBoxOver(start: Double, end: Double): Aabb? {
+    if (start < from || end > to || weights?.all { it > 0.0 } == false) return null
+    val first = (degree until points.size).firstOrNull { knots[it + 1] > start } ?: (points.size - 1)
+    val last = (degree until points.size).lastOrNull { knots[it] < end } ?: degree
+    val low = first - degree
+    val high = maxOf(first, last)
+    val p0 = points[low]
+    var minX = p0.x
+    var minY = p0.y
+    var minZ = p0.z
+    var maxX = p0.x
+    var maxY = p0.y
+    var maxZ = p0.z
+    for (i in low + 1..high) {
+        val p = points[i]
+        minX = minOf(minX, p.x)
+        minY = minOf(minY, p.y)
+        minZ = minOf(minZ, p.z)
+        maxX = maxOf(maxX, p.x)
+        maxY = maxOf(maxY, p.y)
+        maxZ = maxOf(maxZ, p.z)
+    }
+    return Aabb(minX, minY, minZ, maxX, maxY, maxZ)
+}
+
+private val BOX_AXES = arrayOf(Vec3(1.0, 0.0, 0.0), Vec3(0.0, 1.0, 0.0), Vec3(0.0, 0.0, 1.0))
 
 /**
  * Whether the surface's signed distance changes no faster than a point moves: a plane's, a cylinder's, a sphere's and

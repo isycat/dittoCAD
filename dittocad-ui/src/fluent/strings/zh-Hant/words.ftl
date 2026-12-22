@@ -62,6 +62,7 @@ words-sketch-extrude = 凸台 | 拉伸凸台 | 拉 | 拉伸切除
 words-sketch-cut = 拉伸切除 | 凹槽 | 切除拉伸
 words-sketch-revolve = 車削 | 旋轉 | 迴轉
 words-sketch-sweep = 路徑 | 管道
+words-sketch-loft = 過渡 | 蒙皮
 words-sketch-construction = 參考幾何 | 輔助線 | 切換構造線
 words-sketch-offset = 偏移曲線 | 偏移實體
 words-sketch-unlink-curves = 斷開連結 | 設為獨立

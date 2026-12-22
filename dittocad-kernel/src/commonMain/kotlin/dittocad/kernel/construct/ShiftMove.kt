@@ -46,8 +46,16 @@ internal class ShiftMove(
     reach: Double,
     override val onItsWay: Boolean = false,
     private val anew: List<RoundAnew> = emptyList(),
+    sections: RoundSections? = null,
 ) : SurfaceMove {
     private val shift = Transform.translation(by)
+    private val shared = sections?.let { lazy { RoundSections.Index(it.placed(::surfaceOf)) } }
+
+    val resizing: Boolean get() = shifted.isEmpty() && by == Vec3.ZERO && anew.isNotEmpty()
+
+    fun sectionOn(edge: Edge): Curve? = shared?.value?.curves?.get(edge)
+
+    fun sectionAt(vertex: Vertex): Vec3? = shared?.value?.feet?.get(vertex)
 
     // The shift's way as long as the body is wide: a face runs on along it or not however short the move. A move that
     // carries no face, only rounds made anew in place ([ResizedInPlace]), has none.
@@ -62,6 +70,8 @@ internal class ShiftMove(
 
     /** Where the faces lie with the rounds [done] made anew: a face carried goes whole, and one that stays goes no way. */
     private inner class Placed(private val done: Map<FaceName, RoundAnew.Made>) : PatchPlacing {
+        override fun turned(face: Face): Boolean = done[face.name]?.turned == true
+
         override fun surfaceOf(face: Face): Surface = surfaceWith(done, face)
 
         override fun gone(face: Face, p: Vec3): Vec3 = if (carries(face)) by else done[face.name]?.gone(p) ?: Vec3.ZERO
@@ -136,8 +146,10 @@ internal class ShiftMove(
     /** [cornerCarried] with the faces [done] made anew so far; null where the one that says is not made yet. */
     private fun cornerWith(done: Map<FaceName, RoundAnew.Made>, faces: List<Face>, p: Vec3): Vec3? {
         // A patch where rounds meet places its own corners, where the lines the faces round it touch along cross.
+        val pinned = faces.firstNotNullOfOrNull { (done[it.name] as? PinnedResize)?.corner(faces) }
         val patch = faces.firstOrNull { rounds[it.name] is BlendPatchAnew }
-        val placed = patch?.let { done[it.name]?.footNear(p, surfaceWith(done, it)) } ?: ballFoot(done, faces, p)
+        val placed = pinned ?: patch?.let { done[it.name]?.footNear(p, surfaceWith(done, it)) }
+            ?: ballFoot(done, faces, p)
             ?: parting(done, faces, p)?.let { (line, other) -> crossing(line, surfaceWith(done, other), p) }
         if (placed != null) return placed
         touching(done, faces)?.let { return onRound(done, it, faces, p) }
@@ -233,6 +245,7 @@ internal class ShiftMove(
         }?.takeIf { abs(on.signedDistance(it)) <= tolerance.linear }
 
     override fun curveCarried(edge: Edge, a: Face, b: Face): Curve? {
+        sectionOn(edge)?.let { return it }
         val (carried, staying) = listOf(a, b).partition(::carries)
         // A face carried along one that stays and runs on along the shift meets it along the line carried: no search finds it sooner.
         val slides = staying.none { it.name in rounds } && staying.all { it.surface.runsAlong(along, tolerance, edge.midpoint) }
@@ -246,7 +259,9 @@ internal class ShiftMove(
      * between a round made anew and a face it runs between is the line the two now touch along.
      */
     override fun smooth(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Curve {
+        sectionOn(edge)?.let { return it }
         val staying = listOf(a, b).filterNot(::carries)
+        if (a === b && (rounds[a.name] as? SeamedRound)?.seam === edge) return seamSection(edge, a, start, end)
         val anew = touching(made, listOf(a, b))
             ?.let { (round, beside) -> made.getValue(round.name).touching(edge, beside, surfaceOf(beside)) }
             ?: listOf(a, b).firstOrNull { it.name in rounds }?.let { ended(edge, made.getValue(it.name), a, b) }
@@ -285,6 +300,14 @@ internal class ShiftMove(
 
     /** Whether [a] and [b] run smoothly into each other at [p], a point of both. */
     private fun smoothAt(a: Face, b: Face, p: Vec3): Boolean = a.normalAt(p).distanceTo(b.normalAt(p)) <= SMOOTH
+
+    private fun seamSection(edge: Edge, face: Face, start: Vec3, end: Vec3): Curve {
+        val section = made.getValue(face.name).section(edge, null)
+        if (listOf(start, end).any { section.point(section.parameter(it)).distanceTo(it) > tolerance.linear }) {
+            fail(FailureKind.UNSUPPORTED_GEOMETRY, "the resized round misses its seam", listOf(start, end), listOf(face.name))
+        }
+        return section
+    }
 
     private fun fitFor(face: Face, edge: Edge): Double {
         val stray = if (face.name !in rounds && !carries(face) && face.surface is BSplineSurface) face.strays[edge] ?: 0.0 else 0.0

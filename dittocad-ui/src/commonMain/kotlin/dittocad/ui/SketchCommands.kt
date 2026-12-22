@@ -55,6 +55,7 @@ import dittocad.model.document.FULL_TURN
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.LoftFeature
 import dittocad.model.document.PathReference
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchConstraint
@@ -84,6 +85,7 @@ object SketchCommands {
     const val CUT = "sketch.cut"
     const val REVOLVE = "sketch.revolve"
     const val SWEEP = "sketch.sweep"
+    const val LOFT = "sketch.loft"
     const val FINISH = "sketch.finish"
     const val MIRROR = "sketch.mirror"
     const val LINEAR_PATTERN = "sketch.linear-pattern"
@@ -110,7 +112,7 @@ object SketchCommands {
     fun constraintCommand(kind: ConstraintKind) = "sketch.constrain.${kind.name.lowercase()}"
 
     /** The commands that sweep a sketch into a volume or a cut. */
-    val SWEEPS = setOf(EXTRUDE, CUT, REVOLVE, SWEEP)
+    val SWEEPS = setOf(EXTRUDE, CUT, REVOLVE, SWEEP, LOFT)
 
     private val SKETCH: String get() = Language.spoken.sketch()
     private val CREATE: String get() = Language.spoken.create()
@@ -236,6 +238,9 @@ object SketchCommands {
         session.sweepProfiles(picked, sweep)
     }
 
+    /** The profiles picked together a loft can run through, two or more with nothing else beside them. */
+    private fun Workspace.profilesToLoft() = front?.let { session -> session.profilesPicked()?.takeIf(::lofts)?.let { session to it } }
+
     private fun Workspace.placingAllowed() = front?.let { it.view.sketch.feature == null } == true
 
     private fun sweep(sweep: Sweep, icon: ImageVector, id: String) = Command(
@@ -323,6 +328,21 @@ object SketchCommands {
             workspace.sketchToSweep()?.let { (part, sketch) -> part.sweepSketch(sketch, Sweep.SWEEP) }
                 ?: workspace.faceToSweepFrom()?.let { (part, face) -> part.sweepFrom(face.first, face.second) }
                 ?: workspace.sweepProfiles(Sweep.SWEEP)
+        },
+        // One volume through every profile picked, each a sketch, a region of one or a flat face.
+        Command(
+            LOFT,
+            Language.spoken.loft(),
+            CREATE,
+            Glyphs.Loft,
+            forSelection = true,
+            available = { it.profilesToLoft() != null },
+            offeredFor = { workspace -> workspace.profilesToLoft()?.let { (_, picked) -> loftsBetween(picked) } == true },
+            inputs = listOf(ToolInput.Picks(setOf(PickKind.FEATURE, PickKind.FACE), Language.spoken.pickTwoOrMoreSketchesOrFlat())),
+            makes = ProfileDefinition.Sketched(PICKED_SKETCH).let { LoftFeature(listOf(it, it)) },
+        ) { workspace ->
+            val (part, picked) = checkNotNull(workspace.profilesToLoft())
+            part.loftThrough(picked)
         },
         // The curves picked moved into a sketch of their own, inside the one open, which opens.
         Command(SPLIT, Language.spoken.splitIntoASketch(), SKETCH, Icons.AutoMirrored.Outlined.CallSplit, forSelection = true, available = {

@@ -14,6 +14,7 @@ import dittocad.kernel.topology.Face
 import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
 import dittocad.model.document.Datum
+import dittocad.model.document.DraftFeature
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
@@ -145,8 +146,8 @@ private fun Vec3.along(axis: Axis): Double = when (axis) {
 }
 
 /**
- * Sets [feature], waiting for a click, to what construction geometry [datum] gives it: a mirror or a cut by a plane the
- * plane to reflect in or cut with, a pattern the line to repeat along; anything else changes nothing.
+ * Sets [feature], waiting for a click, to what construction geometry [datum] gives it: a mirror, a cut by a plane or a
+ * draft the plane to reflect in, cut with or draft about, a pattern the line to repeat along; anything else changes nothing.
  */
 internal fun Session.datumPicked(feature: FeatureId, datum: FeatureId) {
     val changed = part.featureOrNull(feature)?.definition?.let { datumGives(it, datum) } ?: return
@@ -159,6 +160,7 @@ private fun Session.datumGives(definition: FeatureDefinition, datum: FeatureId):
     return when (definition) {
         is MirrorFeature -> definition.copy(plane = PlaneReference.Construction(datum)).takeIf { geometry is DatumGeometry.Plane }
         is PlaneCutFeature -> definition.copy(plane = PlaneReference.Construction(datum)).takeIf { geometry is DatumGeometry.Plane }
+        is DraftFeature -> definition.copy(plane = PlaneReference.Construction(datum)).takeIf { geometry is DatumGeometry.Plane }
         is PatternFeature -> takeIf { geometry is DatumGeometry.Line }?.patternedAlong(definition, RotationAxis.Construction(datum))
         else -> null
     }

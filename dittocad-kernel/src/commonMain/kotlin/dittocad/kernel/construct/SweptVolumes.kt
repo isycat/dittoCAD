@@ -10,6 +10,7 @@ import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Tolerance
@@ -28,7 +29,6 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.over
-import dittocad.kernel.topology.withLoops
 import dittocad.numbers.Message
 import kotlin.math.abs
 import kotlin.math.sign
@@ -46,12 +46,14 @@ import kotlin.math.sign
  */
 internal object SweptVolumes {
     /**
-     * [body] with its flat face [face] moved [distance] along its outward normal by the volume it sweeps, its pieces
+     * [given] with its flat face [face] moved [distance] along its outward normal by the volume it sweeps, its pieces
      * under the face's name. Refused, saying where, where the volume's sides cross before the face gets there.
      */
-    fun moved(body: Body, face: FaceName, distance: Double, tolerance: Tolerance): Body {
-        val moved = body.facesCalled(face).singleOrNull()?.takeIf { it.surface is Plane } ?: notOneFace(face, FailureKind.INVALID_INPUT)
-        val worked = tolerance.over(body)
+    fun moved(given: Body, face: FaceName, distance: Double, tolerance: Tolerance): Body {
+        val flat = given.facesCalled(face).singleOrNull()?.takeIf { it.surface is Plane } ?: notOneFace(face, FailureKind.INVALID_INPUT)
+        val worked = tolerance.over(given)
+        val body = Hairs.shutBeside(given, flat, worked)
+        val moved = checkNotNull(body.faceCalled(face))
         // A chamfer on the face goes with it at its width: taken off, the face swept, cut again; else laid on as a wall.
         val chamfered = body.facesBeside(moved).any { beside ->
             ChamferMoves.chamferOf(body, beside.name, worked)?.let { face in it.first || face in it.second } == true
@@ -172,6 +174,9 @@ internal object SweptVolumes {
         private val far = normal * body.bounds.size.length
 
         private val users = facesOfEdges(body)
+
+        /** A round this short is closed up: its radius is at the tolerance with its chord twice it, met within another. */
+        private val closedWithin = 3.0 * tolerance.linear
 
         /** The wall beside each edge of the face. */
         private val wallOf: Map<Edge, Face> = moved.edges.associateWith { edge ->
@@ -337,16 +342,36 @@ internal object SweptVolumes {
 
         /**
          * What [leg] sweeps [distance] where the whole stretch was refused: swept as far as an edge of its outline
-         * closes up between corners that both turn outward, and on from there. Null where no edge closes so.
+         * closes up between corners that both turn outward, or two walls facing each other across a gap meet, and on from
+         * there. Null where neither happens.
          */
         private fun pastChange(leg: Leg, distance: Double): Swept? {
             val (reached, stretch) = farthest(leg, 0.0, distance, null)
-            if (stretch != null && closedWhole(stretch)) return closedUp(stretch)
-            val closed = stretch?.let(::closedOutward) ?: return null
-            val collapsed = EdgeCollapses(stretch.body, closed).result()
-            return checkNotNull(collapsed.faceCalled(stretch.end)).takeIf { it.boundedArea() > tolerance.linear * tolerance.linear }
-                ?.let { top -> onFrom(collapsed, top, abs(distance - reached), "${leg.name}$ON") }
+            return when {
+                stretch == null -> null
+                closedWhole(stretch) -> closedUp(stretch)
+                else -> pastEnd(leg, stretch, abs(distance - reached))
+            }
         }
+
+        /** [stretch] of [leg] past the change its far end stands at, and on from there what is [left] of the move; null where it is no change stepped through. */
+        private fun pastEnd(leg: Leg, stretch: Swept, left: Double): Swept? {
+            val hairs = checkNotNull(stretch.body.faceCalled(stretch.end)).edges.filter(::closing)
+            val closed = ClosedEnds(stretch.body, stretch.end, hairs, tolerance).result(left)
+            val on = closed?.let { if (it.farther == left) it.body else changed(stretch, it) } ?: return null
+            val further = left - closed.farther
+            val top = checkNotNull(on.faceCalled(stretch.end))
+            return when {
+                further <= tolerance.linear -> Swept(on, stretch.end)
+                top.boundedArea() > tolerance.linear * tolerance.linear -> onFrom(on, top, further, "${leg.name}$ON")
+                else -> null
+            }
+        }
+
+        /** [stretch], [closed] where edges of its end closed up, with the gaps that closed along a line shut; null where neither did so. */
+        private fun changed(stretch: Swept, closed: ClosedEnds.Closed): Body? =
+            OutlinePinches(closed.body, stretch.end, closedWithin).result()
+                ?: closed.body.takeIf { closed.closed.isNotEmpty() && closed.closed.all { outward(stretch.body, it, stretch.end) } }
 
         /** [collapsed], swept as far as its [top], joined with what the top sweeps on [distance] from there. */
         private fun onFrom(collapsed: Body, top: Face, distance: Double, name: String): Swept {
@@ -355,11 +380,6 @@ internal object SweptVolumes {
             val rest = stepped(top, beside, distance, name)
             return rest.copy(body = Booleans.union(collapsed, rest.body, tolerance).orFail())
         }
-
-        /** The edges of [stretch]'s far end that closed up, where there are some and each is [outward]; else null. */
-        private fun closedOutward(stretch: Swept): List<Edge>? = stretch.body.faceCalled(stretch.end)?.edges.orEmpty()
-            .filter { !it.isClosed && it.startVertex.position.distanceTo(it.endVertex.position) <= tolerance.linear }
-            .takeIf { closed -> closed.isNotEmpty() && closed.all { outward(stretch.body, it, stretch.end) } }
 
         /**
          * The farthest stretch [leg] sweeps between [built] and [refused], halved until the edge that closes up there is
@@ -389,12 +409,15 @@ internal object SweptVolumes {
             val count = loop.coedges.size
             val (before, use, after) = Triple(loop.coedges[(at + count - 1) % count], loop.coedges[at], loop.coedges[(at + 1) % count])
             val normal = start.normalAt(base.midpoint)
-            return turnsOut(before, use, normal) && turnsOut(use, after, normal)
+            val corners = listOf(turn(before, use, normal), turn(use, after, normal))
+            // A round between two walls it runs smoothly into turns along itself, not at its corners.
+            val along = (tangent(use, use.startParameter).normalized() cross tangent(use, use.endParameter).normalized()) dot normal
+            return corners.all { it > -tolerance.angular } && (corners + along).any { it > tolerance.angular }
         }
 
-        /** Whether the corner from [into] to [out of] it turns outward round a face whose outward normal is [normal]. */
-        private fun turnsOut(into: Coedge, outOf: Coedge, normal: Vec3): Boolean =
-            ((tangent(into, into.endParameter) cross tangent(outOf, outOf.startParameter)) dot normal) > 0.0
+        /** How the corner from [into] to [outOf] turns round a face whose outward normal is [normal]: outward above nothing. */
+        private fun turn(into: Coedge, outOf: Coedge, normal: Vec3): Double =
+            (tangent(into, into.endParameter).normalized() cross tangent(outOf, outOf.startParameter).normalized()) dot normal
 
         private fun tangent(use: Coedge, at: Double): Vec3 = use.edge.curve.derivative(at) * (if (use.forward) 1.0 else -1.0)
 
@@ -440,24 +463,15 @@ internal object SweptVolumes {
             val lens = EdgeCollapses(stretch.body, across).result()
             // Sides already met along all of it, as near as its shortest edge, leave the end no gap to close: it is let be.
             // Going out it closes on the body's own edge, which the end's sliver lets the union meet; going in it is zipped shut.
-            val shut = if (out) null else zipped(lens, stretch.end)
+            val shut = if (out) null else Hairs.zipped(lens, stretch.end)?.takeIf { BodyCheck.findings(it, tolerance).isEmpty() }
             val met = shut ?: Heals.deleteFaces(lens, setOf(stretch.end), tolerance).orNull() ?: stretch.body
             return Swept(met, stretch.end, swallowed = true)
         }
 
-        /** [body] less its end [end] of two edges between the same two corners, its sides sharing the first; null where unsound. */
-        private fun zipped(body: Body, end: FaceName): Body? {
-            val uses = body.faceCalled(end)?.loops?.singleOrNull()?.coedges?.takeIf { it.size == 2 } ?: return null
-            val (kept, gone) = uses[0].edge to uses[1].edge
-            if (kept.isClosed || setOf(kept.startVertex, kept.endVertex) != setOf(gone.startVertex, gone.endVertex)) return null
-            val onto = { use: Coedge -> if (use.edge !== gone) use else Coedge(kept, use.startVertex === kept.startVertex) }
-            val sides = body.faces.filter { it.name != end }
-            val shut = Body(sides.map { face -> face.withLoops(face.loops.map { Loop(it.coedges.map(onto)) }) })
-            return shut.takeIf { BodyCheck.findings(it, tolerance).isEmpty() }
-        }
-
         private fun closing(swept: Swept): Boolean = swept.body.faceCalled(swept.end)?.edges.orEmpty()
-            .any { !it.isClosed && it.startVertex.position.distanceTo(it.endVertex.position) <= tolerance.linear }
+            .any(::closing)
+
+        private fun closing(edge: Edge): Boolean = Hairs.isHair(edge, if (edge.curve is Circle) closedWithin else tolerance.linear)
 
         /**
          * The prism [face] sweeps [distance] along its outward normal, its sides named after [name], each laid on the

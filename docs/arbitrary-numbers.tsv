@@ -269,7 +269,6 @@ iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/check/MassPrope
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/check/MassProperties.kt	SIDE_HALVINGS	40
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/check/MassProperties.kt	SIDE_STEPS	8
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/check/Piercings.kt	HALVINGS	40
-iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/BallAnew.kt	MEETING_STEPS	200
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/BlendPatchAnew.kt	CROSSING_STEPS	8
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/BlendPatchAnew.kt	LENGTH_STEPS	256
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/BlendPatchAnew.kt	SETTLING	8
@@ -1391,7 +1390,7 @@ thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/WholeF
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/AssemblyHolding.kt	KEPT	4
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	DECIMALS	4
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	PLANE_PLACES	3
-thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	VERSION	150
+thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	VERSION	152
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/DocumentFormat.kt	ADDS	26
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/DocumentFormat.kt	AFTER_COMPOSITES	128
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/DocumentFormat.kt	COMBINE_CHILDREN	71

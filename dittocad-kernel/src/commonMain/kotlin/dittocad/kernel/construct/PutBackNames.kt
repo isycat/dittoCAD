@@ -47,8 +47,13 @@ internal class PutBackNames(
         names.orEmpty().minByOrNull { places.getValue(it).distanceTo(face.bounds.center) }?.let { base ->
             val index = parts.getOrPut(base) { 0 } + 1
             parts[base] = index
-            FaceName("${base.value}#$index")
+            FaceName("${base.value}#$index").also { partOf[it] = base }
         }
+
+    private val partOf = LinkedHashMap<FaceName, FaceName>()
+
+    /** The fillet [name] was given as a further piece of; null where it is a name [was] had. */
+    fun partOf(name: FaceName?): FaceName? = partOf[name]
 
     /** The name each face of [whole] had in [was], by the names of the faces it rounds: a ball's, those its fillets round. */
     private fun namesBy(pieces: (FaceName) -> List<FaceName>): Map<Set<String>, List<FaceName>> {

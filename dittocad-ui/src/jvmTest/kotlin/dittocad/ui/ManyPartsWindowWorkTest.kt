@@ -110,7 +110,7 @@ class ManyPartsWindowWorkTest {
                 { session.listRows(folds.opened, folds.folded, folds.openedIn) },
                 { document.assemblies.take(ROWS_IN_VIEW).forEach { session.view.shownBy(Selection.Assembly(it.id)) } },
                 { pointedAt(session) },
-                { session.view.bodiesByMaker },
+                { session.view.bodiesMadeBy(chamfer) },
                 { markedNow(session) },
                 { sizedNow(session) },
             )

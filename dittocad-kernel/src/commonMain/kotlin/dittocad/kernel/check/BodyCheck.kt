@@ -45,6 +45,7 @@ import dittocad.kernel.topology.windings
 import dittocad.numbers.Message
 import kotlin.math.abs
 import kotlin.math.floor
+import kotlin.math.sqrt
 
 /** A defect the structural check found, with where it is. */
 data class Finding(val said: Message, val at: Vec3? = null, val faces: List<FaceName> = emptyList()) {
@@ -328,10 +329,16 @@ object BodyCheck {
             text.startsWith(EDGE_OFF_A_FACE) -> finding.said.lengths().firstOrNull()
             else -> null
         } ?: return false
-        return index.looseNear(at).any { (edge, by) ->
-            gap <= by * FIT_MARGIN + tolerance.linear &&
-                edge.distanceTo(at) <= by * FIT_MARGIN + tolerance.linear
-        } || (
+        val onLoose = { point: Vec3 ->
+            index.looseNear(point).any { (edge, by) ->
+                gap <= by * FIT_MARGIN + tolerance.linear &&
+                    edge.distanceTo(point) <= by * FIT_MARGIN + tolerance.linear
+            }
+        }
+        // Across the seam of two fillets, an edge ends on the one their sides meet along, and lies as far off as those do.
+        val endsOnLoose = text.startsWith(EDGE_OFF_A_FACE) &&
+            index.edgesAlong(at).any { onLoose(it.startVertex.position) || onLoose(it.endVertex.position) }
+        return endsOnLoose || onLoose(at) || (
             text.endsWith(VERTEX_OFF_ITS_CURVE) && index.edgesEndingAt(at).any { edge ->
                 // A corner on an operand's loose edge's own curve, run on to where another face now crosses it, misses the
                 // curves met anew there by as much as that edge's faces missed each other: the file's gap, carried along it.
@@ -349,6 +356,7 @@ object BodyCheck {
      */
     private class Excusing(val result: Body, operands: List<Body>, val carried: Map<Edge, Double>, tolerance: Tolerance) {
         private val vertices: Map<Vec3, List<Vertex>> by lazy { result.vertices.groupBy { it.position } }
+        private val byMiddle: Map<Vec3, List<Edge>> by lazy { result.edges.groupBy { it.midpoint } }
         private val carriedByMiddle: Map<Vec3, List<Pair<Edge, Double>>> by lazy {
             carried.entries.groupBy({ it.key.midpoint }, { it.key to it.value })
         }
@@ -378,6 +386,9 @@ object BodyCheck {
 
         /** The result's edges with an end at a vertex at [at]. */
         fun edgesEndingAt(at: Vec3): List<Edge> = vertices[at].orEmpty().flatMap(result::edgesEnding).distinct().counted()
+
+        /** The result's edges whose middle is [at]. */
+        fun edgesAlong(at: Vec3): List<Edge> = byMiddle[at].orEmpty().counted()
 
         /** The edges carried whose middle is [at], with how far off each was. */
         fun carriedAt(at: Vec3): List<Pair<Edge, Double>> = carriedByMiddle[at].orEmpty().counted()
@@ -630,7 +641,7 @@ object BodyCheck {
         users.size != 2 -> Finding("an edge has ${users.size} uses", edge.midpoint, users.map { it.first.name })
         users[0].second.forward == users[1].second.forward ->
             Finding("an edge is used twice in one direction", edge.midpoint, users.map { it.first.name })
-        edge.endGap > tolerance.linear -> {
+        edge.endGap > tolerance.linear && edge.endGap > slantedMiss(edge, users.map { it.first }, tolerance) -> {
             val atStart = edge.startVertex.position.distanceTo(edge.curve.point(edge.start)) > tolerance.linear
             Finding(
                 "an edge's ${if (atStart) "start" else "end"} vertex is off its curve",
@@ -639,6 +650,19 @@ object BodyCheck {
         }
 
         else -> null
+    }
+
+    /**
+     * How far a corner within the tolerance of both of [faces] may lie off [edge], the curve they cross in: the more
+     * nearly they run along each other there, the further. 0 where a corner of it is off either face.
+     */
+    private fun slantedMiss(edge: Edge, faces: List<Face>, tolerance: Tolerance): Double {
+        val ends = listOf(edge.startVertex.position, edge.endVertex.position)
+        val onBoth = ends.all { at -> faces.all { abs(it.surface.signedDistance(at)) <= tolerance.linear } }
+        if (!onBoth) return 0.0
+        val along = ends.minOf { at -> abs(faces[0].normalAt(at) dot faces[1].normalAt(at)) }
+        // Two bands as wide as the tolerance, crossing at an angle, reach furthest across their acute corners.
+        return tolerance.linear * sqrt(2.0 / (1.0 - along))
     }
 
     private fun offEdges(face: Face, strays: Map<Edge, Double>, tolerance: Tolerance): List<Finding> =

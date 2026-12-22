@@ -305,7 +305,7 @@ Every tool (move, rotate, scale, and those to come) behaves the same way (owner,
 
 - One field for every number: it shows the definition as typed (`20 mm`, `thickness / 2 + 1 in`), checks it as it is
   typed, shows the evaluated value beside it through the one formatter, and never replaces the definition with its
-  value unless the user asks (plan §2 *Numbers*).
+  value unless the user asks ([numbers.md](numbers.md)).
 - Units are shown with every value; the part's units are a setting, and each field accepts any unit.
 
 ## Commands, keys, menus

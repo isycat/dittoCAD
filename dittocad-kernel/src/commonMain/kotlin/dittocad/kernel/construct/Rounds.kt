@@ -343,14 +343,12 @@ object Rounds {
         val rounds = if (ball.surface is Sphere) of(body, tolerance.over(body)) else withSwept(body, tolerance)
         val chain = rounds.filter { face in it.chain }.takeIf { it.isNotEmpty() } ?: return null
         return outcomeOf {
-            val convex = chain.first().arc.convex
-            val reach = BallReach.of(ball, sphere, chain, body, tolerance.over(body))
+            val radius = BallReach.of(ball, sphere, chain, body, tolerance.over(body))?.radius(chain.first(), distance)
                 ?: fail(
                     FailureKind.UNSUPPORTED_GEOMETRY,
                     "moving a ball whose fillets do not round three faces meeting at one corner is not built yet",
                     faces = listOf(face),
                 )
-            val radius = chain.first().radius + (if (convex) -distance else distance) / reach
             resize(body, setOf(chain.first().face), radius, tolerance).orFail()
         }
     }
@@ -443,7 +441,7 @@ object Rounds {
             else -> Sharp(RoundRemoval.removed(body, chains.flatten(), tolerance, RoundRemoval.Mode.NO_CURVED_WEDGE), chains)
         }
         // An edge the fillets parted where pieces of one of them met is whole again under it, as it was before.
-        return Sharp(taken.body.withSplitEdgesJoined(tolerance.over(body)), taken.chains)
+        return Sharp(taken.body.withoutSpurs().withSplitEdgesJoined(tolerance.over(body)), taken.chains)
     }
 
     /** How far apart two radii may be, as a share of either, for their fillets to be one: as nearly as a file writes an arc as a spline. */
@@ -959,8 +957,14 @@ private object RoundPutting {
         }
         val worked = tolerance.over(was)
         val onSurface = { name: FaceName -> piecesOf(made, was, name, worked) + into(name) }
+        // A side a fillet laid back before parted, as a bend a hole now crosses, goes on in its pieces.
+        val parted = { name: FaceName -> (listOf(name) + made.facesAnswering(name).map { it.name }).distinct() }
         val meeting = chain.associateWith { round ->
-            round.pairs().flatMap { (a, b) -> (Blends.edgesBetween(made, into(a), into(b)) + Blends.edgesBetween(made, a, b)).distinct() }
+            round.pairs().flatMap { (a, b) ->
+                val along = Blends.edgesBetween(made, into(a), into(b)) + Blends.edgesBetween(made, a, b)
+                val pieces = parted(a).flatMap { one -> parted(b).flatMap { other -> Blends.edgesBetween(made, one, other) } }
+                (along + pieces).distinct()
+            }
         }
         val left = meeting.values.any { it.isNotEmpty() }
         val picked = meeting.mapValues { (round, edges) ->
@@ -984,7 +988,7 @@ private object RoundPutting {
                     in before -> face.name
                     else -> names.of(face, sidesNamed(face.name.value.removePrefix("$name[")))
                 }
-                face.namedSo(named)
+                face.namedSo(named, names.partOf(named))
             },
             filleted.motion,
         )
@@ -1000,8 +1004,16 @@ private object RoundPutting {
         }.map { it.name }
     }
 
-    private fun Face.namedSo(named: FaceName?): Face =
-        Face(surface, forward, loops, named ?: name, if (named == null || named == name) origins else emptySet())
+    /** This face under [named], known by the fillet it is a [part] of too. */
+    private fun Face.namedSo(named: FaceName?, part: FaceName?): Face =
+        Face(surface, forward, loops, named ?: name, (if (named == null || named == name) origins else setOf(named)) + setOfNotNull(part))
+
+    /** The names of [rounded] the faces either side of an edge of [made] are known by: a side in pieces, in each of them. */
+    private fun sidesOf(made: Body, rounded: Set<FaceName>): (Edge) -> List<FaceName> {
+        val beside = facesOfEdges(made)
+        val sideOf = { face: Face -> face.name.takeIf { it in rounded } ?: face.origins.firstOrNull { it in rounded } }
+        return { edge -> beside[edge].orEmpty().mapNotNull(sideOf) }
+    }
 
     private fun partedBy(
         made: Body,
@@ -1013,24 +1025,26 @@ private object RoundPutting {
         val all = picked.values.flatten().toSet()
         val open = all.flatMap { listOf(it.startVertex, it.endVertex) }.groupingBy { it }.eachCount().filterValues { it == 1 }.keys
         if (open.size < 2) return emptyList()
-        val beside = facesOfEdges(made)
         val sides = chain.associateWith { round -> (round.sides.first + round.sides.second).mapTo(LinkedHashSet(), into) }
-        val rounded = sides.values.flatten().toSet()
+        val names = sidesOf(made, sides.values.flatten().toSet())
         val endsAt = chain.flatMap { round ->
             picked.getValue(round).flatMap { listOf(it.startVertex, it.endVertex) }.filter { it in open }.map { it to round }
         }.groupBy({ it.first }, { it.second })
-        val names = { edge: Edge -> beside[edge].orEmpty().map { it.name } }
-        val linked = ranOnThrough(was, chain, picked)
-        val through = ranOnThrough(was, chain, picked, smoothly = false)
+        // Rounds with no edge left between two of the faces they rounded: a run may pass where they went, whatever else they keep.
+        val lost = { round: Round -> round.pairs().any { (a, b) -> Blends.edgesBetween(made, into(a), into(b)).isEmpty() } }
+        val linked = ranOnThrough(was, chain, { picked.getValue(it).isEmpty() })
+        val through = ranOnThrough(was, chain, lost, smoothly = false)
         val fresh = { run: List<Edge> -> run.all { edge -> names(edge).let { (a, b) -> Blends.edgesBetween(was, a, b).isEmpty() } } }
-        val walks = EdgeWalks(made) { edge -> edge !in all && names(edge).let { it.size == 2 && it.all { name -> name in rounded } } }
+        val between = { edge: Edge -> edge !in all && names(edge).size == 2 }
+        val walks = EdgeWalks(made, between)
+        val anew = EdgeWalks(made) { edge -> between(edge) && fresh(listOf(edge)) }
         val joins = { run: List<Edge>, one: Round, other: Round ->
             one !== other && (linked(one, other) || (fresh(run) && through(one, other))) &&
                 names(run.first()).any { it in sides.getValue(one) } &&
                 names(run.last()).any { it in sides.getValue(other) }
         }
         return open.flatMap { from ->
-            walks.runs(from, open, PARTED_EDGES).filter { run ->
+            (walks.runs(from, open, PARTED_EDGES) + listOfNotNull(anew.only(from, open))).filter { run ->
                 val to = walks.end(from, run)
                 (run.size == 1 || !walks.joined(from, to)) &&
                     endsAt[from].orEmpty().any { one -> endsAt[to].orEmpty().any { other -> joins(run, one, other) } }
@@ -1041,7 +1055,7 @@ private object RoundPutting {
     private fun ranOnThrough(
         was: Body,
         chain: List<Round>,
-        picked: Map<Round, List<Edge>>,
+        gone: (Round) -> Boolean,
         smoothly: Boolean = true,
     ): (Round, Round) -> Boolean {
         val wasFaces = was.faces.associateBy { it.name }
@@ -1049,7 +1063,7 @@ private object RoundPutting {
             val (a, b) = wasFaces[one] to wasFaces[other]
             a != null && b != null && a.edges.any { edge -> edge in b.edges && (!smoothly || RoundReading.smooth(a, b, edge)) }
         }
-        val held = chain.filter { picked.getValue(it).isNotEmpty() }.mapTo(LinkedHashSet()) { it.face }
+        val held = chain.filterNot(gone).mapTo(LinkedHashSet()) { it.face }
         val empty = chain.flatMap { it.chain + it.face }.distinct().filter { it !in held }
         return { one, other ->
             val reached = generateSequence(setOf(one.face)) { seen ->
@@ -1094,7 +1108,8 @@ internal class Swept(
          */
         fun of(face: Face, within: (Edge) -> Double = { 0.0 }): Swept? {
             val pipe = (face.surface as? Pipe)?.takeUnless { it.varies }
-            val loop = face.loops.singleOrNull()?.takeIf { face.surface.splineBase != null || pipe != null } ?: return null
+            val loop = face.loops.singleOrNull()?.takeIf { face.surface.splineBase != null || pipe != null }
+                ?: return pipe?.takeIf { face.edges.isNotEmpty() }?.let { piped(face, it, face.edges.first().midpoint) }
             val arcs = loop.coedges.map { it.edge }.mapNotNull { edge ->
                 val circle = arcOf(edge, within(edge)) ?: return@mapNotNull null
                 val out = (edge.midpoint - circle.frame.origin).normalized()

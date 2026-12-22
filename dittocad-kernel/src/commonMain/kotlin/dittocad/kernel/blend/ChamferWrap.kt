@@ -9,6 +9,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Vertex
+import dittocad.numbers.Message
 import kotlin.math.abs
 
 /**
@@ -96,13 +97,16 @@ private fun Corners.requireFits(vertex: Vertex, at: Climb, foot: Vertex, on: Lis
         fail(
             FailureKind.INVALID_INPUT,
             if (at.concave.section == section && section.even) {
-                "chamfers of distance ${section.distance} meeting at this corner reach past the end of an edge"
+                Message.say(
+                    "chamfers of distance {} meeting at this corner reach past the end of an edge",
+                    Message.Size.Length(section.distance),
+                )
             } else {
-                "chamfers of these distances meeting at this corner reach past the end of an edge"
+                Message.of("chamfers of these distances meeting at this corner reach past the end of an edge")
             },
             listOf(vertex.position),
             at.names,
-            remedy = if (section.even) "use a smaller distance" else "use smaller distances",
+            fix = Message.of(if (section.even) "use a smaller distance" else "use smaller distances"),
         )
     }
 }

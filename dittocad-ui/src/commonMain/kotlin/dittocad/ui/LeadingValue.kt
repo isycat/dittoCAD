@@ -16,6 +16,7 @@ import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ImportedFeature
+import dittocad.model.document.LoftFeature
 import dittocad.model.document.MirrorFeature
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.PlaneCutFeature
@@ -52,7 +53,8 @@ internal fun leadingSize(definition: FeatureDefinition): SizeField? = when (defi
     is ImportedFeature -> if (definition.sphere != null) SizeField.RADIUS else null
     is ConstructionFeature -> definition.datum.leading()?.first
     is SweepFeature -> SizeField.PORTION
-    is CodeFeature, is MirrorFeature, is PlaneCutFeature, is SketchFeature, is FaceDeleteFeature, is FaceConstraintFeature,
+    is CodeFeature, is MirrorFeature, is PlaneCutFeature, is SketchFeature, is LoftFeature, is FaceDeleteFeature,
+    is FaceConstraintFeature,
     -> null
 }
 

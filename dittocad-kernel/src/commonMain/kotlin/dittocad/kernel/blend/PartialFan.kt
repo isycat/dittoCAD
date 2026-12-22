@@ -7,6 +7,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Vertex
+import dittocad.numbers.Message
 import kotlin.math.abs
 
 /**
@@ -37,10 +38,13 @@ internal fun Corners.threeOfFour(vertex: Vertex, blended: List<Sweep>, faces: Li
     if (((reachP - far) dot (vertex.position - far)) <= 0.0) {
         fail(
             FailureKind.INVALID_INPUT,
-            "blends of ${first.section.noun} ${first.section.size} at this vertex reach past the end of the edge left sharp",
+            Message.say(
+                "blends of ${first.section.noun} {} at this vertex reach past the end of the edge left sharp",
+                Message.Size.Length(first.section.size),
+            ),
             listOf(vertex.position),
             names,
-            remedy = "use a smaller ${first.section.noun}",
+            fix = Message.of("use a smaller ${first.section.noun}"),
         )
     }
     val outerPlane = when (first.section) {

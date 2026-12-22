@@ -56,6 +56,7 @@ picker-open-which-project = どのプロジェクトを開きますか？
 picker-export-as = { $form } として書き出し
 picker-could-not-be-read = { $path } を読み取れませんでした: { $why }
 picker-could-not-be-written = { $path } を書き込めませんでした: { $why }
+picker-project-not-put-back = { $why }。まだ元に戻っていないファイル: { $files }。プロジェクトをもう一度開くとファイルが修復されます。
 picker-not-there-any-more = { $path } は既に存在しません
 picker-dittocad-projects = dittoCAD プロジェクト
 picker-dittocad-documents = dittoCAD ドキュメント、STEP、DXF、Fusion 360 ファイル

@@ -108,6 +108,7 @@ import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ImportedFeature
+import dittocad.model.document.LoftFeature
 import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
@@ -212,6 +213,7 @@ fun kindOf(feature: Feature, way: FaceWay? = null): String = when (val definitio
     is BlendFeature -> definition.shape.word
     is RevolveFeature -> "revolve"
     is SweepFeature -> "sweep"
+    is LoftFeature -> LOFT
     is PatternFeature -> "pattern"
     is MirrorFeature -> "mirror"
     is ShellFeature -> "shell"
@@ -1700,7 +1702,7 @@ private fun TreeRow(
                         // a slow second click on this one.
                         if (session.view.selection == stands) session.view.renaming = stands
                     }
-                    else -> session.view.select(stands)
+                    else -> session.view.select(session.besideWaiting(stands))
                 }
             }
             .padding(horizontal = ROW_PADDING),

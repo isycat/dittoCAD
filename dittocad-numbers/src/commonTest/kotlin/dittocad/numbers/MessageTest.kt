@@ -15,6 +15,7 @@ class MessageTest {
         assertEquals("an edge of 2 in at (1, 0, -0.5 in)", said.written(inches))
         assertEquals("a volume of 1 in³", Message.say("a volume of {}", Message.Size.Volume(16387.064)).written(inches))
         assertEquals("a turn of 90°", Message.say("a turn of {}", Message.Size.Angle(kotlin.math.PI / 2)).toString())
+        assertEquals("a shift of 0.3", Message.say("a shift of {}", Message.Size.Number(0.1 + 0.2)).written(inches), "a number has no unit")
     }
 
     @Test

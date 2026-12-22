@@ -145,6 +145,8 @@ sealed interface FeatureOutcome {
         val removed: List<BodyId> = emptyList(),
         val targets: TargetResolution? = null,
         val swept: ProfileDefinition.Frozen? = null,
+        /** The outline of each profile a loft ran through, in its order, as unlinking one keeps it. */
+        val profiles: List<ProfileDefinition.Frozen> = emptyList(),
         /** The axis a revolve turns about, a point on it and its direction, where its turn handle reads it. */
         val turn: Pair<Vec3, Vec3>? = null,
         /** The length of the whole path a sweep is carried along, where its portion handle reads it (regression case 275). */

@@ -178,6 +178,16 @@ internal class PieceFans(
         val y = p.y - numbers[k + AT + 1]
         val z = p.z - numbers[k + AT + 2]
         val off = maxOf(abs(x * nx + y * ny + z * nz) - numbers[k + SAG], 0.0)
+        return if (off >= enough) off else leastInPlane(k, p, off, enough)
+    }
+
+    private fun leastInPlane(k: Int, p: Vec3, off: Double, enough: Double): Double {
+        val nx = numbers[k + NORMAL]
+        val ny = numbers[k + NORMAL + 1]
+        val nz = numbers[k + NORMAL + 2]
+        val x = p.x - numbers[k + AT]
+        val y = p.y - numbers[k + AT + 1]
+        val z = p.z - numbers[k + AT + 2]
         val fx = numbers[k + FIRST]
         val fy = numbers[k + FIRST + 1]
         val fz = numbers[k + FIRST + 2]
@@ -186,7 +196,7 @@ internal class PieceFans(
         val py = x * (ny * fz - nz * fy) + y * (nz * fx - nx * fz) + z * (nx * fy - ny * fx)
         // Every triangle lies within the furthest neighbour's distance of the point of the spread, in the plane.
         val circle = length(maxOf(sqrt(px * px + py * py) - numbers[k + FURTHEST], 0.0), off)
-        if (off >= enough || circle >= enough) return circle
+        if (circle >= enough) return circle
         // Every triangle lies within the box of the point and its neighbours, in the plane: past it by more than the
         // rounding of the triangles' own distances, none comes as near as enough, and they are not each asked.
         val outX = maxOf(numbers[k + LEAST_X] - px, 0.0, px - numbers[k + MOST_X])
@@ -312,7 +322,9 @@ private const val SQUARE_PICK = 0.9
 
 /** Whether (px, py) lies within the triangle of the origin and the points at [a] and [b] in [plane]: never within one of no area. */
 private fun within(plane: DoubleArray, a: Int, b: Int, px: Double, py: Double): Boolean {
-    val (ax, ay, bx) = Triple(plane[a], plane[a + 1], plane[b])
+    val ax = plane[a]
+    val ay = plane[a + 1]
+    val bx = plane[b]
     val by = plane[b + 1]
     val area = ax * by - ay * bx
     // Which side of each edge, the origin to a, a to b and b to the origin, the point lies on, as the triangle turns.
@@ -324,8 +336,10 @@ private fun within(plane: DoubleArray, a: Int, b: Int, px: Double, py: Double): 
 
 /** The square of how far (px, py) lies from the segment between the points at [a] and [b] in [plane]. */
 private fun squareFromSegment(plane: DoubleArray, a: Int, b: Int, px: Double, py: Double): Double {
-    val (ax, ay) = plane[a] to plane[a + 1]
-    val (wx, wy) = (plane[b] - ax) to (plane[b + 1] - ay)
+    val ax = plane[a]
+    val ay = plane[a + 1]
+    val wx = plane[b] - ax
+    val wy = plane[b + 1] - ay
     val length = wx * wx + wy * wy
     val share = if (length > 0.0) (((px - ax) * wx + (py - ay) * wy) / length).coerceIn(0.0, 1.0) else 0.0
     val dx = px - (ax + wx * share)
@@ -392,18 +406,30 @@ internal class SpreadRows(
      * most pieces near a point, over and over, it was most of a search.
      */
     private fun scan(boxes: DoubleArray, p: Vec3, ceiling: Double, into: IntArray?): Double {
-        val (fromU, fromV) = boxes[FIRST_ROW].toInt() to boxes[FIRST_COLUMN].toInt()
-        val (toU, toV) = (fromU + boxes[SEED_ROWS].toInt() - 1) to (fromV + boxes[SEED_COLUMNS].toInt() - 1)
-        var (nearestU, nearestV) = fromU to fromV
+        val fromU = boxes[FIRST_ROW].toInt()
+        val fromV = boxes[FIRST_COLUMN].toInt()
+        val toU = fromU + boxes[SEED_ROWS].toInt() - 1
+        val toV = fromV + boxes[SEED_COLUMNS].toInt() - 1
+        val ceilingSq = ceilingSquare(ceiling)
+        val near = if (gapSqOf(boxes, PIECE, p) > ceilingSq) 0L else columnsWithin(boxes, fromV, toV, p, ceiling)
+        if (near == 0L) {
+            storeSeed(into, fromU, fromV)
+            return Double.POSITIVE_INFINITY
+        }
+        var nearestU = fromU
+        var nearestV = fromV
         var least = Double.POSITIVE_INFINITY
         var leastSquare = Double.POSITIVE_INFINITY
-        val near = if (gapOf(boxes, PIECE, p) > ceiling) 0L else columnsWithin(boxes, fromV, toV, p, ceiling)
+        val pointsStart = pointsAt(boxes)
+        val wideStride = boxes[WIDE_AT].toInt() * AXES
+        val readPerRow = if (near == -1L) toV - fromV + 1 else near.countOneBits()
         for (i in fromU..toU) {
-            if (near == 0L || gapOf(boxes, rowAt(boxes, i), p) > minOf(least, ceiling)) continue
-            SpreadWork.read += if (near == -1L) toV - fromV + 1 else near.countOneBits()
+            if (gapSqOf(boxes, HEADER + (i - fromU) * ROW, p) > minOf(leastSquare, ceilingSq)) continue
+            SpreadWork.read += readPerRow
+            var k = pointsStart + (i - fromU) * wideStride
             for (j in fromV..toV) {
-                // A point whose square distance is more than the nearest's is no nearer: its root is not taken.
-                val square = if (near and (1L shl (j - fromV)) == 0L) Double.POSITIVE_INFINITY else squareDistanceOf(boxes, i, j, p)
+                val square = if (near and (1L shl (j - fromV)) == 0L) Double.POSITIVE_INFINITY else pointSquare(boxes, k, p)
+                k += AXES
                 if (square >= leastSquare) continue
                 val distance = sqrt(square)
                 if (distance < least) {
@@ -414,11 +440,24 @@ internal class SpreadRows(
                 }
             }
         }
-        into?.let {
-            it[0] = nearestU
-            it[1] = nearestV
-        }
+        storeSeed(into, nearestU, nearestV)
         return least
+    }
+
+    private fun storeSeed(into: IntArray?, u: Int, v: Int) {
+        if (into != null) {
+            into[0] = u
+            into[1] = v
+        }
+    }
+
+    private fun ceilingSquare(ceiling: Double): Double = if (ceiling < 0.0) -1.0 else ceiling * ceiling
+
+    private fun pointSquare(boxes: DoubleArray, k: Int, p: Vec3): Double {
+        val dx = boxes[k] - p.x
+        val dy = boxes[k + 1] - p.y
+        val dz = boxes[k + 2] - p.z
+        return dx * dx + dy * dy + dz * dz
     }
 
     /**
@@ -428,18 +467,13 @@ internal class SpreadRows(
      */
     private fun columnsWithin(boxes: DoubleArray, fromV: Int, toV: Int, p: Vec3, ceiling: Double): Long {
         if (toV - fromV >= MASKED || ceiling == Double.POSITIVE_INFINITY) return -1L
+        val ceilingSq = if (ceiling < 0.0) -1.0 else ceiling * ceiling
         var near = 0L
-        for (j in fromV..toV) if (gapOf(boxes, columnAt(boxes, j), p) <= ceiling) near = near or (1L shl (j - fromV))
+        val colBase = HEADER + boxes[ROWS].toInt() * ROW
+        for (j in fromV..toV) {
+            if (gapSqOf(boxes, colBase + (j - fromV) * ROW, p) <= ceilingSq) near = near or (1L shl (j - fromV))
+        }
         return near
-    }
-
-    // The square of how far [p] lies from the [i]-th point along u and the [j]-th along v: its root is the point's distanceTo, number for number.
-    private fun squareDistanceOf(boxes: DoubleArray, i: Int, j: Int, p: Vec3): Double {
-        val k = pointsAt(boxes) + ((i - boxes[FIRST_ROW].toInt()) * boxes[WIDE_AT].toInt() + j - boxes[FIRST_COLUMN].toInt()) * AXES
-        val dx = boxes[k] - p.x
-        val dy = boxes[k + 1] - p.y
-        val dz = boxes[k + 2] - p.z
-        return dx * dx + dy * dy + dz * dz
     }
 
     // Where the [i]-th row's numbers start among a piece's, after its header.
@@ -518,13 +552,16 @@ internal class SpreadRows(
     }
 }
 
-/** How far [p] lies outside the box whose least corner starts at [k] in [boxes], its most corner after. */
-private fun gapOf(boxes: DoubleArray, k: Int, p: Vec3): Double {
+/** Squared distance [p] lies outside the box whose least corner starts at [k] in [boxes], its most corner after. */
+private fun gapSqOf(boxes: DoubleArray, k: Int, p: Vec3): Double {
     val x = maxOf(boxes[k] - p.x, 0.0, p.x - boxes[k + AXES])
     val y = maxOf(boxes[k + 1] - p.y, 0.0, p.y - boxes[k + AXES + 1])
     val z = maxOf(boxes[k + 2] - p.z, 0.0, p.z - boxes[k + AXES + 2])
-    return sqrt(x * x + y * y + z * z)
+    return x * x + y * y + z * z
 }
+
+/** How far [p] lies outside the box whose least corner starts at [k] in [boxes], its most corner after. */
+private fun gapOf(boxes: DoubleArray, k: Int, p: Vec3): Double = sqrt(gapSqOf(boxes, k, p))
 
 /** How many numbers a point or a corner has. */
 private const val AXES = 3

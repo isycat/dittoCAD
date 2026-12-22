@@ -413,31 +413,42 @@ object ChamferMoves {
      * Whether the chamfer is narrower than both its sides, each given with where its rail lies in the drawing. A chamfer
      * is a narrow cut between two sides that run on past it. A face as wide as a side or wider is no chamfer of where
      * they would meet: each flat of a hexagon would otherwise be one of its neighbours' corner (report 410). A side that
-     * runs on smoothly past its far edge, as a wall into a round, is as wide as it runs.
+     * runs on smoothly past its far edge, as a wall into a round, is as wide as it runs, and no wider.
      */
     private fun narrower(sides: List<Pair<List<Beside>, Vec2>>, sweep: Sweep, reading: Reading, tolerance: Tolerance): Boolean {
         val across = (sides[1].second - sides[0].second).length
         return sides.all { (side, rail) ->
-            widthOf(side, sweep, rail, tolerance) > across + tolerance.linear || runsOn(side, reading, tolerance)
+            widthOf(side, sweep, rail, tolerance) > across + tolerance.linear ||
+                runOnFrom(side, reading, tolerance).any { p -> sweep.at(p).distanceTo(rail) > across + tolerance.linear }
         }
     }
 
     /**
-     * Whether a face of [side] runs on smoothly into a face that is no piece of the chamfer, across an edge clear of its
-     * rails: its far edge, straight or not, as a wall's top running into a round. Its ends, which meet the rails, don't
-     * count. A file's fitted blend meets the wall only near smoothly: it carries on as an edge chain does
-     * ([EdgeChains.SMOOTH_LIMIT]).
+     * The corners of the faces, no pieces of the chamfer, that the faces of [side] run on smoothly into, and those into
+     * others: across an edge of the side clear of its rails, its far edge, straight or not, as a wall's top running into a
+     * round. Its ends, which meet the rails, don't count. A file's fitted blend meets the wall only near smoothly: it
+     * carries on as an edge chain does ([EdgeChains.SMOOTH_LIMIT]).
      */
-    private fun runsOn(side: List<Beside>, reading: Reading, tolerance: Tolerance): Boolean {
+    private fun runOnFrom(side: List<Beside>, reading: Reading, tolerance: Tolerance): Sequence<Vec3> = sequence {
         val railEnds = side.flatMap { listOf(it.edge.startVertex.position, it.edge.endVertex.position) }
         val clear = { edge: Edge ->
             listOf(edge.startVertex.position, edge.endVertex.position).none { end ->
                 railEnds.any { it.distanceTo(end) <= tolerance.linear }
             }
         }
-        return side.map { it.other }.distinct().any { face ->
-            acrossOf(face, reading.neighbours).any { (coedge, next) ->
-                next !in reading.pieces && clear(coedge.edge) && carriesOn(face, coedge.edge, next)
+        val reached = side.mapTo(LinkedHashSet()) { it.other }
+        val left = ArrayDeque(reached)
+        while (left.isNotEmpty()) {
+            val face = left.removeFirst()
+            val beyond = acrossOf(face, reading.neighbours).filter { (coedge, next) -> next !in reading.pieces && clear(coedge.edge) }
+            for ((coedge, next) in beyond) {
+                if (next in reached || !carriesOn(face, coedge.edge, next)) continue
+                reached += next
+                left += next
+                next.edges.forEach {
+                    yield(it.startVertex.position)
+                    yield(it.midpoint)
+                }
             }
         }
     }

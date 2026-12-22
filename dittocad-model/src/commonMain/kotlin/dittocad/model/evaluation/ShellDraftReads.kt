@@ -1,10 +1,10 @@
 package dittocad.model.evaluation
 
-import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Frame
 import dittocad.kernel.topology.Body
-import dittocad.kernel.topology.FaceName
-import dittocad.model.document.FaceReference
+import dittocad.model.document.BodyId
+import dittocad.model.document.DraftFeature
+import dittocad.model.document.PlaneReference
 import dittocad.model.document.ShellFeature
 
 /** Whether a shell's walls go outward rather than inward; one taking both ways, or neither, is refused. */
@@ -19,18 +19,12 @@ internal fun ShellFeature.wallsOutward(): Boolean {
     throw FeatureFailure(problem)
 }
 
-/** The plane of [body]'s flat face [neutral] as a draft's neutral plane: pulled along its outward normal, or against it where [flipped]. */
-internal fun neutralOn(body: Body, neutral: FaceReference, flipped: Boolean): Frame {
-    val face = body.faceNamed(FaceName(neutral.value))
-    val plane = face?.surface as? Plane
-    val problem = when {
-        face == null ->
-            Problem("the face it takes as neutral plane is not a face of the solid it drafts", remedy = "pick a flat face of that solid")
-        plane == null -> Problem("the face it takes as neutral plane is not flat", remedy = "pick a flat face, or a plane")
-        else -> {
-            val outward = if (face.forward) plane.frame.z else -plane.frame.z
-            return Frame.fromZ(plane.frame.origin, if (flipped) -outward else outward)
-        }
-    }
-    throw FeatureFailure(problem)
+/**
+ * The neutral plane [definition] drafts about among [linkable], its normal the pull: a plane's own normal, a flat face's
+ * the one pointing out of its solid, either turned round where the draft is flipped.
+ */
+internal fun Turning.neutralOf(definition: DraftFeature, linkable: Map<BodyId, Body>): Frame {
+    val plane = frameOf(definition.plane, linkable, "drafts about")
+    val pulled = (definition.plane as? PlaneReference.Face)?.let { planeOf(it.link, linkable) } ?: plane
+    return if (definition.flipped) Frame(pulled.origin, pulled.x, -pulled.y) else pulled
 }

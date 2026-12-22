@@ -80,7 +80,7 @@ class SelectionGroups {
     fun of(part: PartId): Map<Int, SelectionGroup> = held[part].orEmpty()
 
     internal fun put(part: PartId, number: Int, group: SelectionGroup?, byUser: Boolean = true) {
-        if (byUser) changed = true
+        if (byUser && group != of(part)[number]) changed = true
         val groups = of(part).let { if (group == null) it - number else it + (number to group) }
         held = if (groups.isEmpty()) held - part else held + (part to groups)
     }

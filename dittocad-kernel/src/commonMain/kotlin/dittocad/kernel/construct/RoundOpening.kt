@@ -39,8 +39,8 @@ internal class RoundOpening(
     }
 
     private fun suitable(slot: Face): Boolean {
-        if (slot.loops.size != 1) return false
         if (slot.surface is Plane) return neighbours(slot).any { it.surface is BSplineSurface }
+        if (slot.loops.size != 1) return false
         if (slot.surface !is Cylinder || !slot.forward) return false
         val rim = neighbours(slot)
         val ends = rim.filter { it.forward && it.surface is Torus }
@@ -52,11 +52,13 @@ internal class RoundOpening(
     private fun through(slot: Face, name: String): Body? {
         val faces = reachable(slot) { neighbours(it).toList() }.toSet()
         val part = Body(faces.toList())
-        val fit = tolerance.over(part)
+        val fit = if (slot.loops.size > 1) DeMorganShell.workTolerance(part, tolerance) else tolerance.over(part)
         if (body.facesMeeting(part.bounds, fit.linear).any { it !in faces }) return null
-        val move = OffsetMove({ -wall }, tolerance, true)
-        val reduced = FoldedRounds(part, wall, faces, move, fit).reduced() ?: return null
-        val core = ShellChecks(wall, tolerance).hollow(reduced, emptyList(), RoundContacts(move, fit), name)
+        val resolution = if (slot.loops.size > 1) fit else tolerance
+        val move = OffsetMove({ -wall }, resolution, true)
+        val folds = FoldedRounds(part, wall, faces, move, fit)
+        val reduced = (if (slot.loops.size > 1) folds.underOpening(slot) else folds.reduced()) ?: return null
+        val core = ShellChecks(wall, resolution).hollow(reduced, emptyList(), RoundContacts(move, fit), name)
         return if (BodyCheck.findings(core, fit).isEmpty()) cut(part, slot, core, name, fit) else null
     }
 
@@ -83,12 +85,16 @@ internal class RoundOpening(
 
     private fun lifted(floor: Face, core: Body, slot: Face, name: String, fit: Tolerance): Body? {
         val plane = floor.surface as? Plane ?: return null
-        if (floor.loops.size != 1 || floor.edges.isEmpty()) return null
+        if (floor.edges.isEmpty()) return null
         val point = plane.frame.origin
         val normal = floor.normalAt(point)
         val parallel = (slot.normalAt(point) - normal).length <= fit.angular
         val reaches = abs(slot.surface.signedDistance(point + normal * wall)) <= fit.linear
-        return if (parallel && reaches) LiftedWall(floor, core, slot, name, fit).tool() else null
+        return when {
+            !parallel || !reaches -> null
+            floor.loops.size == 1 -> LiftedWall(floor, core, slot, name, fit).tool()
+            else -> BoredOpening(body, core, slot, wall, fit).tool(floor, name)
+        }
     }
 
     private fun opening(floor: Face, slot: Face, name: String, fit: Tolerance): Body? {

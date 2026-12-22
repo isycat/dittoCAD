@@ -231,12 +231,15 @@ fun <K, V : Any> Map<K, V>.leadSharedWith(earlier: Map<K, V>): Lead<K, V>? {
     if (this === earlier) return Lead(size, emptyMap())
     val now = this as? CarriedMap<K, V> ?: return null
     if (!now.noneGone) return null
-    val replaced = when {
-        now.base === earlier -> now.replacedKeys
-        earlier is CarriedMap<*, *> && earlier.base === now.base && earlier.noneGone ->
-            @Suppress("UNCHECKED_CAST")
-            (earlier as CarriedMap<K, V>).replacedKeys.let { if (it.isEmpty()) now.replacedKeys else now.replacedKeys + it }
-        else -> return null
+    val replaced = LinkedHashSet<K>()
+
+    // A key given again the very value it had, as each an element made is as the element is taken in, holds what it held.
+    fun differing(keys: Set<K>) = keys.filterTo(replaced) { this[it] !== earlier[it] }
+    differing(now.replacedKeys)
+    if (now.base !== earlier) {
+        if (earlier !is CarriedMap<*, *> || earlier.base !== now.base || !earlier.noneGone) return null
+        @Suppress("UNCHECKED_CAST")
+        differing((earlier as CarriedMap<K, V>).replacedKeys)
     }
     return Lead(now.base.size, now.after, replaced)
 }

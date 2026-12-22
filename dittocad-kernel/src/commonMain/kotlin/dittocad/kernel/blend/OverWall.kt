@@ -2,6 +2,7 @@ package dittocad.kernel.blend
 
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
@@ -24,8 +25,7 @@ internal fun overWall(wedge: Wedge, users: Map<Edge, List<Pair<Coedge, Face>>>, 
     return faces.firstNotNullOfOrNull { (wall, onWall) ->
         val (floor, onFloor) = faces.single { it.first !== wall }
         val up = (onWall - start).normalized()
-        val top = farEdge(wedge, wall, up, users, tolerance)?.takeIf { it < (onWall - start).length - tolerance.linear }
-            ?: return@firstNotNullOfOrNull null
+        val top = farEdge(wedge, wall, onWall - start, users, tolerance) ?: return@firstNotNullOfOrNull null
         val out = (onFloor - start).normalized()
         // Square to the floor, away from it into the open: the side the ball's centre stands on.
         val open = (wedge.centre!! - start).let { it - out * (it dot out) - along * (it dot along) }.normalized()
@@ -35,7 +35,7 @@ internal fun overWall(wedge: Wedge, users: Map<Edge, List<Pair<Coedge, Face>>>, 
         if (reach < 0.0) return@firstNotNullOfOrNull null
         val a = top * cos + sqrt(reach)
         val passing = start + up * top
-        val depth = farEdge(wedge, floor, out, users, tolerance)?.takeIf { it < a - tolerance.linear }
+        val depth = if (a > tolerance.linear) farEdge(wedge, floor, out * a, users, tolerance) else null
         val (touching, centre) = if (depth == null) {
             (start + out * a).let { it to it + open * radius }
         } else {
@@ -51,20 +51,30 @@ internal fun overWall(wedge: Wedge, users: Map<Edge, List<Pair<Coedge, Face>>>, 
     }
 }
 
-/**
- * How far up [face] from [wedge]'s edge, along [up], lies the nearest straight edge of the face along the fillet's
- * that turns out round the body: the face's far edge, where a ball rolling up it would roll over. Null where none.
- */
-private fun farEdge(wedge: Wedge, face: Face, up: Vec3, users: Map<Edge, List<Pair<Coedge, Face>>>, tolerance: Tolerance): Double? {
+// A parallel rim can stop the ball only over the part of the selected edge that it faces.
+private fun farEdge(wedge: Wedge, face: Face, rise: Vec3, users: Map<Edge, List<Pair<Coedge, Face>>>, tolerance: Tolerance): Double? {
     val along = (wedge.edge.curve as Line).direction
-    return face.edges.filter { it !== wedge.edge }.mapNotNull { edge ->
+    val end = wedge.edge.endVertex.position
+    val strip = Aabb.of(listOf(wedge.start, end, wedge.start + rise, end + rise))
+    val up = rise.normalized()
+    return face.edgeTree.overlapping(strip, tolerance.linear).mapNotNull { index ->
+        val edge = face.edges[index]
         val line = edge.curve as? Line ?: return@mapNotNull null
-        val height = (line.origin - wedge.start) dot up
-        edge.takeIf {
-            (line.direction cross along).length <= tolerance.angular && height > tolerance.linear &&
-                turnsOut(edge, face, up, users, tolerance)
-        }?.let { height }
+        if (edge === wedge.edge || (line.direction cross along).length > tolerance.angular) return@mapNotNull null
+        val height = (edge.midpoint - wedge.start) dot up
+        val reached = height > tolerance.linear && height < rise.length - tolerance.linear
+        height.takeIf { reached && wedge.edge.overlapsAlong(edge, along, tolerance) && turnsOut(edge, face, up, users, tolerance) }
     }.minOrNull()
+}
+
+private fun Edge.overlapsAlong(other: Edge, along: Vec3, tolerance: Tolerance): Boolean {
+    val start = startVertex.position
+    val length = (endVertex.position - start) dot along
+    val a = (other.startVertex.position - start) dot along
+    val b = (other.endVertex.position - start) dot along
+    val low = maxOf(minOf(length, 0.0), minOf(a, b))
+    val high = minOf(maxOf(length, 0.0), maxOf(a, b))
+    return high - low > tolerance.linear
 }
 
 /** Whether [edge] of [wall], at [up] from the wall's foot, is a convex edge: the face beyond turns out round the body there. */

@@ -74,3 +74,13 @@ internal fun Session.cancelWaiting() {
     view.waiting = null
     view.select(tool.before)
 }
+
+/**
+ * What a click on [row] picks: with a tool waiting that has some of its profiles, the sketch added to them, or taken out
+ * where it is picked, as a face clicked is; else that alone.
+ */
+internal fun Session.besideWaiting(row: Selection): Selection = if (view.waiting != null && isProfileRow(row) && profilesPicked() != null) {
+    toggledRow(view.selection, row, isProfile = ::isProfileRow)
+} else {
+    row
+}

@@ -181,7 +181,7 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   still an extrusion, iconed by what it does to other volumes.
 - **revolve**: a profile turned about an axis by an angle.
 - **sweep**: a profile carried along a path.
-- **loft** (to come): a volume through several profiles.
+- **loft**: a volume through two or more profiles, in order. Its **profiles** are sketch regions and flat faces.
 - **extension**: material added as a separate piece: a face carried outwards where it has to fork the solid, or past a
   boundary the user set (a composite element's face); shown and edited as an extension. A face simply moved changes
   its own element and is no extension.
@@ -191,7 +191,9 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   the fillets' and chamfers' faces after it that lie between its faces or took one over whole. Never a face the edit
   context no longer has.
 - **chamfer**: an edge cut flat by two distances, each back along one of its two faces: **distance** and **second distance**; its **angle** is how they are typed, never stored.
-- **shell**: a volume hollowed to a wall thickness. **draft**: faces tilted by an angle.
+- **shell**: a volume hollowed to a wall thickness. **draft**: faces tilted by an angle about a
+  **neutral plane**, where each keeps its place: a plane, a flat face or a principal plane through a point, which the
+  draft follows; the **pull** runs along its normal, out of the solid for a flat face.
 - **pattern**: copies placed along a line, round an axis or along a path; along a line in two **directions**, a grid.
   **Unlink** a copy to make it a feature of its own, placed where it stood.
   **mirror**: a copy reflected in a plane.

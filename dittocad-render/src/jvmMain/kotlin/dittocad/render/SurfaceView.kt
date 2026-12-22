@@ -599,7 +599,10 @@ class FrameStats private constructor(private val name: String) {
  * Has wgpu's library loaded, its instance made and the machine's adapters found on a thread of their own, as the app
  * starts ([WgpuAhead]): the GPU's context on the window, made later, takes them ready.
  */
-fun startGpuAhead() = WgpuAhead.start()
+fun startGpuAhead(sharing: Boolean = false) = WgpuAhead.start(sharing)
+
+/** Whether a context took what was started ahead ([startGpuAhead]), nothing of it made again. */
+val gpuAheadUsed: Boolean get() = WgpuAhead.used
 
 /** When wgpu was started ahead ([startGpuAhead]) and when it had all made, on [System.nanoTime]'s clock; 0 until then. */
 fun gpuAheadTimes(): Pair<Long, Long> = WgpuAhead.startedAt to WgpuAhead.madeAt

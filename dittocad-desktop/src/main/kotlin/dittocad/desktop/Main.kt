@@ -30,12 +30,15 @@ import dittocad.ui.PrintShelf
 import dittocad.ui.ReportFolders
 import dittocad.ui.Workspace
 import dittocad.ui.caught
+import dittocad.ui.oncePictured
+import dittocad.ui.runUntilOpened
 import dittocad.ui.selectHoleWall
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.skia.EncodedImageFormat
 import toolkit.ui.host.AppWindowScope
 import java.awt.AWTEvent
 import java.awt.Toolkit
+import java.awt.Transparency
 import java.awt.event.ContainerEvent
 import java.io.File
 import java.nio.file.Path
@@ -61,19 +64,24 @@ private fun neverCollectOnASchedule() {
 /**
  * Gives every window the app makes the app's background as it is made, before Windows creates it: a window given it
  * only once shown painted its first frame white under the interface (owner, 2026-11-18). A
- * window made by a check is given it as it is made too ([checkWindow]).
+ * window made by a check is given it as it is made too ([checkWindow]). A see-through window keeps its own
+ * ([takesBackground]).
  */
 private fun darkWindows(background: java.awt.Color) = Toolkit.getDefaultToolkit().addAWTEventListener(
     { event ->
         val container = (event as? ContainerEvent)?.container
         val window = container?.let { SwingUtilities.getWindowAncestor(it) ?: it as? java.awt.Window }
-        if (window != null && !window.isDisplayable && window.background != background) {
+        if (window != null && !window.isDisplayable && takesBackground(window.background, background)) {
             window.background = background
             (window as? RootPaneContainer)?.contentPane?.background = background
         }
     },
     AWTEvent.CONTAINER_EVENT_MASK,
 )
+
+/** Whether a window with the background [own] is given [app]'s: not one see-through, as the opening card is outside its round corners. */
+internal fun takesBackground(own: java.awt.Color?, app: java.awt.Color): Boolean =
+    own != app && (own == null || own.transparency == Transparency.OPAQUE)
 
 /** The check [launch] asks for, run in place of the app: each ends the process. */
 private fun runCheck(launch: Launch) {
@@ -97,7 +105,7 @@ fun main(args: Array<String>) {
     // The driver is set up for Direct3D while the app starts, not by the window's first frame on the window's thread.
     Direct3DStart.start()
     // So is wgpu: its library, its instance and the adapters it finds, ready for the GPU's context on the window.
-    startGpuAhead()
+    startGpuAhead(sharing = launch.sharesPictures)
     darkWindows(java.awt.Color(DittoColorScheme.background.toArgb()))
     if (launch.orbitCheck != null) System.setProperty("dittocad.frameStats", "true")
     runCheck(launch)
@@ -117,7 +125,7 @@ fun main(args: Array<String>) {
     val program = DittoProgram(offScreen = launch.checking)
     val window = HostedWindow()
     val workspace =
-        desktopWorkspace(FilePreferences(kept.resolve("preferences.properties")), engine, drawing, reportsIn(kept, window), program)
+        desktopWorkspace(kept, engine, drawing, reportsIn(kept, window), program)
     warmEditsOnceOpen(launch, workspace, OpenTimes(kept.resolve("open-times")))
     launch.recover?.let { Recovery.restore(workspace, Path.of(it), engine) }
     val recovery = Recovery(kept.resolve("recovery"))
@@ -152,12 +160,12 @@ private fun AppWindowScope.OrbitCheck(workspace: Workspace, drawing: ModelDrawin
 
 /**
  * Records how long each file took to open, and makes the edits a user makes first ahead on a model of their own once
- * the first file has opened, or at once where the app opens on its start page ([EditWarmUp]).
+ * the first file shows, or at once where the app opens on its start page ([EditWarmUp]).
  */
 private fun warmEditsOnceOpen(launch: Launch, workspace: Workspace, openTimes: OpenTimes) {
     workspace.opened = { time ->
         openTimes.record(time)
-        EditWarmUp.start()
+        workspace.oncePictured(EditWarmUp::start)
     }
     if (launch.files.isEmpty() && launch.recover == null) EditWarmUp.start()
 }
@@ -178,8 +186,8 @@ private fun warmUpAndOpen(launch: Launch, workspace: Workspace, engine: EngineTh
 
 /**
  * As the window comes to show, the GPU makes ready all a model's first picture and first turns need, and the interface a
- * first pick composes is warmed a frame at a time ([warmUp], an [InterfaceWarmUp]) until a file opens, its model
- * evaluated on the engine's thread: from launch where [warmUp] was made then, else from the first composition. Once the
+ * first pick composes is warmed a frame at a time ([warmUp], an [InterfaceWarmUp]) until a file opens; not at all where
+ * there is none, as where a file named at launch has the engine and the window's thread to itself. Once the
  * interface is [laidOut] and its first frame has drawn, the opening [card] closes.
  */
 @Composable
@@ -200,8 +208,6 @@ internal fun Opened(
         }
     }
     LaunchedEffect(Unit) {
-        // The warm-up's model is evaluated on the engine's thread from now, where it was not from launch.
-        val warm = warmUp ?: InterfaceWarmUp(workspace.evaluations.warming)
         // The GPU's context is made and the warm-up drawn on the frames' thread as the window comes to show, beside the
         // window's first frame and a file opening, not after them: in the smoothing the view draws in alone, those nobody
         // chose compiling their own when chosen.
@@ -212,8 +218,7 @@ internal fun Opened(
         Direct3DStart.release()
         withFrameNanos { }
         // And what the window composes for a first pick, a frame of it between the window's own, until a file opens.
-        val opened = workspace.documents.size
-        warm.run(stop = { workspace.documents.size != opened || workspace.files?.opening == true }) { withFrameNanos { } }
+        warmUp?.runUntilOpened(workspace) { withFrameNanos { } }
         warmed()
     }
 }
@@ -264,27 +269,22 @@ fun writeSnapshot(workspace: Workspace, file: File, width: Int = 1440, height: I
 private const val SETTLE_NANOS = 100_000_000L
 
 /** The window's workspace with what this machine offers it, serving MCP clients where the user turned that on. */
-private fun desktopWorkspace(
-    preferences: FilePreferences,
-    engine: EngineThread,
-    drawing: ModelDrawing,
-    reports: ReportFolders,
-    program: DittoProgram,
-) = Workspace(
-    null,
-    preferences,
-    ThumbnailCachingFiles(),
-    engine,
-    DesktopFileOpeners.here(),
-    drawing,
-    HidMotion.started(),
-    McpServer(),
-    reports,
-    DesktopSlicers(),
-    hostKeymap = program.settings.keymap,
-    hostPanels = program.panels,
-    gitBackend = DesktopGitBackend(),
-).also { it.mcp.resume() }
+private fun desktopWorkspace(kept: Path, engine: EngineThread, drawing: ModelDrawing, reports: ReportFolders, program: DittoProgram) =
+    Workspace(
+        null,
+        FilePreferences(kept.resolve("preferences.properties")),
+        ThumbnailCachingFiles(DesktopFiles(turns = kept.resolve(PROJECT_TURNS))),
+        engine,
+        DesktopFileOpeners.here(),
+        drawing,
+        HidMotion.started(),
+        McpServer(),
+        reports,
+        DesktopSlicers(),
+        hostKeymap = program.settings.keymap,
+        hostPanels = program.panels,
+        gitBackend = DesktopGitBackend(),
+    ).also { it.mcp.resume() }
 
 /**
  * Each drag that turns or pans the view, how long its start took to show and what else was at work, in the log beside
@@ -308,11 +308,18 @@ private fun launched(args: Array<String>): Launch {
     return launch
 }
 
+/** The file, in the app's own directory, whose lock keeps one window out of a project while another saves it; it holds nothing. */
+private const val PROJECT_TURNS = "project-saves.lock"
+
 /** The file the opening card keeps how long each step of the opening took in, in the app's own folder. */
 private const val OPENING_TIMINGS = "opening-timings"
 
 /** Whether the run shows nothing on the screen, not even the opening card: a check of a window off every screen. */
 private val Launch.unseen: Boolean get() = orbitCheck != null
+
+/** Whether the model is drawn into pictures the interface shows ([sharedDrawing]), as the app's window and its checks do. */
+private val Launch.sharesPictures: Boolean
+    get() = !gpuReadback && !mcpCheck && listOf(snapshot, thumbnail, gpuCheck, uiCheck).all { it == null }
 
 /** Whether the app runs one of its checks, not for a person. */
 internal val Launch.checking: Boolean get() = orbitCheck != null || windowCheck || uiCheck != null || mcpCheck || uiEdits.isNotEmpty()

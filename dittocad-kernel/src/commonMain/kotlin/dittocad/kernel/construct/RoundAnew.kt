@@ -54,6 +54,8 @@ internal interface RoundAnew {
     interface Placing {
         fun surfaceOf(face: Face): Surface
 
+        fun turned(face: Face): Boolean = false
+
         /** How far the point of [face] nearest [p] goes: no way for a face that stays. */
         fun gone(face: Face, p: Vec3): Vec3
     }
@@ -328,7 +330,9 @@ internal class RolledRound(
     private inner class Rolled(private val placing: RoundAnew.Placing) : RoundAnew.Made {
         override val spine: Curve = (centre + gone(centre)).let { near ->
             val (first, second) = listOf(sides.first to apart.first, sides.second to apart.second).map { (side, far) ->
-                placing.surfaceOf(side.first()).offset(scaled(far))
+                val support = side.first()
+                // The signed distance belongs to the original support, whose replacement may face the other way.
+                placing.surfaceOf(support).offset(scaled(if (placing.turned(support)) -far else far))
             }
             val met = intersect(first, second, tolerance, regionNear(near)) as? SurfaceIntersection.Curves
                 ?: notBuilt("a round between two faces whose offsets meet in no line or circle is not made anew yet")

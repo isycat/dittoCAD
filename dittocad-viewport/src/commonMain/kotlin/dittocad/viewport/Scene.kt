@@ -234,7 +234,7 @@ class SceneBodies private constructor(
 
     /** These bodies, then [after], [lead]'s found once, however many come after them. */
     fun then(after: List<SceneBody>): SceneBodies =
-        if (lead == null || patches.isNotEmpty()) SceneBodies(this, after) else SceneBodies(bodies + after)
+        if (lead == null || patches.isNotEmpty()) SceneBodies(this, after) else SceneBodies(lead, own + after)
 
     /**
      * How many of the first of these bodies [other] draws first as well, as found once for both: those of the lead
@@ -255,12 +255,29 @@ class SceneBodies private constructor(
         return Shared(mine.bodies.size, differing)
     }
 
-    // The bodies these draw in place of others' as found, and those others: themselves where they draw none in place.
-    private fun rooted(): Pair<SceneBodies, Map<Int, SceneBody>> = if (patches.isNotEmpty()) {
-        checkNotNull(lead) to patches
-    } else {
-        this to
-            emptyMap()
+    // The bodies these draw in place of others' as found, and those others: those of the lead where none come after it,
+    // themselves where they draw none in place.
+    private fun rooted(): Pair<SceneBodies, Map<Int, SceneBody>> = when {
+        patches.isNotEmpty() -> checkNotNull(lead) to patches
+        lead != null && own.isEmpty() -> lead.rooted()
+        else -> this to emptyMap()
+    }
+
+    /**
+     * These bodies over those they were found after ([then], [patched]): all found once, where they were found whole or a
+     * body drawn after the lead has an id of the lead's.
+     */
+    val layers: SceneLayers by lazy {
+        val (root, before) = lead?.rooted() ?: (this to patches)
+        val drawnBy = if (patches.isNotEmpty()) patches else before
+        if (root === this || own.any { it.id in root }) return@lazy SceneLayers.whole(this)
+        val at = drawnBy.keys.sorted()
+        SceneLayers(
+            root,
+            Places(at.toIntArray()),
+            at.map(drawnBy::getValue) + own,
+            Places(IntArray(at.size + own.size) { if (it < at.size) at[it] else leadCount + it - at.size }),
+        )
     }
 
     /**
@@ -291,7 +308,7 @@ class SceneBodies private constructor(
     internal val boxRuns: BoxRuns by lazy { BoxRuns(bodies) }
 
     /** Where the faces of the body at [at] start among theirs. */
-    internal fun firstAt(at: Int): Int = if (at < leadCount) checkNotNull(lead).firstAt(at) else leadFaces + firsts[at - leadCount]
+    fun firstAt(at: Int): Int = if (at < leadCount) checkNotNull(lead).firstAt(at) else leadFaces + firsts[at - leadCount]
 
     /** The first place of a body of id [id] among them; null where none is. */
     internal fun firstPlaceOf(id: String): Int? = lead?.firstPlaceOf(id) ?: index.first[id]
@@ -306,8 +323,9 @@ class SceneBodies private constructor(
     internal fun placesOf(id: String): List<Int> =
         index.second[id] ?: lead?.placesOf(id)?.takeIf { it.isNotEmpty() } ?: firstPlaceOf(id)?.let(::listOf).orEmpty()
 
+    /** The place of the body that holds the face at [face] among theirs. */
     // The last body whose faces start at or before [face] holds it: every body after that one starts past it.
-    internal fun holding(face: Int): Int {
+    fun holding(face: Int): Int {
         if (face < leadFaces && lead != null) return lead.holding(face)
         var low = 0
         var high = firsts.size - 1

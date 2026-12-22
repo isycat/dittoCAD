@@ -4,7 +4,9 @@ import dittocad.kernel.boolean.coincident
 import dittocad.kernel.diagnostics.tried
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
@@ -36,6 +38,28 @@ internal class TouchingCorners(
     private val facesOf: Map<Edge, List<Face>>,
     private val edgesAt: Map<Vertex, List<Edge>>,
 ) : Seams {
+    private val crossings = LinkedHashSet<Vec3>()
+
+    fun retained(corner: Vertex, three: List<Face>, at: Vec3): Vec3? {
+        val pipe = three.singleOrNull { !stays(it) }?.let(surfaces::getValue) as? Pipe ?: return null
+        val fixed = three.filter(stays)
+        val edge = edgesAt.getValue(corner).singleOrNull { facesOf.getValue(it).containsAll(fixed) } ?: return null
+        return retainedCrossing(edge, corner, pipe, at)?.takeIf { holds(three, it) }?.also(crossings::add)
+    }
+
+    // Only the chosen split carries its endpoints through the next rebuild.
+    fun splitEnds(made: Set<Edge>): Set<Vertex> = if (crossings.isEmpty()) {
+        emptySet()
+    } else {
+        made.filter { it.startVertex.position in crossings || it.endVertex.position in crossings }
+            .flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) }
+    }
+
+    fun stillMeets(vertex: Vertex, faces: List<Face>) =
+        faces.size == CORNER && holds(faces, vertex.position) && onCurves(vertex, vertex.position)
+
+    private fun holds(faces: List<Face>, at: Vec3) = faces.all { abs(surfaces.getValue(it).signedDistance(at)) <= tolerance.linear }
+
     /**
      * Where the one face of [three] round [vertex] that moves crosses the edge there between the two that stay: their
      * surfaces have not moved, so the corner stays on the curve they meet along ([crossingAlong]). Asked before any
@@ -146,7 +170,10 @@ internal class TouchingCorners(
      * surface.
      */
     fun corner(vertex: Vertex, faces: List<Face>): Vec3? {
-        onTouchingSeam(vertex, faces)?.let { return it }
+        val section = (move as? ShiftMove)?.sectionAt(vertex)?.takeIf { p ->
+            faces.all { abs(surfaces.getValue(it).signedDistance(p)) <= tolerance.linear } && onCurves(vertex, p)
+        }
+        (section ?: onRemadeRail(vertex, faces) ?: onTouchingSeam(vertex, faces))?.let { return it }
         val holds = { at: Vec3 -> faces.all { abs(surfaces.getValue(it).signedDistance(at)) <= tolerance.linear } }
         val seams = fewSurfaces(faces, vertex.position)
         val lines = curves(vertex, faces, offsets = seams)
@@ -220,6 +247,38 @@ internal class TouchingCorners(
         }
     }
 
+    private fun isRailJunction(changed: List<Face>, kept: List<Face>, rim: Circle?): Boolean {
+        if (kept.size != 2 || changed.any { surfaces.getValue(it) !is Pipe }) return false
+        return if (changed.size == 1) rim != null else kept.all { it.surface is Plane }
+    }
+
+    private fun onRim(rim: Circle?, at: Vec3): Boolean = rim == null || rim.point(rim.parameter(at)).distanceTo(at) <= tolerance.linear
+
+    // A rail of a resized pipe crosses the other wall or the plane of the fixed rim.
+    private fun onRemadeRail(vertex: Vertex, faces: List<Face>): Vec3? {
+        if (move !is ShiftMove || faces.size !in CORNER..(CORNER + 1)) return null
+        val (kept, changed) = faces.partition(stays)
+        val incident = edgesAt.getValue(vertex)
+        val fixed = incident.singleOrNull { edge -> facesOf.getValue(edge).all(stays) }?.curve as? Circle
+        if (!isRailJunction(changed, kept, fixed)) return null
+        val holds = { at: Vec3 ->
+            faces.all { abs(surfaces.getValue(it).signedDistance(at)) <= tolerance.linear } && onCurves(vertex, at)
+        }
+        return incident.firstNotNullOfOrNull { edge ->
+            val pair = facesOf.getValue(edge)
+            val wall = pair.singleOrNull(stays) ?: return@firstNotNullOfOrNull null
+            val pipe = pair.singleOrNull { it in changed } ?: return@firstNotNullOfOrNull null
+            if (!smoothAlong(edge, wall, pipe, tolerance)) return@firstNotNullOfOrNull null
+            val other = kept.single { it !== wall }
+            val plane = fixed?.let { Plane(it.frame) } ?: other.surface as? Plane ?: return@firstNotNullOfOrNull null
+            val p = vertex.position
+            val line = tried { move.smooth(edge, wall, pipe, p, p) } ?: return@firstNotNullOfOrNull null
+            tried { crossingOn(line, plane, p, STEPS) }?.takeIf { at ->
+                onRim(fixed, at) && holds(at)
+            }
+        }
+    }
+
     /** Where a face of [faces] not on one of [lines]' edges crosses that line at an angle, on every face's moved surface. */
     private fun crossed(vertex: Vertex, faces: List<Face>, lines: List<Pair<Edge, Curve>>): Vec3? {
         val holds = { at: Vec3 -> faces.all { abs(surfaces.getValue(it).signedDistance(at)) <= tolerance.linear } }
@@ -249,7 +308,7 @@ internal class TouchingCorners(
         val pieces = { coincident(a, b, tolerance) }
         val curve = when {
             a === b || !smoothAlong(edge, a, b, tolerance) -> null
-            stays(a) && stays(b) && !(a.surface.isFlat(tolerance) && pieces()) -> edge.curve
+            stays(a) && stays(b) && !(a.surface.isFlat(tolerance) && pieces()) -> (move as? ShiftMove)?.sectionOn(edge) ?: edge.curve
             pieces() -> null
             else -> move.curveCarried(edge, a, b)
                 ?: move.curveGone(edge, a, b).let { gone -> if (gone != null) gone.curve else tried { move.smooth(edge, a, b, at, at) } }

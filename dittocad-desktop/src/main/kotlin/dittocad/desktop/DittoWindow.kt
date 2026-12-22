@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowState
+import com.isycat.editormodule.Log
 import com.isycat.editormodule.frame.EditorRun
 import com.isycat.editormodule.frame.EditorWindow
 import com.isycat.editormodule.frame.FinderFiles
@@ -20,8 +21,8 @@ import com.isycat.editormodule.frame.rememberHostSearch
 import com.isycat.editormodule.frame.rememberHostWindowState
 import com.isycat.editormodule.host.EditorProgram
 import com.isycat.editormodule.host.EditorSession
-import com.isycat.editormodule.host.HostDialogs
 import com.isycat.editormodule.host.HostDocuments
+import com.isycat.editormodule.host.HostRecovery
 import com.isycat.editormodule.host.InputRouter
 import com.isycat.editormodule.host.SessionHome
 import com.isycat.editormodule.host.hostKey
@@ -30,8 +31,11 @@ import com.isycat.editormodule.host.hostTitle
 import com.isycat.editormodule.host.sessionHome
 import com.isycat.editormodule.host.swallowsChordSpace
 import dittocad.ui.DittoOnHost
+import dittocad.ui.ProjectRecovery
 import dittocad.ui.pickerDialogs
 import dittocad.ui.reportKey
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import toolkit.files.filePath
 import toolkit.ui.AwtWindowControls
 import toolkit.ui.CustomTitleBar
@@ -49,7 +53,7 @@ import java.awt.event.WindowEvent
 import kotlin.system.exitProcess
 
 /**
- * Runs [program], made of [modules], in dittoCAD's own window: the editor module host keeps its documents, files, keys
+ * Runs [ditto]'s program in dittoCAD's own window: the editor module host keeps its documents, files, keys
  * and settings and gives the base its widgets are drawn from, and dittoCAD's look goes on top of it ([DittoOnHost]):
  * its colours, its icon, and Preferences drawn in its window rather than in a window of the host's. The host's own
  * runner (editor-module-frame's runEditor) draws its window in the host's look alone, which no program can put its own
@@ -67,9 +71,6 @@ internal fun runDittoWindow(
     main: @Composable AppWindowScope.() -> Unit,
 ): Nothing {
     val program = ditto.program
-    val modules = listOf(dittocad.ui.DittoCadModule(workspace), dittocad.ui.CadGitModule(workspace))
-    // Open and Save As ask in dittoCAD's own picker, drawn in the window.
-    val dialogs: HostDialogs = workspace.pickerDialogs() ?: com.isycat.editormodule.frame.SystemDialogs
     if ("--off-screen" in args) toolkit.ui.host.PrivateDesktop.startThere(args)?.let { exitProcess(it) }
     val run = EditorRun.of(args) ?: exitProcess(2)
     // First, before any window: the program's taskbar id, so its windows share its pinned icon's button (Windows alone).
@@ -82,29 +83,19 @@ internal fun runDittoWindow(
     val kept = if (run.offScreen) {
         SessionHome.NOTHING
     } else {
-        sessionHome(ditto.home.filePath, program.id, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO))
+        sessionHome(ditto.home.filePath, program.id, CoroutineScope(kotlinx.coroutines.Dispatchers.IO))
     }
-    val log = com.isycat.editormodule.Log(file = kept.log)
+    val log = Log(file = kept.log)
     javax.swing.SwingUtilities.invokeAndWait(toolkit.ui.SwingPainting::dark)
     if (!run.offScreen) javax.swing.SwingUtilities.invokeAndWait(toolkit.ui.SwingPainting::tiled)
     val ran = runCatching {
         toolkit.ui.host.runApplication {
             val scope = rememberCoroutineScope()
-            val session = remember {
-                EditorSession(
-                    program,
-                    modules,
-                    scope,
-                    dialogs,
-                    kept,
-                    onQuit = ::exitApplication,
-                    log = log,
-                    shared = ditto.settings,
-                ).also { session ->
-                    session.open(run.files.map { it.filePath })
-                    FinderFiles.openWith { session.documents.open(it.filePath) }.forEach { session.documents.open(it.filePath) }
-                }
+            val running = remember {
+                RunningEditor(ditto, workspace, scope, kept, log, onQuit = ::exitApplication).also { it.open(run) }
             }
+            val session = running.session
+            LaunchedEffect(Unit) { running.projects?.run() }
             run.quitAfter?.let { seconds ->
                 LaunchedEffect(Unit) {
                     kotlinx.coroutines.delay((seconds * MILLIS).toLong())
@@ -124,6 +115,46 @@ internal fun runDittoWindow(
         failed(failure)
     }
     exitProcess(if (ran.isSuccess) 0 else 1)
+}
+
+/**
+ * The host's session of [ditto]'s program and, beside it, what keeps the unsaved work in projects against a crash: the
+ * host keeps a file's, not a project's, which is many files. Quitting takes this run's copies before the program ends.
+ */
+private class RunningEditor(
+    ditto: DittoProgram,
+    workspace: dittocad.ui.Workspace,
+    scope: CoroutineScope,
+    kept: SessionHome,
+    log: Log,
+    onQuit: () -> Unit,
+) {
+    val session: EditorSession = EditorSession(
+        ditto.program,
+        listOf(dittocad.ui.DittoCadModule(workspace), dittocad.ui.CadGitModule(workspace)),
+        scope,
+        // Open and Save As ask in dittoCAD's own picker, drawn in the window.
+        workspace.pickerDialogs() ?: com.isycat.editormodule.frame.SystemDialogs,
+        kept,
+        onQuit = {
+            scope.launch {
+                projects?.close()
+                onQuit()
+            }
+        },
+        log = log,
+        shared = ditto.settings,
+    )
+
+    /** None where nothing is kept, as off the screen. */
+    val projects: ProjectRecovery? =
+        kept.recovery?.let { ProjectRecovery(session.documents, HostRecovery(ditto.home.resolve(PROJECT_RECOVERY).filePath)) }
+
+    /** Opens the files [run] names, and those the system hands over from here on. */
+    fun open(run: EditorRun) {
+        session.open(run.files.map { it.filePath })
+        FinderFiles.openWith { session.documents.open(it.filePath) }.forEach { session.documents.open(it.filePath) }
+    }
 }
 
 /**
@@ -261,3 +292,6 @@ private fun AppWindowScope.rememberLaidOut(state: WindowState): Boolean {
 }
 
 private const val MILLIS = 1000
+
+/** The directory, beside the host's own for files, the unsaved work in projects is kept in against a crash. */
+private const val PROJECT_RECOVERY = "project-recovery"

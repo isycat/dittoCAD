@@ -126,3 +126,14 @@ private const val FADE_SHARE = 0.5
 
 // A cap is square to the way where their directions differ by less than this.
 private const val SQUARE = 1e-6
+
+/**
+ * The tool volume of [feature], an operation of the part being edited, as the viewport draws it, under an id of its own
+ * ([Session.TOOL]), as [toolBody] draws it; null where it has none. Made once for each result of the part.
+ */
+internal fun Session.toolDrawn(feature: FeatureId): SceneBody? {
+    val tools = resultOf(active).tools
+    tools[feature]?.let { return it }
+    val body = evaluation.tools[feature] ?: return null
+    return toolBody(feature, body, meshOf(body).first).also { tools[feature] = it }
+}

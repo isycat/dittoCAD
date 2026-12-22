@@ -2,6 +2,8 @@ package dittocad.kernel
 
 import dittocad.kernel.construct.ChamferMoves
 import dittocad.kernel.construct.Profile
+import dittocad.kernel.construct.ProfileLoop
+import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Frame
@@ -36,6 +38,36 @@ class FarMeetingSidesNoChamferTest {
     fun theTopOfARibWithWallsDraftedADegreeIsNoChamfer() {
         val body = rib(4.0, PI / 180.0)
         assertNull(ChamferMoves.chamferOf(body, top(body).name), "the rib's top read as a chamfer")
+    }
+
+    /** A plate with a rib along it 40 mm across its top and 4 mm tall, its walls leaning in 1 in 2 and running into the plate through 1 mm rounds. */
+    @Test
+    fun theTopOfALowRibWiderThanItsWallsAndTheRoundsAtTheirFeetRunIsNoChamfer() {
+        val wall = Vec2(-1.0, 2.0) * (1.0 / Vec2(1.0, 2.0).length)
+        val out = Vec2(wall.y, -wall.x)
+        // The round's centre: 1 mm above the plate and 1 mm out of the wall through the top's corner.
+        val top = Vec2(20.0, 30.0)
+        val up = (27.0 - top.y - out.y) / wall.y
+        val centre = top + out + wall * up
+        val right = listOf(Vec2(centre.x, 26.0), centre - out, top)
+        val mirrored = { p: Vec2 -> Vec2(-p.x, p.y) }
+        val outline = ProfileLoop.Path(
+            Vec2(-30.0, 0.0),
+            listOf(
+                Segment.LineTo(Vec2(30.0, 0.0)),
+                Segment.LineTo(Vec2(30.0, 26.0)),
+                Segment.LineTo(right[0]),
+                Segment.ArcTo(right[1], centre, false),
+                Segment.LineTo(top),
+                Segment.LineTo(mirrored(top)),
+                Segment.LineTo(mirrored(right[1])),
+                Segment.ArcTo(mirrored(right[0]), mirrored(centre), false),
+                Segment.LineTo(Vec2(-30.0, 26.0)),
+                Segment.LineTo(Vec2(-30.0, 0.0)),
+            ),
+        )
+        val body = Solids.extrude(Profile(outline), Frame(Vec3.ZERO, Vec3.X, Vec3.Z), 60.0, "rib").orThrow()
+        assertNull(ChamferMoves.chamferOf(body, top(body).name), "the wide top of a low rib read as a chamfer")
     }
 
     @Test

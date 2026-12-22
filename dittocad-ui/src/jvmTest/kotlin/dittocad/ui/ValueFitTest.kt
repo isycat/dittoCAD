@@ -3,6 +3,8 @@ package dittocad.ui
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -14,7 +16,6 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
@@ -67,20 +68,20 @@ class ValueFitTest {
      */
     @Test
     fun theValueFieldLaysItsTextOutWithinItsBox() = uiTest {
-        var value by mutableStateOf(TextFieldValue(""))
-        var laid: TextLayoutResult? = null
+        val typed = TextFieldState()
+        var laid: () -> TextLayoutResult? = { null }
         setContent {
             DittoTheme {
                 Box(Modifier.width(BOX)) {
-                    Field(value, { value = it }, Modifier.fillMaxWidth(), FieldLook().ofValue(), onTextLayout = { laid = it })
+                    ValueField(typed, Modifier.fillMaxWidth(), FieldLook().ofValue(), onTextLayout = { read -> laid = read })
                 }
             }
         }
         val room = with(density) { (BOX - FIELD_INSET * 2).roundToPx() }
         (LONG - HUGE + "-98765432.87654").forEach { written ->
-            value = TextFieldValue(written)
+            typed.setTextAndPlaceCursorAtEnd(written)
             waitForIdle()
-            val width = checkNotNull(laid).let { it.getLineRight(0) - it.getLineLeft(0) }
+            val width = checkNotNull(laid()).let { it.getLineRight(0) - it.getLineLeft(0) }
             assertTrue(width > 0 && width <= room, "$written is drawn $width wide, in $room")
         }
     }
@@ -88,21 +89,21 @@ class ValueFitTest {
     /** Every value's box draws its text at the one size values have, however long the value (owner, 2026-12-09). */
     @Test
     fun everyValueIsDrawnAtOneSize() = uiTest {
-        var value by mutableStateOf(TextFieldValue(""))
+        val typed = TextFieldState()
         val sizes = mutableSetOf<TextUnit>()
         var wanted: TextUnit? = null
         setContent {
             DittoTheme {
                 wanted = FieldLook().ofValue().style().fontSize
                 Box(Modifier.width(BOX)) {
-                    Field(value, { value = it }, Modifier.fillMaxWidth(), FieldLook().ofValue(), onTextLayout = {
-                        sizes += it.layoutInput.style.fontSize
+                    ValueField(typed, Modifier.fillMaxWidth(), FieldLook().ofValue(), onTextLayout = { read ->
+                        read()?.let { sizes += it.layoutInput.style.fontSize }
                     })
                 }
             }
         }
         LONG.forEach { written ->
-            value = TextFieldValue(written)
+            typed.setTextAndPlaceCursorAtEnd(written)
             waitForIdle()
         }
         assertEquals(setOf(checkNotNull(wanted)), sizes, "the sizes values were drawn at")

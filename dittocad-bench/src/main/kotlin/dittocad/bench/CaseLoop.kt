@@ -1,6 +1,7 @@
 package dittocad.bench
 
 import dittocad.exchange.fileText
+import dittocad.kernel.geometry.AtRest
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.exchange.OpenedStep
 import dittocad.model.exchange.StepDocuments
@@ -76,6 +77,7 @@ internal class CaseLoop(private val yamls: File, private val steps: File) {
         val read = System.nanoTime()
         val made = Sample(cases, folder, limit.toLong()).made(lanes.toInt())
         ranOn += made.ranOn
+        if (made.ranOn.isEmpty()) AtRest.comeToRest { }
         val ms = (System.nanoTime() - read) / NANOS_A_MILLI
         say.println("made ${cases.size} cases in $ms ms on $lanes lanes (${(read - started) / NANOS_A_MILLI} ms reading): ${made.tally}")
         say.println("written to $out")

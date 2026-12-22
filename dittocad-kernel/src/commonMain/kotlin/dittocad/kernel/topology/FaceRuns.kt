@@ -25,16 +25,48 @@ internal sealed class Runs {
         parts.map { part -> if (part is Runs) part.extent else (part as Face).extent }.reduce(Aabb::union)
     }
 
+    @Volatile
+    private var strayCached: Double = Double.NaN
+
+    @Volatile
+    private var heldStrayCached: Double = Double.NaN
+
     /** How far its faces' edges stray from them, or their corners from the edges, at most: made once for a node. */
-    val strayMost: Double by lazy {
-        parts.maxOf { part ->
-            if (part is Runs) {
-                part.strayMost
-            } else {
-                (part as Face).let { face -> maxOf(face.strays.values.maxOrNull() ?: 0.0, face.edges.maxOfOrNull { it.endGap } ?: 0.0) }
+    val strayMost: Double
+        get() {
+            val cached = strayCached
+            if (!cached.isNaN()) return cached
+            val computed = parts.maxOf { part ->
+                if (part is Runs) {
+                    part.strayMost
+                } else {
+                    (part as Face).let { face ->
+                        maxOf(face.strays.values.maxOrNull() ?: 0.0, face.edges.maxOfOrNull { it.endGap } ?: 0.0)
+                    }
+                }
             }
+            strayCached = computed
+            return computed
         }
-    }
+
+    /** Greatest edge stray or end gap within [LOOSEST_FIT] across its faces: shared across carried bodies as [strayMost]. */
+    val heldStrayMost: Double
+        get() {
+            val cached = heldStrayCached
+            if (!cached.isNaN()) return cached
+            val computed = parts.maxOf { part ->
+                if (part is Runs) {
+                    part.heldStrayMost
+                } else {
+                    val face = part as Face
+                    val faceMax = face.strays.values.filter { it <= LOOSEST_FIT }.maxOrNull() ?: 0.0
+                    val edgeMax = face.edges.asSequence().map { it.endGap }.filter { it <= LOOSEST_FIT }.maxOrNull() ?: 0.0
+                    maxOf(faceMax, edgeMax)
+                }
+            }
+            heldStrayCached = computed
+            return computed
+        }
 
     class Run(val faces: Array<Face>, override val first: Rank) : Runs() {
         override val size: Int get() = faces.size

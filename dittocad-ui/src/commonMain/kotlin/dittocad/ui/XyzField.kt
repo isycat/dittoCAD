@@ -119,7 +119,7 @@ private fun FoldedXyz(wanted: List<Int>, modifier: Modifier, content: @Composabl
 @Composable
 private fun InlineValue(definition: String, check: (String) -> FieldCheck, onCommit: (String) -> Unit, modifier: Modifier) {
     val edit = rememberValueEdit(definition, degreeSigned(bare(definition)), check, onCommit)
-    ValueBox(edit, modifier, FieldLook(invalid = edit.result is FieldCheck.Invalid))
+    ValueBox(edit, modifier)
 }
 
 /** [value] without its unit where it is a plain number in the unit lengths are shown in. */

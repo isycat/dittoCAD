@@ -1,15 +1,20 @@
 package dittocad.ui
 
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -21,12 +26,11 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.style.TextAlign
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 
 /**
  * A value being edited in a field: what it holds as typed, from [shown], the [definition] as the field writes it, and
@@ -34,12 +38,32 @@ import kotlinx.coroutines.delay
  * [takesUnchanged] as it was, on Enter.
  */
 @Stable
-internal class ValueEdit(private val definition: String, private val shown: String, private val takesUnchanged: Boolean) {
-    // Its caret at its end: a text box lays a short text out as wide as ten letters and shows the part its caret is in,
-    // so a value at its end with the caret at its start stood out of sight.
-    var value by mutableStateOf(atEnd(shown))
+internal class ValueEdit(definition: String, shown: String, private var takesUnchanged: Boolean) {
+    private var definition by mutableStateOf(definition)
+    private var shown by mutableStateOf(shown)
+
+    /**
+     * What its box holds, kept as its definition changes, so a value set anew draws its text again and composes nothing.
+     * Its caret at its end: a text box lays a short text out as wide as ten letters and shows the part its caret is in.
+     */
+    val typed = TextFieldState(shown, TextRange(shown.length))
+
+    /** What its box holds and where its caret or selection is. */
+    var value: TextFieldValue
+        get() = TextFieldValue(typed.text.toString(), typed.selection)
+        set(next) = typed.edit {
+            if (!asCharSequence().contentEquals(next.text)) replace(0, length, next.text)
+            selection = next.selection
+        }
     var focused by mutableStateOf(false)
-    var check: (String) -> FieldCheck = { FieldCheck.Invalid("") }
+    var check: (String) -> FieldCheck by mutableStateOf({ FieldCheck.Invalid("") }, referentialEqualityPolicy())
+
+    /** What is selected in it while it has the keyboard; null where nothing is. */
+    fun selectedText(): String? = typed.selection.takeIf { focused && !it.collapsed }?.let { typed.text.substring(it.min, it.max).trim() }
+
+    /** The definition it edits, as one thing: another once that changes ([goOn]). */
+    var turn by mutableStateOf(Any(), referentialEqualityPolicy())
+        private set
     var onCommit: (String) -> Unit = {}
 
     // What Enter does once what is typed checks and is taken: a box open on the model closes. Nothing else ends an edit:
@@ -86,7 +110,22 @@ internal class ValueEdit(private val definition: String, private val shown: Stri
         onCommit(now.definition)
     }
 
-    val result: FieldCheck get() = check(value.text)
+    /** What its field asks of it now: what [check]s, takes and may be taken as it was. */
+    fun take(takesUnchanged: Boolean, check: (String) -> FieldCheck, onCommit: (String) -> Unit) {
+        this.takesUnchanged = takesUnchanged
+        this.check = check
+        this.onCommit = onCommit
+    }
+
+    val result: FieldCheck get() = check(typed.text.toString())
+
+    /** What [check] says of what its box holds as it goes on to edit [definition], shown as [shown] ([goOn]). */
+    fun resultOf(definition: String, shown: String, check: (String) -> FieldCheck): FieldCheck {
+        val goesOn = !isOf(definition, shown) && !(focused && live)
+        return check(if (goesOn) shown else typed.text.toString())
+    }
+
+    private fun isOf(definition: String, shown: String) = definition == this.definition && shown == this.shown
 
     /**
      * What is typed as it would be taken, where it checks: the [definition] itself while the box holds what it was shown
@@ -139,29 +178,33 @@ internal class ValueEdit(private val definition: String, private val shown: Stri
     }
 
     /**
-     * Goes on from [before], the edit of the definition this one replaces, as Enter takes a value and the field keeps the
-     * keyboard: still focused, the caret or selection where it was (regression case 330).
+     * Goes on to edit [definition], shown as [shown], as Enter takes a value and the field keeps the keyboard: still
+     * focused, the caret or selection where it was (regression case 330), the whole value selected where it was selected
+     * whole, and what is typed live left as it is typed.
      */
-    fun goOnFrom(before: ValueEdit) {
-        focused = before.focused
-        if (!focused) return
-        if (before.live) {
-            value = before.value
-            this.before = before.before
-            mark = before.mark
-            live = true
-            return
-        }
-        val length = value.text.length
-        val (start, end) = before.value.selection.let { it.start.coerceAtMost(length) to it.end.coerceAtMost(length) }
-        value = value.copy(selection = TextRange(start, end))
+    fun goOn(definition: String, shown: String) {
+        if (isOf(definition, shown)) return
+        this.definition = definition
+        this.shown = shown
+        turn = Any()
+        taken = null
+        if (focused && live) return
+        before = null
+        mark = null
+        live = false
+        val last = value
+        val whole = !last.selection.collapsed && last.selection == valueRange(last.text)
+        val selection = if (whole) valueRange(shown) else last.selection.within(shown.length)
+        value = atEnd(shown).let { if (focused) it.copy(selection = selection) else it }
     }
+
+    private fun TextRange.within(length: Int) = TextRange(start.coerceAtMost(length), end.coerceAtMost(length))
 }
 
 /** [text] with the caret after it. */
 private fun atEnd(text: String) = TextFieldValue(text, TextRange(text.length))
 
-/** A [ValueEdit] of [definition], shown as [shown], kept until either changes. */
+/** The [ValueEdit] of [definition], shown as [shown]: one for as long as its field is there, going on as either changes. */
 @Composable
 internal fun rememberValueEdit(
     definition: String,
@@ -170,15 +213,19 @@ internal fun rememberValueEdit(
     onCommit: (String) -> Unit,
     takesUnchanged: Boolean = false,
 ): ValueEdit {
-    val last = remember { arrayOfNulls<ValueEdit>(1) }
-    // What it goes on from is read once, as it is made: the edit it replaces changing later composes nothing again.
-    return remember(definition, shown) {
-        ValueEdit(definition, shown, takesUnchanged).apply { Snapshot.withoutReadObservation { last[0]?.let(::goOnFrom) } }
-    }.also {
-        last[0] = it
-        it.check = check
-        it.onCommit = onCommit
+    val edit = remember { ValueEdit(definition, shown, takesUnchanged).also { it.check = check } }
+    SideEffect {
+        edit.take(takesUnchanged, check, onCommit)
+        edit.goOn(definition, shown)
     }
+    return edit
+}
+
+/** [ValueBox] of nothing but its value, outlined while what is typed does not check. */
+@Composable
+internal fun ValueBox(edit: ValueEdit, modifier: Modifier) {
+    val invalid by remember(edit) { derivedStateOf { edit.result is FieldCheck.Invalid } }
+    ValueBox(edit, modifier, remember(invalid) { FieldLook(invalid = invalid) })
 }
 
 /**
@@ -192,28 +239,25 @@ internal fun ValueBox(edit: ValueEdit, modifier: Modifier, look: FieldLook) {
     val click = remember { FocusClick() }
     val home = LocalHome.current
     val goTo = LocalGoToParameter.current
-    // Ctrl+click on a name goes to it once the click has put the caret there.
-    var ctrlClicked by remember { mutableStateOf(false) }
-    // With Ctrl held, the parameter's name under the pointer, found on the text as laid out.
-    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
-    var lit by remember { mutableStateOf<IntRange?>(null) }
     val names = LocalParameterNames.current
-    // Where the text begins across the box: it stands at the box's end, as a value does.
-    var box by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    var text by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val laid = remember { LaidText() }
+    // With Ctrl held, the parameter's name under the pointer.
+    var lit by remember { mutableStateOf<IntRange?>(null) }
+    // A Ctrl+click's press, and the name it was on, gone to as it is let go.
+    val pressed = remember { CtrlPress() }
     // A name lit under Ctrl shows the hand over the text's own caret; otherwise the buttons at the box's end keep theirs.
     val ctrlClicks = Modifier.pointerSteps(Unit, PointerEventPass.Initial) { step ->
-        if (step.kind == StepKind.PRESS && step.keyboardModifiers.isCtrlPressed) ctrlClicked = true
-        val at = step.position
-        lit = layout?.takeIf { step.keyboardModifiers.isCtrlPressed && step.kind != StepKind.EXIT }?.let { laid ->
-            val offset = laid.getOffsetForPosition(Offset(at.x - textLeft(box, text), laid.size.height / 2f))
-            NAME.findAll(edit.value.text).firstOrNull { it.value in names && offset in it.range.first..it.range.last + 1 }?.range
-        }
+        val ctrl = step.keyboardModifiers.isCtrlPressed
+        val name = if (ctrl && step.kind != StepKind.EXIT) laid.nameUnder(step.position, edit.typed.text, names) else null
+        lit = name?.range
+        if (step.kind == StepKind.PRESS) pressed.at(ctrl, name?.value)
+        if (step.kind == StepKind.RELEASE) pressed.letGo()?.let(goTo)
     }.pointerHoverIcon(if (lit != null) PointerIcon.Hand else PointerIcon.Text, overrideDescendants = lit != null)
     edit.session = LocalValueSession.current
     // What is typed is taken live once typing pauses.
-    LaunchedEffect(edit, edit.value.text, edit.focused) {
-        if (edit.focused) {
+    LaunchedEffect(edit) {
+        snapshotFlow { Triple(edit.typed.text.toString(), edit.focused, edit.turn) }.collectLatest { (_, focused, _) ->
+            if (!focused) return@collectLatest
             delay(LIVE_MILLIS)
             edit.preview()
         }
@@ -228,59 +272,90 @@ internal fun ValueBox(edit: ValueEdit, modifier: Modifier, look: FieldLook) {
         escaped = { edit.escaped() },
         refused = { edit.result !is FieldCheck.Valid },
     )
-    Field(
-        edit.value,
-        { next ->
-            val value = edit.value
-            // Just focused, the caret the click put down gives way to the value selected, but for Ctrl+click.
-            val placing = click.yields(next.text == value.text) && !ctrlClicked
-            edit.value = if (placing) next.copy(selection = valueRange(next.text)) else next
-            if (ctrlClicked) {
-                ctrlClicked = false
-                nameAt(next.text, next.selection.start)?.let(goTo)
-            }
-        },
-        modifier.valueWidth(edit.focused, edit).inBoxSlider(look.slider, edit.focused).onGloballyPositioned {
-            box = it
-        }.then(keys).then(ctrlClicks).then(click.watching()).onFocusChanged { state ->
-            if (edit.focused && !state.isFocused) {
-                if (edit.result is FieldCheck.Valid) edit.commit(entered = false) else edit.putBack()
-                // Let go, it keeps no selection.
-                edit.value = edit.value.copy(selection = TextRange(edit.value.text.length))
-            }
-            if (!edit.focused && state.isFocused) {
-                edit.value = edit.value.copy(selection = valueRange(edit.value.text))
-                click.focused()
-            }
-            edit.focused = state.isFocused
-        },
-        look.ofValue(),
+    ValueField(
+        edit.typed,
+        modifier.valueWidth(edit).inBoxSlider(look.slider, edit.focused).onGloballyPositioned { laid.box = it }
+            .then(keys).then(ctrlClicks).then(click.watching()).onFocusChanged { state ->
+                if (edit.focused && !state.isFocused) {
+                    if (edit.result is FieldCheck.Valid) edit.commit(entered = false) else edit.putBack()
+                    // Let go, it keeps no selection.
+                    edit.value = edit.value.copy(selection = TextRange(edit.value.text.length))
+                }
+                if (!edit.focused && state.isFocused) {
+                    edit.value = edit.value.copy(selection = valueRange(edit.value.text))
+                    click.focused()
+                }
+                edit.focused = state.isFocused
+            },
+        remember(look) { look.ofValue() },
         ParameterLinks(names, MaterialTheme.colorScheme.primary, lit),
-        onTextLayout = { layout = it },
-        onTextPlaced = { text = it },
+        // Just focused, the caret the click put down gives way to the value selected, but for Ctrl+click.
+        remember(click, pressed) {
+            InputTransformation {
+                val text = asCharSequence()
+                if (click.yields(text.contentEquals(originalText)) && !pressed.ctrl) selection = valueRange(text.toString())
+            }
+        },
+        onTextLayout = { laid.text = it },
+        onTextPlaced = { laid.at = it },
     )
+}
+
+/** A press on a value with Ctrl held or not, and the parameter's name it was on. */
+private class CtrlPress {
+    var ctrl = false
+        private set
+    private var name: String? = null
+
+    fun at(ctrl: Boolean, name: String?) {
+        this.ctrl = ctrl
+        this.name = name
+    }
+
+    /** The name to go to as the press is let go; null where it was on none. */
+    fun letGo(): String? = name.also { name = null }
+}
+
+/** A value's text as laid out: [text] gives it, [at] where it stands, in the box it stands at the end of, [box]. */
+private class LaidText {
+    var text: () -> TextLayoutResult? = { null }
+    var box: LayoutCoordinates? = null
+    var at: LayoutCoordinates? = null
+
+    /** The one of [names] in the text [typed] under [pointer], a place in the box; null where it is on none. */
+    fun nameUnder(pointer: Offset, typed: CharSequence, names: Set<String>): MatchResult? = text()?.let { laid ->
+        val offset = laid.getOffsetForPosition(Offset(pointer.x - textLeft(box, at), laid.size.height / 2f))
+        NAME.findAll(typed).firstOrNull { it.value in names && offset in it.range.first..it.range.last + 1 }
+    }
 }
 
 /**
  * A value's box as wide as what it holds needs, from [VALUE_LEAST] to [VALUE_MOST], within what it is given (a field
  * that fills its share keeps it): sized to its value as it stood when it took the keyboard, never resized while it is
- * typed in, pointed at or selected (owner, 2026-11-20 and 2026-11-24). A value set from elsewhere, [value] another
- * edit, as a fix's size found or Enter's taken, is measured again whether or not the box has the keyboard: held at the
+ * typed in, pointed at or selected (owner, 2026-11-20 and 2026-11-24). A value set from elsewhere, [edit] at another
+ * turn, as a fix's size found or Enter's taken, is measured again whether or not the box has the keyboard: held at the
  * width of the one before, a longer value was cut off, its unit with it.
  */
 @Composable
-private fun Modifier.valueWidth(focused: Boolean, value: Any): Modifier {
-    var settled by remember(value) { mutableStateOf<Int?>(null) }
+private fun Modifier.valueWidth(edit: ValueEdit): Modifier {
+    val settled = remember(edit) { SettledWidth() }
     // Read in its layout alone: a box measured anew, as each step of an edit sets its value, is laid out again and never
     // composed again for it, typed in or not.
-    return widthIn(min = VALUE_LEAST, max = VALUE_MOST)
-        .layout { measurable, constraints ->
-            val wanted = settled.takeIf { focused } ?: measurable.maxIntrinsicWidth(constraints.maxHeight)
-            val width = wanted.coerceIn(constraints.minWidth, constraints.maxWidth)
-            val placeable = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
-            layout(placeable.width, placeable.height) { placeable.place(0, 0) }
-        }
-        .onSizeChanged { if (!focused || settled == null) settled = it.width }
+    return widthIn(min = VALUE_LEAST, max = VALUE_MOST).layout { measurable, constraints ->
+        val wanted =
+            settled.width.takeIf { edit.focused && settled.turn === edit.turn } ?: measurable.maxIntrinsicWidth(constraints.maxHeight)
+        val width = wanted.coerceIn(constraints.minWidth, constraints.maxWidth)
+        settled.turn = edit.turn
+        settled.width = width
+        val placeable = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
+        layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+    }
+}
+
+/** How wide a value's box was last laid out, and for which [turn] of its edit. */
+private class SettledWidth {
+    var turn: Any? = null
+    var width: Int = 0
 }
 
 // How far into the box [box] its text [text] begins.

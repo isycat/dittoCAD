@@ -4,11 +4,17 @@ import dittocad.kernel.boolean.overlapping
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Sphere
+import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.isSearched
 import dittocad.kernel.geometry.signedDistance
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Containment
@@ -22,6 +28,7 @@ import dittocad.kernel.topology.holds
 import dittocad.kernel.topology.locate
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.sqrt
 
 /**
  * Where an edge of a shell passes through one of the same shell's faces, from one side of it to the other, at a point
@@ -123,29 +130,84 @@ internal class Piercings(private val tolerance: Tolerance) {
      * can then lie clear of the surface on opposite sides, so none is asked. Most of a machined part's pairs are so.
      */
     private fun oneSide(edge: Edge, face: Face): Boolean {
-        val plane = face.surface as? Plane ?: return false
-        val distance = { point: Vec3 -> plane.signedDistance(point) }
+        val surface = face.surface
+        val curve = edge.curve
+        if (curve is IntersectionCurve && (curve.first === surface || curve.second === surface)) return true
+        if (boxOneSide(edge.box, surface)) return true
+        return when (surface) {
+            is Plane -> oneSideOfPlane(edge, surface)
+            is Cylinder -> curve is Line && oneSideOfCylinder(curve, edge.start, edge.end, surface)
+            is Sphere -> curve is Line && oneSideOfSphere(curve, edge.start, edge.end, surface)
+            else -> false
+        }
+    }
+
+    private fun boxOneSide(box: Aabb, surface: Surface): Boolean = when (surface) {
+        is Plane -> {
+            val n = surface.frame.z
+            val reach = (abs(n.x) * (box.maxX - box.minX) + abs(n.y) * (box.maxY - box.minY) + abs(n.z) * (box.maxZ - box.minZ)) / 2
+            abs(surface.signedDistance(box.center)) >= reach - tolerance.linear
+        }
+        is Cylinder, is Sphere, is Torus -> abs(surface.signedDistance(box.center)) >= box.size.length / 2 - tolerance.linear
+        else -> false
+    }
+
+    private fun oneSideOfPlane(edge: Edge, plane: Plane): Boolean {
         val (least, most) = when (val curve = edge.curve) {
             is Line -> {
-                val start = distance(curve.point(edge.start))
-                val end = distance(curve.point(edge.end))
+                val start = plane.signedDistance(curve.point(edge.start))
+                val end = plane.signedDistance(curve.point(edge.end))
                 minOf(start, end) to maxOf(start, end)
             }
             is Circle -> {
                 val centre = curve.frame.origin
-                val middle = distance(centre)
-                val swing = curve.radius * hypot(distance(centre + curve.frame.x) - middle, distance(centre + curve.frame.y) - middle)
+                val middle = plane.signedDistance(centre)
+                val swing = curve.radius * hypot(
+                    plane.signedDistance(centre + curve.frame.x) - middle,
+                    plane.signedDistance(centre + curve.frame.y) - middle,
+                )
                 middle - swing to middle + swing
             }
             // A spline lies within the hull of its control points where its weights are all positive: its distance from
             // the plane lies between theirs.
             is BSplineCurve -> {
                 if (curve.weights?.any { it <= 0.0 } == true) return false
-                val distances = curve.points.map(distance)
-                distances.min() to distances.max()
+                var lo = Double.POSITIVE_INFINITY
+                var hi = Double.NEGATIVE_INFINITY
+                for (p in curve.points) {
+                    val d = plane.signedDistance(p)
+                    if (d < lo) lo = d
+                    if (d > hi) hi = d
+                }
+                lo to hi
             }
             else -> return false
         }
+        return least >= -tolerance.linear || most <= tolerance.linear
+    }
+
+    private fun oneSideOfCylinder(line: Line, start: Double, end: Double, cylinder: Cylinder): Boolean {
+        val axis = cylinder.frame.z
+        val origin = cylinder.frame.origin
+        val a = line.point(start) - origin
+        val b = line.point(end) - origin
+        val pa = a - axis * (a dot axis)
+        val pb = b - axis * (b dot axis)
+        return segmentRadiusOneSide(pa, pb, cylinder.radius)
+    }
+
+    private fun oneSideOfSphere(line: Line, start: Double, end: Double, sphere: Sphere): Boolean {
+        val origin = sphere.frame.origin
+        return segmentRadiusOneSide(line.point(start) - origin, line.point(end) - origin, sphere.radius)
+    }
+
+    private fun segmentRadiusOneSide(pa: Vec3, pb: Vec3, radius: Double): Boolean {
+        val d = pb - pa
+        val dd = d dot d
+        val t = if (dd > 0.0) (-(pa dot d) / dd).coerceIn(0.0, 1.0) else 0.0
+        val closest = pa + d * t
+        val least = sqrt(closest dot closest) - radius
+        val most = sqrt(maxOf(pa dot pa, pb dot pb)) - radius
         return least >= -tolerance.linear || most <= tolerance.linear
     }
 

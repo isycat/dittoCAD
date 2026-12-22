@@ -24,6 +24,8 @@ internal class OffsetAnew(private val offset: OffsetMove, private val anew: List
 
     /** Where the faces lie with the rounds [done] made anew: a face offset goes out along its normal, one that stays no way. */
     private inner class Placed(private val done: Map<FaceName, RoundAnew.Made>) : RoundAnew.Placing {
+        override fun turned(face: Face): Boolean = done[face.name]?.turned == true
+
         override fun surfaceOf(face: Face): Surface = done[face.name]?.surface ?: offset.surfaceOf(face)
 
         override fun gone(face: Face, p: Vec3): Vec3 = done[face.name]?.gone(p) ?: (face.normalAt(p) * offset.distanceOf(face))

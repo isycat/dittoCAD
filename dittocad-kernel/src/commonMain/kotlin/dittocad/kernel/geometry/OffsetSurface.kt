@@ -239,6 +239,7 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
         var before = Double.POSITIVE_INFINITY
         var was: Vec3? = null
         var pinsBefore = Held.NONE
+        var lastCorrection = 0.0
         repeat(NEAREST_STEPS) {
             stepped.add()
             val frame = evaluated(uv)
@@ -262,22 +263,45 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
             val stepU = toU - uv.x
             val stepV = toV - uv.y
             val off = if (pins == Held.NONE) r * r / a + s * s / c else stepU * stepU * a + 2 * stepU * stepV * b + stepV * stepV * c
-            if (pins != pinsBefore) before = Double.POSITIVE_INFINITY
-            pinsBefore = pins
+            val sameSide = pins == pinsBefore
+            if (!sameSide) before = Double.POSITIVE_INFINITY
             val stop = when {
                 determinant <= 0.0 || pins == Held.BOTH -> uv
                 off >= before && (was?.distanceTo(at) ?: before) < Tolerance.DEFAULT.linear -> kept
                 else -> null
             }
             if (stop != null) return stop
+            val next = if (sameSide) pins.alongSide(kept, uv, toU, toV, lastCorrection) else heldUv(toU, toV)
+            lastCorrection = stepU + stepV
+            pinsBefore = pins
             before = off
             kept = uv
             was = at
-            val next = heldUv(toU, toV)
             if (next == uv) return uv
             uv = next
         }
         return uv
+    }
+
+    private fun Held.alongSide(kept: Vec2, uv: Vec2, toU: Double, toV: Double, last: Double): Vec2 = when {
+        this == Held.U && kept.x == uv.x && periodV == null ->
+            Vec2(uv.x, borderStep(kept.y, uv.y, last, toV - uv.y, base.spanV) ?: toV.coerceIn(base.spanV))
+        this == Held.V && kept.y == uv.y && periodU == null ->
+            Vec2(borderStep(kept.x, uv.x, last, toU - uv.x, base.spanU) ?: toU.coerceIn(base.spanU), uv.y)
+        else -> heldUv(toU, toV)
+    }
+
+    // With one parameter pinned, the free correction vanishes at the foot on the extended slope.
+    private fun borderStep(
+        previous: Double,
+        at: Double,
+        last: Double,
+        correction: Double,
+        span: ClosedFloatingPointRange<Double>,
+    ): Double? {
+        if (abs(correction) >= abs(last)) return null
+        val advance = correction * (at - previous) / (last - correction)
+        return (at + advance).takeIf { advance * correction > 0.0 && it in span && it != at }
     }
 
     private fun heldAt(uv: Vec2, wholeU: Double, wholeV: Double): Held {

@@ -1,12 +1,15 @@
 package dittocad.desktop
 
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.Document
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.ProjectFiles
 import dittocad.ui.DesktopFiles
 import dittocad.ui.EvaluateNow
 import dittocad.ui.FilePreferences
+import dittocad.ui.FileRequest
 import dittocad.ui.Pickables
 import dittocad.ui.Selection
 import dittocad.ui.Session
@@ -15,6 +18,7 @@ import dittocad.ui.change
 import dittocad.ui.picked
 import dittocad.ui.picks
 import dittocad.viewport.Camera
+import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -83,5 +87,30 @@ class RecoveryTest {
         assertEquals(opened, again.document, "undo walks back to the document opened")
         assertFalse(Recovery(folder) { 30_000L }.recover(workspace(session), IllegalStateException("again")) { started++ }, "not again")
         assertEquals(1, started, "started once")
+    }
+
+    @Test
+    fun aProjectReopensStillSavedAsItsProject() = runBlocking {
+        val root = Files.createDirectory(folder.resolve("hinge")).resolve(ProjectFiles.ROOT)
+        DesktopFiles().writeProject(root.toString(), ProjectFiles.write(Document.of(Part(name = "Lid"))))
+        val failed = workspace()
+        checkNotNull(failed.files).perform(FileRequest.OpenAt(root.toString()))
+        val session = checkNotNull(failed.front)
+        session.changeDocument(session.document.addingPart("Pin").first)
+        Recovery(folder) { 1_000L }.recover(failed, IllegalStateException("broken")) { }
+        val reopened = workspace()
+        Recovery.restore(reopened, folder.resolve("recovery.properties"), EvaluateNow)
+        val again = reopened.documents.single()
+        assertTrue(again.dirty)
+        checkNotNull(reopened.files).perform(FileRequest.Save(again, ask = false))
+        assertFalse(again.dirty)
+        val files = DesktopFiles().readProject(root.toString())
+        assertEquals(listOf("Lid", "Pin"), ProjectFiles.read(files).parts.map { it.name }, "saved file by file, not as one file")
+
+        Recovery(folder) { 100_000L }.recover(reopened, IllegalStateException("broken")) { }
+        root.toFile().writeText("not a project")
+        val apart = workspace()
+        Recovery.restore(apart, folder.resolve("recovery.properties"), EvaluateNow)
+        assertEquals(null, apart.documents.single().place, "one that cannot be read is saved where the user says")
     }
 }

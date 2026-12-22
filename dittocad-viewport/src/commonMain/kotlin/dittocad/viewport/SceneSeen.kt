@@ -22,6 +22,9 @@ fun Scene.seenAfter(motion: Transform?): Transform? = afterSeen?.let { seen -> m
 /** This scene with [own] for its own bodies, those drawn after them as they are. */
 fun Scene.withOwn(own: List<SceneBody>): Scene = Scene(own, after, afterSeen, aside)
 
+/** This scene with [own], as found, for its own bodies, those drawn after them as they are. */
+fun Scene.withOwn(own: SceneBodies): Scene = Scene(own, after, afterSeen, aside)
+
 /** This scene with only the bodies [keep] takes, those after its own kept apart, as they are where [keep] takes all of them. */
 fun Scene.keeping(keep: (SceneBody) -> Boolean): Scene {
     val kept = afterDrawn.filter(keep)

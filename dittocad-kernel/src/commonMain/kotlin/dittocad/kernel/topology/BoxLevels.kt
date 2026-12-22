@@ -17,14 +17,50 @@ internal class BoxLevels<T : Any> private constructor(private val levels: List<L
     val whole: Boolean get() = anew
 
     /** The things meeting [box] within [margin] that [present] says are in the body, each once, in no order. */
-    fun meeting(box: Aabb, margin: Double, present: (T) -> Boolean): List<T> = levels.flatMap { level ->
-        level.tree.overlapping(box, margin).map { level.things[it] }.filter(present)
-    }.distinct()
+    fun meeting(box: Aabb, margin: Double, present: (T) -> Boolean): List<T> {
+        if (levels.size == 1 && anew) {
+            val level = levels[0]
+            val hits = level.tree.overlapping(box, margin)
+            if (hits.isEmpty()) return emptyList()
+            val out = ArrayList<T>(hits.size)
+            for (idx in hits) {
+                val item = level.things[idx]
+                if (present(item)) out += item
+            }
+            return out
+        }
+        val out = LinkedHashSet<T>()
+        for (level in levels) {
+            for (idx in level.tree.overlapping(box, margin)) {
+                val item = level.things[idx]
+                if (present(item)) out += item
+            }
+        }
+        return out.toList()
+    }
 
     /** The things whose boxes [near] holds for, as [BoxTree.where] asks it, that [present] says are in the body, each once, in no order. */
-    fun where(near: (Aabb) -> Boolean, present: (T) -> Boolean): List<T> = levels.flatMap { level ->
-        level.tree.where(near).map { level.things[it] }.filter(present)
-    }.distinct()
+    fun where(near: (Aabb) -> Boolean, present: (T) -> Boolean): List<T> {
+        if (levels.size == 1 && anew) {
+            val level = levels[0]
+            val hits = level.tree.where(near)
+            if (hits.isEmpty()) return emptyList()
+            val out = ArrayList<T>(hits.size)
+            for (idx in hits) {
+                val item = level.things[idx]
+                if (present(item)) out += item
+            }
+            return out
+        }
+        val out = LinkedHashSet<T>()
+        for (level in levels) {
+            for (idx in level.tree.where(near)) {
+                val item = level.things[idx]
+                if (present(item)) out += item
+            }
+        }
+        return out.toList()
+    }
 
     /** These levels with [added] put in a tree of their own, trees joined as their sizes say, their things those [present]. */
     fun carried(added: List<T>, boxOf: (T) -> Aabb, present: (T) -> Boolean): BoxLevels<T> {
@@ -61,8 +97,11 @@ internal fun Body.facesMeeting(box: Aabb, margin: Double): List<Face> =
  * The faces whose [box] [edge] comes within [margin] of ([Edge.reaching]), in the body's order: a node of the trees the
  * edge passes clear of is not gone into, so a long edge is asked only about the faces along it.
  */
-internal fun Body.facesReached(edge: Edge, margin: Double): List<Face> =
+internal fun Body.facesReached(edge: Edge, margin: Double): List<Face> = if (!edge.curve.halvedInBoxes) {
+    facesMeeting(edge.box, margin)
+} else {
     edge.reaching(margin).let { reaches -> faceLevelsHeld.value.where(reaches) { holds(it) }.sortedWith(inBodyOrder) }
+}
 
 /** The edges whose [box] meets [box] within [margin], in the body's order of edges. */
 internal fun Body.edgesMeeting(box: Aabb, margin: Double): List<Edge> =

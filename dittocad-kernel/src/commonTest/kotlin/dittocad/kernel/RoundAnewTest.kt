@@ -19,6 +19,7 @@ import dittocad.kernel.construct.SweepPath
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Pipe
@@ -26,6 +27,7 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.written
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
@@ -527,6 +529,36 @@ class RoundAnewTest {
         val torus = resized.surface as Torus
         assertNear(BOSS_FOOT + 0.5, torus.minor, 1e-9, "resized minor radius")
         assertNear((torusFace.surface as Torus).major + 0.5, torus.major, 1e-9, "resized major radius")
+    }
+
+    @Test
+    fun rollingOnAReversedSupportKeepsTheCentreOnTheSameSide() {
+        val plate = box(40.0, 40.0, 4.0, Vec3(-20.0, -20.0, -4.0), "plate")
+        val boss = cylinder(8.0, 10.0, Frame.WORLD, "boss")
+        val solid = Booleans.union(plate, boss).orThrow()
+        val plateTop = FaceName("plate.top")
+        val side = FaceName("boss.side0")
+        val ringed = Blends.fillet(solid, Blends.edgesBetween(solid, plateTop, side), BOSS_FOOT, "ring").orThrow()
+        val fillet = ringed.faces.single { it.surface is Torus }
+        val floor = ringed.faceCalled(plateTop)!!
+        val wall = ringed.faceCalled(side)!!
+        val base = wall.surface as Cylinder
+        val grown = base.copy(radius = base.radius + 0.5)
+        listOf(false, true).forEach { reversed ->
+            val file = base.written(fillet.edges.first().midpoint, -TALL, TALL, outward = !reversed)
+            val support = Face(file, wall.forward != reversed, wall.loops, side)
+            val rolled = RolledRound(fillet, listOf(floor) to listOf(support), Tolerance.DEFAULT)
+            val result = rolled.made(
+                object : RoundAnew.Placing {
+                    override fun surfaceOf(face: Face): Surface = if (face === support) grown else face.surface
+                    override fun turned(face: Face): Boolean = face === support && reversed
+                    override fun gone(face: Face, p: Vec3): Vec3 = Vec3.ZERO
+                },
+            )
+            val torus = result.surface as Torus
+            assertNear(grown.radius + BOSS_FOOT, torus.major, ON, "centre outside the wall")
+            assertNear(BOSS_FOOT, torus.minor, ON, "kept radius")
+        }
     }
 
     private companion object {

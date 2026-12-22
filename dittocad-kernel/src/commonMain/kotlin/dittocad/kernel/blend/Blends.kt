@@ -61,7 +61,8 @@ import kotlin.math.tan
 /**
  * Chamfers and fillets on any straight edges between planar faces, swept along the edges as they are now, built from exact
  * pieces. With `chain`, a chamfer or fillet of an edge takes with it every edge the edge runs on into smoothly
- * ([tangentChains]), as picking each of them would.
+ * ([tangentChains]), as picking each of them would. A chamfer or fillet of size 0, or of edges with no corner to blend
+ * alone, is the body as it is; one with a corner to blend is made or refused, never handed back unchanged.
  */
 object Blends {
     fun chamfer(
@@ -74,17 +75,18 @@ object Blends {
         second: Double = distance,
         along: Set<FaceName> = emptySet(),
     ): Outcome<Body> = outcomeOf {
-        if (distance <= 0.0 || second <= 0.0) {
+        if (distance == 0.0 || second == 0.0) return@outcomeOf body
+        if (distance < 0.0 || second < 0.0) {
             fail(
                 FailureKind.INVALID_INPUT,
                 "a chamfer of no distance removes nothing",
                 remedy = "use a positive distance",
             )
         }
-        val picked = if (chain) tangentChains(body, edges, { true }, smoothWithin(minOf(distance, second), tolerance.over(body))) else edges
-        smoothOf(body, picked, tolerance).firstOrNull()?.let { (edge, faces) ->
-            smoothRefused(edge, faces, "chamfer")
-        }
+        val within = { smoothWithin(minOf(distance, second), tolerance.over(body)) }
+        val chained = if (chain) tangentChains(body, edges, { true }, within()) else edges
+        val picked = sharp(body, chained, tolerance)
+        if (picked.isEmpty() && chained.isNotEmpty()) return@outcomeOf body
         val section = Section.Flat(distance, second, along)
         singleChamfer(body, picked, section, name, tolerance)?.let { return@outcomeOf it }
         val built = outcomeOf { blended(body, picked, section, name, tolerance) }
@@ -94,6 +96,13 @@ object Blends {
         val direct = directChamfer(body, picked to section, name, tolerance, built)
         direct.orNull() ?: carriedChamfer(body, picked, section, name, tolerance) ?: direct.orFail()
     }
+
+    /** [chamfer] of every one of [edges], for a construction that needs them all: one with no corner to cut is refused. */
+    internal fun chamferAll(body: Body, edges: List<Edge>, distance: Double, name: String, tolerance: Tolerance): Outcome<Body> =
+        outcomeOf {
+            smoothOf(body, edges, tolerance).firstOrNull()?.let { (edge, faces) -> smoothRefused(edge, faces, "chamfer") }
+            chamfer(body, edges, distance, name, tolerance).orFail()
+        }
 
     private fun directChamfer(
         body: Body,
@@ -212,7 +221,11 @@ object Blends {
         inside(resized, rest, Section.Round(radius), tolerance) { blended(resized, rest, it, name, tolerance) }
     }
 
-    // A created fillet can run past a wall or an end. Sizing a round during a move uses the local construction alone.
+    /**
+     * The [fillet] a user asks for. An edge with no corner that runs along no round leaves the body as it is, as does a
+     * radius of 0; [fillet] itself refuses both, for a construction that needs the round it asks for. A created fillet can
+     * run past a wall or an end: sizing a round during a move uses the local construction alone.
+     */
     fun filletMade(
         body: Body,
         edges: List<Edge>,
@@ -221,8 +234,11 @@ object Blends {
         tolerance: Tolerance = Tolerance.DEFAULT,
         chain: Boolean = false,
     ): Outcome<Body> = outcomeOf {
+        if (radius == 0.0) return@outcomeOf body
         val fit = tolerance.over(body)
-        val picked = filletEdges(body, edges, radius, chain, tolerance)
+        val chained = filletEdges(body, edges, radius, chain, tolerance)
+        val picked = chained - smoothAlongNoRound(body, chained, radius, tolerance)
+        if (picked.isEmpty()) return@outcomeOf body
         val edge = picked.singleOrNull()?.takeIf { it.curve is BSplineCurve && !it.isClosed }
         edge?.let { CurvedRoot(body, it, radius, tolerance).made(name) }?.let { return@outcomeOf it }
         val made = rolled(body, picked, radius, name, tolerance)
@@ -367,6 +383,20 @@ object Blends {
         edges.distinct().mapNotNull { edge ->
             body.facesOn(edge).takeIf { it.size == 2 && smoothAlong(edge, it[0], it[1], tolerance) }?.let { edge to it }
         }
+
+    /**
+     * Those of [edges] a fillet of [radius] leaves as they are: with no corner, and along no round it would size anew
+     * ([rounder]). A full round has no radius apart from its walls ([FullRounds]), so none is sized through its edge.
+     */
+    private fun smoothAlongNoRound(body: Body, edges: List<Edge>, radius: Double, tolerance: Tolerance): Set<Edge> {
+        val smooth = smoothOf(body, edges, tolerance).ifEmpty { return emptySet() }
+        val rounds = Rounds.withSwept(body, tolerance)
+        return smooth.map { it.first }.filterTo(LinkedHashSet()) { edge ->
+            rounds.none {
+                edge in it.rails && abs(it.radius - radius) > tolerance.linear && !FullRounds.isFull(body, it.face, tolerance)
+            }
+        }
+    }
 
     /** Why a blend of [edge], between [faces] that run smoothly into each other along it, is refused: there is nothing to [blend]. */
     private fun smoothRefused(edge: Edge, faces: List<Face>, blend: String): Nothing {
@@ -1395,8 +1425,13 @@ private class BlendBuild(
         }
 
         val crossing = boxesMeeting(segments.map { it.third }).any { (i, j) ->
-            !adjacent(segments[i], segments[j], rings) && crosses(segments[i].third, segments[j].third) &&
-                !arcsApart(arc(i), arc(j), plane, tolerance)
+            val a = segments[i].third
+            val b = segments[j].third
+            when {
+                adjacent(segments[i], segments[j], rings) -> false
+                crosses(a, b) -> !arcsApart(arc(i), arc(j), plane, tolerance)
+                else -> overlaps(a, b) && runsAlong(arc(i).edge, arc(j).edge)
+            }
         }
         if (crossing) {
             fail(
@@ -1441,13 +1476,30 @@ private class BlendBuild(
         for ((at, i) in order.withIndex()) {
             for (k in at + 1 until order.size) {
                 val j = order[k]
-                if (low(j) > high(i)) break
-                if (bottom(j) <= top(i) && bottom(i) <= top(j)) {
+                if (low(j) > high(i) + tolerance.linear) break
+                if (bottom(j) <= top(i) + tolerance.linear && bottom(i) <= top(j) + tolerance.linear) {
                     BlendWork.count()
                     yield(i to j)
                 }
             }
         }
+    }
+
+    // An edge used both ways is where two blends met across the face, already made one there ([MetAcross]).
+    private fun runsAlong(a: Edge, b: Edge): Boolean = a !== b && a.curve is Line && b.curve is Line
+
+    // A lengthened side can meet another along a span. The section cut then splits the floor at both ends.
+    private fun overlaps(a: Pair<Vec2, Vec2>, b: Pair<Vec2, Vec2>): Boolean {
+        val along = a.second - a.first
+        val other = b.second - b.first
+        if (abs(along cross other) > tolerance.angular * along.length * other.length) return false
+        val from = b.first - a.first
+        val to = b.second - a.first
+        val gap = tolerance.linear * along.length
+        if (abs(along cross from) > gap || abs(along cross to) > gap) return false
+        val first = along dot from
+        val last = along dot to
+        return minOf(along dot along, maxOf(first, last)) - maxOf(0.0, minOf(first, last)) > gap
     }
 
     private fun crosses(a: Pair<Vec2, Vec2>, b: Pair<Vec2, Vec2>): Boolean {

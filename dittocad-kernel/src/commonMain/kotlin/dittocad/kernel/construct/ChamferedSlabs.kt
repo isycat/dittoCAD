@@ -102,7 +102,7 @@ internal object ChamferedSlabs {
     /** [slab] with the edges between [face] and [walls] chamfered [size] under [CUT]; null where none is found or cut. */
     private fun cutAgain(slab: Body, face: FaceName, walls: Set<FaceName>, size: Double, tolerance: Tolerance): Body? {
         val edges = walls.flatMap { wall -> Blends.edgesBetween(slab, face, wall) }.distinct()
-        return edges.takeIf { it.isNotEmpty() }?.let { Blends.chamfer(slab, it, size, CUT, tolerance).orNull() }
+        return edges.takeIf { it.isNotEmpty() }?.let { Blends.chamferAll(slab, it, size, CUT, tolerance).orNull() }
     }
 
     /**

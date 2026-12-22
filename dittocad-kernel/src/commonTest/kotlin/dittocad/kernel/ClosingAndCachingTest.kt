@@ -1,11 +1,15 @@
 package dittocad.kernel
 
 import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.check.boundsClearlyMoreThan
 import dittocad.kernel.construct.SweptSlabs
 import dittocad.kernel.construct.meetingSteps
 import dittocad.kernel.diagnostics.DroppedException
 import dittocad.kernel.diagnostics.whileStillWanted
+import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.BernsteinPatch
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.CurveContactWork
 import dittocad.kernel.geometry.Cylinder
@@ -24,6 +28,8 @@ import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.TracingWork
 import dittocad.kernel.geometry.Wanted
 import dittocad.kernel.geometry.bendHeld
+import dittocad.kernel.geometry.boundsAndAlong
+import dittocad.kernel.geometry.crossPatch
 import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.geometry.forgetLately
 import dittocad.kernel.geometry.highestAlong
@@ -35,13 +41,20 @@ import dittocad.kernel.geometry.pointAndSlopes
 import dittocad.kernel.geometry.projection
 import dittocad.kernel.geometry.rootsOfRate
 import dittocad.kernel.geometry.spans
+import dittocad.kernel.geometry.splineNearestSought
 import dittocad.kernel.geometry.splineQuadricBranches
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.math.hasHolding
+import dittocad.kernel.math.hasOverlapping
+import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.locate
+import dittocad.kernel.topology.spanAlong
 import dittocad.kernel.topology.transformed
 import kotlin.math.PI
 import kotlin.math.abs
@@ -303,10 +316,30 @@ class ClosingAndCachingTest {
                 bends.bend(sample, sample, 1e-3, 0.0)
             }
         }
+        assertFailsWith<DroppedException> {
+            whileStillWanted({ false }) {
+                spline.bends.bound(sample, 0.5)
+            }
+        }
+        val crossingCurve = BSplineCurve(
+            2,
+            listOf(0.0, 0.0, 0.0, 1.0, 1.0, 1.0),
+            listOf(Vec3(0.5, 0.5, -1.0), Vec3(1.5, 1.0, 0.5), Vec3(2.5, 1.5, 1.0)),
+        )
+        assertFailsWith<DroppedException> {
+            whileStillWanted({ false }) {
+                curveSurfaceContact(crossingCurve, 0.0, 1.0, spline, Tolerance.DEFAULT)
+            }
+        }
         val before = TracingWork.pieces
         val bound = bends.bend(sample, sample, 1e-3, 0.0)
         assertTrue(bound >= 0.0)
         assertTrue(TracingWork.pieces > before, "expected halving during bend query")
+        val afterFirst = TracingWork.pieces
+        val repeatBound = bends.bend(sample, sample, 1e-3, 0.0)
+        assertEquals(bound, repeatBound, "cached halves give the exact same bend bound")
+        assertEquals(afterFirst, TracingWork.pieces, "repeated bend query reuses bounded split cache")
+        bends.letGoOfHalves()
         assertTrue(bends.held() <= spline.spans.size, "expected no halves kept on roots, got ${bends.held()}")
     }
 
@@ -519,6 +552,118 @@ class ClosingAndCachingTest {
         val gridMax = (0..40).maxOf { i -> (0..20).maxOf { j -> spline.point(Vec2(i * 0.1, j * 0.1)).z } }
         assertTrue(peak.z + Tolerance.DEFAULT.linear >= gridMax, "peak ${peak.z} below sampled max $gridMax")
         assertTrue(peak.z <= spline.hull.maxZ + Tolerance.DEFAULT.linear)
+    }
+
+    @Test
+    fun boxTreePredicatesAndBernsteinAndSpanBoundsMatchExactReference() {
+        val boxes = (0 until 24).map { i -> Aabb(Vec3(i * 2.0, 0.0, 0.0), Vec3(i * 2.0 + 1.0, 1.0, 1.0)) }
+        val tree = BoxTree(boxes)
+        val inside = Vec3(10.5, 0.5, 0.5)
+        val outside = Vec3(11.5, 0.5, 0.5)
+        assertEquals(tree.holding(inside, 0.0).isNotEmpty(), tree.hasHolding(inside, 0.0))
+        assertEquals(tree.holding(outside, 0.0).isNotEmpty(), tree.hasHolding(outside, 0.0))
+        assertEquals(tree.holding(outside, 0.6).isNotEmpty(), tree.hasHolding(outside, 0.6))
+        val probeHit = Aabb(Vec3(19.8, -0.1, 0.0), Vec3(20.2, 0.2, 0.5))
+        val probeMiss = Aabb(Vec3(19.2, 0.0, 0.0), Vec3(19.8, 1.0, 1.0))
+        assertEquals(tree.overlapping(probeHit, 0.0).isNotEmpty(), tree.hasOverlapping(probeHit, 0.0))
+        assertEquals(tree.overlapping(probeMiss, 0.0).isNotEmpty(), tree.hasOverlapping(probeMiss, 0.0))
+        assertEquals(5, tree.nearestByGap(inside) { i, _ -> boxes[i].center.distanceTo(inside) })
+
+        val a = BernsteinPatch(2, 2, 3, DoubleArray(27) { idx -> sin(idx * 0.7 + 1.0) })
+        val b = BernsteinPatch(2, 2, 3, DoubleArray(27) { idx -> cos(idx * 0.5 + 0.3) })
+        val fusedCross = a.crossPatch(b)
+        val refCross = listOf(a.crossPart(1, b, 2), a.crossPart(2, b, 0), a.crossPart(0, b, 1))
+        for (c in 0 until 3) {
+            for (k in refCross[c].c.indices) {
+                assertTrue(abs(fusedCross.c[k * 3 + c] - refCross[c].c[k]) <= 1e-14, "crossPatch[$c][$k] mismatch")
+            }
+        }
+        val dotOut = DoubleArray(49)
+        val dotSize = a.dotInto(b, dotOut)
+        val refDot = a.dot(b)
+        assertEquals(refDot.c.size, dotSize)
+        for (k in 0 until dotSize) assertTrue(abs(dotOut[k] - refDot.c[k]) <= 1e-14, "dotInto[$k] mismatch")
+
+        val spline = smoothPatch(spans = 3)
+        val patch = spline.spans.first()
+        val normal = spline.normal(Vec2(patch.span.middleU, patch.span.middleV))
+        val (bothAll, bothAlong) = patch.boundsAndAlong(3, normal)
+        val refAll = patch.bounds(3)
+        val refAlong = patch.bounds(3, normal)
+        for (i in 0..3) {
+            for (j in 0..3 - i) {
+                assertEquals(refAll.of(i, j), bothAll.of(i, j), "boundsAll($i,$j) mismatch")
+                assertEquals(refAlong.of(i, j), bothAlong.of(i, j), "boundsAlong($i,$j) mismatch")
+            }
+        }
+    }
+
+    @Test
+    fun bsplineCurveNearestCacheAndWeightedNetDegreesMatch() {
+        forgetLately()
+        val curve = BSplineCurve(
+            3,
+            listOf(0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 3.0, 3.0, 3.0),
+            (0..5).map { i -> Vec3(i.toDouble(), sin(i * 0.6), 0.2 * i) },
+        )
+        val queryPoints = (1..6).map { k -> curve.point(k * 0.45) + Vec3(0.0, 0.05, -0.03) }
+        val firstPass = queryPoints.map(curve::parameter)
+        val soughtAfterFirst = splineNearestSought
+        val secondPass = queryPoints.map(curve::parameter)
+        assertEquals(firstPass, secondPass)
+        assertEquals(soughtAfterFirst, splineNearestSought, "per-thread curve nearest cache avoids re-searching")
+        forgetLately()
+
+        for (degV in 1..3) {
+            val countV = degV + 2
+            val knotsV = List(degV + 1) { 0.0 } + listOf(1.0) + List(degV + 1) { 2.0 }
+            val knotsU = listOf(0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0, 2.0)
+            val net = (0..4).map { i -> (0 until countV).map { j -> Vec3(i * 1.1, j * 0.9, 0.2 * sin(i + j * 0.7)) } }
+            val unweighted = BSplineSurface(3, degV, knotsU, knotsV, net)
+            val unitWeighted = BSplineSurface(3, degV, knotsU, knotsV, net, net.map { row -> List(row.size) { 1.0 } })
+            for (u in listOf(0.25, 1.0, 1.75)) {
+                for (v in listOf(0.3, 1.0, 1.6)) {
+                    val uv = Vec2(u, v)
+                    assertTrue(unweighted.point(uv).distanceTo(unitWeighted.point(uv)) <= 1e-12)
+                    val (du1, dv1) = unweighted.derivatives(uv)
+                    val (du2, dv2) = unitWeighted.derivatives(uv)
+                    assertTrue(du1.distanceTo(du2) <= 1e-12 && dv1.distanceTo(dv2) <= 1e-12)
+                    val c1 = unweighted.curved(uv)
+                    val c2 = unitWeighted.curved(uv)
+                    assertTrue(
+                        c1.duu.distanceTo(c2.duu) <= 1e-11 &&
+                            c1.duv.distanceTo(c2.duv) <= 1e-11 &&
+                            c1.dvv.distanceTo(c2.dvv) <= 1e-11,
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun tiltedSpanAlongAndPlaneBoundsAndDistantLocateMatch() {
+        val b = box(10.0, 8.0, 6.0, name = "b")
+        val c = cylinder(3.0, 10.0, name = "c").transformed(Transform.translation(Vec3(5.0, 4.0, -2.0)))
+        val cut = Booleans.subtract(b, c, Tolerance.DEFAULT).orThrow()
+        assertTrue(BodyCheck.findings(cut, Tolerance.DEFAULT).isEmpty())
+        val tilted = Vec3(0.6, 0.5, 0.6244997998398398).normalized()
+        cut.faces.forEach { face ->
+            if (face.surface is Plane) assertTrue(face.boundsClearlyMoreThan(0.0), "plane ${face.name} bounds positive area")
+            val span = face.spanAlong(tilted)
+            if (span != null) {
+                face.edges.forEach { edge ->
+                    val mid = edge.midpoint dot tilted
+                    assertTrue(mid in (span.start - 1e-5)..(span.endInclusive + 1e-5))
+                }
+            }
+        }
+        val farPoint = Vec3(500.0, 500.0, 500.0)
+        val spline = smoothPatch(spans = 6)
+        val splineFace = box(1.0, 1.0, 1.0).faces.first()
+        assertEquals(Containment.OUTSIDE, splineFace.locate(farPoint, Tolerance.DEFAULT))
+        val beforeSearches = spline.searches
+        assertNull(spline.parametersWithin(farPoint, Tolerance.DEFAULT.linear * 1000.0))
+        assertEquals(beforeSearches, spline.searches, "distant point skips full spline nearest search")
     }
 
     private fun smoothPatch(spans: Int, shiftZ: Double = 0.0, tilt: Double = 0.0): BSplineSurface {

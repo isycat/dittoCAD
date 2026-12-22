@@ -49,6 +49,7 @@ row-priority
 line-along-edge
 sketch-on-face
 revolve-sketch
+loft-profiles
 enclosure
 step-round-trip
 drawing-views

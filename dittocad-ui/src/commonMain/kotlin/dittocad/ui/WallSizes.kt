@@ -12,6 +12,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.model.document.DraftFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.PlaneReference
 import dittocad.model.document.ShellFeature
 import dittocad.model.evaluation.frameOn
 import dittocad.viewport.Annotation
@@ -61,14 +62,18 @@ internal fun wallSize(feature: Feature, parameters: Map<String, Quantity>, scene
 /**
  * The angle [feature], a draft, tilts its faces by, with [parameters]' values: at a point of a face it drafted, where
  * the face crosses its neutral plane, from the way it pulls round to the face; on the face turned most to the viewer
- * of each view, at its point seen best. None where its numbers do not evaluate or none of its faces is in [scene].
+ * of each view, at its point seen best. Its neutral plane is its principal plane through its point, or [read], where
+ * the plane or flat face it follows lies. None where its numbers do not evaluate, the plane it follows is not there or
+ * none of its faces is in [scene].
  */
-internal fun draftSize(feature: Feature, parameters: Map<String, Quantity>, scene: Scene): ByView<DrivenSize?>? {
+internal fun draftSize(feature: Feature, parameters: Map<String, Quantity>, scene: Scene, read: Frame?): ByView<DrivenSize?>? {
     val draft = feature.definition as? DraftFeature ?: return null
     val angle = quantityOf(draft.angle, parameters, Dimension.ANGLE) ?: return null
-    val origin =
-        draft.origin.map { quantityOf(it, parameters, Dimension.LENGTH)?.value }.takeIf { null !in it }?.filterNotNull() ?: return null
-    val plane = frameOn(draft.plane, Vec3(origin[0], origin[1], origin[2]))
+    val plane = when (val named = draft.plane) {
+        is PlaneReference.Principal -> named.origin.map { quantityOf(it, parameters, Dimension.LENGTH)?.value }
+            .takeIf { null !in it }?.filterNotNull()?.let { frameOn(named.plane, Vec3(it[0], it[1], it[2])) }
+        is PlaneReference.Construction, is PlaneReference.Face, is PlaneReference.Fixed -> read
+    } ?: return null
     val neutral = if (draft.flipped) Frame(plane.origin, plane.x, -plane.y) else plane
     val named = draft.faces.map { it.value }.toSet()
     val points = scene.bodies.filterNot { ofAnotherPart(it.id) }.flatMap { it.mesh.faces }.filter { face ->

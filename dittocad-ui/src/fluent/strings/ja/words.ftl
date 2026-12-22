@@ -62,6 +62,7 @@ words-sketch-extrude = パッド | ボス | 引く | 押し出しカット
 words-sketch-cut = 押し出しカット | ポケット | カット押し出し
 words-sketch-revolve = 旋盤 | 回転 | 回転体
 words-sketch-sweep = パス | パイプ
+words-sketch-loft = 遷移 | スキン
 words-sketch-construction = 参照ジオメトリ | 補助線 | 構築線を切り替え
 words-sketch-offset = カーブをオフセット | エンティティをオフセット
 words-sketch-unlink-curves = リンクを解除 | 独立させる

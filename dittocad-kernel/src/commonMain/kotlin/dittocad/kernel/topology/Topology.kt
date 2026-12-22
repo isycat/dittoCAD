@@ -38,6 +38,9 @@ import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.KeptLaid
 import kotlin.concurrent.Volatile
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.reflect.KClass
 
 /**
  * The identity of a face across evaluations. A base name says what made the face; a piece of a split face adds what
@@ -920,6 +923,9 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     /** What others worked out of this body, and which body it is to those who read it: [Answers]. */
     internal val answers = Answers()
 
+    // A result for the whole body belongs to this body alone, never to its descendants.
+    internal val latest = BodyResults()
+
     val edges: List<Edge> by cached { known?.edges ?: faces.flatMap(Face::edges).distinct() }
 
     /** The tolerance and whether edges' crossings were asked, with what a check of the whole solid found at them. */
@@ -992,8 +998,10 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
      * as it lies ([looseness]).
      */
     val heldFit: Double by cached {
-        val strays = faces.asSequence().flatMap { it.strays.values } + edges.asSequence().map { it.endGap }
-        strays.filter { it <= LOOSEST_FIT }.maxOrNull() ?: 0.0
+        standing?.heldFit ?: (faces as? RunFaces)?.tree?.heldStrayMost ?: run {
+            val strays = faces.asSequence().flatMap { it.strays.values } + edges.asSequence().map { it.endGap }
+            strays.filter { it <= LOOSEST_FIT }.maxOrNull() ?: 0.0
+        }
     }
 
     /**
@@ -1197,6 +1205,36 @@ internal class Answers {
     @Volatile
     var kept: Map<Any, KeptAnswer> = emptyMap()
 }
+
+@OptIn(ExperimentalAtomicApi::class)
+internal class BodyResults {
+    private class Result(val key: Any, val answer: Outcome<Body>?)
+
+    private val byOperation = AtomicReference<Map<KClass<*>, Result>>(emptyMap())
+
+    private fun resultFor(key: Any) = byOperation.load()[key::class]?.takeIf { it.key == key }
+
+    private fun keep(key: Any, answer: Outcome<Body>?) {
+        val entry = key::class to Result(key, answer)
+        while (true) {
+            val previous = byOperation.load()
+            if (byOperation.compareAndSet(previous, previous + entry)) return
+        }
+    }
+
+    fun read(key: Any, make: () -> Outcome<Body>): Outcome<Body> = resultFor(key)?.answer ?: make().also { keep(key, it) }
+
+    fun readOrNull(key: Any, make: () -> Outcome<Body>?): Outcome<Body>? {
+        resultFor(key)?.let { return it.answer }
+        return make().also { keep(key, it) }
+    }
+}
+
+/** One result per operation, identified by its key class. The key must include every input other than this body. */
+fun Body.latestResult(key: Any, make: () -> Outcome<Body>): Outcome<Body> = latest.read(key, make)
+
+/** The operation can return no result. Keep that answer too, leaving the choice of fallback to the caller. */
+fun Body.latestResultOrNull(key: Any, make: () -> Outcome<Body>?): Outcome<Body>? = latest.readOrNull(key, make)
 
 /**
  * The answer [make] gives for [key], kept with this body; on a body a move made from one that kept it, that one's,

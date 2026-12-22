@@ -167,7 +167,8 @@ internal object FaceMoves {
             is Plane -> CrossedTeeth(body, tolerance).moved(picked, distance)
                 ?: outcomeOf { CrossingStrips(body, picked, tolerance).moved(distance) }.orNull()
                 ?: outcomeOf { TrimmedBevels(body, picked, tolerance).moved(distance) }.orNull()
-            is Cylinder -> meridian() ?: cylindricalLand(body, picked, distance, tolerance)
+            is Cylinder -> outcomeOf { CylindricalMarks(body, picked, tolerance).moved(distance) }.orNull()
+                ?: meridian() ?: cylindricalLand(body, picked, distance, tolerance)
             is Cone -> outcomeOf { ChamferSector(body, tolerance).closed(picked, distance) }.orNull()
                 ?: outcomeOf { ConeCorner(body, tolerance).moved(picked, distance) }.orNull() ?: meridian() ?: projected()
             is Torus -> projected()
@@ -297,10 +298,15 @@ internal object FaceMoves {
      * through the wall's other side, the move is refused, saying the radius it took the fillets to. A move adds and cuts
      * no face, and a wall holed is no move (decisions.md 20).
      */
-    private fun grown(body: Body, round: Round, radius: Double, resized: Outcome<Body>): Body {
+    private fun grown(move: Move, round: Round, radius: Double, resized: Outcome<Body>): Body {
+        val body = move.body
         val failure = when (resized) {
             is Outcome.Failed -> resized.failure
-            is Outcome.Done -> round.lostSupport { resized.value.faceCalled(it) != null || resized.value.faceNamed(it) != null }
+            is Outcome.Done -> round.lostSupport {
+                resized.value.faceCalled(it) != null || resized.value.faceNamed(it) != null
+            }?.takeUnless {
+                JoinedRims(body, resized.value, move.tolerance.over(body)).follows(round, move.distance)
+            }
         }
         val why = when {
             failure == null -> resized.orFail().takeIf {
@@ -361,14 +367,14 @@ internal object FaceMoves {
                 return steppedSmoothRound(move, round) ?: closed(body, round, tolerance)
             }
             joinedGroove(move, round, radius)?.let { return it }
-            BoreRow(body, radius, tolerance.over(body)).grown(round)?.let { return grown(body, round, radius, Outcome.Done(it)) }
+            BoreRow(body, radius, tolerance.over(body)).grown(round)?.let { return grown(move, round, radius, Outcome.Done(it)) }
             val resized = Rounds.resize(body, setOf(face), radius, tolerance)
             val chosen = if (resized is Outcome.Done || round.chain.none { it != round.face }) {
                 resized
             } else {
                 Rounds.resize(body, setOf(face), radius, tolerance, alone = true).takeIf { it is Outcome.Done } ?: resized
             }
-            return grown(body, round, radius, chosen)
+            return grown(move, round, radius, chosen)
         }
         ClosingRings(body, tolerance).moved(face, distance) ?: alongWalls(move, ready)
     }
@@ -478,10 +484,12 @@ internal object FaceMoves {
     private fun unrounded(move: Move, ready: Ready): Outcome<Body>? = with(move) {
         if (!ready.beside { besideRounds(body, face, tolerance) }) return null
         val bare = ready.sharp { Rounds.sharpAround(body, setOf(face), tolerance) }
+        var bareMoves = false
         val made = Rounds.around(body, setOf(face), tolerance, bare, riding = true) { sharp ->
             val kept = if (sharp === bare.orNull()?.body) ready.under else ready.ridden
             outcomeOf { moved(sharp, sharp.faceNamed(face)?.name ?: face, distance, tolerance, kept, going) }
-        }
+                .also { bareMoves = bareMoves || it is Outcome.Done }
+        }.let { if (bareMoves && body.faceCalled(face)?.surface is Plane) it.asNotBuilt() else it }
         val moving = body.faceCalled(face) ?: return made
         val by = moving.normalAt(moving.edges.first().midpoint) * distance
         return Outcome.Done(heldToBody(made.orNull() ?: return made, body, face, by, tolerance) ?: return null)
@@ -876,4 +884,11 @@ internal fun Round.lostSupport(present: (FaceName) -> Boolean): Failure? {
         "the fillet's ball does not fit between ${first.first()} and ${second.first()} all along the edge",
         faces = (first + second).toList(),
     )
+}
+
+/** A move asks for no radius, so a fillet that does not go back at its own radius is no fault of what was asked. */
+private fun Outcome<Body>.asNotBuilt(): Outcome<Body> = if (this is Outcome.Failed && failure.kind == FailureKind.INVALID_INPUT) {
+    Outcome.Failed(failure.copy(kind = FailureKind.UNSUPPORTED_GEOMETRY))
+} else {
+    this
 }

@@ -14,6 +14,7 @@ import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
+import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchFeature
@@ -149,7 +150,7 @@ private fun FeatureDefinition.unsized(): FeatureDefinition = when (this) {
     is BlendFeature -> copy(size = "", second = "", forks = forks.map { it.copy(size = "", second = "") })
     is FaceMoveFeature -> copy(distance = "", rotations = rotations.map { it.copy(angle = "") })
     is ShellFeature -> copy(thickness = "")
-    is DraftFeature -> copy(angle = "", origin = emptyList())
+    is DraftFeature -> copy(angle = "", plane = (plane as? PlaneReference.Principal)?.copy(origin = emptyList()) ?: plane)
     // Where a plane, line or point placed by its numbers stands decides no order: what reads it is put after it alike.
     is ConstructionFeature -> when (val placed = datum) {
         is Datum.Plane -> copy(datum = placed.copy(origin = emptyList()))

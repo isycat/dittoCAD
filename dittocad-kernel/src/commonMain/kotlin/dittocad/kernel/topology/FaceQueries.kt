@@ -49,6 +49,7 @@ import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.math.hasHolding
 import kotlin.concurrent.Volatile
 import kotlin.math.PI
 import kotlin.math.abs
@@ -271,7 +272,7 @@ private const val ROUNDINGS = 8.0 / (1L shl 52)
 /** Whether [p], near this face's surface, lies inside the face, on its boundary or outside it. */
 fun Face.locate(p: Vec3, tolerance: Tolerance): Containment = when {
     isWhole -> Containment.INSIDE
-    edgeTree.holding(p, tolerance.linear).any {
+    edgeTree.any(p, tolerance.linear, { false }) {
         EdgesWeighed.count++
         edges[it].distanceTo(p) <= tolerance.linear
     } -> Containment.BOUNDARY
@@ -286,20 +287,13 @@ fun Face.locate(p: Vec3, tolerance: Tolerance): Containment = when {
 internal fun Face.holds(p: Vec3, tolerance: Tolerance): Boolean {
     if (isWhole) return true
     if (tiled) return tiles.any { it.locate(p, tolerance) != Containment.OUTSIDE }
+    surface.splineBase?.let { return holdsOnSpline(p, it, tolerance) }
     val uv = surface.parameters(p)
     when (val patch = surface) {
         is Pipe -> inBallSection(p, uv.x, patch)
         is SetbackPatch -> patch.inside(uv)
         else -> null
     }?.let { return it }
-    surface.splineBase?.let { base ->
-        // A curve traced along one smooth piece of it runs on past a crease, off the surface: no point of that is in the face.
-        val off = p - surface.point(uv)
-        val onSurface = off.length <= tolerance.linear * OFF_SURFACE &&
-            !base.endsShortOf(surface.derivatives(uv), uv, off, tolerance.linear + rim.past)
-        // Counted the way the face's boundary lets a line leave it: down, from a dome whose pole is the top of its patch.
-        return onSurface && rim.crossings(uv.x).count { if (rim.heldAbove) it < uv.y else it > uv.y } % 2 == 1
-    }
     val scan = surface.scan(surface.scanLevel(uv))
     val height = scan.height(p)
     // A cone's scan is one of its lines, which ends at its apex: the edges are counted the way it runs on without end.
@@ -311,6 +305,23 @@ internal fun Face.holds(p: Vec3, tolerance: Tolerance): Boolean {
         edges[at].crossings(scan).count { if (up) it > height else it < height }
     }
     return beyond % 2 == 1
+}
+
+private fun Face.holdsOnSpline(p: Vec3, base: BSplineSurface, tolerance: Tolerance): Boolean {
+    val reach = tolerance.linear * OFF_SURFACE
+    val uv = when (val surf = surface) {
+        is BSplineSurface -> surf.parametersWithin(p, reach)
+        is OffsetSurface -> if (surf.base.pieceTree.hasHolding(p, reach + abs(surf.distance))) surf.parameters(p) else null
+        else -> surf.parameters(p)
+    } ?: return false
+    // A curve traced along one smooth piece of it runs on past a crease, off the surface: no point of that is in the face.
+    val off = p - surface.point(uv)
+    val onBorder = (base.periodU == null && (uv.x <= base.spanU.start || uv.x >= base.spanU.endInclusive)) ||
+        (base.periodV == null && (uv.y <= base.spanV.start || uv.y >= base.spanV.endInclusive))
+    val onSurface = off.length <= reach &&
+        !(onBorder && off.length > tolerance.linear && base.endsShortOf(surface.derivatives(uv), uv, off, tolerance.linear + rim.past))
+    // Counted the way the face's boundary lets a line leave it: down, from a dome whose pole is the top of its patch.
+    return onSurface && rim.holds(uv)
 }
 
 /**
@@ -490,6 +501,27 @@ internal class ParameterRim(
     private val turnLow: Double by lazy { turnBoxes.minOfOrNull { it.minX } ?: 0.0 }
     private val turnHigh: Double by lazy { turnBoxes.maxOfOrNull { it.maxX } ?: 0.0 }
 
+    /** Whether [uv] lies inside the boundary, counted along the line of constant u without building intermediate lists. */
+    fun holds(uv: Vec2): Boolean {
+        if (surface.periodU != null) return crossings(uv.x).count { if (heldAbove) it < uv.y else it > uv.y } and 1 == 1
+        val u = uv.x
+        if (u < low || u > high) return false
+        val v = uv.y
+        val below = heldAbove
+        var count = 0
+        for (index in spans.holding(Vec3(u, 0.0, 0.0), 0.0)) {
+            val piece = pieces[index]
+            PiecesWeighed.count++
+            if ((piece.start.x <= u) != (piece.end.x <= u) && crossesOnSide(piece, u, v, below)) count++
+        }
+        return count and 1 == 1
+    }
+
+    private fun crossesOnSide(piece: Piece, u: Double, v: Double, below: Boolean): Boolean {
+        val cv = crossing(piece, u)
+        return if (below) cv < v else cv > v
+    }
+
     /** The v of each point where the boundary crosses the line of constant [u], a piece's lower end counted with it. */
     fun crossings(u: Double): List<Double> {
         val period = surface.periodU ?: return spans.holding(Vec3(u, 0.0, 0.0), 0.0).map(pieces::get)
@@ -533,16 +565,28 @@ internal class ParameterRim(
     private fun crossing(piece: Piece, u: Double): Double {
         val span = piece.to - piece.from
         val drawn = { t: Double -> if (span == 0.0) piece.start else piece.start + (piece.end - piece.start) * ((t - piece.from) / span) }
+        var lastT = Double.NaN
+        var lastUv: Vec2? = null
         val near = { t: Double ->
-            surface.parametersFrom(piece.curve.point(t), onPatch(drawn(t))).let { Vec2(unwrapped(it.x, piece.start.x), it.y) }
+            val cached = lastUv
+            if (cached != null && t == lastT) {
+                cached
+            } else {
+                surface.parametersFrom(piece.curve.point(t), onPatch(drawn(t))).let { Vec2(unwrapped(it.x, piece.start.x), it.y) }.also {
+                    lastT = t
+                    lastUv = it
+                }
+            }
         }
-        val (atFrom, atTo) = near(piece.from).x - u to near(piece.to).x - u
-        val t = when {
-            atFrom * atTo < 0.0 -> monotoneRoot({ t -> near(t).x - u }, piece.from, piece.to, atFrom, atTo)
-            abs(atFrom) <= abs(atTo) -> piece.from
-            else -> piece.to
+        val fromUv = near(piece.from)
+        val toUv = near(piece.to)
+        val atFrom = fromUv.x - u
+        val atTo = toUv.x - u
+        return when {
+            atFrom * atTo < 0.0 -> near(monotoneRoot({ t -> near(t).x - u }, piece.from, piece.to, atFrom, atTo)).y
+            abs(atFrom) <= abs(atTo) -> fromUv.y
+            else -> toUv.y
         }
-        return near(t).y
     }
 
     private fun unwrapped(u: Double, near: Double): Double = surface.periodU?.let { wrapped(u, near - it / 2.0, it) } ?: u

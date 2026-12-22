@@ -99,6 +99,18 @@ class BlendTest {
     }
 
     @Test
+    fun aBlendOfSize0ChangesNothingAndIsNoProblem() {
+        val solid = volume(Evaluator().evaluate(block))
+        BlendShape.entries.forEach { shape ->
+            val (flat, blend) = blended(shape, "0 mm")
+            val evaluation = Evaluator().evaluate(flat)
+            assertIs<FeatureOutcome.Done>(evaluation.outcomes[blend])
+            assertEquals(emptyList(), evaluation.problems)
+            assertEquals(solid, volume(evaluation), "$shape")
+        }
+    }
+
+    @Test
     fun anExtrusion0LongMakesNothingAndIsNoProblem() {
         // Where its tool starts, before it is dragged or typed (owner, 2026-11-20).
         val (flat, made) = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "0 mm"))

@@ -83,7 +83,7 @@ private fun UiRun.seenNow(): String {
 }
 
 /** The model seen whole, as Zoom to fit shows it: an edit leaves the view framed on what it edited, which may be small. */
-private fun UiRun.framedWhole() {
+internal fun UiRun.framedWhole() {
     val session = workspace.front ?: return
     step("framing everything") {
         session.view.select(Selection.Empty)
@@ -141,6 +141,7 @@ private fun UiRun.framedWhole() {
  *   top does not drag; a click on the lock opens it and the top drags, thickness following ([parameterLock]).
  * - `assembly-parameters`: a box in an assembly that gives a parameter: the assembly picked shows its own parameter and
  *   the document's, each with a lock, and Add parameter; a click opens the lock; the box follows it ([assemblyParameters]).
+ * - `loft-profiles`: three discs in a new document lofted through, two clicked and the middle one added ([loftProfiles]).
  *
  * After every step of an edit of a volume it must stand ([valid]): not refused, no problem new to the part, the volume
  * there, nothing wrong by [BodyCheck] that it did not have before, its volume changed, every face meshed and the model
@@ -415,6 +416,7 @@ private val OWN_MODEL_CHECKS: Map<String, UiRun.() -> String> = mapOf(
     LINE_ALONG_EDGE_CHECK to UiRun::lineAlongEdge,
     SKETCH_ON_FACE_CHECK to UiRun::sketchOnFace,
     REVOLVE_SKETCH_CHECK to UiRun::revolveSketch,
+    LOFT_CHECK to UiRun::loftProfiles,
     ENCLOSURE_CHECK to UiRun::enclosure,
     STEP_ROUND_TRIP_CHECK to UiRun::stepRoundTrip,
     DRAWING_VIEWS_CHECK to UiRun::drawingViews,

@@ -1,5 +1,6 @@
 import org.gradle.kotlin.dsl.support.serviceOf
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
+import org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType
 
 // The browser app: the interface (dittocad-ui) in a page. The compiler's own ES modules and Wasm are served as they are,
 // with what they import beside them, all from Maven: nothing here uses Node, npm, Yarn or a bundler.
@@ -27,15 +28,28 @@ kotlin {
     }
 }
 
-// What the app's module imports besides itself: Compose's Skia for the browser, and js-joda.
+// What the app's module imports besides itself: js-joda, and Compose's Skia for the browser.
 val pageLibraries: Configuration by configurations.creating {
     isCanBeConsumed = false
     isTransitive = false
 }
 
+// Skia's skiko.mjs and skiko.wasm are the browser runtime skiko publishes beside its Kotlin library, and are always of the
+// version the app's module is compiled against, whatever Compose or the editor host brings: from any other, the module's
+// imports can be missing and the page stays blank.
+val pageSkiko: Configuration by configurations.creating {
+    isCanBeConsumed = false
+    isTransitive = false
+    attributes {
+        attribute(Usage.USAGE_ATTRIBUTE, objects.named("skiko-runtime"))
+        attribute(KotlinPlatformType.attribute, KotlinPlatformType.wasm)
+    }
+    shouldResolveConsistentlyWith(configurations["wasmJsRuntimeClasspath"])
+}
+
 dependencies {
-    pageLibraries(libs.skiko.web)
     pageLibraries(libs.js.joda)
+    pageSkiko(libs.skiko.web)
 }
 
 val site = layout.buildDirectory.dir("site")
@@ -58,8 +72,8 @@ val siteTask = tasks.register<Sync>("site") {
     dependsOn(worker.tasks.named("wasmJsProductionExecutableCompileSync"))
     from(worker.layout.buildDirectory.dir("$executable/optimized")) { include("*.wasm") }
     from(worker.layout.buildDirectory.dir("$executable/kotlin")) { include("*.mjs") }
+    from(pageSkiko.elements.map { jars -> jars.map { archives.zipTree(it.asFile) } }) { include("skiko.mjs", "skiko.wasm") }
     from(pageLibraries.elements.map { jars -> jars.map { archives.zipTree(it.asFile) } }) {
-        include("skiko.mjs", "skiko.wasm", "js-reexport-symbols.mjs")
         include("META-INF/resources/webjars/js-joda__core/*/dist/js-joda.esm.js")
         // Its BSD licence goes where it goes.
         include("META-INF/resources/webjars/js-joda__core/*/LICENSE")
@@ -72,6 +86,18 @@ val siteTask = tasks.register<Sync>("site") {
     from(layout.projectDirectory.dir("page"))
     from(rootProject.layout.projectDirectory.file("branding/icon_2.png")) { rename { "icon.png" } }
     into(site)
+}
+
+// `gradlew :dittocad-web:startCheck`: the site opened in a headless browser, failing unless the app starts and draws.
+tasks.register<Exec>("startCheck") {
+    description = "Opens build/site in a headless browser and fails unless the app starts"
+    group = "verification"
+    dependsOn(siteTask)
+    val java = serviceOf<JavaToolchainService>().launcherFor {
+        languageVersion.set(JavaLanguageVersion.of(libs.versions.jdk.get().toInt()))
+    }
+    executable = java.get().executablePath.asFile.absolutePath
+    args(rootProject.file("tools/cdp/StartCheck.java"), site.get().asFile, layout.buildDirectory.dir("start-check").get().asFile)
 }
 
 // `gradlew :dittocad-web:link`: what the landing check builds of the browser app. The app and its STEP worker linked,

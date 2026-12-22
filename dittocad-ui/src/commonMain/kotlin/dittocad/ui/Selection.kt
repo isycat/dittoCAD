@@ -33,6 +33,7 @@ import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ImportedFeature
+import dittocad.model.document.LoftFeature
 import dittocad.model.document.MirrorFeature
 import dittocad.model.document.PartId
 import dittocad.model.document.PatternFeature
@@ -140,8 +141,7 @@ private fun highlightedFacesOf(session: Session, selection: Selection): List<Fac
                 MadeFaces.of(session.view.shown).standing(setOf(selection.id)).map { it.key } + heldBy(session, setOf(selection.id))
             } else {
                 // Another part's faces share this one's names and makers' ids: none of them is this feature's.
-                // Only the part's own bodies' faces named, never the other parts' (all a large file's, at each step of a drag).
-                shown.bodies.filter { !ofAnotherPart(it.id) }.flatMap { body -> changedStanding(body, selection.id, changed) }
+                session.view.changedKept.of(shown, selection.id to changed) { body -> changedStanding(body, selection.id, changed) }
             }
         }
         is Selection.Element -> session.part.within(selection.id).let { inside ->
@@ -162,17 +162,17 @@ private fun highlightedFacesOf(session: Session, selection: Selection): List<Fac
 }
 
 /**
- * The faces of [body] that [feature], changing the faces named [changed] in place, has as they stand: those it made or
+ * The places in its mesh of the faces of [body] that [feature], changing the faces named [changed] in place, has as they stand: those it made or
  * changed, and the blends' faces after it that stand in for them ([standingIn]).
  */
-private fun changedStanding(body: SceneBody, feature: FeatureId, changed: Set<String>): List<FaceKey> {
+private fun changedStanding(body: SceneBody, feature: FeatureId, changed: Set<String>): IntArray {
     fun theirs(name: FaceName) = makerOf(name) == feature || name.value in changed || baseOf(name).value in changed
     val faces = body.mesh.faces.map { it.face }
     val own = faces.filter { face -> makerOf(face.name) == feature || face.origins.any { it.value in changed } }
     val blends = faces.filter { it !in own && blendSidesOf(it.name) != null }
     val standing = standingIn(blends.map { it.name }, namesIn(faces), ::theirs).map(blends::get)
     val kept = (own + standing).toHashSet()
-    return faces.filter { it in kept }.map { FaceKey(body.id, it) }
+    return body.mesh.faces.facesThat { it in kept }
 }
 
 /** The faces [shown] draws of the bodies [drawing] holds of [parts], in the order they are drawn. */
@@ -315,6 +315,6 @@ internal fun FeatureDefinition.changesInPlace(): Set<String> = when (this) {
     is FaceDeleteFeature -> faces.map { it.value }.toSet()
     is ExtrudeFeature, is CodeFeature, is PatternFeature, is MirrorFeature,
     is RevolveFeature, is BlendFeature, is ShellFeature, is PlaneCutFeature,
-    is ImportedFeature, is ConstructionFeature, is SketchFeature, is SweepFeature,
+    is ImportedFeature, is ConstructionFeature, is SketchFeature, is SweepFeature, is LoftFeature,
     -> emptySet()
 }

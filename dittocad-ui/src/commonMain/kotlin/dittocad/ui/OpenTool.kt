@@ -17,6 +17,7 @@ import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
+import dittocad.model.document.LoftFeature
 import dittocad.model.document.Part
 import dittocad.model.document.locationHolderOf
 import dittocad.model.evaluation.FeatureOutcome
@@ -97,11 +98,11 @@ sealed interface OpenTool {
      * A feature open in its own context, as a fillet is as it is made: each edge, face or volume clicked is added to it
      * or taken from it until it is applied, kept as it is now, or cancelled, all done in it taken back.
      */
-    data class Operation(val feature: FeatureId, override val title: String) : OpenTool {
+    data class Operation(val feature: FeatureId, override val title: String, override val says: String) : OpenTool {
         // Named by its kind as it opens: what it is made around, which an edit of it changes, is not the tool's.
-        constructor(feature: Feature) : this(feature.id, kindOf(feature))
+        constructor(feature: Feature) :
+            this(feature.id, kindOf(feature), if (feature.definition is LoftFeature) LOFT_SAYS else OPERATION_SAYS)
 
-        override val says: String get() = OPERATION_SAYS
         override val applies: Boolean get() = true
     }
 
@@ -233,17 +234,20 @@ private fun Session.applyOperation() {
     // What cannot be made is not applied: the tool stays open, its values there to change and its picks to make, the
     // reason said (report 637).
     (evaluation.outcomes[feature] as? FeatureOutcome.Failed)?.let { return view.announce(Units.written(it.problem.said)) }
-    // A blend with every pick taken out makes nothing: applied so, it is not made, as a tool with nothing to apply.
-    if ((definitionOf(feature) as? BlendFeature)?.isEmpty == true) {
-        val kind = part.featureOrNull(feature)?.let(::kindOf)
+    whyNotMade(feature)?.let { why ->
         cancelOperation()
-        return view.announce(Language.spoken.nothingPickedNoMade(kind.toString()))
+        return view.announce(why)
     }
     val from = operationFrom
+    val pickedBefore = making?.takeIf { feature in it.features }?.from ?: Selection.Empty
+    val asMade = operationMaking
     endOwnWait(feature)
     view.enter(view.editing)
     val placed = facesPlacedOf(feature)
-    if (placed == null) return view.select(Selection.Feature(feature))
+    if (placed == null) {
+        view.select(Selection.Feature(feature))
+        return from?.let { appliedOperation(feature, it, pickedBefore, asMade) } ?: Unit
+    }
     // Every face it moved is held by its own volume: their places moved, the move is no element (report 166), all the
     // tool did still one step to undo.
     val picked = making?.from
@@ -340,8 +344,29 @@ val CONSTRUCT_SAYS: String get() = Language.spoken.applyToPlaceItOrClick()
 /** What a feature open in its own context says. */
 val OPERATION_SAYS: String get() = Language.spoken.clickEdgesFacesOrVolumesTo()
 
+/** What a loft open in its own context says. */
+val LOFT_SAYS: String get() = Language.spoken.clickSketchRegionsOrFlatFacesTo()
+
 /** What the move tool says while it waits for nothing: nothing, its handle and its values being there to use. */
 const val MOVE_TOOL_SAYS = ""
+
+/**
+ * Why [feature], applied, is not made, as a tool with nothing to apply: a blend with every pick taken out, or a face just
+ * taken to move and moved nowhere. Null where it is made.
+ */
+private fun Session.whyNotMade(feature: FeatureId): String? {
+    val kind = part.featureOrNull(feature)?.let(::kindOf).toString()
+    return when {
+        (definitionOf(feature) as? BlendFeature)?.isEmpty == true -> Language.spoken.nothingPickedNoMade(kind)
+        operationMaking && movesNowhere(feature) -> Language.spoken.nothingToChangeNoMade(kind)
+        else -> null
+    }
+}
+
+/** Whether [feature] is a move of faces that takes them no distance and turns and places none. */
+private fun Session.movesNowhere(feature: FeatureId): Boolean = (definitionOf(feature) as? FaceMoveFeature)?.let { move ->
+    move.rotations.isEmpty() && move.locations.isEmpty() && lengthOf(move.distance, emptyMap()) == 0.0
+} == true
 
 /**
  * The document with [feature], a move of several faces each along its own normal by one distance, taken out and each

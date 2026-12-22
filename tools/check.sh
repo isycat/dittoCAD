@@ -3,7 +3,7 @@
 # branch changed since origin/dev and of every module that depends on them, the Wasm compile of the common ones, and,
 # when the kernel's own code changed, the kernel gate and the face recount. Green: push.
 #   tools/check.sh                what this branch changed (committed or not)
-#   tools/check.sh --full         everything: lint unitTests wasmTests, the desktop snapshot, the optimised site, the
+#   tools/check.sh --full         everything: lint unitTests wasmTests, the desktop snapshot, the optimised site started, the
 #                                 kernel gate and the face recount; the daily check of dev, in four Gradle runs (compile
 #                                 and lint, the site, JVM tests, V8 tests) with the daemons stopped between them
 #   --dry-run shows what it would run; --since <commit> checks what changed since that commit; --workers N sets Gradle's
@@ -40,10 +40,10 @@ if [ "$full" -eq 1 ]; then
   # one, the Gradle daemon (4 GB), the Kotlin daemon (6 GB), two test JVMs and d8 (4 GB) together ran a 15 GB container
   # out of memory three days running (2026-12-12 to 12-14), and the kernel killed the Gradle daemon. The first run
   # compiles everything and lints; the second builds the optimised site on its own, because Binaryen's wasm-opt beside
-  # a full Kotlin daemon ran out of memory too (2026-12-16 and 12-17); the third runs the JVM tests and the fourth the V8
-  # tests, both with nothing to compile.
+  # a full Kotlin daemon ran out of memory too (2026-12-16 and 12-17), and opens it in a headless browser; the third runs
+  # the JVM tests and the fourth the V8 tests, both with nothing to compile.
   tasks=(lint :dittocad-desktop:snapshot testClasses jvmTestClasses compileTestDevelopmentExecutableKotlinWasmJs)
-  stages=(:dittocad-web:site unitTests wasmTests)
+  stages=(:dittocad-web:startCheck unitTests wasmTests)
   kernel=1
 else
   git fetch -q origin dev
@@ -103,8 +103,14 @@ else
     fi
   done
   if [ "$web" -eq 1 ] && [ -n "${affected[dittocad-web]+set}" ]; then tasks+=(:dittocad-web:link); fi
+  # The browser app opened: what it is made of changed (its own code, the versions it is built with, compose-lib).
+  if printf '%s\n' "${changed[@]}" | grep -qE '^(dittocad-web/|gradle/|compose-lib$|build\.gradle\.kts|settings\.gradle\.kts|tools/cdp/)'; then
+    say "the browser app's own code or its libraries changed: it is built and opened in a headless browser"
+    stages+=(:dittocad-web:startCheck)
+  fi
   [ -n "${affected[dittocad-desktop]+set}" ] && tasks+=(:dittocad-desktop:snapshot)
   [ "${#tasks[@]}" -gt 0 ] && tasks+=(slowestTests)
+  [ "${#tasks[@]}" -eq 0 ] && tasks=("${stages[@]}") && stages=()
 fi
 
 gradleArgs=(--console=plain --continue)

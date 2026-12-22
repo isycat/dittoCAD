@@ -8,6 +8,7 @@ import java.net.http.HttpResponse
 import java.security.MessageDigest
 import java.util.Properties
 import java.util.zip.GZIPOutputStream
+import org.gradle.kotlin.dsl.support.serviceOf
 
 // Hosting the browser app on Firebase Hosting, in the reference Google Cloud project, through Hosting's own API: nothing
 // is downloaded or installed (no Firebase CLI, no Node). The one tool is the gcloud already on the machine, signed in
@@ -15,7 +16,7 @@ import java.util.zip.GZIPOutputStream
 // where it's deployed (the project and the Hosting site) is kept out of git, in hosting.local.properties
 // (googleProject=, hostingSite=).
 //   gradlew hostingSetup   adds Firebase and the Hosting site to the project (once; again is harmless)
-//   gradlew deployApp      builds the site for hosting and deploys it
+//   gradlew deployApp      builds the site for hosting, checks in a headless browser that it starts, and deploys it
 
 /** Where this checkout deploys: hosting.local.properties, or -P properties of the same names. */
 val deployment = Properties().apply { rootDir.resolve("hosting.local.properties").takeIf { it.isFile }?.reader()?.use(::load) }
@@ -127,6 +128,18 @@ val hostedSite by tasks.registering(Sync::class) {
     }
 }
 
+// The hosted copy opened in a headless browser before it is deployed: a site that doesn't start never goes out.
+val hostedStartCheck by tasks.registering(Exec::class) {
+    description = "Opens build/hosted in a headless browser and fails unless the app starts"
+    group = "hosting"
+    dependsOn(hostedSite)
+    val java = serviceOf<JavaToolchainService>().launcherFor {
+        languageVersion.set(JavaLanguageVersion.of(project.the<VersionCatalogsExtension>().named("libs").findVersion("jdk").get().requiredVersion.toInt()))
+    }
+    executable = java.get().executablePath.asFile.absolutePath
+    args(file("tools/cdp/StartCheck.java"), layout.buildDirectory.dir("hosted").get().asFile, layout.buildDirectory.dir("start-check").get().asFile)
+}
+
 /** How the site is served: the page and modules asked about on every load, each content-named .wasm kept for good. */
 val servedAs = mapOf(
     "headers" to listOf(
@@ -141,7 +154,7 @@ fun gzip(bytes: ByteArray): ByteArray = ByteArrayOutputStream().also { out -> GZ
 tasks.register("deployApp") {
     description = "Builds the site for hosting and deploys it to Firebase Hosting"
     group = "hosting"
-    dependsOn(hostedSite)
+    dependsOn(hostedStartCheck)
     notCompatibleWithConfigurationCache("Calls Google's APIs as the signed-in owner")
     doLast {
         val project = deployed("googleProject")

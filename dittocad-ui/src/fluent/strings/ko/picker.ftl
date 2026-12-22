@@ -56,6 +56,7 @@ picker-open-which-project = 어떤 프로젝트를 열까요?
 picker-export-as = { $form }(으)로 내보내기
 picker-could-not-be-read = { $path }을(를) 읽을 수 없습니다: { $why }
 picker-could-not-be-written = { $path }을(를) 쓸 수 없습니다: { $why }
+picker-project-not-put-back = { $why }. 아직 되돌리지 못한 파일: { $files }. 프로젝트를 다시 열면 파일이 복구됩니다.
 picker-not-there-any-more = { $path }이(가) 더 이상 없습니다
 picker-dittocad-projects = dittoCAD 프로젝트
 picker-dittocad-documents = dittoCAD 문서, STEP, DXF, Fusion 360 파일

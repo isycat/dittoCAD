@@ -736,7 +736,7 @@ enum class Keep {
 @Serializable
 data class Cutting(val keep: Keep = Keep.BOTH, val separate: Boolean = true, val targets: TargetScope = TargetScope())
 
-/** A plane a feature reads: the plane a mirror reflects in, or a cut by a plane cuts with. */
+/** A plane a feature reads: the plane a mirror reflects in, a cut by a plane cuts with, or a draft drafts about. */
 @Serializable
 sealed interface PlaneReference {
     /** The plane through [origin] parallel to [plane]. */
@@ -1030,6 +1030,11 @@ data class Part(
         }
     }
 
+    // What stands for which element each feature is in: carried to the part an edit makes that leaves every feature in its
+    // own, so whether an edit moved any is known without asking each.
+    @Transient private var membersCarried: Any? = null
+    internal val members: Any by lazy { membersCarried ?: Any() }
+
     /** The elements by id, found once a part as [feature] finds features; the first of an id. */
     val elementsById: Map<ElementId, Element> by lazy { elements.asReversed().associateBy { it.id } }
 
@@ -1086,6 +1091,7 @@ data class Part(
         if (feature.id == id) {
             next.placesCarried = featurePlaces
             if (feature.link == before.link) next.copiesCarried = linkedCopies
+            if (feature.element == before.element) next.membersCarried = members
         }
         return next
     }
@@ -1568,7 +1574,10 @@ data class Document(
         // (`neutral`), an attribute of the same element; absent, the principal plane as before. Version 149 a shell's
         // walls going `inward`, `outward` or both, attributes of the same element; absent, inward as before. Version 150
         // an edge reference's `near` point, which of several edges between its two faces it names; absent, all of them.
-        const val VERSION = 150
+        // Version 151 a loft, a volume through several profiles: a new kind (docs/decisions.md, 2026-11-30).
+        // Version 152 a draft's neutral plane a plane reference (`plane`), as a mirror's and a cut's is: a principal
+        // plane through a point, a construction plane or a flat face, followed through a link; no `origin`, no `neutral`.
+        const val VERSION = 152
 
         /** The overlap warning threshold a document has until it is set: every overlap is warned of. */
         const val NO_THRESHOLD = "0 mm"

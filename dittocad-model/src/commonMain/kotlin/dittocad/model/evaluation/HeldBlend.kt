@@ -27,6 +27,8 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.keptOrCarried
+import dittocad.kernel.topology.latestResult
+import dittocad.kernel.topology.latestResultOrNull
 import dittocad.kernel.topology.over
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
@@ -365,8 +367,7 @@ internal class HeldBlends(
         // A full round has no radius apart from its walls: they move with it, the wall it rounds twice its radius thick.
         val (full, rest) = resized.partition(isFull)
         if (full.isNotEmpty()) return fullResized(body, full, rest.isNotEmpty(), size, second)
-        // What comes off is the same whatever size the row asks: kept with the body, a search for the size that fits,
-        // trying one size after another, takes it off once. Every face is read, so no body made from this one holds it.
+        // Taking a blend off gives the same result at every size the row tries.
         return resizeRest(body, rest, size)
     }
 
@@ -381,14 +382,15 @@ internal class HeldBlends(
     private fun resizeWhole(body: Body, faces: Set<FaceName>, size: Double, validSize: Boolean): Outcome<Body> {
         val trimmed = if (definition.shape == BlendShape.FILLET) Rounds.resizedAtTrims(body, faces, size, tolerance) else null
         if (trimmed != null) return Outcome.Done(trimmed)
+        val ordered = faces.toList()
         val direct = {
-            body.keptOrCarried(ResizedUnder(faces, size, tolerance)) {
-                Rounds.resize(body, faces, size, tolerance, alone = true) to body.faces.toSet()
+            body.latestResult(ResizedUnder(ordered, size, tolerance)) {
+                Rounds.resize(body, faces, size, tolerance, alone = true)
             }
         }
         if (validSize && Rounds.withLater(body, faces, tolerance).isNotEmpty()) return direct()
-        val off = body.keptOrCarried(TakenOff(definition.shape, faces, tolerance)) {
-            takenOff(definition.shape, body, faces, tolerance) to body.faces.toSet()
+        val off = body.latestResult(TakenOff(definition.shape, ordered, tolerance)) {
+            takenOff(definition.shape, body, faces, tolerance)
         }
         return if (validSize && needsDirectResize(definition, body, off, tolerance)) {
             direct().takeIf { it is Outcome.Done && of(it.value).isNotEmpty() } ?: off
@@ -398,17 +400,17 @@ internal class HeldBlends(
     }
 
     private fun resizeEach(body: Body, rest: List<HeldBlend>, size: Double, fallback: Outcome<Body>): Outcome<Body> {
-        val faces = rest.flatMapTo(LinkedHashSet()) { it.faces }
+        val key = ResizedEach(definition.shape, definition.edgesNamed, rest.map { it.faces.toList() }, size, tolerance)
         val validSize = definition.shape == BlendShape.FILLET && size.isFinite() && size > 0.0
-        return body.keptOrCarried(ResizedEach(definition.shape, faces, size, tolerance)) {
+        return body.latestResultOrNull(key) {
             val done = rest.fold<HeldBlend, Body?>(body) { current, blend ->
                 current?.let { at ->
                     val present = presentFaces(body, at, blend.faces, tolerance)
                     if (present.isEmpty()) at else (resizeGroup(at, present, size, validSize) as? Outcome.Done)?.value
                 }
             }?.takeIf { BodyCheck.findingsSince(it, listOf(body), tolerance).isEmpty() }
-            (done?.let { Outcome.Done(it) } ?: fallback) to body.faces.toSet()
-        }
+            done?.let { Outcome.Done(it) }
+        } ?: fallback
     }
 
     private fun resizeGroup(current: Body, present: Set<FaceName>, size: Double, validSize: Boolean): Outcome<Body> {
@@ -430,8 +432,8 @@ internal class HeldBlends(
      */
     private fun fullResized(body: Body, full: List<HeldBlend>, more: Boolean, size: Double, second: Double): Outcome<Body> {
         val faces = full.flatMapTo(LinkedHashSet()) { it.faces }
-        val walled = body.keptOrCarried(FullAt(faces, size, tolerance)) {
-            Rounds.resize(body, faces, size, tolerance) to body.faces.toSet()
+        val walled = body.latestResult(FullAt(faces.toList(), size, tolerance)) {
+            Rounds.resize(body, faces, size, tolerance)
         }
         return if (more &&
             walled is Outcome.Done
@@ -443,16 +445,21 @@ internal class HeldBlends(
     }
 
     /** The key the full rounds [faces] made at [size], their walls moved with them, are kept with on a body by. */
-    private data class FullAt(val faces: Set<FaceName>, val size: Double, val tolerance: Tolerance)
+    private data class FullAt(val faces: List<FaceName>, val size: Double, val tolerance: Tolerance)
 
     /** The key the fillets [faces] made at [size] under the blends laid over them are kept with on a body by. */
-    private data class ResizedUnder(val faces: Set<FaceName>, val size: Double, val tolerance: Tolerance)
+    private data class ResizedUnder(val faces: List<FaceName>, val size: Double, val tolerance: Tolerance)
 
     /** The key the blends [faces] of [shape] taken off a body are kept with on it by. */
-    private data class TakenOff(val shape: BlendShape, val faces: Set<FaceName>, val tolerance: Tolerance)
+    private data class TakenOff(val shape: BlendShape, val faces: List<FaceName>, val tolerance: Tolerance)
 
-    /** The key the blend groups of [faces] resized one by one at [size] are kept with on a body by. */
-    private data class ResizedEach(val shape: BlendShape, val faces: Set<FaceName>, val size: Double, val tolerance: Tolerance)
+    private data class ResizedEach(
+        val shape: BlendShape,
+        val edges: List<EdgeReference>,
+        val groups: List<List<FaceName>>,
+        val size: Double,
+        val tolerance: Tolerance,
+    )
 }
 
 /** The faces on [current] answering to [names] on [origin] that still keep the same surface shape. */

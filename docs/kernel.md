@@ -22,7 +22,7 @@ dependency is `dittocad-numbers`, the exact numbers and the messages failures ar
 | `exact` | Exact numbers (Shewchuk expansions, rationals, `a + b√d`), sign-exact predicates, exact planes, cylinders, spheres and conics |
 | `geometry` | Curves and surfaces, how two surfaces meet, tracing of the curves they share, where a curve meets a surface |
 | `topology` | Vertex, edge, coedge, loop, face, body; face names; where a point lies on a face or in a solid |
-| `construct` | Solids from profiles (extrude, revolve, sweep), offsets, shells, drafts, moving and deleting faces, finding fillets and chamfers on any body |
+| `construct` | Solids from profiles (extrude, revolve, sweep, loft), offsets, shells, drafts, moving and deleting faces, finding fillets and chamfers on any body |
 | `boolean` | Union, subtraction, intersection |
 | `blend` | Fillets and chamfers |
 | `check` | The structural check of a body; volume, area and centroid |
@@ -203,16 +203,17 @@ by no more than it lay off its faces before (`looseAsBefore`).
 `InheritedDefectTest`, `LooseSeamCutTest`, `LooseSolidBooleanTest`, `LooseFilePartsSeatedTest` and `TooLooseSolidEditTest` test these rules. §8 and §9 give their effect on
 real files.
 
-Decisions are made exactly where they are built so far:
+Few decisions are made exactly yet:
 
 - `Predicates` gives the sign of an orientation or in-circle test correctly for any doubles: a floating-point filter
-  first, exact expansion arithmetic only when the filter cannot decide.
-- Whether two planes, cylinders or spheres are one surface is decided on exact rational definitions
-  (`exact/Coincidence.kt`).
-- Whether two conics touch is the discriminant of their pencil's cubic being exactly zero (`exact/Conic.kt`); the
-  points where a cylinder's lines touch another quadric are found the same way (`exact/RulingContact.kt`).
+  first, exact expansion arithmetic only when the filter cannot decide. The display mesher, the regions of a sketch
+  and the checker's flat-face edge crossings use it.
+- Exact rational planes, cylinders and spheres, whether two are one surface (`exact/Coincidence.kt`), whether two
+  conics touch (`exact/Conic.kt`) and where a cylinder's lines touch another quadric (`exact/RulingContact.kt`) are
+  written and tested, and not yet called: no surface carries an exact definition.
 
-Elsewhere decisions still use the resolution. The plan (§2 *Numbers*, §3 *Principles*) lists what has moved to exact
+Everywhere else decisions use the resolution: same point, same surface, side and order along an edge are doubles
+compared against it. [numbers.md](numbers.md) lists what has moved to exact
 decisions and what has not.
 
 ## 4. How the operations work
@@ -696,13 +697,13 @@ These differences are open. This document does not claim either kernel is right 
 | Tolerances | One model resolution. No tolerance stored on any entity. A loose file is repaired on reading and worked at one coarser resolution for that solid, a micron at most | Tolerant modelling: edges and vertices carry their own tolerances, which operations read and may enlarge |
 | Curves where surfaces meet | Defined by the two surfaces; a trace picks the branch and is a cache. No fitting | another kernel keeps such curves by their two surfaces with a chart, much as here. another kernel keeps a definition with a fitted B-spline beside it. another kernel stores an approximating B-spline curve, with curves in each face's parameter plane |
 | Blend surfaces | Canonical surfaces where the blend is one, else exact procedural surfaces evaluated on demand | another kernel keep rolling-ball blends procedurally too, another kernel with a B-spline approximation; another kernel builds B-spline approximations |
-| Decisions | Exact predicates and exact rational definitions where built; the resolution elsewhere | Floating point compared against tolerances throughout |
+| Decisions | Exact orientation predicates in meshing and sketch regions, proven bounds in the intersection search; the resolution elsewhere ([numbers.md](numbers.md)) | Floating point compared against tolerances throughout |
 | Face and edge identity | Names made by the kernel in every operation, stable across evaluations | Not in the kernel: applications build persistent naming above it from tags, attributes and tracking data (another kernel offers one in its application framework) |
 | Change | Immutable bodies that share what did not change | Bodies changed in place, with roll-back or history kept by the kernel |
 | Failures | A typed value naming the cause, the faces, the points and a fix; results checked before they are returned | Error codes and status reports; checking a body is a call the application chooses to make |
 | Kinds of body | Closed manifold solids only | Also sheets, wires and, in another kernel, non-manifold and mixed-dimension bodies |
 | Platform | Kotlin common code: one source for the JVM and for Wasm in a browser | Native C or C++ libraries |
-| Breadth | The MVP's operations, many surface pairs and corner cases still gaps (plan §1) | Decades of coverage: lofts, general sweeps, variable blends, surfacing, healing, at industrial scale |
+| Breadth | The MVP's operations, many surface pairs and corner cases still gaps (plan §1) | Decades of coverage: guided lofts, general sweeps, variable blends, surfacing, healing, at industrial scale |
 
 What each row rests on:
 
@@ -714,7 +715,7 @@ What each row rests on:
   fitted to it.
 - **Blend surfaces.** `blend/` builds cylinders, cones, tori and spheres where the blend is one, and `Pipe`, `Ruled` and
   `SetbackPatch` elsewhere. None is fitted (§2, *Exact and approximate*).
-- **Decisions.** `exact/Predicates`, `exact/Coincidence.kt`, `exact/Conic.kt` and `exact/RulingContact.kt` (§3).
+- **Decisions.** `exact/Predicates` (§3); the exact definitions beside it are not called yet ([numbers.md](numbers.md)).
 - **Identity.** `FaceName` and `Face.origins` are set by each operation (§2, *Names*).
 - **Change.** No operation changes a `Body`. Results share unchanged entities by reference (§2, *Topology*).
 - **Failures.** Every operation returns an `Outcome`, and a returned body has passed `BodyCheck` (§4, §7). Each of
@@ -784,6 +785,6 @@ is a bug with a fix plan in the backlog, never an accepted limitation (§7).
   through the point itself, and one 0.001 mm or more beside it, is made. A box corner a billionth of a millimetre off
   the point is refused as a region that cannot be told.
 - **Surface pairs with no closed form and no successful trace** are refused as geometry with no intersection yet.
-- **Lofts, sweeps along arbitrary paths with twist, surfacing tools, and healing of solids loose by more than a micron**
+- **Lofts along guide curves, sweeps along arbitrary paths with twist, surfacing tools, and healing of solids loose by more than a micron**
   are not built.
 - **Meshes** as model geometry (scans, STL editing) are not in the kernel. They are planned after the MVP.

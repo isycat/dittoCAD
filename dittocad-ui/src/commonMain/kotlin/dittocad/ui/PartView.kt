@@ -51,7 +51,6 @@ import dittocad.viewport.SceneBody
 import dittocad.viewport.Smoothing
 import dittocad.viewport.TangentEdges
 import dittocad.viewport.fromWorld
-import dittocad.viewport.keeping
 import dittocad.viewport.withOwn
 import kotlin.math.abs
 import kotlin.math.max
@@ -166,6 +165,14 @@ class PartView(internal val session: Session) {
 
     // The marks of the other parts' faces as last made, kept while they are marked alike.
     internal val marksKept = MarksKept()
+
+    // The faces of the part's own bodies, hidden or not, by their makers, as last asked: held for the next step to go on
+    // from, as what is shown is asked of another scene where any is hidden.
+    internal var ownMade: MadeFaces? = null
+
+    // The faces the open context acts on, and those a feature picked changed in place, as last found.
+    internal val contextKept = KeptFaces()
+    internal val changedKept = KeptFaces()
 
     /** How many times the pointer's place has been looked up under it, hovering: once a frame at most, however fast it reports. */
     internal var hoverPicks = 0
@@ -296,7 +303,7 @@ class PartView(internal val session: Session) {
         private set
 
     // The part opened, placed so for its scene, looked at whole: drawn again unmoved until either changes.
-    private var ownDrawn: Triple<Scene, Transform, List<SceneBody>>? = null
+    private var ownDrawn: PlacedAhead? = null
 
     /**
      * Meshes of other parts moved to where they stand for the view, over its life, here or with the evaluation that
@@ -306,10 +313,9 @@ class PartView(internal val session: Session) {
         private set
 
     private fun drawingOf(toolShown: FeatureId?): Drawing {
-        val drawnOwn = session.sceneFor(editing.takeIf { inPart }, operation.takeIf { inPart }, toolShown, under = peeksUnder)
-        // Most scenes show no tool: their bodies are the part's own as they are, never listed again.
-        val (tools, ownBodies) = drawnOwn.bodies.takeIf { all -> all.any { toolOf(it.id) != null } }?.partition { toolOf(it.id) != null }
-            ?: (emptyList<SceneBody>() to drawnOwn.bodies)
+        val drawnOwn = session.sceneFor(editing.takeIf { inPart }, operation.takeIf { inPart }, under = peeksUnder)
+        val ownBodies = drawnOwn.bodies
+        val tools = listOfNotNull(toolShown?.let(session::toolDrawn))
         // Outside a part's editing context its volumes take the part's own colour (regression case 511), and stand where
         // the part does, moved from where the view stands: as the engine placed them with the evaluation where it
         // placed them so, else here, once for the scene and the place, as the other parts are.
@@ -317,8 +323,8 @@ class PartView(internal val session: Session) {
         val own = when {
             !inPart -> ownPlacedAt(drawnOwn, ownBodies, placedOwn)
             // Opened, while the others are placed for it the view stands where it stood: the part opened is drawn there.
-            placedOwn != Transform.IDENTITY -> ownBodies.map { it.movedBy(placedOwn).also { meshesMoved++ } }
-            else -> ownBodies
+            placedOwn != Transform.IDENTITY -> SceneBodies(ownBodies.map { it.movedBy(placedOwn).also { meshesMoved++ } })
+            else -> drawnOwn.found
         }
         // The other parts stand where the assembly places them, wherever the view stands: the view's frame carries them
         // as they are drawn ([Scene.afterSeen]), so a part opened or left places none of them again (PERF-67).
@@ -340,24 +346,25 @@ class PartView(internal val session: Session) {
         }
         // The other parts' volumes drawn after the part's own as found for the drawing before, where nothing is hidden and
         // no tool shown: a step of one part's edit finds where its own volumes' faces stand alone.
-        val joined = if (own === drawnOwn.bodies && drawnOwn.after.bodies.isEmpty()) {
-            Scene(drawnOwn.found, after, seen, aside)
-        } else {
-            Scene(own, after, seen, aside)
-        }
+        val joined = Scene(own, after, seen, aside)
         val scene = if (hidden.isEmpty() && shownTools.isEmpty()) {
             joined
         } else {
-            joined.keeping { BodyId(it.id) !in hidden }.let { kept -> kept.withOwn(kept.own + shownTools) }
+            (if (hidden.isEmpty()) joined else hiddenApart.of(joined, hidden.mapTo(HashSet()) { it.value })).withTools(shownTools)
         }
         // Hidden bodies kept: what selection groups are found in, as hiding a body never takes it out of a group.
         val whole = when {
             hidden.isEmpty() -> scene
             shownTools.isEmpty() -> joined
-            else -> joined.withOwn(joined.own + shownTools)
+            else -> joined.withTools(shownTools)
         }
-        return Drawing(scene, joined.bodies, others.sorted, own, session.seenAs, shownTools, whole)
+        return Drawing(scene, joined, others.sorted, session.seenAs, shownTools, whole)
     }
+
+    private fun Scene.withTools(tools: List<SceneBody>): Scene = if (tools.isEmpty()) this else withOwn(found.then(tools))
+
+    // The scene drawn last less what is hidden in it.
+    private val hiddenApart = HiddenApart()
 
     // The other parts as last drawn, carried on to a drawing where only some changed since.
     private var othersKept: OthersKept? = null
@@ -476,16 +483,24 @@ class PartView(internal val session: Session) {
     }
 
     // The part opened's volumes, [bodies] of [drawn], looked at whole and placed at [placed].
-    private fun ownPlacedAt(drawn: Scene, bodies: List<SceneBody>, placed: Transform): List<SceneBody> = when {
+    private fun ownPlacedAt(drawn: Scene, bodies: List<SceneBody>, placed: Transform): SceneBodies {
+        val unmoved = placed == Transform.IDENTITY
         // Drawn as they are where each already is in the part's own colour: listed again only where one is not.
-        placed == Transform.IDENTITY -> bodies.takeIf { all -> all.any { session.painting.outsideContext(it) !== it } }
-            ?.map(session.painting::outsideContext) ?: bodies
-        drawn === session.scene -> ownDrawn?.takeIf { (scene, at, _) -> scene === drawn && at == placed }?.third
-            ?: (
-                session.placedAhead(session.seenAs, drawn, placed, own = true)?.also { meshesMoved += it.moved }?.bodies
-                    ?: bodies.map { session.painting.outsideContext(it).movedBy(placed).also { meshesMoved++ } }
-                ).also { ownDrawn = Triple(drawn, placed, it) }
-        else -> bodies.map { session.painting.outsideContext(it).movedBy(placed) }
+        if (unmoved && bodies.none { session.painting.outsideContext(it) !== it }) {
+            return if (bodies === drawn.found.bodies) drawn.found else SceneBodies(bodies)
+        }
+        val place = { body: SceneBody -> session.painting.outsideContext(body).let { if (unmoved) it else it.movedBy(placed) } }
+        return if (drawn === session.scene) ownPlacedAgain(drawn, placed, place) else SceneBodies(bodies.map(place))
+    }
+
+    // The part opened's scene [drawn] placed by [place] at [placed]: by the engine with the evaluation, else here, only
+    // what an edit made anew since the drawing before.
+    private fun ownPlacedAgain(drawn: Scene, placed: Transform, place: (SceneBody) -> SceneBody): SceneBodies {
+        val last = ownDrawn
+        if (last != null && last.scene === drawn && last.at == placed) return last.found
+        val made = session.placedAhead(session.seenAs, drawn, placed, own = true) ?: placedAgain(drawn, placed, last, place)
+        if (placed != Transform.IDENTITY) meshesMoved += made.moved
+        return made.also { ownDrawn = it }.found
     }
 
     /** The scene as the viewport draws it: every part, the element being edited in its place, and every body not hidden. */
@@ -535,24 +550,30 @@ class PartView(internal val session: Session) {
         if (!inPart) {
             val within = assembly?.let { id -> session.document.partsWithin(id).mapTo(HashSet()) { it.id } }
             val drawing = drawing
-            return PicksReach.ofBodies { body -> !colliding(body) && (within == null || drawing.partOf(body) in within) }
+            return PicksReach.ofBodies(listOf(session.seenAs, within)) { body ->
+                !colliding(body) && (within == null || drawing.partOf(body) in within)
+            }
         }
         val (drawing, part, editing) = Triple(drawing, session.part, editing)
         // A context reaches every body its feature could take where it is, for a click to add it or take it away
         // (report 285): an operation's targets, a blend's edges, faces and volumes, a repeat's source.
-        val inOperation = operation?.let { open ->
-            val bodies = session.evaluation.featureBodies[open].orEmpty()
-            val takes = session.definitionOf(open)?.let(::takesBodies) == true
-            { face: FaceKey -> BodyId(face.body) in bodies || (takes && part.reaches(face, editing)) }
-        }
+        val open = operation
+        val bodies = open?.let { session.evaluation.featureBodies[it] }.orEmpty().keys
+        val takes = open == null || session.definitionOf(open)?.let(::takesBodies) == true
+        // What is in the element edited, found once, not for each face.
+        val inside = editing?.let(part::within)
         val ofBody = { body: String ->
             when {
                 drawing.ofAnother(body) -> false
-                toolOf(body) != null -> true
-                else -> null
+                toolOf(body) != null || BodyId(body) in bodies -> true
+                !takes -> false
+                else -> true.takeIf { inside == null }
             }
         }
-        return PicksReach(ofBody) { face -> inOperation?.invoke(face) ?: part.reaches(face, editing) }
+        val answers = listOf(open, bodies.toSet(), takes, inside?.let { Composed(part) }, inside)
+        return PicksReach(ofBody, answers) { face ->
+            part.featureOrNull(makerOf(face))?.element.let { it != null && it in inside.orEmpty() }
+        }
     }
 
     /** Whether the tool open is being ended by [Session.leaveTool], so what ending it does does not end it again. */
@@ -1088,28 +1109,6 @@ class PartView(internal val session: Session) {
         session.hiding = Hiding()
     }
 
-    /** Every body of the part being edited there is to draw, hidden or not. */
-    internal val drawnBodies: Set<BodyId> by derivedStateOf { drawing.own.mapTo(HashSet()) { BodyId(it.id) } }
-
-    /** Every body there is to draw, hidden or not, by each feature that made one of its faces. */
-    internal val bodiesByMaker: Map<FeatureId, Set<BodyId>> by derivedStateOf {
-        // Only the part being edited's own: another part's features share its ids (F1 in every imported part), and its
-        // bodies counted as this part's made one solid's eye hide the whole document (regression case 571). The others'
-        // are never read: each of 558 parts' bodies was put in a map at each result (2026-11-24).
-        val bodies = drawing.own
-        // Each body's makers read from its faces once for each mesh, so a change reads only the bodies it changed.
-        val makers = bodies.associate { body ->
-            body.mesh to
-                (makersOf[body.mesh] ?: MakersRead().also { read -> body.mesh.faces.forEach { read.placeOf(it.face.name) } }.makers.toSet())
-        }
-        makersOf = makers
-        bodies.flatMap { body -> makers.getValue(body.mesh).map { it to BodyId(body.id) } }
-            .groupBy({ it.first }, { it.second }).mapValues { it.value.toSet() }
-    }
-
-    // The makers of each body's faces, by its mesh, as the last drawing had them.
-    private var makersOf: Map<BodyMesh, Set<FeatureId>> = emptyMap()
-
     /**
      * The bodies [picked] touches: those of the picked faces, the picked body, or those a picked feature made or changed.
      * Bodies picked whole, or a part's or an assembly's, are the drawn bodies themselves, no face of them listed: the
@@ -1134,11 +1133,10 @@ class PartView(internal val session: Session) {
         if (operation?.let { open -> open !in session.part.featurePlaces } == true) operation = null
         if (sketch.feature?.let { open -> open !in session.part.featurePlaces } == true) sketch.open(null)
         val scene = shown
-        // Every body drawn, listed only where something hidden or picked by body asks: every part's, for nothing, at
-        // each step of a drag (the RC buggy's 642, 2026-11-20).
+        // Every body drawn, looked up and never listed: something hidden or picked by body asks at each step of a drag.
         val drawn = drawing
-        val bodies = lazy { drawn.every.mapTo(HashSet()) { BodyId(it.id) } }
-        if (hiding != Hiding()) hiding = hiding.within(bodies.value, session.evaluation.datums.keys)
+        val bodies = DrawnIds(drawn.parts)
+        if (hiding != Hiding()) hiding = hiding.within(bodies, session.evaluation.datums.keys)
         selection = stillThere(selection, scene, bodies)
         // Groups set in the context open follow what it draws, hidden bodies kept; one whose context is gone is the part's.
         val part = session.part
@@ -1154,15 +1152,15 @@ class PartView(internal val session: Session) {
     internal val context: EditContext get() = EditContext(inPart, editing, operation)
 
     // [picked] as an edit left it: picks found again in [scene], and anything else kept where it is still there.
-    private fun stillThere(picked: Selection, scene: Scene, bodies: Lazy<Set<BodyId>>): Selection = when (picked) {
+    private fun stillThere(picked: Selection, scene: Scene, bodies: Set<BodyId>): Selection = when (picked) {
         // Found in what the viewport looks up picks in for this scene, made once and kept: never made again for this.
         is Selection.Mixed -> foundAgain(picked.copy(datums = picked.datums.filter { it in session.evaluation.datums }), scene) {
             picks.pickablesOf(scene)
         }
         is Selection.Faces, is Selection.Edges, is Selection.Vertices ->
             foundAgain(picked, scene) { picks.pickablesOf(scene) }
-        is Selection.Body -> if (picked.id in bodies.value) picked else Selection.Empty
-        is Selection.Bodies -> picked.ids.filter { it in bodies.value }.let { kept ->
+        is Selection.Body -> if (picked.id in bodies) picked else Selection.Empty
+        is Selection.Bodies -> picked.ids.filter { it in bodies }.let { kept ->
             when (kept.size) {
                 0 -> Selection.Empty
                 picked.ids.size -> picked
@@ -1229,20 +1227,28 @@ private const val HISTORY_STEPS = 50
  */
 class Drawing internal constructor(
     val scene: Scene,
-    val every: List<SceneBody>,
+    /** What is drawn of the parts, hidden or not, no tool volume with it. */
+    internal val parts: Scene,
     private val others: OthersSorted,
-    /** The bodies of the part being edited, hidden or not. */
-    internal val own: List<SceneBody>,
     private val active: PartId,
     /** The tool volume of an operation shown: painted see-through, and picked like any body. */
     val tools: List<SceneBody> = emptyList(),
     /** [scene] with the hidden bodies in it as well. */
     val whole: Scene = scene,
 ) {
+    /** Every part's bodies, hidden or not. */
+    val every: List<SceneBody> get() = parts.bodies
+
+    /** The bodies of the part being edited, hidden or not. */
+    internal val own: List<SceneBody> get() = parts.own
+
+    /** [own], as found, alone. */
+    internal val ownAlone: Scene by lazy { Scene(parts.found, SceneBodies.NONE) }
+
     /** Whether the body [body] of the scene is painted see-through: a tool volume. */
     fun seeThrough(body: String): Boolean = body in toolIds
 
-    private val toolIds: Set<String> by lazy { tools.mapTo(HashSet()) { it.id } }
+    internal val toolIds: Set<String> by lazy { tools.mapTo(HashSet()) { it.id } }
 
     /** The part the body [body] of the scene is of. */
     fun partOf(body: String): PartId {

@@ -81,6 +81,7 @@ private val WORDS: Map<String, (Strings) -> String> = mapOf(
     "sketch.cut" to { it.wordsSketchCut() },
     "sketch.revolve" to { it.wordsSketchRevolve() },
     "sketch.sweep" to { it.wordsSketchSweep() },
+    "sketch.loft" to { it.wordsSketchLoft() },
     "sketch.construction" to { it.wordsSketchConstruction() },
     "sketch.offset" to { it.wordsSketchOffset() },
     "sketch.unlink-curves" to { it.wordsSketchUnlinkCurves() },

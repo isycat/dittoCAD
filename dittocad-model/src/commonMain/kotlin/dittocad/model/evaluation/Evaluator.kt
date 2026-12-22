@@ -32,6 +32,7 @@ import dittocad.kernel.check.MassProperties
 import dittocad.kernel.check.area
 import dittocad.kernel.construct.Axis2
 import dittocad.kernel.construct.Heals
+import dittocad.kernel.construct.LoftSection
 import dittocad.kernel.construct.OutwardShells
 import dittocad.kernel.construct.Prisms
 import dittocad.kernel.construct.Profile
@@ -60,6 +61,7 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.EdgeChains
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.facesAnsweringAny
 import dittocad.kernel.topology.keptOrCarried
 import dittocad.kernel.topology.renamed
@@ -89,6 +91,7 @@ import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Link
+import dittocad.model.document.LoftFeature
 import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.Parameter
@@ -833,6 +836,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             }
             is MirrorFeature -> (definition.plane as? PlaneReference.Construction)?.let { "${datums[it.feature]}" }
             is PlaneCutFeature -> (definition.plane as? PlaneReference.Construction)?.let { "${datums[it.feature]}" }
+            is DraftFeature -> (definition.plane as? PlaneReference.Construction)?.let { "${datums[it.feature]}" }
             // A cutting plane splits where it lies.
             is ConstructionFeature -> "${datums[feature.id]}"
             else -> null
@@ -1590,8 +1594,8 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
 
         private fun computed(): Computed = when (val definition = feature.definition) {
             is CodeFeature -> runScript(definition)
-            // A distance of 0 is where its tool starts, before it is dragged or typed: it makes and changes nothing, and
-            // is no failure (owner, 2026-11-20).
+            // A distance or angle of 0 is where its tool starts, before it is dragged or typed: it makes and changes
+            // nothing, and is no failure.
             is ExtrudeFeature -> if (definition.runs0(::length)) nothingOf(definition, linkable, run.part) else extrude(definition)
             is SketchFeature -> error("a sketch is solved before features apply, never as one")
             // Faces moved, deleted, held or hollowed where each solid stands: what a size decides no rigid motion changes.
@@ -1611,9 +1615,10 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 modifiedVolumes(bodies.carrying(run.part.deletedFaces(definition, bodies.standing, tolerance) { throw FeatureFailure(it) }))
             is BlendFeature -> blend(definition)
             is ShellFeature -> shelled(definition, bodies, named, parameters)
-            is DraftFeature -> drafted(definition, bodies, parameters, place)
+            is DraftFeature -> drafted(definition, bodies, parameters, turning.neutralOf(definition, linkable))
             is RevolveFeature -> revolve(definition)
             is SweepFeature -> sweep(definition)
+            is LoftFeature -> loft(definition)
             is PatternFeature -> pattern(definition)
             is MirrorFeature -> mirror(definition)
             is PlaneCutFeature -> planeCut(definition)
@@ -1854,7 +1859,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
          * them, or where they cannot be made together: then each row is made on its own, in turn.
          */
         private fun connected(id: BodyId, body: Body, own: List<Edge>, radius: Double): Body? {
-            if (!joinable(feature)) return null
+            if (!joinable(feature) || radius == 0.0) return null
             val waiting = joining.filter { other -> body.faces.none { it.name.value.startsWith("${other.id.value}[") } }
                 .mapNotNull { other ->
                     blendedEdges(other.definition as BlendFeature, id, body).takeIf { it.isNotEmpty() }?.let {
@@ -1867,15 +1872,14 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 val reached = ends(found.flatMap { it.second })
                 found +
                     waiting.filter { (other, edges) ->
-                        found.none { it.first === other } &&
-                            edges.any { it.startVertex in reached || it.endVertex in reached }
+                        found.none { it.first === other } && meets(other, edges, reached)
                     }
             }.zipWithNext().first { (before, after) -> before.size == after.size }.first
             if (group.size == 1) return null
             val radii = LinkedHashMap<Edge, Double>()
             val owner = LinkedHashMap<Edge, Feature>()
             group.forEach { (row, edges) ->
-                val size = if (row === feature) radius else length((row.definition as BlendFeature).size, "radius")
+                val size = if (row === feature) radius else radiusOf(row)
                 edges.filter { it !in radii }.forEach {
                     radii[it] = size
                     owner[it] = row
@@ -1895,6 +1899,12 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 }
             }
         }
+
+        private fun radiusOf(row: Feature): Double = length((row.definition as BlendFeature).size, "radius")
+
+        /** Whether fillet row [row], of [edges], comes to a corner in [reached]: one of radius 0 rounds nothing there. */
+        private fun meets(row: Feature, edges: List<Edge>, reached: Set<Vertex>): Boolean =
+            edges.any { it.startVertex in reached || it.endVertex in reached } && radiusOf(row) != 0.0
 
         /**
          * Copies of what feature [definition]'s source made or acted with, moved by each step of its placement, made
@@ -2144,21 +2154,22 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         private fun revolve(definition: RevolveFeature): Computed {
             val (regions, frame, axis) = turned(definition)
             val angle = angle(definition.angle, "angle")
-            if (angle <= 0.0 || angle > Repeats.FULL_TURN + tolerance.angular) {
+            val (point, direction) = axis
+            // Where its turn handle reads it: the axis in the model, a point on it and its direction.
+            val turn = frame.toWorld(Vec3(point.x, point.y, 0.0)) to (frame.x * direction.x + frame.y * direction.y).normalized()
+            if (angle == 0.0) return NOTHING_MADE.ending(FeatureOutcome.Done(modified = emptyList(), turn = turn))
+            if (angle < 0.0 || angle > Repeats.FULL_TURN + tolerance.angular) {
                 throw FeatureFailure(
                     Problem(
-                        "the angle '${definition.angle}' turns it ${if (angle <= 0.0) "no way" else "past a full turn"}",
+                        "the angle '${definition.angle}' turns it ${if (angle < 0.0) "no way" else "past a full turn"}",
                         remedy = "turn it by more than nothing and at most a full turn, 360 deg",
                     ),
                 )
             }
-            val (point, direction) = axis
             val made = made(
                 definition.operation,
                 revolved(named, regions, frame, Axis2(point, direction), min(angle, Repeats.FULL_TURN)),
             )
-            // Where its turn handle reads it: the axis in the model, a point on it and its direction.
-            val turn = frame.toWorld(Vec3(point.x, point.y, 0.0)) to (frame.x * direction.x + frame.y * direction.y).normalized()
             val done = made.outcome as? FeatureOutcome.Done ?: return made
             return made.ending(done.copy(turn = turn))
         }
@@ -2186,6 +2197,46 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             // How long the whole path is, for its portion handle to read a drag along it as a share of it.
             val done = made.outcome as? FeatureOutcome.Done ?: return made
             return made.ending(done.copy(path = whole.length))
+        }
+
+        /** One solid through a loft's profiles in their order, made, cut, added or intersected as its operation says. */
+        private fun loft(definition: LoftFeature): Computed {
+            if (!LoftFeature.runsThrough(definition.profiles.size)) {
+                throw FeatureFailure(
+                    Problem(
+                        "a loft runs through two profiles or more",
+                        remedy = "pick another sketch region or flat face for it to run through",
+                    ),
+                )
+            }
+            val profiles = definition.profiles.mapIndexed { index, profile ->
+                val (regions, frame) = regionsIn(profile, "a loft joins", "join")
+                val region = regions.singleOrNull() ?: throw FeatureFailure(
+                    Problem(
+                        "profile ${index + 1} of the loft has ${regions.size} regions, and it runs through one at each profile",
+                        remedy = "pick one region there",
+                    ),
+                )
+                region to frame
+            }
+            holesMatching(profiles.map { (region, _) -> region.holes.size })
+            val sections = profiles.map { (region, frame) -> LoftSection.Planar(region, frame) }
+            val made = made(definition.operation, kernel(Solids.loft(sections, named, tolerance = tolerance)))
+            val done = made.outcome as? FeatureOutcome.Done ?: return made
+            return made.ending(done.copy(profiles = profiles.map { (region, frame) -> frozen(listOf(frame to region)) }))
+        }
+
+        /** Refuses a loft whose profiles have not the same number of [holes]: a hole runs the whole way through. */
+        private fun holesMatching(holes: List<Int>) {
+            val other = holes.indexOfFirst { it != holes.first() }
+            if (other < 0) return
+            throw FeatureFailure(
+                Problem(
+                    "profile 1 of the loft has ${holes.first()} holes and profile ${other + 1} has ${holes[other]}, " +
+                        "and a hole runs the whole way through",
+                    remedy = "give each profile the same number of holes",
+                ),
+            )
         }
 
         /** The regions [definition] turns, the plane they are drawn in, and its axis there: a sketch's, or a frozen outline's. */
@@ -2413,12 +2464,9 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         return modifiedVolumes(results.standingAs(chosen))
     }
 
-    /** The bodies among [bodies] that [definition]'s faces lie on, those faces drafted. */
-    private fun drafted(definition: DraftFeature, bodies: Watched, parameters: Map<String, Quantity>, at: Transform): Computed {
+    /** The bodies among [bodies] that [definition]'s faces lie on, those faces drafted about [neutral], pulled along its normal. */
+    private fun drafted(definition: DraftFeature, bodies: Watched, parameters: Map<String, Quantity>, neutral: Frame): Computed {
         val angle = measured(definition.angle, "angle", Dimension.ANGLE, parameters)
-        val (x, y, z) = definition.origin.zip(AXIS_NAMES) { expression, axis -> measuredLength(expression, "origin $axis", parameters) }
-        val plane = frameOn(definition.plane, Vec3(x, y, z)).transformed(at)
-        val neutral = if (definition.flipped) Frame(plane.origin, plane.x, -plane.y) else plane
         val named = definition.faces.map { FaceName(it.value) }
         val drafted = { body: Body ->
             body.faces.filter { face -> named.any { it == face.name || it in face.origins } }.map { it.name }.toSet()
@@ -2428,11 +2476,9 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             throw FeatureFailure(Problem("none of the faces it drafts is there", remedy = "pick faces the part has"))
         }
         // The neutral plane, read in the part, carried to where each solid stands: its pull direction carried as a
-        // direction is, so a mirror image tapers as its source does, mirrored. A neutral face is read on the solid
-        // itself, as it stands there.
+        // direction is, so a mirror image tapers as its source does, mirrored.
         val results = drafting.mapValues { (_, volume) ->
-            val plane = definition.neutral?.let { neutralOn(volume.solid, it, definition.flipped) } ?: volume.standingPlane(neutral)
-            kernel(Shells.draft(volume.solid, drafted(volume.solid), angle, plane, tolerance))
+            kernel(Shells.draft(volume.solid, drafted(volume.solid), angle, volume.standingPlane(neutral), tolerance))
         }
         return modifiedVolumes(results.standingAs(drafting))
     }
@@ -4272,6 +4318,7 @@ private fun applyRimBlend(
     val (id, volume) = entry
     val (named, tolerance) = context
     val rim = volume.closed ?: return null
+    if (sizeAt(null).first == 0.0 && rim.appliesTo(volume.solid, id, definition)) return NOTHING_MADE
     val rounded = rim.rounded(volume.solid, id, definition, named) { sizeAt(null).first }
     return when {
         rounded != null -> modifiedVolumes(mapOf(id to volume.withSolid(rounded)))

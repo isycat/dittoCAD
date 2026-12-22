@@ -10,6 +10,7 @@ import dittocad.model.evaluation.solidRead
 import dittocad.viewport.InPart
 import dittocad.viewport.MeshPlacing
 import dittocad.viewport.Scene
+import dittocad.viewport.SceneBodies
 import dittocad.viewport.SceneBody
 
 /** How part [part] is drawn from where the view stands: placed where its joints put it, seen from [viewFrame]. */
@@ -54,22 +55,6 @@ internal data class SeenFrom(val frame: Transform, val seenAs: PartId, val activ
 internal fun Session.seenNow() = SeenFrom(viewFrame(), seenAs, active)
 
 /**
- * A part's volumes made as [scene], placed where [at] puts them: among the other parts where the assembly places them
- * ([placedAmongOthers]), or as the part opened drawn from where the view stands, its [own]. [moved] of their meshes moved
- * there.
- */
-internal class PlacedAhead(
-    val scene: Scene,
-    val at: Transform,
-    val bodies: List<SceneBody>,
-    val moved: Int,
-    /** Whether these are the part opened's own volumes, drawn as its own, not among the others. */
-    val own: Boolean = false,
-    /** The first of [bodies], those of the volumes [scene] drew as found before it ([SceneBodies.leadSharedWith]), placed. */
-    val lead: List<SceneBody> = emptyList(),
-)
-
-/**
  * The parts of [order], each's volumes in [parts] placed where [placements] put them ([placedAmongOthers]), on the
  * engine's thread: those placed so [before] and standing so still kept. The window, taking a large file's result in,
  * placed every part's in one frame. The part [seen] from, looked at whole from where the view stands ([ownPlaced]), is
@@ -101,7 +86,8 @@ internal fun placedAhead(
     // Looked at in its part, or whole from where it stands, the part opened is drawn where it is made.
     parts[active]?.let { result ->
         val at = ownPlaced(frame, placements[seenAs]) ?: return@let
-        all[seenAs] = placedAgain(result, at, before?.get(seenAs)?.takeIf { it.own }) { result.painting.outsideContext(it).movedBy(at) }
+        all[seenAs] =
+            placedAgain(result.scene, at, before?.get(seenAs)?.takeIf { it.own }) { result.painting.outsideContext(it).movedBy(at) }
     }
     return all
 }
@@ -131,34 +117,10 @@ private fun placedAheadAgain(
     if (active in changed || seenAs in changed) {
         changes[seenAs] = parts[active]?.let { result ->
             val at = ownPlaced(frame, placements[seenAs]) ?: return@let null
-            placedAgain(result, at, before[seenAs]?.takeIf { it.own }) { result.painting.outsideContext(it).movedBy(at) }
+            placedAgain(result.scene, at, before[seenAs]?.takeIf { it.own }) { result.painting.outsideContext(it).movedBy(at) }
         }
     }
     return before.edited(changes)
-}
-
-/**
- * [result]'s volumes placed by [place] where [at] puts them: as [before] placed them where it placed this scene so, else
- * those the scene draws first as found for the scene [before] placed carried on, and only those after them placed anew.
- */
-private fun placedAgain(result: Session.PartResult, at: Transform, before: PlacedAhead?, place: (SceneBody) -> SceneBody): PlacedAhead {
-    val was = before?.takeIf { it.at == at }
-    if (was != null && was.scene === result.scene) return was
-    // The volumes an edit left as they were, drawn first as found before, stand where they were placed for the
-    // scene before: only those after them are placed anew.
-    val own = result.scene.own
-    val shared = was?.let { result.scene.found.sharedWith(it.scene.found) }
-    val count = shared?.count ?: 0
-    val kept = when {
-        count == 0 -> own.subList(0, 0).map(place)
-        was?.lead?.size == count -> was.lead
-        else -> was?.bodies?.subList(0, count)?.toList().orEmpty()
-    }
-    // Those an edit made anew in their places are placed anew in them: no other.
-    val lead =
-        shared?.differing?.takeIf { it.isNotEmpty() }?.let { places -> patchedList(kept, places.associateWith { place(own[it]) }) } ?: kept
-    val after = own.subList(lead.size, own.size).map(place)
-    return PlacedAhead(result.scene, at, if (lead.isEmpty()) after else JoinedList(lead, after), after.size, own = true, lead = lead)
 }
 
 /**
@@ -170,7 +132,7 @@ private fun placedOther(part: PartId, result: Session.PartResult, placement: Tra
     val at = placement ?: Transform.IDENTITY
     if (was != null && was.at == at) return was
     var moved = 0
-    return PlacedAhead(result.scene, at, placedAmongOthers(part, result, at) { moved++ }, moved)
+    return PlacedAhead(result.scene, at, SceneBodies(placedAmongOthers(part, result, at) { moved++ }), moved)
 }
 
 /** Part [part]'s volumes placed by the last evaluation of [scene] where [at] puts them, if it placed them so; null else. */

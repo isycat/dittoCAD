@@ -161,8 +161,9 @@ private class Rename(private val from: String, private val to: String, private v
         is MirrorFeature -> definition.copy(plane = plane(definition.plane))
         is RevolveFeature -> definition.copy(profile = profile(definition.profile), angle = maths(definition.angle))
         is SweepFeature -> definition.copy(profile = profile(definition.profile))
+        is LoftFeature -> definition.copy(profiles = definition.profiles.map(::profile))
         is ShellFeature -> definition.copy(thickness = maths(definition.thickness))
-        is DraftFeature -> definition.copy(angle = maths(definition.angle), origin = all(definition.origin))
+        is DraftFeature -> definition.copy(angle = maths(definition.angle), plane = plane(definition.plane))
         is BlendFeature -> definition.copy(
             size = maths(definition.size),
             second = maths(definition.second),

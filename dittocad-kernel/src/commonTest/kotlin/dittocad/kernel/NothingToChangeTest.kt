@@ -1,0 +1,163 @@
+package dittocad.kernel
+
+import dittocad.kernel.blend.Blends
+import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.construct.Axis2
+import dittocad.kernel.construct.Profile
+import dittocad.kernel.construct.Shells
+import dittocad.kernel.construct.Solids
+import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.FaceName
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+/**
+ * An edit whose right answer is the body as it is hands that body back, and no failure: a blend of size 0 or of edges
+ * with no corner, a draft of no angle, a shell whose walls fill the body. One with something to change is made or
+ * refused, never handed back unchanged.
+ */
+class NothingToChangeTest {
+    private val block = box(40.0, 30.0, 20.0)
+
+    /** The block with a half round on one end, flush with its long sides: two edges where they meet with no corner. */
+    private val rounded = Solids.extrude(
+        Profile.polygon(listOf(Vec2(0.0, 0.0), Vec2(40.0, 0.0), Vec2(40.0, 30.0), Vec2(0.0, 30.0))),
+        Frame.WORLD,
+        20.0,
+        "b",
+    ).orThrow().let { Booleans.union(it, cylinder(15.0, 20.0, Frame(Vec3(40.0, 15.0, 0.0), Vec3.X, Vec3.Y))).orThrow() }
+
+    private fun upright(edge: Edge) = abs(edge.startVertex.position.z - edge.endVertex.position.z) > 1.0
+
+    private fun smooth(body: Body): List<Edge> = Blends.sharp(body, body.edges).toSet().let { sharp -> body.edges.filter { it !in sharp } }
+
+    private fun corner(body: Body): Edge = body.edges.first { upright(it) && it.midpoint.x < 1e-9 }
+
+    @Test
+    fun aBlendOfSize0IsTheBodyAsItIs() {
+        val edges = listOf(corner(block))
+        assertSame(block, Blends.filletMade(block, edges, 0.0, "f").orThrow())
+        assertSame(block, Blends.chamfer(block, edges, 0.0, "f").orThrow())
+        assertSame(block, Blends.chamfer(block, edges, 0.0, "f", second = 3.0).orThrow())
+        assertIs<Outcome.Failed>(Blends.filletMade(block, edges, -1.0, "f"))
+        assertIs<Outcome.Failed>(Blends.chamfer(block, edges, -1.0, "f"))
+    }
+
+    @Test
+    fun aChamferOfSmoothEdgesAloneIsTheBodyAsItIsAndOfOthersWithThemCutsTheOthers() {
+        val smooth = smooth(rounded)
+        assertEquals(2, smooth.size, "the lines where the round end meets the sides")
+        assertSame(rounded, Blends.chamfer(rounded, smooth, 1.0, "c").orThrow())
+        val alone = checkedProperties(Blends.chamfer(rounded, listOf(corner(rounded)), 1.0, "c").orThrow()).volume
+        val with = checkedProperties(Blends.chamfer(rounded, smooth + corner(rounded), 1.0, "c").orThrow()).volume
+        assertEquals(checkedProperties(rounded).volume - 10.0, alone, 1e-6)
+        assertEquals(alone, with, 1e-9)
+    }
+
+    @Test
+    fun aFilletWhereNoRoundRunsIsTheBodyAsItIsAndOfOthersWithItRoundsTheOthers() {
+        val arch = arched()
+        val smooth = smooth(arch)
+        assertTrue(smooth.isNotEmpty())
+        assertSame(arch, Blends.filletMade(arch, smooth, 1.0, "f").orThrow())
+        assertIs<Outcome.Failed>(Blends.fillet(arch, smooth, 1.0, "f"), "a construction that needs the round is told there is none")
+        val sharp = arch.edges.first { upright(it) && it !in smooth }
+        val alone = checkedProperties(Blends.filletMade(arch, listOf(sharp), 1.0, "f").orThrow()).volume
+        val with = checkedProperties(Blends.filletMade(arch, smooth + sharp, 1.0, "f").orThrow()).volume
+        assertTrue(alone < checkedProperties(arch).volume - 1.0, "the sharp edge is rounded")
+        assertEquals(alone, with, 1e-9)
+    }
+
+    /** A rod of radius 10 lying over a block as wide as it: its sides fall straight into the block's. */
+    private fun arched(): Body {
+        val base = box(20.0, 10.0, HIGH)
+        val rod = Solids.extrude(
+            Profile.circle(10.0, Vec2(10.0, HIGH)),
+            Frame(Vec3(0.0, 10.0, 0.0), Vec3.X, Vec3.Z),
+            10.0,
+            "rod",
+        ).orThrow()
+        return Booleans.union(base, rod).orThrow()
+    }
+
+    @Test
+    fun aFilletOfTheRadiusARoundHasKeepsIt() {
+        val once = Blends.fillet(block, listOf(corner(block)), 4.0, "f").orThrow()
+        val rail = smooth(once).first()
+        assertSame(once, Blends.filletMade(once, listOf(rail), 4.0, "g").orThrow())
+        val larger = checkedProperties(Blends.filletMade(once, listOf(rail), 6.0, "g").orThrow()).volume
+        assertEquals(24000.0 - (1 - PI / 4) * 36.0 * 20.0, larger, 1e-6, "another radius sizes the round anew")
+    }
+
+    @Test
+    fun aDraftOfNoAngleIsTheBodyAsItIs() {
+        val side = setOf(FaceName("box.side0"))
+        assertSame(block, Shells.draft(block, side, 0.0, Frame.WORLD).orThrow())
+        assertIs<Outcome.Failed>(Shells.draft(block, setOf(FaceName("box.none")), 0.0, Frame.WORLD))
+        assertIs<Outcome.Failed>(Shells.draft(block, side, -0.1, Frame.WORLD))
+    }
+
+    @Test
+    fun aShellWhoseWallsFillTheBodyIsTheBodyAsItIs() {
+        val plate = box(40.0, 30.0, 4.0)
+        val drilled = Booleans.subtract(plate, cylinder(5.0, 10.0, Frame(Vec3(20.0, 15.0, -3.0), Vec3.X, Vec3.Y))).orThrow()
+        val rod = cylinder(3.0, 30.0)
+        val softened = Blends.fillet(plate, plate.edges.filter(::upright), 6.0, "r").orThrow()
+        val upright = Frame(Vec3.ZERO, Vec3.X, Vec3.Z)
+        val axis = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
+        val ring = Solids.revolve(Profile.circle(1.5, Vec2(10.0, 0.0)), upright, axis, 2 * PI, "o").orThrow()
+        val flat = Profile.polygon(listOf(Vec2(8.0, 0.0), Vec2(12.0, 0.0), Vec2(12.0, 1.0), Vec2(8.0, 1.0)))
+        val washer = Solids.revolve(flat, upright, axis, 2 * PI, "w").orThrow()
+        val filled = listOf(
+            Triple(plate, 2.0, emptySet()),
+            Triple(plate, 3.0, emptySet()),
+            Triple(plate, 4.0, setOf("box.top")),
+            Triple(plate, 5.0, setOf("box.top")),
+            Triple(plate, 3.0, setOf("box.side0")),
+            Triple(drilled, 2.5, emptySet()),
+            Triple(drilled, 5.0, setOf("box.top")),
+            Triple(rod, 3.0, emptySet()),
+            Triple(rod, 4.0, setOf("cylinder.top")),
+            Triple(plate, 2.5, setOf("box.side0", "box.side1")),
+            Triple(softened, 2.5, emptySet()),
+            Triple(ring, 1.5, emptySet()),
+            Triple(ring, 2.0, emptySet()),
+            Triple(washer, 0.5, emptySet()),
+            Triple(washer, 0.6, setOf("w.side1")),
+        )
+        val wrong = filled.mapIndexedNotNull { index, (body, walls, open) ->
+            val made = Shells.shell(body, walls, open.map(::FaceName).toSet(), "s")
+            "$index: $made".takeIf { (made as? Outcome.Done)?.value !== body }
+        }
+        assertEquals(emptyList(), wrong)
+    }
+
+    @Test
+    fun aShellWithRoomForAHollowIsNeverHandedBackUnchanged() {
+        val step = Booleans.union(box(40.0, 30.0, 4.0), box(20.0, 30.0, 20.0, name = "tall")).orThrow()
+        listOf(
+            Triple(block, 9.9, emptySet<FaceName>()),
+            Triple(block, 2.0, setOf(FaceName("box.top"))),
+            Triple(step, 3.0, emptySet()),
+            Triple(step, 3.0, setOf(FaceName("box.side1"))),
+            Triple(cylinder(3.0, 30.0), 2.9, emptySet()),
+        ).forEach { (body, walls, open) ->
+            val made = Shells.shell(body, walls, open, "s")
+            assertTrue(checkedProperties(made.orThrow()).volume < checkedProperties(body).volume - 1e-6, "walls $walls, open $open")
+        }
+    }
+
+    private companion object {
+        const val HIGH = 12.0
+    }
+}

@@ -8,6 +8,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.model.document.Axis
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
+import dittocad.model.document.DraftFeature
 import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
@@ -26,8 +27,8 @@ import kotlin.math.abs
 internal fun FeatureDefinition.frozenCarried(move: Transform): FeatureDefinition = when (this) {
     is SketchFeature -> sketch.fixed?.let { copy(sketch = sketch.copy(fixed = it.carried(move))) } ?: this
     is ExtrudeFeature -> (extent as? Extent.UpToFixed)?.let { copy(extent = Extent.UpToFixed(it.plane.carried(move))) } ?: this
-    is MirrorFeature -> (plane as? PlaneReference.Fixed)?.let { copy(plane = PlaneReference.Fixed(it.plane.carried(move))) } ?: this
-    is PlaneCutFeature -> (plane as? PlaneReference.Fixed)?.let { copy(plane = PlaneReference.Fixed(it.plane.carried(move))) } ?: this
+    is MirrorFeature, is PlaneCutFeature, is DraftFeature ->
+        (planeHeld as? PlaneReference.Fixed)?.let { reading(PlaneReference.Fixed(it.plane.carried(move))) } ?: this
     is ConstructionFeature -> copy(datum = datum.carried(move))
     else -> this
 }

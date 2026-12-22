@@ -453,12 +453,21 @@ class Session(
             val depth = past.indexOfLast { it === newest } + 1
             if (newest != null && depth == 0) return result
             if (past.size > depth + 1) past = past.take(depth + 1)
+            // One after another they may come back to where they began: then they are no edit.
+            dropIfNothing(depth)
             return result
         }
 
         /** Makes every edit since there were [from] to undo one step, as a tool's work applied is. */
         internal fun since(from: Int) {
             if (past.size > from + 1) past = past.take(from + 1)
+            dropIfNothing(from)
+        }
+
+        /** Forgets the steps past the first [depth] where the document stands as it did before them: together they changed nothing. */
+        internal fun dropIfNothing(depth: Int) {
+            val began = past.getOrNull(depth) ?: return
+            if (began.document == document && began.hiding == view.hiding) forgetPast(depth)
         }
     }
 
@@ -472,10 +481,7 @@ class Session(
         }
         val start = gestureStart ?: return
         gestureStart = null
-        if (document != start) {
-            past = (past + Step(start, view.hiding)).takeLast(HISTORY)
-            future = emptyList()
-        }
+        if (document != start) step(Step(start, view.hiding))
         settle()
         resumeBehind()
     }
@@ -519,7 +525,7 @@ class Session(
             if (newest != null && depth == 0) return
             val began = past.getOrNull(depth)
             past = past.take(depth) + listOfNotNull(began?.takeIf { kept && start != document })
-            if (kept) return
+            if (kept && start != document) return
             future = redo
             if (start != document) show(start)
         }
@@ -539,6 +545,27 @@ class Session(
     internal var past: List<Step> by mutableStateOf(emptyList())
         private set
     private var future: List<Step> by mutableStateOf(emptyList())
+
+    // The last step that left nothing to redo, with what there was: a step that turns out to have changed nothing, or is
+    // taken back as if never made, gives it back.
+    private var cleared: Pair<Step, List<Step>>? = null
+
+    /** Adds [from], where the document stood before an edit, to what undo goes back to: nothing is left to redo. */
+    private fun step(from: Step) {
+        if (future.isNotEmpty()) cleared = from to future
+        past = (past + from).takeLast(HISTORY)
+        future = emptyList()
+    }
+
+    /** Takes the steps past the first [depth] out of the history, as if never made: what there was to redo before them is again. */
+    private fun forgetPast(depth: Int) {
+        val gone = past.drop(depth)
+        past = past.take(depth)
+        val (step, redo) = cleared ?: return
+        if (gone.none { it === step }) return
+        future = redo
+        cleared = null
+    }
 
     /** The history to undo, oldest first, and to redo, next first: each step a document and what was hidden in it. */
     internal var history: Pair<List<Pair<Document, Hiding>>, List<Pair<Document, Hiding>>>
@@ -667,6 +694,9 @@ class Session(
      */
     internal var making: JustMade? = null
 
+    /** What was applied as it was made while its evaluation was still to come: not kept where it changed nothing ([droppedMaking]). */
+    internal var applied: AppliedMaking? = null
+
     val canUndo: Boolean get() = past.isNotEmpty()
     val canRedo: Boolean get() = future.isNotEmpty()
 
@@ -722,9 +752,12 @@ class Session(
         if (dropDrag()) return
         val count = steps.coerceAtMost(past.size).takeIf { it > 0 } ?: return
         val back = past.takeLast(count)
-        future = (future + here + back.drop(1).reversed()).takeLast(HISTORY)
-        past = past.dropLast(count)
-        if (forget) future = future.dropLast(count)
+        if (forget) {
+            forgetPast(past.size - count)
+        } else {
+            future = (future + here + back.drop(1).reversed()).takeLast(HISTORY)
+            past = past.dropLast(count)
+        }
         go(back.first())
     }
 
@@ -774,8 +807,7 @@ class Session(
             if (next == view.hiding) return
             made = null
             making = null
-            past = (past + here).takeLast(HISTORY)
-            future = emptyList()
+            step(here)
             view.hiding = next
         }
 
@@ -791,16 +823,13 @@ class Session(
     /**
      * What [element] of [part] looks like while it is edited in place: its own result, before the features around it act
      * on it, with every body made outside it as the part has it. Null is the part itself. With [operation], what that
-     * operation changed as it left it; with [tool], that operation's tool volume too.
+     * operation changed as it left it.
      */
-    fun sceneFor(element: ElementId?, operation: FeatureId? = null, tool: FeatureId? = null, under: Boolean = false): Scene {
-        val scene = when {
-            operation != null && under -> resultOf(active).underOperation.getOrPut(operation) { underOperation(operation, ::sceneBody) }
-            operation != null -> resultOf(active).inOperation.getOrPut(operation) { inOperation(operation) }
-            element != null -> resultOf(active).inPlace.getOrPut(element) { inPlace(element) }
-            else -> scene
-        }
-        return tool?.let(::toolOf)?.let { Scene(scene.bodies + it) } ?: scene
+    fun sceneFor(element: ElementId?, operation: FeatureId? = null, under: Boolean = false): Scene = when {
+        operation != null && under -> resultOf(active).underOperation.getOrPut(operation) { underOperation(operation, ::sceneBody) }
+        operation != null -> resultOf(active).inOperation.getOrPut(operation) { inOperation(operation) }
+        element != null -> resultOf(active).inPlace.getOrPut(element) { inPlace(element) }
+        else -> scene
     }
 
     /**
@@ -813,33 +842,19 @@ class Session(
             scene.body(id.value)?.takeIf { volume.drawnBy(it) }
                 ?: sceneBody(id, volume)
         }
+        // Drawn in their places in the part's scene, where each has one there: nothing of the bodies around them is found again.
+        val anew = drawn.filter { scene.body(it.id) !== it }
+        if (anew.isEmpty()) return scene
+        scene.found.patched(anew)?.let { return Scene(it, SceneBodies.NONE) }
         val around = scene.bodies.filter { BodyId(it.id) !in own }
         return Scene(drawn + around)
     }
 
-    /**
-     * The tool volume of [feature], an operation of the part being edited, as the viewport draws it, under an id of its
-     * own ([TOOL]), as [toolBody] draws it; null where it has none.
-     */
-    private fun toolOf(feature: FeatureId): SceneBody? {
-        val tools = resultOf(active).tools
-        tools[feature]?.let { return it }
-        val body = evaluation.tools[feature] ?: return null
-        return toolBody(feature, body, meshOf(body).first).also { tools[feature] = it }
-    }
+    // The element edited in place, each step of its edit drawn from the last.
+    private val inPlace = InPlace(::sceneBody)
 
-    private fun inPlace(element: ElementId): Scene {
-        val inside = part.within(element)
-        val own = evaluation.elementBodies[element].orEmpty()
-        val around = scene.bodies.filter {
-            part.elementMaking(BodyId(it.id)) !in inside
-        }
-        val drawn = own.map { (id, volume) ->
-            scene.body(id.value)?.takeIf { volume.drawnBy(it) }
-                ?: sceneBody(id, volume)
-        }
-        return Scene(drawn + around)
-    }
+    private fun inPlace(element: ElementId): Scene =
+        Scene(inPlace.of(ElementMade(element, part, scene.found, evaluation.elementBodies[element].orEmpty())), SceneBodies.NONE)
 
     /** [volume], made with [id], as the view draws it in the part being edited: see [Painting]. */
     private fun sceneBody(id: BodyId, volume: Volume) = painting.sceneBody(id, volume, meshOf(volume.solid).first)
@@ -865,7 +880,7 @@ class Session(
         making = null
         made = null
         val before = past.lastOrNull() ?: return false
-        past = past.dropLast(1)
+        forgetPast(past.size - 1)
         view.select(just.from)
         show(before.document)
         if (!just.otherwise(problem)) view.refused = problem
@@ -905,26 +920,28 @@ class Session(
                 was.importChanged(next)
             }?.let { why -> return refuse(Problem(why, remedy = Language.spoken.changeItInTheDocumentIt())) }
         }
-        // Each part changed as it keeps its imports' values, found by the part it replaces, never by a map of every part.
-        val keptValues = changed.map { (was, next) -> next to was.keepingImportValues(next) }
-        val kept = if (refreshing || keptValues.all { (next, part) -> part === next }) {
-            proposed
-        } else {
-            keptValues.fold(proposed) { kept, (next, part) -> if (part === next) kept else kept.updatingPart(next.id) { part } }
-        }
+        val kept = if (refreshing) proposed else keepingImportValues(changed, proposed)
         // Every linked assembly holds what its source holds, so an edit of the source shows in each instance.
         val next = instancesFollowing(kept)
+        // Nothing of it is left once what is held stays as it was: no edit.
+        if (next !== proposed && next == document) return
         linkOffer = null
         // The value typed into what was just made, before anything else changed, is part of making it.
         val valuing = made === document && view.opening?.let { valuesOnly(it.feature, next) } == true
         made = null
         making = null
         if (gestureStart == null && !valuing) {
-            past = (past + here).takeLast(HISTORY)
-            future = emptyList()
+            step(here)
         }
         show(next)
     }
+
+    /** [proposed] with each part [changed] in it, given with what it was, keeping its imports' values. */
+    private fun keepingImportValues(changed: List<Pair<Part, Part>>, proposed: Document): Document =
+        // Found by the part it replaces, never by a map of every part.
+        changed.fold(proposed) { kept, (was, next) ->
+            was.keepingImportValues(next).let { part -> if (part === next) kept else kept.updatingPart(next.id) { part } }
+        }
 
     // The last document made to follow its instances: an edit that changes no more than what parts hold follows them as it did.
     private var followed: Document? = null
@@ -1000,6 +1017,8 @@ class Session(
         if (asked != revision) return shown(next, asked, result, dragging)
         // The numbers the engine solved links to are written as part of the edit shown: what they hold is where it shows.
         val solved = solvedIn(next, result).also { if (document === next) document = it }
+        // The links holding what the edit changed may have put it back where it stood: then it changed nothing.
+        if (solved !== next && document === solved && gestureStart == null) oneStep.dropIfNothing(past.size - 1)
         if (!followsLinks(result)) shown(solved, asked, result, dragging)
     }
 
@@ -1079,7 +1098,7 @@ class Session(
         if (!dragging) meshForPrintAhead(next)
         stopping = null
         if (!dragging && collisionSearch == null) atRest()
-        if (!refusedMaking()) {
+        if (!refusedMaking() && !droppedMaking()) {
             view.follow()
             release()
         }

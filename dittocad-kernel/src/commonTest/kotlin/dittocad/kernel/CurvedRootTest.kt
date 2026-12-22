@@ -254,7 +254,8 @@ class CurvedRootTest {
             assertTrue(result is Outcome.Failed)
             assertEquals(FailureKind.INVALID_INPUT, result.failure.kind)
         }
-        listOf(-radius, 0.0, Double.NaN, Double.POSITIVE_INFINITY).forEach { rejects(listOf(edge), it) }
+        assertSame(body, Blends.filletMade(body, listOf(edge), 0.0, "fillet", chain = true).orThrow(), "a radius of 0 rounds nothing")
+        listOf(-radius, Double.NaN, Double.POSITIVE_INFINITY).forEach { rejects(listOf(edge), it) }
         rejects(emptyList(), radius)
         rejects(listOf(foreign), radius)
     }

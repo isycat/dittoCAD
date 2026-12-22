@@ -9,6 +9,7 @@ import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.FeatureReference
+import dittocad.model.document.LoftFeature
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchFeature
@@ -36,7 +37,10 @@ fun Part.levelFor(definition: FeatureDefinition, asked: ElementId?, evaluation: 
     val drawn = (definition as? SketchFeature)?.sketch
     // An extrusion of a face builds on that face, as a sketch drawn on one does.
     val extruded = ((definition as? ExtrudeFeature)?.profile as? ProfileDefinition.Face)?.link
-    val onFaces = listOfNotNull(drawn?.face, drawn?.faceLink?.let { FaceReference(it.made) }, extruded?.let { FaceReference(it.made) })
+    // As does a loft on each face it runs through.
+    val lofted = (definition as? LoftFeature)?.faceLinksRead.orEmpty()
+    val onFaces = listOfNotNull(drawn?.face) +
+        (listOfNotNull(drawn?.faceLink, extruded) + lofted).map { FaceReference(it.made) }
     val faces = (definition.facesRead + definition.facesMoved + onFaces).map { baseOf(FaceName(it.value)) }.toSet()
     val named: Set<BodyId> = definition.bodiesRead.toSet() + targets?.include.orEmpty() + listOfNotNull(definition.repeatedBody) +
         evaluation.bodies.filterValues { volume -> volume.solid.faces.any { baseOf(it.name) in faces } }.keys

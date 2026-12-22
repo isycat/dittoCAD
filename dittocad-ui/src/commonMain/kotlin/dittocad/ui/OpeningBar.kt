@@ -34,8 +34,7 @@ fun OpeningBar(workspace: Workspace, modifier: Modifier = Modifier) {
     // Filled as far as it has ever been for this file: a count come late from one part never takes it back.
     val filled = remember(workspace.front) { BarFilled() }
     // Meshed, its model is still to be given to the GPU and shown: a second or so the first time, with nothing to see.
-    val front = workspace.front
-    val showing = front != null && workspace.modelDrawing is ModelSurface && !front.view.presented && front.view.shown.bodies.isNotEmpty()
+    val showing = workspace.drawsFirstPicture
     // Meshed for Print or Export mesh: said at once, the window never seeming to sit still (owner, 2026-12-02: Print froze).
     val meshing = workspace.files?.meshing
     val (name, stage) = when {

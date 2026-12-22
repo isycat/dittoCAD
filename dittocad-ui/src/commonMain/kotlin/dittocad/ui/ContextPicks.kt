@@ -3,19 +3,24 @@ package dittocad.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dittocad.kernel.mesh.FaceMesh
+import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BodyId
 import dittocad.model.document.EdgeReference
+import dittocad.model.document.FaceLink
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.LoftFeature
 import dittocad.model.document.PathReference
 import dittocad.model.document.TargetMode
 import dittocad.model.document.isOneOf
 import dittocad.model.evaluation.makerOf
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
+import dittocad.viewport.Scene
 
 /**
  * What a feature acts on, as a click in its edit context picks it (report 285): a blend's edges, faces and volumes, an
@@ -45,6 +50,9 @@ sealed interface Input {
 
     data class Region(val sketch: FeatureId, val region: String) : Input
 
+    /** A flat face a loft runs through. */
+    data class Profile(val face: FaceLink) : Input
+
     /** Where a solid drawn and swept stands: a flat face or a point clicked with its tool open (SK-06). */
     data class Place(val pick: Pick) : Input
 }
@@ -68,8 +76,9 @@ class Under(val pick: Pick?, val curve: SketchCurveKey? = null, val region: Inpu
 fun Session.inputAt(feature: FeatureId, under: Under): Input? {
     val definition = definitionOf(feature) ?: return null
     val input = under.curve?.takeIf { pathOf(feature) != null }?.let(Input::Curve)
-        ?: under.region?.takeIf { it.sketch == profileOf(definition)?.sketch }
+        ?: under.region?.takeIf { it.sketch in regionSketchesOf(definition) }
         ?: (definition as? BlendFeature)?.let { blendInputAt(feature, it, under.pick) }
+        ?: (definition as? LoftFeature)?.let { loftFaceAt(feature, it, under.pick) }
         ?: placeInputAt(feature, definition, under.pick)
         ?: faceInputAt(definition, under.pick)
         ?: repeatInputAt(feature, definition, under.pick)
@@ -104,13 +113,14 @@ fun Session.has(feature: FeatureId, input: Input): Boolean {
                 input.curve.curve in it.curves
         } ==
             true
-        is Input.Region -> definition?.let(::profileOf)?.let { it.sketch == input.sketch && input.region in regionsIn(it) } == true
+        is Input.Region -> definition != null && input.region in sweptRegions(definition, input.sketch)
+        is Input.Profile -> (definition as? LoftFeature)?.faceLinksRead.orEmpty().contains(input.face)
     }
 }
 
 /**
  * Adds [input] to what [feature] acts on, or takes it away where it has it, as one change. A blend's last edge, face or
- * volume can be taken out: nothing picked is a state the tool passes through (owner, 2026-11-20). A profile's last
+ * volume, and a loft's profiles, can be taken out: nothing picked is a state the tool passes through (owner, 2026-11-20). A profile's last
  * region or a path's last curve stays.
  */
 fun Session.toggleInput(feature: FeatureId, input: Input) {
@@ -129,7 +139,9 @@ internal fun Session.withInput(definition: FeatureDefinition, input: Input, on: 
     is Input.Edge, is Input.Edges, is Input.Volume -> (definition as? BlendFeature)?.let { toggled(it, input, on) }
     is Input.Face -> (definition as? BlendFeature)?.let { toggled(it, input, on) } ?: withFace(definition, input.face, on)
     is Input.Target -> definition.targets?.let { definition.withTargets(toggled(it, input.body, on)) }
-    is Input.Region -> profileOf(definition)?.let { profile -> withProfile(definition, toggled(profile, input.region, on)) }
+    is Input.Region -> (definition as? LoftFeature)?.let { withLoftRegion(it, input.sketch, input.region) }
+        ?: profileOf(definition)?.let { profile -> withProfile(definition, toggled(profile, input.region, on)) }
+    is Input.Profile -> (definition as? LoftFeature)?.let { withLoftFace(it, input, on) }
     is Input.Source -> withSource(definition, input)
     is Input.Curve, is Input.Chain, is Input.Place -> null
 }
@@ -156,25 +168,29 @@ private fun Session.contextFacesOf(): List<FaceKey> {
     val source = definition?.let(::sourceOf)
     // A blend's own faces from the scene's index of makers, which reads only the meshes new to the scene: each step of
     // its edit read every face's maker from its name (MiniSB, 2.5 MB over a chamfer's drag).
-    val made = blend?.let { MadeFaces.of(view.shown).of(feature).mapTo(HashSet()) { it.key } }.orEmpty()
-    // The part edited's own bodies' faces alone, body by body: another part's are none of its features', and every face
-    // of a large assembly was looked over at each step of the edit (the RC buggy's 642 parts, 2026-11-24).
-    return ownFacesOf(view.shown) { key ->
-        key.body in targets || key.body in volumes || key in made ||
-            faces.any { it in key.origins } || (source != null && isOf(source, key))
+    val made = blend?.let { MadeFaces.of(view.shown).of(feature).map { it.key } }.orEmpty()
+    // The part edited's own bodies' faces alone, asked body by body, and of each body once however many steps leave it as
+    // it was: another part's are none of its features'.
+    val shown = view.shown
+    val acted = view.contextKept.of(shown, listOf(targets, volumes, faces, source)) { body ->
+        val whole = body.id in targets || body.id in volumes
+        body.mesh.faces.facesThat { face ->
+            whole || faces.any { it in face.origins } || (source != null && isOf(source, FaceKey(body.id, face)))
+        }
     }
+    return if (made.isEmpty()) acted else shown.inOrder(acted + made)
 }
 
-/** The faces of [shown]'s bodies of the part edited, each body's once, that [marks]: never another part's. */
-private inline fun ownFacesOf(shown: dittocad.viewport.Scene, marks: (FaceKey) -> Boolean): List<FaceKey> {
-    val marked = ArrayList<FaceKey>()
-    val listed = HashSet<String>()
-    for (body in shown.bodies) {
-        if (ofAnotherPart(body.id) || !listed.add(body.id)) continue
-        for (key in shown.facesOf(body.id)) if (marks(key)) marked += key
-    }
-    return marked
+/** The places among these meshes of those of the faces that [holds] is true of. */
+internal inline fun List<FaceMesh>.facesThat(holds: (Face) -> Boolean): IntArray {
+    val places = ArrayList<Int>()
+    forEachIndexed { at, mesh -> if (holds(mesh.face)) places += at }
+    return places.toIntArray()
 }
+
+/** [faces] of this scene, each once, in its order. */
+private fun Scene.inOrder(faces: List<FaceKey>): List<FaceKey> =
+    faces.mapTo(ArrayList(faces.size)) { idOf(it) }.distinct().sorted().mapNotNull(::keyOf)
 
 /** [feature]'s definition, where the part has it. */
 internal fun Session.definitionOf(feature: FeatureId) = part.featureOrNull(feature)?.definition

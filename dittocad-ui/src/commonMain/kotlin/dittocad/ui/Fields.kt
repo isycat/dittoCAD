@@ -2,7 +2,6 @@ package dittocad.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -19,19 +18,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.Stable
-import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -44,9 +38,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -54,28 +45,17 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import com.isycat.compose.components.HoverTooltip
-import com.isycat.compose.components.outerShadow
 import dittocad.code.Checked
 import dittocad.code.ExactQuantity
 import dittocad.code.exactly
@@ -177,40 +157,20 @@ fun Field(
     )
 }
 
-/** [Field] for a value whose caret and selection matter, as [NumberField]'s do, its text drawn through [transformation]. */
+/** [Field] for a text whose caret and selection matter, as a parameter's name being typed. */
 @Composable
-fun Field(
-    value: TextFieldValue,
-    onValueChange: (TextFieldValue) -> Unit,
-    modifier: Modifier = Modifier,
-    look: FieldLook = FieldLook(),
-    transformation: VisualTransformation = VisualTransformation.None,
-    onTextLayout: (TextLayoutResult) -> Unit = {},
-    onTextPlaced: (LayoutCoordinates) -> Unit = {},
-) {
+fun Field(value: TextFieldValue, onValueChange: (TextFieldValue) -> Unit, modifier: Modifier = Modifier, look: FieldLook = FieldLook()) {
     val interaction = remember { MutableInteractionSource() }
-    val typing by interaction.collectIsFocusedAsState()
-    // A value is drawn in the one style every value has, in the room its box leaves it, never cut away (see [fitValue]).
-    var room by remember { mutableIntStateOf(0) }
-    val measurer = rememberTextMeasurer()
-    val style = look.style()
-    val places = Units.decimals
-    // The room is read where the shortening is worked out alone: the box resized as each step of a drag sets its value
-    // composes nothing, unless what it shows changes.
-    val shortened by remember(value.text, style, typing, look.atEnd, places) {
-        derivedStateOf { if (look.atEnd && !typing) fitValue(value.text, style, room, measurer, places) else null }
-    }
     BasicTextField(
         value,
         onValueChange = onValueChange,
-        textStyle = style,
+        textStyle = look.style(),
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
         singleLine = true,
         interactionSource = interaction,
-        visualTransformation = UnitStyling(shortened?.let(::ShownShort) ?: transformation),
-        onTextLayout = onTextLayout,
+        visualTransformation = UnitStyling(),
         modifier = modifier.hoverable(interaction).typingField(),
-        decorationBox = { inner -> FieldFrame(look, interaction, value.text.isEmpty(), inner, onTextPlaced) { room = it } },
+        decorationBox = { inner -> FieldFrame(look, interaction, value.text.isEmpty(), inner) },
     )
 }
 
@@ -251,7 +211,7 @@ class FieldLook(
 
 /** A field's frame round its text: filled, outlined under the pointer, in the accent while focused, in the error colour while invalid. */
 @Composable
-private fun FieldFrame(
+internal fun FieldFrame(
     look: FieldLook,
     interaction: MutableInteractionSource,
     empty: Boolean,
@@ -298,37 +258,6 @@ private fun FieldFrame(
     }
 }
 
-/** Goes to the parameter a name in a value box names, as Ctrl+click or Ctrl+Enter on it asks; false where it names none. */
-val LocalGoToParameter = staticCompositionLocalOf<(String) -> Boolean> { { false } }
-
-/** The names of the part's parameters, which a value shows as links to them. */
-val LocalParameterNames = compositionLocalOf<Set<String>> { emptySet() }
-
-/** A value's text with each name of one of [names] drawn as a link, in [colour] and underlined: Ctrl+click goes to it. */
-internal data class ParameterLinks(val names: Set<String>, val colour: Color, val lit: IntRange? = null) : VisualTransformation {
-    override fun filter(text: AnnotatedString): TransformedText {
-        val linked = AnnotatedString.Builder(text).apply {
-            NAME.findAll(text.text).filter { it.value in names }.forEach {
-                addStyle(SpanStyle(color = colour, textDecoration = TextDecoration.Underline), it.range.first, it.range.last + 1)
-            }
-            // The name under the pointer while Ctrl is held: what a click goes to.
-            lit?.takeIf { it.last < text.length }?.let {
-                addStyle(
-                    SpanStyle(background = colour.copy(alpha = LIT_NAME)),
-                    it.first,
-                    it.last + 1,
-                )
-            }
-        }.toAnnotatedString()
-        return TransformedText(linked, OffsetMapping.Identity)
-    }
-}
-
-/** The name the caret at [at] is in or touches in [text], or null where it is on none. */
-fun nameAt(text: String, at: Int): String? = NAME.findAll(text).firstOrNull { at in it.range.first..it.range.last + 1 }?.value
-
-internal val NAME = Regex("""[A-Za-z_][A-Za-z0-9_]*""")
-
 // Every field is this tall at least, with its text this far in from its sides.
 internal val FIELD_HEIGHT = 30.dp
 
@@ -370,8 +299,14 @@ fun NumberField(
 ) {
     val edit = rememberValueEdit(definition, degreeSigned(definition), check, onCommit, takesUnchanged)
     edit.onEntered = onEntered
-    val result = edit.result
-    val goTo = LocalGoToParameter.current
+    // What is said of the value, and no more of it: a value set anew that says the same composes nothing again.
+    val said by remember(edit, definition, check) {
+        derivedStateOf {
+            val result = edit.resultOf(definition, degreeSigned(definition), check)
+            (result as? FieldCheck.Valid)?.shown?.let { "= $it" } to (result as? FieldCheck.Invalid)?.reason
+        }
+    }
+    val (evaluated, refused) = said
     // Opened for what was just made: it takes the keyboard, its value selected; let go, nothing just made is open.
     val opening = LocalOpening.current?.takeIf { it.label == label }
     val focus = remember { FocusRequester() }
@@ -387,36 +322,33 @@ fun NumberField(
         }
     }
     Column(modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-        val evaluated = (result as? FieldCheck.Valid)?.shown?.let { "= $it" }
+        val invalid = refused != null
+        // The same look while it looks the same: a value set anew composes its box no more.
+        val look = remember(invalid, evaluated, placeholder, action, actionWidth, slider) {
+            FieldLook(
+                invalid = invalid,
+                trailing = evaluated,
+                placeholder = placeholder,
+                end = action,
+                endWidth = actionWidth,
+                slider = slider,
+            )
+        }
         ValueRow(
             // What stands for the label where it is more than words, as a parameter's name is, with its menu.
             { place -> name?.invoke(place) ?: RowLabel(label, place) },
         ) { place ->
-            ValueBox(
-                edit,
-                place.focusRequester(focus).testTag("$NUMBER_FIELD:$label"),
-                FieldLook(
-                    invalid = result is FieldCheck.Invalid,
-                    trailing = evaluated,
-                    placeholder = placeholder,
-                    end = action,
-                    endWidth = actionWidth,
-                    slider = slider,
-                ),
-            )
+            ValueBox(edit, place.focusRequester(focus).testTag("$NUMBER_FIELD:$label"), look)
         }
-        (result as? FieldCheck.Invalid)?.let {
+        refused?.let {
             Text(
-                it.reason,
+                it,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.padding(start = LABEL_WIDTH, top = 2.dp),
             )
         }
-        // A parameter's name selected in the value: a small Go beside the field takes the user to it.
-        val value = edit.value
-        val selected = value.selection.takeIf { edit.focused && !it.collapsed }?.let { value.text.substring(it.min, it.max).trim() }
-        if (selected != null && selected in LocalParameterNames.current) GoTo(selected) { goTo(selected) }
+        GoToSelected(edit)
     }
 }
 
@@ -435,37 +367,6 @@ private val TRAILING_UNIT = Regex("""(.*\S)(?:\s+[A-Za-z°µ]+|\s*%)""")
 
 // A colour's code stands after its hash, as a value after its unit.
 private const val LEADING_UNIT = "#"
-
-/** A small button above the end of the field that goes to parameter [name]; it never takes the keyboard. */
-@Composable
-private fun GoTo(name: String, go: () -> Unit) {
-    Box(Modifier.fillMaxWidth()) {
-        Popup(alignment = Alignment.TopEnd, offset = IntOffset(0, GO_LIFT), properties = PopupProperties(focusable = false)) {
-            Surface(
-                Modifier.outerShadow(4.dp, MaterialTheme.shapes.small),
-                shape = MaterialTheme.shapes.small,
-                color = MaterialTheme.colorScheme.primary,
-            ) {
-                Text(
-                    "Go to $name",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand).pointerTarget().clickable(onClick = go).testTag(GO_TO)
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                )
-            }
-        }
-    }
-}
-
-/** Marks the button that goes to a parameter selected in a value. */
-const val GO_TO = "go-to"
-
-// How strongly a parameter's name under the pointer lights while Ctrl is held.
-private const val LIT_NAME = 0.22f
-
-// How far above the field's foot the Go button sits, in pixels: over the field's own line.
-private const val GO_LIFT = -64
 
 /** Marks each number field, by its label. */
 const val NUMBER_FIELD = "number-field"

@@ -13,6 +13,7 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -24,36 +25,17 @@ public class Drive {
     static WebSocket ws;
     static long gap = 0;
     static volatile boolean console = false;
+    /** What is done with each event the browser sends: by default what the page logs is printed, once console is on. */
+    static volatile Consumer<String> events = msg -> {
+        if (console && (msg.contains("Runtime.consoleAPICalled") || msg.contains("Runtime.exceptionThrown") || msg.contains("Log.entryAdded"))) System.out.println("console " + msg.substring(0, Math.min(msg.length(), 1500)));
+    };
     static final AtomicInteger ids = new AtomicInteger();
     static final Map<Integer, CompletableFuture<String>> pending = new ConcurrentHashMap<>();
 
     public static void main(String[] args) throws Exception {
         int port = Integer.parseInt(args[0]);
         List<String> lines = Files.readAllLines(Path.of(args[1]));
-        HttpClient http = HttpClient.newHttpClient();
-        String list = null;
-        for (int i = 0; i < 60 && list == null; i++) {
-            try {
-                list = http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/json/list")).build(), HttpResponse.BodyHandlers.ofString()).body();
-                if (!list.contains("\"page\"")) list = null;
-            } catch (Exception e) { Thread.sleep(500); }
-        }
-        Matcher m = Pattern.compile("\"type\": \"page\"[\\s\\S]*?\"webSocketDebuggerUrl\": \"([^\"]+)\"").matcher(list);
-        if (!m.find()) { m = Pattern.compile("\"webSocketDebuggerUrl\": \"(ws://[^\"]+/page/[^\"]+)\"").matcher(list); m.find(); }
-        StringBuilder buf = new StringBuilder();
-        ws = http.newWebSocketBuilder().buildAsync(URI.create(m.group(1)), new WebSocket.Listener() {
-            public CompletionStage<?> onText(WebSocket w, CharSequence data, boolean last) {
-                buf.append(data);
-                if (last) {
-                    String msg = buf.toString(); buf.setLength(0);
-                    Matcher id = Pattern.compile("^\\{\"id\":(\\d+)").matcher(msg);
-                    if (id.find()) { var f = pending.remove(Integer.parseInt(id.group(1))); if (f != null) f.complete(msg); }
-                    else if (console && (msg.contains("Runtime.consoleAPICalled") || msg.contains("Runtime.exceptionThrown") || msg.contains("Log.entryAdded"))) System.out.println("console " + msg.substring(0, Math.min(msg.length(), 1500)));
-                }
-                w.request(1);
-                return null;
-            }
-        }).get();
+        connect(port);
         send("Emulation.setDeviceMetricsOverride", "{\"width\":1280,\"height\":900,\"deviceScaleFactor\":1,\"mobile\":false}");
         for (String line : lines) {
             if (line.isBlank() || line.startsWith("#")) continue;
@@ -102,6 +84,34 @@ public class Drive {
             }
         }
         ws.sendClose(WebSocket.NORMAL_CLOSURE, "").get();
+    }
+
+    /** Connects to the page of the browser whose DevTools listen on [port]. */
+    static void connect(int port) throws Exception {
+        HttpClient http = HttpClient.newHttpClient();
+        String list = null;
+        for (int i = 0; i < 60 && list == null; i++) {
+            try {
+                list = http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/json/list")).build(), HttpResponse.BodyHandlers.ofString()).body();
+                if (!list.contains("\"page\"")) list = null;
+            } catch (Exception e) { Thread.sleep(500); }
+        }
+        Matcher m = Pattern.compile("\"type\": \"page\"[\\s\\S]*?\"webSocketDebuggerUrl\": \"([^\"]+)\"").matcher(list);
+        if (!m.find()) { m = Pattern.compile("\"webSocketDebuggerUrl\": \"(ws://[^\"]+/page/[^\"]+)\"").matcher(list); m.find(); }
+        StringBuilder buf = new StringBuilder();
+        ws = http.newWebSocketBuilder().buildAsync(URI.create(m.group(1)), new WebSocket.Listener() {
+            public CompletionStage<?> onText(WebSocket w, CharSequence data, boolean last) {
+                buf.append(data);
+                if (last) {
+                    String msg = buf.toString(); buf.setLength(0);
+                    Matcher id = Pattern.compile("^\\{\"id\":(\\d+)").matcher(msg);
+                    if (id.find()) { var f = pending.remove(Integer.parseInt(id.group(1))); if (f != null) f.complete(msg); }
+                    else events.accept(msg);
+                }
+                w.request(1);
+                return null;
+            }
+        }).get();
     }
 
     /** One key down and up as a keyboard sends it: a character, or a named key (Enter, Tab, Backspace, Home, End, arrows, Escape). */

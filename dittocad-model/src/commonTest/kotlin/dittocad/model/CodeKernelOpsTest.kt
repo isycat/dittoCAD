@@ -48,6 +48,13 @@ class CodeKernelOpsTest {
     }
 
     @Test
+    fun aScriptsBlendOfSize0AndDraftOfNoAngleAndShellWithNoRoomLeaveTheBoxAsItIs() {
+        listOf("fillet(0.mm)", "chamfer(0.mm)", """draft(0.deg, "side0")""", "shell(5.mm)").forEach { edit ->
+            assertNear(20.0 * 20.0 * 10.0, volumeOf("val made by volume(box(20.mm, 20.mm, 10.mm).$edit)"), edit)
+        }
+    }
+
+    @Test
     fun aScriptShellsABoxOpenAtItsTop() {
         val volume = volumeOf("""val made by volume(box(20.mm, 20.mm, 10.mm).shell(2.mm, "top"))""")
         assertNear(20.0 * 20.0 * 10.0 - 16.0 * 16.0 * 8.0, volume, "walls of 2 mm, open at the top")

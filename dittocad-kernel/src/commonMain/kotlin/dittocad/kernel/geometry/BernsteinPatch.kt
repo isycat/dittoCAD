@@ -12,8 +12,6 @@ import kotlin.math.sqrt
  * exactly but for rounding, and the polynomial lies within the hull of its coefficients over the square.
  */
 internal class BernsteinPatch(val p: Int, val q: Int, val parts: Int, val c: DoubleArray) {
-    private fun at(i: Int, j: Int, k: Int) = c[(i * (q + 1) + j) * parts + k]
-
     /**
      * This polynomial of a point's three parts less [shift] times [weight], a polynomial of one part: both raised to
      * the higher of their degrees, the weight's not at all where it has none, as one weight's.
@@ -45,14 +43,31 @@ internal class BernsteinPatch(val p: Int, val q: Int, val parts: Int, val c: Dou
         val step = if (alongU) (q + 1) * parts else parts
         val scale = degree / width
         val out = DoubleArray((pp + 1) * (qq + 1) * parts)
-        for (i in 0..pp) {
-            for (j in 0..qq) {
-                val to = (i * (qq + 1) + j) * parts
-                val from = (i * (q + 1) + j) * parts
+        for (i in 0..pp) derivativeRow(i, qq, step, scale, out)
+        return BernsteinPatch(pp, qq, parts, out)
+    }
+
+    private fun derivativeRow(i: Int, qq: Int, step: Int, scale: Double, out: DoubleArray) {
+        var to = i * (qq + 1) * parts
+        var from = i * (q + 1) * parts
+        when (parts) {
+            1 -> for (j in 0..qq) {
+                out[to++] = (c[from + step] - c[from]) * scale
+                from++
+            }
+            TraceNumbers.AXES -> for (j in 0..qq) {
+                out[to] = (c[from + step] - c[from]) * scale
+                out[to + 1] = (c[from + 1 + step] - c[from + 1]) * scale
+                out[to + 2] = (c[from + 2 + step] - c[from + 2]) * scale
+                to += TraceNumbers.AXES
+                from += TraceNumbers.AXES
+            }
+            else -> for (j in 0..qq) {
                 for (m in 0 until parts) out[to + m] = (c[from + m + step] - c[from + m]) * scale
+                to += parts
+                from += parts
             }
         }
-        return BernsteinPatch(pp, qq, parts, out)
     }
 
     /** The same polynomial in degrees [toP] and [toQ], no less than its own: each degree raised one at a time. */
@@ -130,7 +145,11 @@ internal class BernsteinPatch(val p: Int, val q: Int, val parts: Int, val c: Dou
     fun dotInto(other: BernsteinPatch, out: DoubleArray): Int {
         val size = (p + other.p + 1) * (q + other.q + 1)
         out.fill(0.0, 0, size)
-        for (k in 0 until parts) addScaled(k, other, k, 1.0, out)
+        if (parts == TraceNumbers.AXES && other.parts == TraceNumbers.AXES) {
+            addDot3(other, out)
+        } else {
+            for (k in 0 until parts) addScaled(k, other, k, 1.0, out)
+        }
         unscaled(out, p + other.p, q + other.q)
         return size
     }
@@ -143,7 +162,11 @@ internal class BernsteinPatch(val p: Int, val q: Int, val parts: Int, val c: Dou
         val (op, oq) = others[0].p to others[0].q
         val size = (p + op + 1) * (q + oq + 1)
         out.fill(0.0, 0, size)
-        for (k in 0 until parts) addScaled(k, others[k], 0, 1.0, out)
+        if (parts == TraceNumbers.AXES && isThreeScalars(others)) {
+            addDotParts3(others, out)
+        } else {
+            for (k in 0 until parts) addScaled(k, others[k], 0, 1.0, out)
+        }
         unscaled(out, p + op, q + oq)
         return size
     }
@@ -157,6 +180,81 @@ internal class BernsteinPatch(val p: Int, val q: Int, val parts: Int, val c: Dou
         return BernsteinPatch(p + other.p, q + other.q, 1, out)
     }
 
+    private fun isThreeScalars(others: List<BernsteinPatch>): Boolean =
+        others.size == TraceNumbers.AXES && others[0].parts == 1 && others[1].parts == 1 && others[2].parts == 1
+
+    private fun addDot3(other: BernsteinPatch, out: DoubleArray) {
+        val axes = TraceNumbers.AXES
+        val qq1 = q + other.q + 1
+        val mineU = binomials(p)
+        val otherU = binomials(other.p)
+        val mineV = binomials(q)
+        val otherV = binomials(other.q)
+        val myRow = (q + 1) * axes
+        val otherRow = (other.q + 1) * axes
+        val otherC = other.c
+        val strideA = other.p + 1
+        for (ia in 0 until (p + 1) * strideA) {
+            val i = ia / strideA
+            val a = ia % strideA
+            val alongU = mineU[i] * otherU[a]
+            val myBase = i * myRow
+            val otherBase = a * otherRow
+            val rowBase = (i + a) * qq1
+            for (j in 0..q) {
+                val mScale = alongU * mineV[j]
+                val mj = myBase + j * axes
+                val mx = c[mj] * mScale
+                val my = c[mj + 1] * mScale
+                val mz = c[mj + 2] * mScale
+                val row = rowBase + j
+                for (b in 0..other.q) {
+                    val ov = otherV[b]
+                    val ob = otherBase + b * axes
+                    out[row + b] += mx * ov * otherC[ob] + my * ov * otherC[ob + 1] + mz * ov * otherC[ob + 2]
+                }
+            }
+        }
+    }
+
+    private fun addDotParts3(others: List<BernsteinPatch>, out: DoubleArray) {
+        val axes = TraceNumbers.AXES
+        val op = others[0].p
+        val oq = others[0].q
+        val qq1 = q + oq + 1
+        val mineU = binomials(p)
+        val otherU = binomials(op)
+        val mineV = binomials(q)
+        val otherV = binomials(oq)
+        val myRow = (q + 1) * axes
+        val otherRow = oq + 1
+        val cx = others[0].c
+        val cy = others[1].c
+        val cz = others[2].c
+        val strideA = op + 1
+        for (ia in 0 until (p + 1) * strideA) {
+            val i = ia / strideA
+            val a = ia % strideA
+            val alongU = mineU[i] * otherU[a]
+            val myBase = i * myRow
+            val otherBase = a * otherRow
+            val rowBase = (i + a) * qq1
+            for (j in 0..q) {
+                val mScale = alongU * mineV[j]
+                val mj = myBase + j * axes
+                val mx = c[mj] * mScale
+                val my = c[mj + 1] * mScale
+                val mz = c[mj + 2] * mScale
+                val row = rowBase + j
+                for (b in 0..oq) {
+                    val ov = otherV[b]
+                    val ob = otherBase + b
+                    out[row + b] += mx * ov * cx[ob] + my * ov * cy[ob] + mz * ov * cz[ob]
+                }
+            }
+        }
+    }
+
     /**
      * Adds [scale] times the product of its part [k] and [other]'s part [l] into [out], each coefficient times the share
      * its place in the product has, n choose r along u times m choose s along v, which [unscaled] then takes out once.
@@ -164,24 +262,27 @@ internal class BernsteinPatch(val p: Int, val q: Int, val parts: Int, val c: Dou
      * out of each pair added: the divisions were most of a B-spline piece's bend (cup's cone face moved out).
      */
     private fun addScaled(k: Int, other: BernsteinPatch, l: Int, scale: Double, out: DoubleArray) {
-        // Named one by one, not taken apart from pairs and triples, which made one a row.
-        val qq = q + other.q
+        val qq1 = q + other.q + 1
         val mineU = binomials(p)
         val otherU = binomials(other.p)
         val mineV = binomials(q)
         val otherV = binomials(other.q)
+        val myRow = (q + 1) * parts
+        val otherRow = (other.q + 1) * other.parts
+        val otherC = other.c
         val otherParts = other.parts
-        val otherRow = (other.q + 1) * otherParts
-        // Each pair of rows, this one's i-th and the other's a-th, adds into the product's (i + a)-th.
-        for (rows in 0 until (p + 1) * (other.p + 1)) {
-            val i = rows / (other.p + 1)
-            val a = rows % (other.p + 1)
+        val strideA = other.p + 1
+        for (ia in 0 until (p + 1) * strideA) {
+            val i = ia / strideA
+            val a = ia % strideA
             val alongU = scale * mineU[i] * otherU[a]
+            val myBase = i * myRow + k
             val from = a * otherRow + l
+            val rowBase = (i + a) * qq1
             for (j in 0..q) {
-                val mine = at(i, j, k) * alongU * mineV[j]
-                val row = (i + a) * (qq + 1) + j
-                for (b in 0..other.q) out[row + b] += mine * otherV[b] * other.c[from + b * otherParts]
+                val mine = c[myBase + j * parts] * alongU * mineV[j]
+                val row = rowBase + j
+                for (b in 0..other.q) out[row + b] += mine * otherV[b] * otherC[from + b * otherParts]
             }
         }
     }
@@ -193,13 +294,80 @@ internal class BernsteinPatch(val p: Int, val q: Int, val parts: Int, val c: Dou
     private fun unscaled(out: DoubleArray, pp: Int, qq: Int) {
         val bothU = binomials(pp)
         val bothV = binomials(qq)
+        val qq1 = qq + 1
         for (r in 0..pp) {
-            for (s in 0..qq) out[r * (qq + 1) + s] /= bothU[r] * bothV[s]
+            val bu = bothU[r]
+            val row = r * qq1
+            for (s in 0..qq) out[row + s] /= bu * bothV[s]
         }
     }
 
     /** The least of its coefficients, of a polynomial of one part. */
     fun least(): Double = c.fold(Double.POSITIVE_INFINITY) { low, x -> min(low, x) }
+}
+
+/** [this] cross [other] as one three-part Bernstein polynomial, worked in a single pass over their coefficients. */
+internal fun BernsteinPatch.crossPatch(other: BernsteinPatch): BernsteinPatch {
+    val axes = TraceNumbers.AXES
+    val pp = p + other.p
+    val qq = q + other.q
+    val qq1 = qq + 1
+    val out = DoubleArray((pp + 1) * qq1 * axes)
+    val mineU = binomials(p)
+    val otherU = binomials(other.p)
+    val mineV = binomials(q)
+    val otherV = binomials(other.q)
+    val myRow = (q + 1) * axes
+    val otherRow = (other.q + 1) * axes
+    val otherC = other.c
+    val strideA = other.p + 1
+    for (ia in 0 until (p + 1) * strideA) {
+        val i = ia / strideA
+        val a = ia % strideA
+        val alongU = mineU[i] * otherU[a]
+        val myBase = i * myRow
+        val otherBase = a * otherRow
+        val rowBase = (i + a) * qq1
+        for (j in 0..q) {
+            val mScale = alongU * mineV[j]
+            val mj = myBase + j * axes
+            val mx = c[mj] * mScale
+            val my = c[mj + 1] * mScale
+            val mz = c[mj + 2] * mScale
+            val row = rowBase + j
+            for (b in 0..other.q) {
+                val ov = otherV[b]
+                val ob = otherBase + b * axes
+                val ox = otherC[ob]
+                val oy = otherC[ob + 1]
+                val oz = otherC[ob + 2]
+                val idx = (row + b) * axes
+                out[idx] += my * ov * oz - mz * ov * oy
+                out[idx + 1] += mz * ov * ox - mx * ov * oz
+                out[idx + 2] += mx * ov * oy - my * ov * ox
+            }
+        }
+    }
+    unscaleAxes(out, pp, qq)
+    return BernsteinPatch(pp, qq, axes, out)
+}
+
+private fun unscaleAxes(out: DoubleArray, pp: Int, qq: Int) {
+    val axes = TraceNumbers.AXES
+    val qq1 = qq + 1
+    val bothU = binomials(pp)
+    val bothV = binomials(qq)
+    for (r in 0..pp) {
+        val bu = bothU[r]
+        val row = r * qq1
+        for (s in 0..qq) {
+            val div = bu * bothV[s]
+            val idx = (row + s) * axes
+            out[idx] /= div
+            out[idx + 1] /= div
+            out[idx + 2] /= div
+        }
+    }
 }
 
 /** n choose k for each k, read from Pascal's triangle, as many rows as asked made once and shared by every thread that reads it. */

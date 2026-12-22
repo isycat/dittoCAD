@@ -62,6 +62,7 @@ words-sketch-extrude = Pad | Aufsatz | Ziehen | Ausschnitt extrudieren
 words-sketch-cut = Extrusionsschnitt | Tasche | Schnitt extrudieren
 words-sketch-revolve = Drehteil | Drehen | Rotation
 words-sketch-sweep = Pfad | Rohr
+words-sketch-loft = Übergang | Loft
 words-sketch-construction = Referenzgeometrie | Hilfslinie | Konstruktion umschalten
 words-sketch-offset = Kurven versetzen | Elemente versetzen
 words-sketch-unlink-curves = Verknüpfung lösen | Unabhängig machen

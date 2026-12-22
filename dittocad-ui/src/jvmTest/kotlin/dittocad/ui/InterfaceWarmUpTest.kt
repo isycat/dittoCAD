@@ -119,12 +119,13 @@ class InterfaceWarmUpTest {
     }
 
     /**
-     * A first chamfer made and its size edited, after the warm-up, loads next to no classes on the window's thread: the
-     * first frames of a chamfer's inspector and handles held the window's thread 78 ms each on the RC buggy (2026-12-03).
+     * A first chamfer made and its size edited, after the warm-ups of the interface and of edits, loads next to no
+     * classes: the first frames of a chamfer's inspector and handles held the window's thread 78 ms each on the RC buggy (2026-12-03).
      */
     @Test
     fun aFirstChamferMadeAndEditedAfterTheWarmUpLoadsNextToNoClasses() {
         warmInterfaceNow()
+        EditWarmUp.run()
         val session = Session(BracketModel.document(), BracketModel.TITLE)
         val scene = ImageComposeScene(WIDTH, HEIGHT, Density(1f)) { DittoScreen(androidx.compose.runtime.remember { Workspace(session) }) }
         try {

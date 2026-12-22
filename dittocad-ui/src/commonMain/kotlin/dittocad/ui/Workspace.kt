@@ -64,7 +64,7 @@ class Workspace(
     first: Session? = null,
     preferences: Preferences = RunPreferences(),
     documentFiles: DocumentFiles? = null,
-    val evaluations: Evaluations = EvaluateNow,
+    evaluations: Evaluations = EvaluateNow,
     fileOpeners: FileOpeners? = null,
     val modelDrawing: ModelDrawing? = null,
     /** The platform's six-axis controllers, where it reads them. */
@@ -82,6 +82,11 @@ class Workspace(
     /** How the platform talks to Git for open projects (desktop alone; null in the browser). */
     gitBackend: GitBackend? = null,
 ) {
+    internal val behindPicture = BehindPicture(evaluations) { awaitsPicture }
+
+    /** Where the parts opened are evaluated, what nobody waits for only once the window shows what is in front. */
+    val evaluations: Evaluations get() = behindPicture
+
     /** The language the interface speaks from the start, as chosen in the settings: made before anything reads a word. */
     val language = LanguageChoice(preferences)
 

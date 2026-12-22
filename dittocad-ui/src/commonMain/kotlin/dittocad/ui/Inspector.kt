@@ -104,6 +104,7 @@ import dittocad.model.document.Joint
 import dittocad.model.document.JointKind
 import dittocad.model.document.Keep
 import dittocad.model.document.Link
+import dittocad.model.document.LoftFeature
 import dittocad.model.document.Material
 import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Operation
@@ -763,6 +764,7 @@ private fun DefinitionEditor(session: Session, id: FeatureId, face: FaceKey?) {
     // Read from the part in a scope of their own: an edit elsewhere composes this again only where what they read changed.
     val declares = definition.values() != null
     if (declares) DeclaredValues(session, id, definition, face)
+    (definition as? LoftFeature)?.let { LoftProfiles(session, id, it) }
     // A sketch's state, the way into it and its constraints, under its values.
     (definition as? SketchFeature)?.let { SketchEditor(session, id, it.sketch) }
     if (!declares) {
@@ -772,8 +774,8 @@ private fun DefinitionEditor(session: Session, id: FeatureId, face: FaceKey?) {
             is FaceConstraintFeature -> Unit
             // Drawn from their declared values above.
             is BlendFeature, is ShellFeature, is DraftFeature, is ExtrudeFeature, is RevolveFeature, is SweepFeature, is PatternFeature,
-            is MirrorFeature, is PlaneCutFeature, is ConstructionFeature, is ImportedFeature, is FaceMoveFeature, is CodeFeature,
-            is SketchFeature,
+            is LoftFeature, is MirrorFeature, is PlaneCutFeature, is ConstructionFeature, is ImportedFeature, is FaceMoveFeature,
+            is CodeFeature, is SketchFeature,
             -> Unit
         }
     }

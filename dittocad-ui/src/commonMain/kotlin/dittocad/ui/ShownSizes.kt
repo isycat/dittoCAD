@@ -9,6 +9,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.Feature
 import dittocad.model.evaluation.makerOf
+import dittocad.model.evaluation.planeReadBy
 import dittocad.viewport.Annotation
 import dittocad.viewport.FaceKey
 import dittocad.viewport.annotate
@@ -84,6 +85,7 @@ private fun sizesListed(
                 session.evaluation.tools[made.id],
                 session.evaluation.frameOf(made.element),
                 session.ownMotionOf(made.id)?.carry,
+                session.evaluation.planeReadBy(session.part, made.id),
             )
         } ?: unturned(emptyList())
     }

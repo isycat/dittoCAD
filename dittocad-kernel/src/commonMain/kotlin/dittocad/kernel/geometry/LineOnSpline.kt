@@ -1,5 +1,6 @@
 package dittocad.kernel.geometry
 
+import dittocad.kernel.diagnostics.stillWanted
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.PI
@@ -58,13 +59,24 @@ private class LineOnSpline(
     private val across = along.anyPerpendicular().normalized()
     private val aside = along cross across
     private var asked = 0
+    private val knownBounds = patchBounds.get()
+
+    private data class Ball(val surface: Any, val centre: Vec3, val reach: Double)
+
+    private fun bend(centre: Vec3, reach: Double): Double {
+        val bends = base.bends
+        val ball = Ball(bends.identity, centre, reach)
+        return knownBounds[ball] ?: bends.bound(centre, reach).also { knownBounds[ball] = it }
+    }
 
     /** A patch of parameters from [low] to [high], with the base's points at its corners: at both least, most u, most v, both most. */
     private class Patch(val low: Vec2, val high: Vec2, val corners: List<Vec3>)
 
     /** The crossings in the piece of parameters from [low] to [high]; null where they cannot be told. */
-    fun piece(low: Vec2, high: Vec2): List<Double>? =
-        patch(Patch(low, high, listOf(low, Vec2(high.x, low.y), Vec2(low.x, high.y), high).map(base::point)))
+    fun piece(low: Vec2, high: Vec2): List<Double>? {
+        stillWanted()
+        return patch(Patch(low, high, listOf(low, Vec2(high.x, low.y), Vec2(low.x, high.y), high).map(base::point)))
+    }
 
     /** A curvature bound proven over a ball of [radius] around [centre] that child patches inside it can reuse. */
     private class InheritedBend(val centre: Vec3, val radius: Double, val bend: Double)
@@ -104,7 +116,7 @@ private class LineOnSpline(
                 return Triple(wall, radius, covering)
             }
         }
-        val measured = base.curvatureBound(baseCentre, reach)
+        val measured = bend(baseCentre, reach)
         val baseBend = if (covering != null) minOf(covering.bend, measured) else measured
         val keep = if (baseBend.isFinite()) InheritedBend(baseCentre, reach, baseBend) else covering
         val (wall, radius) = wallBounds(baseBend, reach)
@@ -195,6 +207,9 @@ private class LineOnSpline(
 
         /** The most patches one line is asked of before its distance is searched instead. */
         const val MOST = 4_000
+
+        // Two generations of the widest line search, without holding a surface or a solid.
+        val patchBounds = perThread { Recent<Ball, Double>(MOST) }
 
         /** The share of a patch's width past its border a crossing still counts as its own: two neighbours' are one. */
         const val EDGE = 1e-9

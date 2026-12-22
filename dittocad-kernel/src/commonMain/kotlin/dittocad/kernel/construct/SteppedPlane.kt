@@ -42,7 +42,7 @@ internal class SteppedPlane(
         val uses = face.loops.singleOrNull()?.coedges ?: return null
         val distance = normal dot by
         if ((by - normal * distance).length > tolerance.linear || abs(distance) <= tolerance.linear) return null
-        val sides = sides(uses, distance) ?: return null
+        val sides = sides(uses, distance) ?: return RoundedHub(body, face, neighbours).moved(by)
         val strips = if (sides.all { it.flat }) flat(sides, distance) else curved(sides, distance)
         return strips?.let { joined(listOf(it), normal * distance) }
     }
@@ -53,7 +53,8 @@ internal class SteppedPlane(
         val invalid = !distance.isFinite() || abs(distance) <= tolerance.linear || (by - normal * distance).length > tolerance.linear
         if (invalid) return null
         val delta = normal * distance
-        return carriedAligned(distance, delta) ?: liftedRings(delta)?.let { joined(it, delta) }
+        return carriedAligned(distance, delta) ?: TaperedHub(body, face, tolerance, neighbours).moved(distance)
+            ?: liftedRings(delta)?.let { joined(it, delta) }
     }
 
     private fun liftedRings(delta: Vec3): List<List<Strip>>? = face.loops.map { loop -> liftedLoop(loop, delta) ?: return null }

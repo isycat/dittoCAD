@@ -179,15 +179,33 @@ private fun Feature.planeBuilds(): Pair<Builds, Collection<FeatureId>>? = when (
     is PlaneReference.Face -> featuresIn(FaceReference(plane.link.made)) + plane.link.body.creator
     is PlaneReference.Construction -> setOf(plane.feature)
     is PlaneReference.Principal, is PlaneReference.Fixed, null -> null
-}?.let { (if (definition is MirrorFeature) Builds.MIRRORS_IN else Builds.CUTS_ALONG) to it }
+}?.let {
+    when (definition) {
+        is MirrorFeature -> Builds.MIRRORS_IN
+        is DraftFeature -> Builds.DRAFTS_ABOUT
+        else -> Builds.CUTS_ALONG
+    } to it
+}
 
-/** The plane a mirror reflects in or a cut by a plane cuts with; null for any other feature. */
-internal val Feature.planeRead: PlaneReference?
-    get() = when (val definition = definition) {
-        is MirrorFeature -> definition.plane
-        is PlaneCutFeature -> definition.plane
+/** The plane a mirror reflects in, a cut by a plane cuts with or a draft drafts about; null for any other feature. */
+internal val Feature.planeRead: PlaneReference? get() = definition.planeHeld
+
+/** The plane this definition holds, as [Feature.planeRead] says. */
+internal val FeatureDefinition.planeHeld: PlaneReference?
+    get() = when (this) {
+        is MirrorFeature -> plane
+        is PlaneCutFeature -> plane
+        is DraftFeature -> plane
         else -> null
     }
+
+/** This definition, a mirror, a cut by a plane or a draft, holding [plane] in place of its own; any other as it is. */
+internal fun FeatureDefinition.reading(plane: PlaneReference): FeatureDefinition = when (this) {
+    is MirrorFeature -> copy(plane = plane)
+    is PlaneCutFeature -> copy(plane = plane)
+    is DraftFeature -> copy(plane = plane)
+    else -> this
+}
 
 /** A step of one scope's evaluation: one of its own features applied, or one of its elements taken in, as made on its own. */
 sealed interface OrderStep {

@@ -96,7 +96,7 @@ class DocumentType(private val workspace: Workspace, private val files: PartFile
      * or to an empty document where it was never saved.
      */
     override suspend fun recover(context: DocumentContext, copy: FilePath, file: FilePath?): EditorDocument {
-        val kept = onInterface(context) { files.keptDocument(OpenedFile.of(copy.name, context.files.read(copy), null)) }
+        val kept = kept(context, copy)
         val saved = file?.takeIf {
             context.files.kind(it) == FileKind.FILE
         }?.let { OpenedFile.of(it.name, context.files.read(it), it.shown) }
@@ -106,6 +106,10 @@ class DocumentType(private val workspace: Workspace, private val files: PartFile
         }
         return HostedDocument(context, workspace, files, session, file ?: untitledFile(context, session))
     }
+
+    /** The document [copy] kept against a crash. */
+    internal suspend fun kept(context: DocumentContext, copy: FilePath): Document =
+        onInterface(context) { files.keptDocument(OpenedFile.of(copy.name, context.files.read(copy), null)) }
 
     private fun untitledTitle(): String = Language.spoken.untitled()
 
@@ -149,8 +153,11 @@ class HostedDocument(
         SaveOutcome.NotSaved(failed.message.orEmpty())
     }
 
+    /** Whether it is a project or a piece of one, whose unsaved work [ProjectRecovery] keeps against a crash. */
+    internal val inProject: Boolean get() = files != null && session.place in files.inProjects
+
     // A project's file, or a piece of one, is written with the rest of its project, as Save writes it ([saveAndWait]).
-    override fun snapshot(): DocumentSnapshot? = if (files == null || session.place in files.inProjects) {
+    override fun snapshot(): DocumentSnapshot? = if (files == null || inProject) {
         null
     } else {
         DocumentWritten(session.document, session.saving(), session.title) { taken, to ->

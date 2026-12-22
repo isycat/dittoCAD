@@ -66,6 +66,16 @@ class ConnectedFilletsTest {
     }
 
     @Test
+    fun aFilletOfRadius0AtTheCornerLeavesTheOthersMadeTogether() {
+        val expected = MassProperties.of(Evaluator().evaluate(filleted(listOf("2 mm", "3 mm"), listOf(0, 1))).solids.values.single()).volume
+        permutations(listOf(0, 1, 2)).forEach { order ->
+            val evaluation = Evaluator().evaluate(filleted(listOf("2 mm", "3 mm", "0 mm"), order))
+            assertTrue(evaluation.problems.isEmpty(), "$order: ${evaluation.problems}")
+            assertEquals(expected, MassProperties.of(evaluation.solids.values.single()).volume, 1e-9, "$order")
+        }
+    }
+
+    @Test
     fun filletsOfOneRadiusMeetingAtACornerMeetInABall() {
         val evaluation = Evaluator().evaluate(filleted(listOf("3 mm", "3 mm", "3 mm"), listOf(2, 0, 1)))
         assertTrue(evaluation.problems.isEmpty(), "${evaluation.problems}")

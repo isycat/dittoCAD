@@ -446,8 +446,8 @@ internal class Collapse(
 
     /**
      * The [Sides] of [face] whose one rail runs on one side and whose other runs in pieces, end to end, on the other,
-     * as a fillet a file laid along an edge it had parted: the pieces kept, the face across the one rail going on along
-     * them. Null where its rails do not lie so.
+     * as a fillet a file laid along an edge it had parted. Only a change of wall or a branching vertex needs each of
+     * the pieces. A split within one wall would leave a corner the new end can pass.
      */
     private fun inPieces(face: Face, along: List<Coedge>): Sides? {
         val loop = face.loops.singleOrNull()?.coedges.orEmpty()
@@ -461,7 +461,14 @@ internal class Collapse(
             }
         }.filter { it.isNotEmpty() }
         val (one, pieces) = runs.partition { it.size == 1 }
-        return if (runs.size == 2 && one.size == 1 && pieces.size == 1) Sides(pieces.single(), one.single(), emptyMap(), false) else null
+        if (runs.size != 2 || one.size != 1 || pieces.size != 1) return null
+        val split = pieces.single()
+        val plain = one.single()
+        val side = facesOf.getValue(split.first().edge).singleOrNull { it !== face }
+        val continuous = side != null && side !in closing &&
+            split.all { facesOf.getValue(it.edge).singleOrNull { other -> other !== face } === side } &&
+            split.dropLast(1).all { body.edgesEnding(it.endVertex).size == 2 }
+        return if (continuous) Sides(plain, split, emptyMap(), false) else Sides(split, plain, emptyMap(), false)
     }
 
     private fun sameSide(a: Coedge, b: Coedge, across: (Coedge) -> Face?): Boolean {

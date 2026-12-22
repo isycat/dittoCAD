@@ -272,8 +272,8 @@ object Gears {
         val beyond = cutter.depth - shift
         if (beyond <= tolerance.linear) {
             invalid(
-                Message.say("a profile shift of ${teeth.shift} puts the rack's tip round outside the pitch circle"),
-                "use a profile shift under ${(DEDENDUM - ROOT_ROUND)}",
+                Message.say("a profile shift of {} puts the rack's tip round outside the pitch circle", Message.Size.Number(teeth.shift)),
+                Message.say("use a profile shift under {}", Message.Size.Number(DEDENDUM - ROOT_ROUND)),
             )
         }
         val round = Generated(r, shift, cutter)
@@ -452,7 +452,9 @@ object Gears {
 
     private fun invalid(message: String, remedy: String): Nothing = fail(FailureKind.INVALID_INPUT, message, remedy = remedy)
 
-    private fun invalid(said: Message, remedy: String): Nothing = fail(FailureKind.INVALID_INPUT, said, fix = Message.of(remedy))
+    private fun invalid(said: Message, remedy: String): Nothing = invalid(said, Message.of(remedy))
+
+    private fun invalid(said: Message, fix: Message): Nothing = fail(FailureKind.INVALID_INPUT, said, fix = fix)
 
     private fun length(millimetres: Double) = Message.Size.Length(millimetres)
 

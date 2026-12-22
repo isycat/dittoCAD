@@ -1,7 +1,6 @@
 package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
-import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.construct.DrilledPlate
 import dittocad.kernel.construct.Profile
@@ -9,6 +8,8 @@ import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Tolerance
@@ -16,12 +17,14 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.FaceName
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -88,11 +91,12 @@ class DrilledPlateTest {
     }
 
     @Test
-    fun twoDrillsLeaveOneHoleAndOneEndOfTheBevelOpens() {
+    fun aBevelItsNeighboursWallsCoverIsRefusedNotSealed() {
         val plate = plate()
-        val made = Shells.shell(plate, wall, opening(plate), "shell", fit).orThrow()
-        assertTrue(BodyCheck.findings(made).isEmpty())
-        assertEquals(expected(), MassProperties.of(plate).volume - MassProperties.of(made).volume, fit.linear)
+        val picked = opening(plate)
+        val failure = assertIs<Outcome.Failed>(Shells.shell(plate, wall, picked, "shell", fit)).failure
+        assertEquals(FailureKind.INVALID_INPUT, failure.kind)
+        assertTrue(failure.faces.containsAll(picked + FaceName("plate.top")))
     }
 
     private fun visits(plate: Body, count: Int): Int {

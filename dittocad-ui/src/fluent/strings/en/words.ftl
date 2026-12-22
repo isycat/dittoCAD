@@ -62,6 +62,7 @@ words-sketch-extrude = Pad | Boss | Pull | Extrude cut
 words-sketch-cut = Extrude cut | Pocket | Cut extrude
 words-sketch-revolve = Lathe | Turn | Revolution
 words-sketch-sweep = Path | Pipe
+words-sketch-loft = Transition | Skin
 words-sketch-construction = Reference geometry | Helper line | Toggle construction
 words-sketch-offset = Offset curves | Offset entities
 words-sketch-unlink-curves = Break link | Make independent

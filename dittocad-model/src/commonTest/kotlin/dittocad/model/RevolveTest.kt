@@ -27,6 +27,7 @@ import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /** A sketch's regions turned about an axis in its plane: volumes as Pappus's theorem gives them. */
@@ -106,9 +107,19 @@ class RevolveTest {
     }
 
     @Test
-    fun anAngleOfNothingOrPastATurnAndAnAxisNotInTheSketchAreProblems() {
+    fun anAngleOf0TurnsNothingAndIsNoProblem() {
         val (ring, _) = rectangle(10.0, 0.0, 20.0, 30.0)
-        listOf("0 deg" to "turns it no way", "400 deg" to "past a full turn", "10 mm" to "not an angle").forEach { (angle, said) ->
+        val (part, _, revolve) = revolved(ring, angle = "0 deg")
+        val evaluation = Evaluator().evaluate(part)
+        assertEquals(emptyList(), evaluation.problems)
+        assertTrue(evaluation.bodies.isEmpty(), "no volume")
+        assertNotNull(assertIs<FeatureOutcome.Done>(evaluation.outcomes[revolve]).turn, "its handle still has an axis to turn about")
+    }
+
+    @Test
+    fun anAngleBelow0OrPastATurnAndAnAxisNotInTheSketchAreProblems() {
+        val (ring, _) = rectangle(10.0, 0.0, 20.0, 30.0)
+        listOf("-5 deg" to "turns it no way", "400 deg" to "past a full turn", "10 mm" to "not an angle").forEach { (angle, said) ->
             val (part, _, revolve) = revolved(ring, angle = angle)
             val problem = assertIs<FeatureOutcome.Failed>(Evaluator().evaluate(part).outcomes[revolve]).problem
             assertTrue(said in problem.message, problem.message)

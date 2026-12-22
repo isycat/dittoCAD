@@ -33,6 +33,12 @@ object Glyphs {
         "M7 7h10a5 5 0 0 1 0 10H7a5 5 0 0 1 0-10zm0 2a3 3 0 0 0 0 6h10a3 3 0 0 0 0-6H7z",
     )
 
+    /** A loft: a small profile over a large one, and the sides that run between them. */
+    val Loft: ImageVector = glyph(
+        Language.spoken.loft(),
+        "M8 3h8v2.2L20.6 17H22v4H2v-4h1.4L8 5.2V3zm2 2.6L5.5 17h13L14 5.6V5h-4v0.6zM4 19h16v0.01H4V19z",
+    )
+
     private fun glyph(name: String, path: String): ImageVector =
         ImageVector.Builder(name, SIZE.dp, SIZE.dp, SIZE, SIZE).addPath(addPathNodes(path), fill = SolidColor(Color.Black)).build()
 

@@ -22,6 +22,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Keep
 import dittocad.model.document.Link
+import dittocad.model.document.LoftFeature
 import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.PathReference
@@ -62,12 +63,9 @@ fun FeatureDefinition.values(session: Session? = null, feature: FeatureId? = nul
         ToolInput.Size(if (shape == BlendShape.FILLET) SizeField.RADIUS else SizeField.DISTANCE, size, shared = true),
     )
     is ShellFeature -> listOf(ToolInput.Size(SizeField.THICKNESS, thickness, shared = true))
-    is DraftFeature -> listOf(
-        ToolInput.Size(SizeField.ANGLE, angle, shared = true),
-        choice(Language.spoken.neutralPlane(), SketchPlane.entries, plane, SketchPlane::name) { copy(plane = it) },
-        ToolInput.Point("through", Language.spoken.through(), origin) { copy(origin = it) },
-        choice(Language.spoken.pull(), listOf(false, true), flipped, { if (it) AGAINST_NORMAL else ALONG_NORMAL }) { copy(flipped = it) },
-    )
+    is DraftFeature -> listOf(ToolInput.Size(SizeField.ANGLE, angle, shared = true)) +
+        planeValues(session, plane, NEUTRAL_PLANE) { copy(plane = it) } +
+        choice(Language.spoken.pull(), listOf(false, true), flipped, { if (it) AGAINST_NORMAL else ALONG_NORMAL }) { copy(flipped = it) }
     is ExtrudeFeature -> extrusionValues(session, feature, face)
     is RevolveFeature -> listOfNotNull(
         operationValue(),
@@ -82,6 +80,8 @@ fun FeatureDefinition.values(session: Session? = null, feature: FeatureId? = nul
         ToolInput.Size(SizeField.PORTION, portion, shared = true),
         targetsValue(),
     )
+    // The profiles it runs through are a list of their own, under these.
+    is LoftFeature -> listOfNotNull(operationValue(), targetsValue())
     is PatternFeature -> patternValues(session)
     is MirrorFeature -> listOfNotNull(operationValue()) + planeValues(session, plane) { copy(plane = it) } +
         listOfNotNull(targetsValue())
@@ -444,10 +444,15 @@ private fun aroundValue(session: Session?, placement: Placement.Around, set: (Pl
 }
 
 /**
- * The plane a mirror or a cut by a plane reads, [current], each choice made by [set]: a plane parallel to the model's
- * through a point, a construction plane, or a flat face picked on the model.
+ * The plane a mirror, a cut by a plane or a draft reads, [current], each choice made by [set]: a plane parallel to the
+ * model's through a point, a construction plane, or a flat face picked on the model. Its field is [asked] for.
  */
-private fun planeValues(session: Session?, current: PlaneReference, set: (PlaneReference) -> FeatureDefinition): List<ToolInput> {
+private fun planeValues(
+    session: Session?,
+    current: PlaneReference,
+    asked: PlaneAsked = IN_PLANE,
+    set: (PlaneReference) -> FeatureDefinition,
+): List<ToolInput> {
     val planes = session?.constructionPlanes().orEmpty().map { it.id }
     val chosen = when (current) {
         is PlaneReference.Principal -> PRINCIPAL
@@ -461,9 +466,10 @@ private fun planeValues(session: Session?, current: PlaneReference, set: (PlaneR
         }
     }
     val named = { option: String -> if (option == PRINCIPAL) Language.spoken.plane() else planeNamed(session, planes)(option) }
-    val reference = ToolInput.Reference("plane", "In", listOf(PRINCIPAL) + planes.map { it.value }, chosen, named, OnModel.FACE) { option ->
+    val options = listOf(PRINCIPAL) + planes.map { it.value }
+    val reference = ToolInput.Reference(asked.name, asked.about(), options, chosen, named, OnModel.FACE) { option ->
         when {
-            option == PRINCIPAL -> if (current is PlaneReference.Principal) set(current) else set(PlaneReference.Principal())
+            option == PRINCIPAL -> if (current is PlaneReference.Principal) set(current) else set(asked.principal)
             else -> set(PlaneReference.Construction(FeatureId(option)))
         }
     }
@@ -476,6 +482,17 @@ private fun planeValues(session: Session?, current: PlaneReference, set: (PlaneR
         is PlaneReference.Fixed -> listOf(ToolInput.Reading(Language.spoken.inAPlaneFixedWhereIt()))
     }
 }
+
+/**
+ * How a plane's field is asked for: its [name] among a tool's inputs, what it says ([about]), and the [principal] plane
+ * it starts from where one parallel to the model's is chosen.
+ */
+private class PlaneAsked(val name: String, val about: () -> String, val principal: PlaneReference.Principal)
+
+private val IN_PLANE = PlaneAsked("plane", { "In" }, PlaneReference.Principal())
+
+// A draft pulls along Z until told otherwise, as one made from picked faces does where they allow it.
+private val NEUTRAL_PLANE = PlaneAsked("neutral_plane", { Language.spoken.neutralPlane() }, PlaneReference.Principal(SketchPlane.XY))
 
 /** A construction plane, line or point: which way it lies, a point it passes through or where it is, and whether it cuts. */
 private fun ConstructionFeature.constructionValues(session: Session?): List<ToolInput> {

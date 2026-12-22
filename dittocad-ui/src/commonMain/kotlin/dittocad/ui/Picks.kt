@@ -22,6 +22,7 @@ import dittocad.viewport.FaceKey
 import dittocad.viewport.FaceNames
 import dittocad.viewport.InPart
 import dittocad.viewport.MeshPlacing
+import dittocad.viewport.Places
 import dittocad.viewport.Projector
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBodies
@@ -29,6 +30,7 @@ import dittocad.viewport.SceneBody
 import dittocad.viewport.VertexKey
 import dittocad.viewport.Work
 import dittocad.viewport.current
+import dittocad.viewport.inPlaceOrder
 import dittocad.viewport.keyOf
 import kotlinx.coroutines.yield
 import kotlin.math.tan
@@ -207,15 +209,25 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
     /**
      * A run of the scene's bodies' edges and vertices, each body's taken from [previous] where the body is drawn there as
      * here, and the bodies with edges in a tree of their boxes: a pick asks after the bodies near the pointer, not every
-     * one. The bodies drawn after a scene's own are [from] those, kept whole by the next scene that draws them after its
-     * own.
+     * one. The bodies found once for many scenes are [from] those, kept whole by the next scene that draws them; each is
+     * at its own place among them, or where [places] says.
      */
-    private inner class Run(bodies: List<SceneBody>, val from: SceneBodies?, previous: Pickables?) {
+    private inner class Run(
+        bodies: List<SceneBody>,
+        val from: SceneBodies?,
+        private val places: Places?,
+        previous: Pickables?,
+        beside: List<Run>,
+    ) {
         // Each solid drawn in it by the mesh drawn of it, found once however many bodies place it.
         val solids = HashMap<BodyMesh, Solid>()
+
+        /** Where the body at [at] is among those the run's are of. */
+        fun placeOf(at: Int): Int = places?.get(at) ?: at
+
         val byBody: List<BodyPicks> = bodies.map { body ->
             previous?.keptFor(body)?.also { kept -> if (body.mesh !in solids) solids[body.mesh] = kept.solid }
-                ?: picksOf(body, this, previous)
+                ?: picksOf(body, listOf(this) + beside, previous)
         }
         val kept: Map<String, BodyPicks> = byBody.associateBy { it.body.id }
         val drawn: IntArray by lazy { byBody.indices.filter { byBody[it].box != null }.toIntArray() }
@@ -238,27 +250,49 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
         var warmed = false
     }
 
-    // The scene's own bodies, then those it draws after them: a step of one part's edit, the others drawn as they were,
-    // finds the edited part's edges and vertices again and asks nothing of the others' (558 parts, every body's looked
-    // up and put in a map at each result, 2026-11-24).
+    // The scene's own bodies as they are found ([SceneLayers]): [base], found before an edit and kept at every step of it,
+    // and [come], the few the step drew in place of some of those, at the places [gone], or after them; then those the
+    // scene draws after its own. A step finds the edges and vertices of the bodies it drew anew again and asks nothing of
+    // the others', of its part or of any other (558 parts, every body's looked up and put in a map at each result,
+    // 2026-11-24).
     private val tail: Run? = scene.after.takeIf { it.bodies.isNotEmpty() }?.let { after ->
-        previous?.tail?.takeIf { it.from === after } ?: Run(after.bodies, after, previous)
+        previous?.tail?.takeIf { it.from === after } ?: Run(after.bodies, after, null, previous, emptyList())
     }
-    private val head = Run(if (tail == null) scene.bodies else scene.own, null, previous)
+    private val layers = scene.found.layers
+    private val base: Run =
+        previous?.base?.takeIf { it.from === layers.base } ?: Run(layers.base.bodies, layers.base, null, previous, listOfNotNull(tail))
+    private val come: Run? = layers.come.takeIf {
+        it.isNotEmpty()
+    }?.let { Run(it, null, layers.comeAt, previous, listOfNotNull(tail, base)) }
+    private val gone: Places = layers.gone
+    private val runs: List<Run> = listOfNotNull(base, come, tail)
+
+    /** How many bodies this has looked up the edges and vertices of: an edit step's are those it drew anew. */
+    internal val bodiesAsked: Int = runs.filter { it !== previous?.base && it !== previous?.tail }.sumOf { it.byBody.size }
 
     // The places in [tail] of the bodies the scene does not draw ([Scene.aside]): kept with the rest, passed by.
     private val aside: IntRange = if (tail == null) IntRange.EMPTY else scene.aside
 
     // Whether the body at [at] of [run] is drawn.
-    private fun shown(run: Run, at: Int): Boolean = run !== tail || at !in aside
+    private fun shown(run: Run, at: Int): Boolean = when {
+        run === tail -> at !in aside
+        run === base -> at !in gone
+        else -> true
+    }
 
-    // [run]'s items, one a body or the run of each body's, but those of the bodies [aside].
-    private fun <T> drawnOf(run: Run, items: List<T>, before: (Int) -> Int): List<T> = if (run !== tail ||
-        aside.isEmpty()
-    ) {
+    // The items of [tail], one a body or the run of each body's, but those of the bodies [aside].
+    private fun <T> tailDrawn(items: List<T>, before: (Int) -> Int): List<T> = if (aside.isEmpty()) {
         items
     } else {
         before(aside.first).let { first -> Apart(items, first, before(aside.last + 1) - first) }
+    }
+
+    // The scene's own bodies' in the scene's order.
+    private val ownByBody: List<BodyPicks> by lazy {
+        val new = come ?: return@lazy base.byBody
+        val all = ArrayList(base.byBody)
+        new.byBody.forEachIndexed { at, body -> new.placeOf(at).let { if (it < all.size) all[it] = body else all += body } }
+        all
     }
 
     // How the bodies after the scene's own are carried from where they stand to where its own are drawn
@@ -277,7 +311,7 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
     private fun screenOf(body: BodyPicks, screen: Projector): Projector = body.body.placement?.let(screen::movedBy) ?: screen
 
     // Each body's by its id, the last drawn of an id.
-    private fun keptOf(id: String): BodyPicks? = tail?.kept?.get(id) ?: head.kept[id]
+    private fun keptOf(id: String): BodyPicks? = tail?.kept?.get(id) ?: come?.kept?.get(id) ?: base.kept[id]
 
     // [body]'s as found here, where it is drawn here as there.
     private fun keptFor(body: SceneBody): BodyPicks? = keptOf(body.id)?.takeIf {
@@ -285,20 +319,27 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
     }
 
     // Every body's, the scene's own then the rest's, read through, never copied into one list.
-    private val byBody: List<BodyPicks> = tail?.let { Joined(head.byBody, drawnOf(it, it.byBody) { at -> at }) } ?: head.byBody
+    private val byBody: List<BodyPicks> by lazy { tail?.let { Joined(ownByBody, tailDrawn(it.byBody) { at -> at }) } ?: ownByBody }
 
     /**
      * Hands [each] the bodies whose boxes [aim] draws within [within] pixels of [pixel], in the scene's order; with [builtOnly], only
      * those whose edges and trees are made already, so the pointer makes none of them on the window's thread.
      */
     private inline fun nearBodies(aim: Aim, pixel: Offset, within: Float, builtOnly: Boolean, each: (Run, BodyPicks) -> Unit) {
-        for (run in listOfNotNull(head, tail)) {
+        val near = { run: Run ->
             val bodies = Gathered()
             work.add(run.tree.near(screenOf(run, aim), pixel, within, bodies, bodies.stackFor(run.tree)))
-            bodies.sortedEach { at ->
-                run.drawn[at].takeIf { shown(run, it) }?.let(run.byBody::get)?.takeIf { !builtOnly || it.built }?.let { each(run, it) }
-            }
+            bodies.sorted()
         }
+        val ask = { run: Run, at: Int -> run.byBody[at].takeIf { shown(run, at) && (!builtOnly || it.built) } }
+        val new = come
+        inPlaceOrder(near(base), {
+            base.drawn[it]
+        }, new?.let(near) ?: NOTHING, { checkNotNull(new).run { placeOf(drawn[it]) } }) { ofBase, at ->
+            val run = if (ofBase) base else checkNotNull(new)
+            ask(run, run.drawn[at])?.let { each(run, it) }
+        }
+        tail?.let { run -> for (at in near(run)) ask(run, run.drawn[at])?.let { each(run, it) } }
     }
 
     /** The edges drawn of the body [body], in the order drawn: looked up, never found among every body's. */
@@ -309,7 +350,10 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
     }
 
     /** Every edge as drawn, the scene's own bodies' then the rest's, read through, never copied into one list. */
-    val edges: List<Drawn> by lazy { tail?.let { Joined(head.edges, drawnOf(it, it.edges) { at -> it.edgesBefore[at] }) } ?: head.edges }
+    val edges: List<Drawn> by lazy {
+        val own = if (come == null) base.edges else ownByBody.flatMap { it.edges }
+        tail?.let { Joined(own, tailDrawn(it.edges) { at -> it.edgesBefore[at] }) } ?: own
+    }
 
     /** Every vertex, with the faces that meet at it. */
     val vertices: Map<VertexKey, List<FaceKey>> by lazy {
@@ -321,14 +365,14 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
     // faces named every edge and vertex of it again at each step, 2026-11-24).
     // A body placing a solid drawn already, here or in the scene before, shares what is found of it: only a solid drawn
     // anew is found.
-    private fun picksOf(body: SceneBody, into: Run, previous: Pickables?): BodyPicks {
-        val solid = solidOf(body, into, previous) ?: newSolid(body, previous?.keptOf(body.id)).also { into.solids[body.mesh] = it }
+    private fun picksOf(body: SceneBody, runs: List<Run>, previous: Pickables?): BodyPicks {
+        val solid = solidOf(body, runs, previous) ?: newSolid(body, previous?.keptOf(body.id)).also { runs.first().solids[body.mesh] = it }
         return BodyPicks(body, solid)
     }
 
-    // The solid [body] draws, found already in [into], in this scene's bodies drawn after its own, or in [previous].
-    private fun solidOf(body: SceneBody, into: Run, previous: Pickables?): Solid? =
-        listOfNotNull(into, tail, previous?.head, previous?.tail).firstNotNullOfOrNull { run ->
+    // The solid [body] draws, found already in [runs], this scene's so far, or in [previous].
+    private fun solidOf(body: SceneBody, runs: List<Run>, previous: Pickables?): Solid? =
+        (runs + previous?.runs.orEmpty()).firstNotNullOfOrNull { run ->
             run.solids[body.mesh]?.takeIf { it.of === body.body }
         }
 
@@ -459,7 +503,7 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
      */
     suspend fun warm() {
         // A run kept warm from the scene before, as the bodies after a scene's own are, asked nothing.
-        for (run in listOfNotNull(head, tail).filterNot { it.warmed }) {
+        for (run in runs.filterNot { it.warmed }) {
             run.byBody.forEach { body ->
                 body.solid.edges
                 yield()
@@ -607,7 +651,7 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
         var nearest: Vec3? = null
         var pixels = nearerThan
         val within = { pixels }
-        for (run in listOfNotNull(head, tail)) {
+        for (run in runs) {
             val screen = screenOf(run, aim)
             work.add(
                 run.tree.nearest(screen, pixel, within) { entry ->
@@ -640,6 +684,9 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
         return nearest
     }
 }
+
+// No entry of a tree.
+private val NOTHING = IntArray(0)
 
 /** [items], each made by [made] as it is read, never copied. */
 private class ReadAs<T, R>(private val items: List<T>, private val made: (T) -> R) : AbstractList<R>() {

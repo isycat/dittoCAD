@@ -1,8 +1,8 @@
 package dittocad.ui
 
+import java.io.StringWriter
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import java.util.Properties
 import java.util.concurrent.Executors
 import java.util.concurrent.locks.ReentrantLock
@@ -58,9 +58,7 @@ class FilePreferences(private val file: Path) : Preferences {
                     beforeWrite()
                     val now = lock.withLock { pending.remove(file) } ?: return@execute
                     Files.createDirectories(file.toAbsolutePath().parent)
-                    val written = file.resolveSibling("${file.fileName}.writing")
-                    Files.newBufferedWriter(written).use { now.store(it, null) }
-                    Files.move(written, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                    writeWhole(file, StringWriter().also { now.store(it, null) }.toString().encodeToByteArray())
                 } catch (failed: java.io.IOException) {
                     System.err.println("The preferences were not written to $file: $failed")
                 } finally {

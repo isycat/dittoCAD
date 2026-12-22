@@ -62,6 +62,7 @@ words-sketch-extrude = 패드 | 보스 | 당기기 | 돌출 컷
 words-sketch-cut = 돌출 컷 | 포켓 | 컷 돌출
 words-sketch-revolve = 선반 | 회전 | 회전체
 words-sketch-sweep = 경로 | 파이프
+words-sketch-loft = 전환 | 스킨
 words-sketch-construction = 참조 형상 | 보조선 | 구성선 전환
 words-sketch-offset = 곡선 오프셋 | 엔티티 오프셋
 words-sketch-unlink-curves = 링크 끊기 | 독립시키기

@@ -5,13 +5,15 @@ import dittocad.model.document.BlendFeature
 import dittocad.model.document.DraftFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.LoftFeature
 import dittocad.model.document.ShellFeature
 
-/** The faces [definition] acts on by name: a blend's, every edge round each; a shell's openings; a draft's. */
+/** The faces [definition] acts on by name: a blend's, every edge round each; a shell's openings; a draft's; those a loft runs through. */
 internal fun facesOf(definition: FeatureDefinition): List<FaceReference>? = when (definition) {
     is BlendFeature -> definition.faces
     is ShellFeature -> definition.open
     is DraftFeature -> definition.faces
+    is LoftFeature -> definition.faceLinksRead.map { FaceReference(it.made) }
     else -> null
 }
 

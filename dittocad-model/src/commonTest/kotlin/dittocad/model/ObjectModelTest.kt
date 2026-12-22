@@ -34,7 +34,7 @@ class ObjectModelTest {
     private companion object {
         val KINDS = setOf(
             "blend", "code", "construction", "draft", "extrude", "face-constraint", "delete-faces", "press-pull",
-            "imported", "mirror", "pattern", "plane-cut", "revolve", "shell", "sketch", "sweep",
+            "imported", "loft", "mirror", "pattern", "plane-cut", "revolve", "shell", "sketch", "sweep",
         )
     }
 }

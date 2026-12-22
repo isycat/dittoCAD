@@ -3,13 +3,13 @@ package dittocad.kernel
 import dittocad.kernel.blend.BlendWork
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.construct.Shells
-import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -70,12 +70,11 @@ class SmoothEdgeFilletTest {
         assertEquals(REMADE_BALLS, BlendWork.balls - before, "balls rolled")
     }
 
-    /** A chamfer there has no corner to cut: it is refused, saying so, as no solid that is not one, and no face of no width. */
+    /** A chamfer there has no corner to cut: the tray stays as it is, with no face of no width. */
     @Test
-    fun aChamferOnTheLineIsRefusedSayingItIsSmooth() {
+    fun aChamferOnTheLineLeavesTheTrayAsItIs() {
         val tray = tray(6.0, 3.0)
-        val chamfered = Blends.chamfer(tray, listOf(seam(tray)), 1.0, "g")
-        assertTrue(chamfered is Outcome.Failed && "is smooth" in chamfered.failure.message, "$chamfered")
+        assertSame(tray, Blends.chamfer(tray, listOf(seam(tray)), 1.0, "g").orThrow())
     }
 
     private companion object {

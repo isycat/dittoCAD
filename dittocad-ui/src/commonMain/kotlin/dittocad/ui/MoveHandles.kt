@@ -17,6 +17,7 @@ import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.ImportedFeature
+import dittocad.model.document.LoftFeature
 import dittocad.model.document.MirrorFeature
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
@@ -93,7 +94,7 @@ private fun movingAxesOf(definition: FeatureDefinition): List<Int> {
             is Datum.Line -> all.filter { it != datum.axis.ordinal || datum.runs != Direction.BOTH }
             else -> all
         }
-        is DraftFeature -> listOf(normalAxisOf(definition.plane))
+        is DraftFeature -> (definition.plane as? PlaneReference.Principal)?.let { listOf(normalAxisOf(it.plane)) } ?: all
         is MirrorFeature -> (definition.plane as? PlaneReference.Principal)?.let { listOf(normalAxisOf(it.plane)) } ?: all
         is PlaneCutFeature -> (definition.plane as? PlaneReference.Principal)?.let { listOf(normalAxisOf(it.plane)) } ?: all
         is PatternFeature -> (definition.placement as? Placement.Around)?.let { around ->
@@ -145,13 +146,13 @@ fun originOf(definition: FeatureDefinition): List<String>? = when (definition) {
     // A script's volumes stand at its origin, the script's own zero; an imported solid where its file puts it, moved by its origin.
     is CodeFeature -> definition.origin
     is ImportedFeature -> definition.origin
-    // A draft's neutral plane, a pattern's centre, a principal plane a mirror or a cut names: each stands at its origin.
-    is DraftFeature -> definition.origin
+    // A pattern's centre, a principal plane a draft, a mirror or a cut names: each stands at its origin.
+    is DraftFeature -> (definition.plane as? PlaneReference.Principal)?.origin
     // A pattern round a line the model gives stands where that line is, with no origin of its own.
     is PatternFeature -> (definition.placement as? Placement.Around)?.takeIf { it.about == null }?.origin
     is MirrorFeature -> (definition.plane as? PlaneReference.Principal)?.origin
     is PlaneCutFeature -> (definition.plane as? PlaneReference.Principal)?.origin
     is FaceMoveFeature, is FaceConstraintFeature, is BlendFeature, is RevolveFeature, is ShellFeature,
-    is SweepFeature, is FaceDeleteFeature,
+    is SweepFeature, is LoftFeature, is FaceDeleteFeature,
     -> null
 }

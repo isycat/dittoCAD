@@ -314,34 +314,49 @@ private class InParameters(
             // quadric, as from a side the two touch along, and holds no curve that crosses the border; a search in
             // space leaves a cell past a border level with the other the same way.
             piece.oneSided && !spline.spanHolds(piece.patch.span.let { Vec2(it.middleU, it.middleV) }) -> true
-            monotone != null && resolvable(piece) && !worthHalving(piece) -> arcsOf(piece, monotone) || stopsAt(piece) ||
-                // At a corner the spline touches the quadric along a side from, the side and the curve beside it may
-                // both come to the corner, and no sign of either side is told there: it is halved towards the corner.
-                (piece.size > smallest && sideCorners.any { piece.box.contains(it.second, 0.0) } && piece.halves()?.all(::settled) == true)
+            monotone != null -> settledMonotone(piece, monotone)
             piece.size > smallest -> piece.halves()?.all(::settled) == true
             else -> stopsAt(piece)
         }.also { piece.letGoOfHalves() }
+    }
+
+    private fun settledMonotone(piece: CrossingPiece, alongU: Boolean): Boolean {
+        val c = if (alongU) transposed(piece.f) else piece.f
+        val stretches = stretchesAcross(c, piece.rounding, smallest / piece.size)
+        if (stretches != null && stretches.isEmpty()) return true
+        val needsHalving = !resolvable(piece) || ((pass != Pass.CHECK_REST || stretches == null) && worthHalving(piece))
+        if (needsHalving) {
+            return if (piece.size > smallest) piece.halves()?.all(::settled) == true else stopsAt(piece)
+        }
+        val drawn = stretches != null && arcsOf(piece, c, alongU, stretches)
+        return drawn || stopsAt(piece) ||
+            (piece.size > smallest && sideCorners.any { piece.box.contains(it.second, 0.0) } && piece.halves()?.all(::settled) == true)
     }
 
     private fun resolvable(piece: CrossingPiece): Boolean = piece.bend.isFinite() && piece.bend * smallest * ARC_PER_CHORD <= PIECE_BEND
 
     /** Whether the knots [piece] needs are more than its halves need together, and the one between them. */
     private fun worthHalving(piece: CrossingPiece): Boolean {
-        if (knotsNeeded(piece) <= 1.0) return false
-        val halves = piece.halves() ?: return false
-        return halves.sumOf(::knotsNeeded) + 1.0 < knotsNeeded(piece)
+        val needed = knotsNeeded(piece)
+        val halves = if (needed > 1.0) piece.halves() else null
+        if (halves == null) return false
+        var sum = 1.0
+        for (half in halves) {
+            if (half.crossed) {
+                sum += knotsNeeded(half)
+                if (!(sum < needed)) return false
+            }
+        }
+        return true
     }
 
     private fun knotsNeeded(piece: CrossingPiece): Double = if (piece.crossed) piece.size * piece.bend * ARC_PER_CHORD / PIECE_BEND else 0.0
 
     /**
      * The arcs of the curve across [piece], F's derivative along u keeping its sign where [alongU], along v where not:
-     * each a function of the other parameter, over the stretches of it where F's values on the two sides across differ
-     * in sign. False where a sign on a side is not told from the rounding of F's coefficients.
+     * each a function of the other parameter, over [stretches] where F's values on the two sides across differ in sign.
      */
-    private fun arcsOf(piece: CrossingPiece, alongU: Boolean): Boolean {
-        val c = if (alongU) transposed(piece.f) else piece.f
-        val stretches = stretchesAcross(c, piece.rounding, smallest / piece.size) ?: return false
+    private fun arcsOf(piece: CrossingPiece, c: Array<DoubleArray>, alongU: Boolean, stretches: List<Pair<ArcEnd, ArcEnd>>): Boolean {
         if (stretches.isEmpty() || deferKnots(piece)) return true
         val found = stretches.map { (start, end) -> arc(piece, c, alongU, start, end) }
         return found.takeIf { null !in it }?.let {

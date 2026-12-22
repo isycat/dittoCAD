@@ -9,6 +9,7 @@ import dittocad.kernel.math.Matrix3
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.math.hasHolding
 import dittocad.kernel.math.nearest
 import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.MovedCopies
@@ -684,6 +685,14 @@ private class HeadingDip(u: Double, v: Double, least: Double, private val headin
  * asked for in turn, and a curve walked along the surface asks them where it stands, where it set out and where it
  * steps to, turn about: with only the last one kept, each of those was searched for four times a step.
  */
+private class CurveQuery(val curve: BSplineCurve, val point: Vec3) {
+    override fun equals(other: Any?): Boolean = other is CurveQuery && curve === other.curve && point == other.point
+
+    override fun hashCode(): Int = curve.hashCode() * (Int.SIZE_BITS - 1) + point.hashCode()
+}
+
+private val curveNearest = perThread { Recent<CurveQuery, Double>(MEETINGS_KEPT) }
+
 private class SplineQuery(val surface: BSplineSurface, val point: Vec3) {
     override fun equals(other: Any?): Boolean = other is SplineQuery && surface === other.surface && point == other.point
 
@@ -1006,6 +1015,128 @@ class BSplineCurve(val degree: Int, givenKnots: List<Double>, givenPoints: List<
         val functions = (order + 1) * HOMOGENEOUS
         val sums = evaluationScratch(functions + (order + 1) * basis.width)
         val span = basis.fill(t, order, before, sums, functions)
+        val weights = ws
+        if (weights == null) {
+            when (order) {
+                0 -> sumUnweighted0(sums, span, functions)
+                1 -> sumUnweighted1(sums, span, functions)
+                2 -> sumUnweighted2(sums, span, functions)
+                else -> sumGeneral(sums, span, order, functions)
+            }
+            return sums
+        }
+        sumGeneral(sums, span, order, functions)
+        return sums
+    }
+
+    private fun sumUnweighted0(sums: DoubleArray, span: Int, functions: Int) {
+        val base = span - degree
+        var x = 0.0
+        var y = 0.0
+        var z = 0.0
+        var w = 0.0
+        for (j in 0..degree) {
+            val index = base + j
+            val n0 = sums[functions + j]
+            x += xs[index] * n0
+            y += ys[index] * n0
+            z += zs[index] * n0
+            w += n0
+        }
+        sums[0] = x
+        sums[1] = y
+        sums[2] = z
+        sums[WEIGHT] = w
+    }
+
+    private fun sumUnweighted1(sums: DoubleArray, span: Int, functions: Int) {
+        val base = span - degree
+        val wStride = basis.width
+        var x0 = 0.0
+        var y0 = 0.0
+        var z0 = 0.0
+        var w0 = 0.0
+        var x1 = 0.0
+        var y1 = 0.0
+        var z1 = 0.0
+        var w1 = 0.0
+        for (j in 0..degree) {
+            val index = base + j
+            val px = xs[index]
+            val py = ys[index]
+            val pz = zs[index]
+            val n0 = sums[functions + j]
+            val n1 = sums[functions + wStride + j]
+            x0 += px * n0
+            y0 += py * n0
+            z0 += pz * n0
+            w0 += n0
+            x1 += px * n1
+            y1 += py * n1
+            z1 += pz * n1
+            w1 += n1
+        }
+        sums[0] = x0
+        sums[1] = y0
+        sums[2] = z0
+        sums[WEIGHT] = w0
+        sums[HOMOGENEOUS] = x1
+        sums[HOMOGENEOUS + 1] = y1
+        sums[HOMOGENEOUS + 2] = z1
+        sums[HOMOGENEOUS + WEIGHT] = w1
+    }
+
+    private fun sumUnweighted2(sums: DoubleArray, span: Int, functions: Int) {
+        val base = span - degree
+        val wStride = basis.width
+        var x0 = 0.0
+        var y0 = 0.0
+        var z0 = 0.0
+        var w0 = 0.0
+        var x1 = 0.0
+        var y1 = 0.0
+        var z1 = 0.0
+        var w1 = 0.0
+        var x2 = 0.0
+        var y2 = 0.0
+        var z2 = 0.0
+        var w2 = 0.0
+        for (j in 0..degree) {
+            val index = base + j
+            val px = xs[index]
+            val py = ys[index]
+            val pz = zs[index]
+            val n0 = sums[functions + j]
+            val n1 = sums[functions + wStride + j]
+            val n2 = sums[functions + 2 * wStride + j]
+            x0 += px * n0
+            y0 += py * n0
+            z0 += pz * n0
+            w0 += n0
+            x1 += px * n1
+            y1 += py * n1
+            z1 += pz * n1
+            w1 += n1
+            x2 += px * n2
+            y2 += py * n2
+            z2 += pz * n2
+            w2 += n2
+        }
+        sums[0] = x0
+        sums[1] = y0
+        sums[2] = z0
+        sums[WEIGHT] = w0
+        sums[HOMOGENEOUS] = x1
+        sums[HOMOGENEOUS + 1] = y1
+        sums[HOMOGENEOUS + 2] = z1
+        sums[HOMOGENEOUS + WEIGHT] = w1
+        sums[2 * HOMOGENEOUS] = x2
+        sums[2 * HOMOGENEOUS + 1] = y2
+        sums[2 * HOMOGENEOUS + 2] = z2
+        sums[2 * HOMOGENEOUS + WEIGHT] = w2
+    }
+
+    private fun sumGeneral(sums: DoubleArray, span: Int, order: Int, functions: Int) {
         for (d in 0..order) {
             var x = 0.0
             var y = 0.0
@@ -1024,7 +1155,6 @@ class BSplineCurve(val degree: Int, givenKnots: List<Double>, givenPoints: List<
             sums[d * HOMOGENEOUS + 2] = z
             sums[d * HOMOGENEOUS + WEIGHT] = weight
         }
-        return sums
     }
 
     private fun DoubleArray.sum(derived: Int): Vec3 = (derived * HOMOGENEOUS).let { Vec3(this[it], this[it + 1], this[it + 2]) }
@@ -1126,14 +1256,22 @@ class BSplineCurve(val degree: Int, givenKnots: List<Double>, givenPoints: List<
      * back holds a nearest on each of its turns. The nearest is kept.
      */
     override fun parameter(p: Vec3): Double {
+        val cache = curveNearest.get()
+        val key = CurveQuery(this, p)
+        cache[key]?.let { return it }
         splineNearestSought++
         val start = nearestSeed(p)
         val first = refined(p, start)
         val gap = point(first).distanceTo(p)
-        if (gap <= Tolerance.DEFAULT.linear) return first
-        return dips(p, gap).fold(listOf(first)) { found, (seed, heads) ->
-            if (found.any { abs(it - heads) <= maxOf(basis.reach, abs(heads - seed)) * HALF }) found else found + refined(p, seed)
-        }.minBy { point(it).distanceTo(p) }
+        val found = if (gap <= Tolerance.DEFAULT.linear) {
+            first
+        } else {
+            dips(p, gap).fold(listOf(first)) { kept, (seed, heads) ->
+                if (kept.any { abs(it - heads) <= maxOf(basis.reach, abs(heads - seed)) * HALF }) kept else kept + refined(p, seed)
+            }.minBy { point(it).distanceTo(p) }
+        }
+        cache[key] = found
+        return found
     }
 
     private fun refined(p: Vec3, start: Double): Double = basis.stretchesNear(start)
@@ -1841,14 +1979,10 @@ data class BSplineSurface(
      * The surface at its spread of parameters and what is laid out round them ([SpreadShape]), read once of its shape
      * and shared with its copies ([shapeRead]), evaluated on a copy of its own that no search is made on.
      */
-    private var spreadHeld: SpreadShape? = null
-
     private val spread: SpreadShape
-        get() = spreadHeld ?: (
-            shapeRead.spread ?: copy().let { clean ->
-                SpreadShape(basisU, basisV) { uv -> clean.evaluated(uv, beforeU = false, beforeV = false) }
-            }.also { shapeRead.spread = it }
-            ).also { spreadHeld = it }
+        get() = shapeRead.spread ?: copy().let { clean ->
+            SpreadShape(basisU, basisV) { uv -> clean.evaluated(uv, beforeU = false, beforeV = false) }
+        }.also { shapeRead.spread = it }
 
     /** The surface at the [i]-th of its spread of parameters along u and the [j]-th along v, kept once worked out. */
     private fun spreadAt(i: Int, j: Int): Value = spread.valueAt(i, j)
@@ -2043,7 +2177,7 @@ data class BSplineSurface(
         return when {
             gap <= Tolerance.DEFAULT.linear -> FoundNearest(p, checkNotNull(first), 0.0).also(last::keep).uv
             gap <= within -> FoundNearest(p, fromDips(p, checkNotNull(first) to gap, emptyList()), 0.0).also(last::keep).uv
-            pieceTree.holding(p, within).isEmpty() -> null
+            !pieceTree.hasHolding(p, within) -> null
             else -> found(p, hint).uv
         }
     }
@@ -3227,9 +3361,23 @@ private class KeptLevel {
 private class WeightedNet(net: List<List<Vec3>>, weights: List<List<Double>>?, private val degreeU: Int, private val degreeV: Int) {
     private val columns = net.first().size
     private val ws = weights?.let { rows -> DoubleArray(net.size * columns) { rows[it / columns][it % columns] } }
-    private val xs = DoubleArray(net.size * columns) { net[it / columns][it % columns].x * (ws?.get(it) ?: 1.0) }
-    private val ys = DoubleArray(net.size * columns) { net[it / columns][it % columns].y * (ws?.get(it) ?: 1.0) }
-    private val zs = DoubleArray(net.size * columns) { net[it / columns][it % columns].z * (ws?.get(it) ?: 1.0) }
+    private val xyz = DoubleArray(net.size * columns * AXES).also { out ->
+        for (i in net.indices) {
+            val row = net[i]
+            val base = i * columns
+            for (j in 0 until columns) {
+                val idx = base + j
+                val w = ws?.get(idx) ?: 1.0
+                val p = row[j]
+                val at = idx * AXES
+                out[at] = p.x * w
+                out[at + 1] = p.y * w
+                out[at + 2] = p.z * w
+            }
+        }
+    }
+
+    private val unweightedRows = UnweightedRows(xyz, columns, degreeU, degreeV)
 
     /**
      * The rows of the net from the point at [first] on, each summed along v under the functions [sums] holds from
@@ -3239,7 +3387,7 @@ private class WeightedNet(net: List<List<Vec3>>, weights: List<List<Double>>?, p
     fun rows(sums: DoubleArray, first: Int, inV: Int, rows: Int, order: Int) {
         val weights = ws
         if (weights == null) {
-            rowsUnweighted(sums, first, inV, rows, order)
+            if (!unweightedRows.sum(sums, first, inV, rows, order)) rowsGeneral(sums, first, inV, rows, order)
             return
         }
         when (order) {
@@ -3264,12 +3412,12 @@ private class WeightedNet(net: List<List<Vec3>>, weights: List<List<Double>>?, p
             var y1 = 0.0
             var z1 = 0.0
             var w1 = 0.0
+            var at = start * AXES
             for (j in 0..degreeV) {
-                val idx = start + j
-                val x = xs[idx]
-                val y = ys[idx]
-                val z = zs[idx]
-                val w = weights[idx]
+                val x = xyz[at]
+                val y = xyz[at + 1]
+                val z = xyz[at + 2]
+                val w = weights[start + j]
                 val n0 = sums[inV + j]
                 val n1 = sums[inV + strideV + j]
                 x0 += x * n0
@@ -3280,6 +3428,7 @@ private class WeightedNet(net: List<List<Vec3>>, weights: List<List<Double>>?, p
                 y1 += y * n1
                 z1 += z * n1
                 w1 += w * n1
+                at += AXES
             }
             sums.writeHomogeneous(o0, x0, y0, z0, w0)
             sums.writeHomogeneous(o1, x1, y1, z1, w1)
@@ -3306,12 +3455,12 @@ private class WeightedNet(net: List<List<Vec3>>, weights: List<List<Double>>?, p
             var y2 = 0.0
             var z2 = 0.0
             var w2 = 0.0
+            var at = start * AXES
             for (j in 0..degreeV) {
-                val idx = start + j
-                val x = xs[idx]
-                val y = ys[idx]
-                val z = zs[idx]
-                val w = weights[idx]
+                val x = xyz[at]
+                val y = xyz[at + 1]
+                val z = xyz[at + 2]
+                val w = weights[start + j]
                 val n0 = sums[inV + j]
                 val n1 = sums[inV + strideV + j]
                 val n2 = sums[inV + 2 * strideV + j]
@@ -3327,6 +3476,7 @@ private class WeightedNet(net: List<List<Vec3>>, weights: List<List<Double>>?, p
                 y2 += y * n2
                 z2 += z * n2
                 w2 += w * n2
+                at += AXES
             }
             sums.writeHomogeneous(o0, x0, y0, z0, w0)
             sums.writeHomogeneous(o1, x1, y1, z1, w1)
@@ -3345,97 +3495,6 @@ private class WeightedNet(net: List<List<Vec3>>, weights: List<List<Double>>?, p
                     inV + alongV * strideV,
                 )
             }
-        }
-    }
-
-    private fun rowsUnweighted(sums: DoubleArray, first: Int, inV: Int, rows: Int, order: Int) {
-        when (order) {
-            1 -> rowsUnweightedOrder1(sums, first, inV, rows)
-            2 -> rowsUnweightedOrder2(sums, first, inV, rows)
-            else -> rowsGeneral(sums, first, inV, rows, order)
-        }
-    }
-
-    private fun rowsUnweightedOrder1(sums: DoubleArray, first: Int, inV: Int, rows: Int) {
-        val strideV = degreeV + 1
-        val rowStride = 2 * HOMOGENEOUS
-        for (i in 0..degreeU) {
-            val start = first + i * columns
-            val o0 = rows + i * rowStride
-            val o1 = o0 + HOMOGENEOUS
-            var x0 = 0.0
-            var y0 = 0.0
-            var z0 = 0.0
-            var w0 = 0.0
-            var x1 = 0.0
-            var y1 = 0.0
-            var z1 = 0.0
-            var w1 = 0.0
-            for (j in 0..degreeV) {
-                val idx = start + j
-                val x = xs[idx]
-                val y = ys[idx]
-                val z = zs[idx]
-                val n0 = sums[inV + j]
-                val n1 = sums[inV + strideV + j]
-                x0 += x * n0
-                y0 += y * n0
-                z0 += z * n0
-                w0 += n0
-                x1 += x * n1
-                y1 += y * n1
-                z1 += z * n1
-                w1 += n1
-            }
-            sums.writeHomogeneous(o0, x0, y0, z0, w0)
-            sums.writeHomogeneous(o1, x1, y1, z1, w1)
-        }
-    }
-
-    private fun rowsUnweightedOrder2(sums: DoubleArray, first: Int, inV: Int, rows: Int) {
-        val strideV = degreeV + 1
-        val rowStride = DERIVED * HOMOGENEOUS
-        for (i in 0..degreeU) {
-            val start = first + i * columns
-            val o0 = rows + i * rowStride
-            val o1 = o0 + HOMOGENEOUS
-            val o2 = o1 + HOMOGENEOUS
-            var x0 = 0.0
-            var y0 = 0.0
-            var z0 = 0.0
-            var w0 = 0.0
-            var x1 = 0.0
-            var y1 = 0.0
-            var z1 = 0.0
-            var w1 = 0.0
-            var x2 = 0.0
-            var y2 = 0.0
-            var z2 = 0.0
-            var w2 = 0.0
-            for (j in 0..degreeV) {
-                val idx = start + j
-                val x = xs[idx]
-                val y = ys[idx]
-                val z = zs[idx]
-                val n0 = sums[inV + j]
-                val n1 = sums[inV + strideV + j]
-                val n2 = sums[inV + 2 * strideV + j]
-                x0 += x * n0
-                y0 += y * n0
-                z0 += z * n0
-                w0 += n0
-                x1 += x * n1
-                y1 += y * n1
-                z1 += z * n1
-                w1 += n1
-                x2 += x * n2
-                y2 += y * n2
-                z2 += z * n2
-                w2 += n2
-            }
-            sums.writeHomogeneous(o0, x0, y0, z0, w0)
-            sums.writeHomogeneous(o1, x1, y1, z1, w1)
-            sums.writeHomogeneous(o2, x2, y2, z2, w2)
         }
     }
 
@@ -3590,12 +3649,7 @@ private class WeightedNet(net: List<List<Vec3>>, weights: List<List<Double>>?, p
         }
     }
 
-    private fun DoubleArray.writeHomogeneous(at: Int, x: Double, y: Double, z: Double, w: Double) {
-        this[at] = x
-        this[at + 1] = y
-        this[at + 2] = z
-        this[at + WEIGHT] = w
-    }
+    private fun DoubleArray.writeHomogeneous(at: Int, x: Double, y: Double, z: Double, w: Double) = writeHomogeneousSlot(at, x, y, z, w)
 
     /** Into [sums] at [into], the row of the net from [start] on under the functions [sums] holds from [functions]. */
     private fun row(sums: DoubleArray, into: Int, start: Int, functions: Int) {
@@ -3603,12 +3657,14 @@ private class WeightedNet(net: List<List<Vec3>>, weights: List<List<Double>>?, p
         var y = 0.0
         var z = 0.0
         var weight = 0.0
+        var at = start * AXES
         for (j in 0..degreeV) {
             val n = sums[functions + j]
-            x += xs[start + j] * n
-            y += ys[start + j] * n
-            z += zs[start + j] * n
+            x += xyz[at] * n
+            y += xyz[at + 1] * n
+            z += xyz[at + 2] * n
             weight += (ws?.get(start + j) ?: 1.0) * n
+            at += AXES
         }
         sums[into] = x
         sums[into + 1] = y
@@ -3634,6 +3690,333 @@ private class WeightedNet(net: List<List<Vec3>>, weights: List<List<Double>>?, p
         sums[into + 1] = y
         sums[into + 2] = z
         sums[into + WEIGHT] = weight
+    }
+}
+
+private fun DoubleArray.writeHomogeneousSlot(at: Int, x: Double, y: Double, z: Double, w: Double) {
+    this[at] = x
+    this[at + 1] = y
+    this[at + 2] = z
+    this[at + WEIGHT] = w
+}
+
+private class UnweightedRows(private val xyz: DoubleArray, private val columns: Int, private val degreeU: Int, private val degreeV: Int) {
+    private val rowValues = columns * AXES
+
+    fun sum(sums: DoubleArray, first: Int, inV: Int, rows: Int, order: Int): Boolean {
+        when (order) {
+            1 -> when (degreeV) {
+                1 -> order1Deg1(sums, first, inV, rows)
+                2 -> order1Deg2(sums, first, inV, rows)
+                DERIVED -> order1Deg3(sums, first, inV, rows)
+                else -> order1General(sums, first, inV, rows)
+            }
+            2 -> when (degreeV) {
+                1 -> order2Deg1(sums, first, inV, rows)
+                2 -> order2Deg2(sums, first, inV, rows)
+                DERIVED -> order2Deg3(sums, first, inV, rows)
+                else -> order2General(sums, first, inV, rows)
+            }
+            else -> return false
+        }
+        return true
+    }
+
+    private fun order1Deg1(sums: DoubleArray, first: Int, inV: Int, rows: Int) {
+        val n00 = sums[inV]
+        val n01 = sums[inV + 1]
+        val n10 = sums[inV + 2]
+        val n11 = sums[inV + DERIVED]
+        val w0 = n00 + n01
+        val w1 = n10 + n11
+        val rowStride = 2 * HOMOGENEOUS
+        var at = first * AXES
+        var o0 = rows
+        for (i in 0..degreeU) {
+            val x0 = xyz[at]
+            val y0 = xyz[at + 1]
+            val z0 = xyz[at + 2]
+            val x1 = xyz[at + AXES]
+            val y1 = xyz[at + AXES + 1]
+            val z1 = xyz[at + AXES + 2]
+            sums.writeHomogeneousSlot(o0, x0 * n00 + x1 * n01, y0 * n00 + y1 * n01, z0 * n00 + z1 * n01, w0)
+            sums.writeHomogeneousSlot(o0 + HOMOGENEOUS, x0 * n10 + x1 * n11, y0 * n10 + y1 * n11, z0 * n10 + z1 * n11, w1)
+            at += rowValues
+            o0 += rowStride
+        }
+    }
+
+    private fun order1Deg2(sums: DoubleArray, first: Int, inV: Int, rows: Int) {
+        val n00 = sums[inV]
+        val n01 = sums[inV + 1]
+        val n02 = sums[inV + 2]
+        val n10 = sums[inV + DERIVED]
+        val n11 = sums[inV + DERIVED + 1]
+        val n12 = sums[inV + DERIVED + 2]
+        val w0 = n00 + n01 + n02
+        val w1 = n10 + n11 + n12
+        val rowStride = 2 * HOMOGENEOUS
+        val twoAxes = 2 * AXES
+        var at = first * AXES
+        var o0 = rows
+        for (i in 0..degreeU) {
+            val ax = xyz[at]
+            val ay = xyz[at + 1]
+            val az = xyz[at + 2]
+            val bx = xyz[at + AXES]
+            val by = xyz[at + AXES + 1]
+            val bz = xyz[at + AXES + 2]
+            val cx = xyz[at + twoAxes]
+            val cy = xyz[at + twoAxes + 1]
+            val cz = xyz[at + twoAxes + 2]
+            sums.writeHomogeneousSlot(
+                o0,
+                ax * n00 + bx * n01 + cx * n02,
+                ay * n00 + by * n01 + cy * n02,
+                az * n00 + bz * n01 + cz * n02,
+                w0,
+            )
+            sums.writeHomogeneousSlot(
+                o0 + HOMOGENEOUS,
+                ax * n10 + bx * n11 + cx * n12,
+                ay * n10 + by * n11 + cy * n12,
+                az * n10 + bz * n11 + cz * n12,
+                w1,
+            )
+            at += rowValues
+            o0 += rowStride
+        }
+    }
+
+    private fun order1Deg3(sums: DoubleArray, first: Int, inV: Int, rows: Int) {
+        val n00 = sums[inV]
+        val n01 = sums[inV + 1]
+        val n02 = sums[inV + 2]
+        val n03 = sums[inV + DERIVED]
+        val s1 = inV + HOMOGENEOUS
+        val n10 = sums[s1]
+        val n11 = sums[s1 + 1]
+        val n12 = sums[s1 + 2]
+        val n13 = sums[s1 + DERIVED]
+        val w0 = n00 + n01 + n02 + n03
+        val w1 = n10 + n11 + n12 + n13
+        val rowStride = 2 * HOMOGENEOUS
+        val twoAxes = 2 * AXES
+        val threeAxes = DERIVED * AXES
+        var at = first * AXES
+        var o0 = rows
+        for (i in 0..degreeU) {
+            val x0 = xyz[at] * n00 + xyz[at + AXES] * n01 + xyz[at + twoAxes] * n02 + xyz[at + threeAxes] * n03
+            val y0 = xyz[at + 1] * n00 + xyz[at + AXES + 1] * n01 + xyz[at + twoAxes + 1] * n02 + xyz[at + threeAxes + 1] * n03
+            val z0 = xyz[at + 2] * n00 + xyz[at + AXES + 2] * n01 + xyz[at + twoAxes + 2] * n02 + xyz[at + threeAxes + 2] * n03
+            val x1 = xyz[at] * n10 + xyz[at + AXES] * n11 + xyz[at + twoAxes] * n12 + xyz[at + threeAxes] * n13
+            val y1 = xyz[at + 1] * n10 + xyz[at + AXES + 1] * n11 + xyz[at + twoAxes + 1] * n12 + xyz[at + threeAxes + 1] * n13
+            val z1 = xyz[at + 2] * n10 + xyz[at + AXES + 2] * n11 + xyz[at + twoAxes + 2] * n12 + xyz[at + threeAxes + 2] * n13
+            sums.writeHomogeneousSlot(o0, x0, y0, z0, w0)
+            sums.writeHomogeneousSlot(o0 + HOMOGENEOUS, x1, y1, z1, w1)
+            at += rowValues
+            o0 += rowStride
+        }
+    }
+
+    private fun order1General(sums: DoubleArray, first: Int, inV: Int, rows: Int) {
+        val strideV = degreeV + 1
+        val rowStride = 2 * HOMOGENEOUS
+        for (i in 0..degreeU) {
+            var at = (first + i * columns) * AXES
+            val o0 = rows + i * rowStride
+            var x0 = 0.0
+            var y0 = 0.0
+            var z0 = 0.0
+            var w0 = 0.0
+            var x1 = 0.0
+            var y1 = 0.0
+            var z1 = 0.0
+            var w1 = 0.0
+            for (j in 0..degreeV) {
+                val x = xyz[at]
+                val y = xyz[at + 1]
+                val z = xyz[at + 2]
+                val n0 = sums[inV + j]
+                val n1 = sums[inV + strideV + j]
+                x0 += x * n0
+                y0 += y * n0
+                z0 += z * n0
+                w0 += n0
+                x1 += x * n1
+                y1 += y * n1
+                z1 += z * n1
+                w1 += n1
+                at += AXES
+            }
+            sums.writeHomogeneousSlot(o0, x0, y0, z0, w0)
+            sums.writeHomogeneousSlot(o0 + HOMOGENEOUS, x1, y1, z1, w1)
+        }
+    }
+
+    private fun order2Deg1(sums: DoubleArray, first: Int, inV: Int, rows: Int) {
+        val n00 = sums[inV]
+        val n01 = sums[inV + 1]
+        val n10 = sums[inV + 2]
+        val n11 = sums[inV + DERIVED]
+        val w0 = n00 + n01
+        val w1 = n10 + n11
+        val rowStride = DERIVED * HOMOGENEOUS
+        var at = first * AXES
+        var o0 = rows
+        for (i in 0..degreeU) {
+            val ax = xyz[at]
+            val ay = xyz[at + 1]
+            val az = xyz[at + 2]
+            val bx = xyz[at + AXES]
+            val by = xyz[at + AXES + 1]
+            val bz = xyz[at + AXES + 2]
+            sums.writeHomogeneousSlot(o0, ax * n00 + bx * n01, ay * n00 + by * n01, az * n00 + bz * n01, w0)
+            sums.writeHomogeneousSlot(o0 + HOMOGENEOUS, ax * n10 + bx * n11, ay * n10 + by * n11, az * n10 + bz * n11, w1)
+            sums.writeHomogeneousSlot(o0 + 2 * HOMOGENEOUS, 0.0, 0.0, 0.0, 0.0)
+            at += rowValues
+            o0 += rowStride
+        }
+    }
+
+    private fun order2Deg2(sums: DoubleArray, first: Int, inV: Int, rows: Int) {
+        val n00 = sums[inV]
+        val n01 = sums[inV + 1]
+        val n02 = sums[inV + 2]
+        val n10 = sums[inV + DERIVED]
+        val n11 = sums[inV + DERIVED + 1]
+        val n12 = sums[inV + DERIVED + 2]
+        val s2 = inV + 2 * DERIVED
+        val n20 = sums[s2]
+        val n21 = sums[s2 + 1]
+        val n22 = sums[s2 + 2]
+        val w0 = n00 + n01 + n02
+        val w1 = n10 + n11 + n12
+        val w2 = n20 + n21 + n22
+        val rowStride = DERIVED * HOMOGENEOUS
+        val twoAxes = 2 * AXES
+        var at = first * AXES
+        var o0 = rows
+        for (i in 0..degreeU) {
+            val ax = xyz[at]
+            val ay = xyz[at + 1]
+            val az = xyz[at + 2]
+            val bx = xyz[at + AXES]
+            val by = xyz[at + AXES + 1]
+            val bz = xyz[at + AXES + 2]
+            val cx = xyz[at + twoAxes]
+            val cy = xyz[at + twoAxes + 1]
+            val cz = xyz[at + twoAxes + 2]
+            sums.writeHomogeneousSlot(
+                o0,
+                ax * n00 + bx * n01 + cx * n02,
+                ay * n00 + by * n01 + cy * n02,
+                az * n00 + bz * n01 + cz * n02,
+                w0,
+            )
+            sums.writeHomogeneousSlot(
+                o0 + HOMOGENEOUS,
+                ax * n10 + bx * n11 + cx * n12,
+                ay * n10 + by * n11 + cy * n12,
+                az * n10 + bz * n11 + cz * n12,
+                w1,
+            )
+            sums.writeHomogeneousSlot(
+                o0 + 2 * HOMOGENEOUS,
+                ax * n20 + bx * n21 + cx * n22,
+                ay * n20 + by * n21 + cy * n22,
+                az * n20 + bz * n21 + cz * n22,
+                w2,
+            )
+            at += rowValues
+            o0 += rowStride
+        }
+    }
+
+    private fun order2Deg3(sums: DoubleArray, first: Int, inV: Int, rows: Int) {
+        val n00 = sums[inV]
+        val n01 = sums[inV + 1]
+        val n02 = sums[inV + 2]
+        val n03 = sums[inV + DERIVED]
+        val s1 = inV + HOMOGENEOUS
+        val n10 = sums[s1]
+        val n11 = sums[s1 + 1]
+        val n12 = sums[s1 + 2]
+        val n13 = sums[s1 + DERIVED]
+        val s2 = s1 + HOMOGENEOUS
+        val n20 = sums[s2]
+        val n21 = sums[s2 + 1]
+        val n22 = sums[s2 + 2]
+        val n23 = sums[s2 + DERIVED]
+        val w0 = n00 + n01 + n02 + n03
+        val w1 = n10 + n11 + n12 + n13
+        val w2 = n20 + n21 + n22 + n23
+        val rowStride = DERIVED * HOMOGENEOUS
+        val twoAxes = 2 * AXES
+        val threeAxes = DERIVED * AXES
+        var at = first * AXES
+        var o0 = rows
+        for (i in 0..degreeU) {
+            val x0 = xyz[at] * n00 + xyz[at + AXES] * n01 + xyz[at + twoAxes] * n02 + xyz[at + threeAxes] * n03
+            val y0 = xyz[at + 1] * n00 + xyz[at + AXES + 1] * n01 + xyz[at + twoAxes + 1] * n02 + xyz[at + threeAxes + 1] * n03
+            val z0 = xyz[at + 2] * n00 + xyz[at + AXES + 2] * n01 + xyz[at + twoAxes + 2] * n02 + xyz[at + threeAxes + 2] * n03
+            val x1 = xyz[at] * n10 + xyz[at + AXES] * n11 + xyz[at + twoAxes] * n12 + xyz[at + threeAxes] * n13
+            val y1 = xyz[at + 1] * n10 + xyz[at + AXES + 1] * n11 + xyz[at + twoAxes + 1] * n12 + xyz[at + threeAxes + 1] * n13
+            val z1 = xyz[at + 2] * n10 + xyz[at + AXES + 2] * n11 + xyz[at + twoAxes + 2] * n12 + xyz[at + threeAxes + 2] * n13
+            val x2 = xyz[at] * n20 + xyz[at + AXES] * n21 + xyz[at + twoAxes] * n22 + xyz[at + threeAxes] * n23
+            val y2 = xyz[at + 1] * n20 + xyz[at + AXES + 1] * n21 + xyz[at + twoAxes + 1] * n22 + xyz[at + threeAxes + 1] * n23
+            val z2 = xyz[at + 2] * n20 + xyz[at + AXES + 2] * n21 + xyz[at + twoAxes + 2] * n22 + xyz[at + threeAxes + 2] * n23
+            sums.writeHomogeneousSlot(o0, x0, y0, z0, w0)
+            sums.writeHomogeneousSlot(o0 + HOMOGENEOUS, x1, y1, z1, w1)
+            sums.writeHomogeneousSlot(o0 + 2 * HOMOGENEOUS, x2, y2, z2, w2)
+            at += rowValues
+            o0 += rowStride
+        }
+    }
+
+    private fun order2General(sums: DoubleArray, first: Int, inV: Int, rows: Int) {
+        val strideV = degreeV + 1
+        val rowStride = DERIVED * HOMOGENEOUS
+        for (i in 0..degreeU) {
+            var at = (first + i * columns) * AXES
+            val o0 = rows + i * rowStride
+            var x0 = 0.0
+            var y0 = 0.0
+            var z0 = 0.0
+            var w0 = 0.0
+            var x1 = 0.0
+            var y1 = 0.0
+            var z1 = 0.0
+            var w1 = 0.0
+            var x2 = 0.0
+            var y2 = 0.0
+            var z2 = 0.0
+            var w2 = 0.0
+            for (j in 0..degreeV) {
+                val x = xyz[at]
+                val y = xyz[at + 1]
+                val z = xyz[at + 2]
+                val n0 = sums[inV + j]
+                val n1 = sums[inV + strideV + j]
+                val n2 = sums[inV + 2 * strideV + j]
+                x0 += x * n0
+                y0 += y * n0
+                z0 += z * n0
+                w0 += n0
+                x1 += x * n1
+                y1 += y * n1
+                z1 += z * n1
+                w1 += n1
+                x2 += x * n2
+                y2 += y * n2
+                z2 += z * n2
+                w2 += n2
+                at += AXES
+            }
+            sums.writeHomogeneousSlot(o0, x0, y0, z0, w0)
+            sums.writeHomogeneousSlot(o0 + HOMOGENEOUS, x1, y1, z1, w1)
+            sums.writeHomogeneousSlot(o0 + 2 * HOMOGENEOUS, x2, y2, z2, w2)
+        }
     }
 }
 

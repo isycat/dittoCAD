@@ -8,6 +8,8 @@ import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.about
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.curveSurfaceContact
@@ -55,6 +57,8 @@ internal class SupportOutlines private constructor(
 
     private class Contacts(private val patch: Face, walls: List<Face>, continued: Map<Face, Face>, private val tolerance: Tolerance) {
         private val grown = walls.mapNotNull { face -> continued[face]?.takeUnless { it === face }?.let { face to it } }.toMap()
+        private val sides = grown.keys.flatMap { face -> face.edges.map { it to face } }.groupBy({ it.first }, { it.second })
+        private val shared = sides.filterValues { it.size == 2 }.keys.groupBy { sides.getValue(it).toSet() }
         private val sheets = walls + grown.values
         private val cuts = Arrangement(Body(listOf(patch)), Body(sheets), tolerance)
         private val boundaries = (sheets + patch).associateWith { face ->
@@ -97,8 +101,7 @@ internal class SupportOutlines private constructor(
                     if (next.curve is Line) meet(next, edge, stops) else meet(edge, next, stops)
                 }
             }
-            val ordered = stops.mapValues { (edge, points) ->
-                val sorted = points.sortedBy { it.at }
+            val ordered = ordered(stops).mapValues { (edge, sorted) ->
                 sorted.zipWithNext().forEach { (a, b) ->
                     val speed = edge.curve.derivative(a.at).length
                     if ((b.at - a.at) * speed <= tolerance.linear && a.junction.at.distanceTo(b.junction.at) <= tolerance.linear) {
@@ -108,6 +111,32 @@ internal class SupportOutlines private constructor(
                 sorted
             }
             return ordered.mapValues { (edge, points) -> split(edge, points) }
+        }
+
+        // A seam can pin a contact only if neither parent passes another stop on the way.
+        private fun ordered(stops: Map<Edge, List<Stop>>): Map<Edge, List<Stop>> {
+            val sorted = stops.mapValues { (_, points) -> points.sortedBy { it.at } }
+            if (shared.isEmpty() || sorted.values.none { points -> points.any { it.pinned != null } }) return sorted
+            val blocked = mutableSetOf<Junction>()
+            for (points in sorted.values) {
+                for (i in 1 until points.size) {
+                    val a = points[i - 1]
+                    val b = points[i]
+                    if ((a.pinned != null || b.pinned != null) && !apart(a, b)) {
+                        blocked += a.junction
+                        blocked += b.junction
+                    }
+                }
+            }
+            return sorted.mapValues { (_, points) ->
+                points.map { if (it.junction in blocked) it else it.pinned ?: it }
+            }
+        }
+
+        private fun apart(a: Stop, b: Stop): Boolean = listOfNotNull(a, a.pinned).all { left ->
+            listOfNotNull(b, b.pinned).all { right ->
+                left.at < right.at && left.junction.at.distanceTo(right.junction.at) > tolerance.linear
+            }
         }
 
         private fun insertRims(stops: Map<Edge, MutableList<Stop>>) {
@@ -124,37 +153,46 @@ internal class SupportOutlines private constructor(
             }
         }
 
+        private fun support(wall: Face) = if (wall.surface is BSplineSurface) grown[wall]?.surface ?: wall.surface else wall.surface
+
         // A meeting creates one junction on two parent intervals before any region is traced.
         private fun meet(a: Edge, b: Edge, stops: Map<Edge, MutableList<Stop>>) {
             val wall = wallsOn(b).firstOrNull { it !in wallsOn(a) } ?: return
-            val contact = curveSurfaceContact(a.curve, a.start, a.end, wall.surface, tolerance)
+            val contact = curveSurfaceContact(a.curve, a.start, a.end, support(wall), tolerance)
             if (contact.liesOnSurface) return meetOnSurface(a, b, stops)
-            for (at in contact.parameters) {
+            record(a, b, contact.parameters, stops)
+        }
+
+        private fun record(a: Edge, b: Edge, parameters: List<Double>, stops: Map<Edge, MutableList<Stop>>) {
+            if (parameters.isEmpty()) return
+            val hits = parameters.mapNotNull { at ->
                 val point = a.curve.point(at)
                 val other = b.parameterOf(point)
-                if (b.curve.point(other).distanceTo(point) > tolerance.linear) continue
-                val junction = Junction(Vertex(point), false)
-                stops.getValue(a) += Stop(at, junction)
-                stops.getValue(b) += Stop(other, junction)
+                WallContact(point, at, other).takeIf { b.curve.point(other).distanceTo(point) <= tolerance.linear }
             }
+            val seam = if (hits.size == 1) seamOf(a, b) else null
+            for (hit in hits) {
+                val junction = Junction(Vertex(hit.point), false)
+                val pinned = seam?.let { hit.onSeam(a, b, it, patch.surface, tolerance) }?.let {
+                    val pin = Junction(Vertex(it.point), false)
+                    Stop(it.first, pin) to Stop(it.second, pin)
+                }
+                stops.getValue(a) += Stop(hit.first, junction, pinned?.first)
+                stops.getValue(b) += Stop(hit.second, junction, pinned?.second)
+            }
+        }
+
+        private fun seamOf(a: Edge, b: Edge): Line? {
+            if (shared.isEmpty() || a.curve !is IntersectionCurve || b.curve !is IntersectionCurve) return null
+            return shared[(wallsOn(a) + wallsOn(b)).toSet()]?.singleOrNull()?.curve as? Line
         }
 
         // A cut lying on the other's wall meets it where the other crosses its own wall; two lying on each other's walls
         // run along one curve and meet end to end, where neither runs over the other: there each landing is cut twice.
         private fun meetOnSurface(a: Edge, b: Edge, stops: Map<Edge, MutableList<Stop>>) {
             val wall = wallsOn(a).firstOrNull { it !in wallsOn(b) }
-            val contact = wall?.let { curveSurfaceContact(b.curve, b.start, b.end, it.surface, tolerance) }
-            if (contact != null && !contact.liesOnSurface) {
-                for (at in contact.parameters) {
-                    val point = b.curve.point(at)
-                    val other = a.parameterOf(point)
-                    if (a.curve.point(other).distanceTo(point) > tolerance.linear) continue
-                    val junction = Junction(Vertex(point), false)
-                    stops.getValue(b) += Stop(at, junction)
-                    stops.getValue(a) += Stop(other, junction)
-                }
-                return
-            }
+            val contact = wall?.let { curveSurfaceContact(b.curve, b.start, b.end, support(it), tolerance) }
+            if (contact != null && !contact.liesOnSurface) return record(b, a, contact.parameters, stops)
             (overlapAt(a, b) ?: overlapAt(b, a))?.let(::open)
         }
 
@@ -192,31 +230,35 @@ internal class SupportOutlines private constructor(
 
         fun extensions(crossings: Map<Edge, List<Crossing>>): Map<Face, List<Edge>> {
             if (grown.isEmpty()) return emptyMap()
-            val sides = grown.keys.flatMap { face -> face.edges.map { it to face } }.groupBy({ it.first }, { it.second })
-            val shared = sides.filterValues { it.size == 2 }.keys.groupBy { sides.getValue(it).toSet() }
             val incident = crossings.flatMap { (edge, sources) ->
                 listOf(edge.startVertex, edge.endVertex).flatMap { vertex -> sources.map { vertex to it.wall } }
             }.groupBy({ it.first }, { it.second })
-            return incident.flatMap { (vertex, walls) ->
-                shared[walls.toSet()].orEmpty().flatMap { edge ->
-                    val faces = sides.getValue(edge)
-                    extension(edge, vertex, faces)?.let { added -> faces.map { it to added } }.orEmpty()
-                }
+            val hits = incident.flatMap { (vertex, walls) ->
+                shared[walls.toSet()].orEmpty().map { it to vertex }
+            }.groupBy({ it.first }, { it.second })
+            return hits.flatMap { (edge, vertices) ->
+                val faces = sides.getValue(edge)
+                spans(edge, vertices, faces).flatMap { span -> faces.map { it to span } }
             }.groupBy({ it.first }, { it.second })
         }
 
-        private fun extension(edge: Edge, vertex: Vertex, faces: List<Face>): Edge? {
-            val line = edge.curve as? Line ?: return null
-            val t = line.parameter(vertex.position)
-            if (line.point(t).distanceTo(vertex.position) > tolerance.linear) return null
-            val link = when {
-                t > edge.end + tolerance.linear -> Edge(line, edge.end, t, edge.endVertex, vertex)
-                t < edge.start - tolerance.linear -> Edge(line, t, edge.start, vertex, edge.startVertex)
-                else -> null
+        // A shared line can meet the patch more than once beyond the same end.
+        private fun spans(edge: Edge, vertices: List<Vertex>, faces: List<Face>): List<Edge> {
+            val line = edge.curve as? Line ?: return emptyList()
+            val stops = vertices.mapNotNull { vertex ->
+                val t = line.parameter(vertex.position)
+                (t to vertex).takeIf { line.point(t).distanceTo(vertex.position) <= tolerance.linear }
+            }.sortedBy { it.first }
+            val lower = stops.takeWhile { it.first < edge.start - tolerance.linear } + (edge.start to edge.startVertex)
+            val upper = listOf(edge.end to edge.endVertex) + stops.takeLastWhile { it.first > edge.end + tolerance.linear }
+            val span = { a: Pair<Double, Vertex>, b: Pair<Double, Vertex> ->
+                if (b.first - a.first <= tolerance.linear) open(a.second.position)
+                Edge(line, a.first, b.first, a.second, b.second)
             }
-            return link?.takeIf {
-                faces.all { face -> curveSurfaceContact(line, it.start, it.end, face.surface, tolerance).liesOnSurface }
+            val onBoth = { part: Edge ->
+                faces.all { curveSurfaceContact(line, part.start, part.end, support(it), tolerance).liesOnSurface }
             }
+            return lower.zipWithNext(span).takeLastWhile(onBoth) + upper.zipWithNext(span).takeWhile(onBoth)
         }
 
         fun parents(face: Face, pieces: Map<Edge, List<Edge>>): Map<Edge, Edge> = buildMap {
@@ -236,7 +278,7 @@ internal class SupportOutlines private constructor(
             val real = if (sheet === face) emptyList() else boundaries.getValue(face).map { it.first }
             val landing = if (face === patch) landings else cuts.crossings(sheet)
             val interior = (landing.flatMap { pieces[it] ?: open(it.midpoint) } + real.map { it.edge } + links).distinct()
-            val loops = RegionTracer(face.surface, face.forward, tolerance).trace(rim, interior, sheet.loops)
+            val loops = RegionTracer(support(face), face.forward, tolerance).trace(rim, interior, sheet.loops)
             checkUses(face, loops, interior)
             val inside = if (real.isEmpty()) null else Membership(loops, real).inside()
             return loops.mapIndexed { index, outline -> region(face, outline, inside == null || index in inside) }
@@ -252,7 +294,7 @@ internal class SupportOutlines private constructor(
         }
 
         private fun region(face: Face, outline: List<Loop>, inWall: Boolean): Region {
-            val made = if (outline == face.loops) face else Face(face.surface, face.forward, outline, face.name, face.origins)
+            val made = if (outline == face.loops) face else Face(support(face), face.forward, outline, face.name, face.origins)
             val inside = made.interiorPoints().firstOrNull { made.locate(it, tolerance) == Containment.INSIDE }
                 ?: open(made.bounds.center)
             val area = made.area()
@@ -293,7 +335,7 @@ internal class SupportOutlines private constructor(
         }
     }
 
-    private class Stop(val at: Double, val junction: Junction)
+    private class Stop(val at: Double, val junction: Junction, val pinned: Stop? = null)
 
     private class Junction(val vertex: Vertex, private val existing: Boolean) {
         private var parent: Junction? = null

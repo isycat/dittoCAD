@@ -1,12 +1,19 @@
 package dittocad.ui
 
 import dittocad.model.document.BodyId
+import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.Datum
 import dittocad.model.document.DraftFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Link
+import dittocad.model.document.PlaneReference
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchPlane
+import dittocad.model.evaluation.linkTo
+import dittocad.model.evaluation.linksOf
+import dittocad.model.evaluation.planeReadBy
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -64,8 +71,49 @@ class ShellDraftCommandTest {
         sample.view.select(Selection.Faces(top))
         workspace.runCommand(Commands.DRAFT)
         val draft = made().definition as DraftFeature
-        assertEquals(SketchPlane.XZ, draft.plane, "pulled along the part's y, which runs along the top")
+        assertEquals(PlaneReference.Principal(SketchPlane.XZ), draft.plane, "pulled along the part's y, which runs along the top")
         assertEquals(emptyList(), sample.evaluation.problems, "drafted, not failing")
+    }
+
+    /**
+     * A draft's Neutral plane field takes a flat face clicked on the model, a construction plane clicked or chosen by
+     * name, each followed through a link; the draft is made about it and its angle stays shown on the model.
+     */
+    @Test
+    fun aDraftsNeutralPlaneIsAFlatFaceOrAConstructionPlanePickedOrChosen() {
+        val plane = sample.add("plane", ConstructionFeature(Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "1 mm"))), select = false)
+        sample.view.select(Selection.Faces(plateFaces("side")))
+        workspace.runCommand(Commands.DRAFT)
+        val draft = made().id
+        val definition = { sample.part.feature(draft).definition as DraftFeature }
+        val field = { checkNotNull(definition().values(sample, draft)).filterIsInstance<ToolInput.Reference>().single() }
+        assertEquals("neutral_plane", field().name)
+        assertEquals(OnModel.FACE, field().picks, "it takes a flat face picked on the model")
+        assertTrue(plane.value in field().options, "and offers the part's construction planes: ${field().options}")
+        val shown = {
+            assertEquals(emptyList(), sample.evaluation.problems)
+            drivenSizes(
+                sample.part.feature(draft),
+                sample.evaluation.parameters.inScope,
+                sample.view.camera,
+                scene = sample.view.shown,
+                plane = sample.evaluation.planeReadBy(sample.part, draft),
+            ).map { it.label }
+        }
+        val top = plateFaces("top").first()
+        sample.facePicked(draft, top)
+        assertEquals(PlaneReference.Face(linkTo(BodyId(top.body), top.name)), definition().plane, "the top, by a link")
+        assertEquals(listOf(Link.Face((definition().plane as PlaneReference.Face).link)), sample.part.linksOf(draft))
+        assertEquals(ToolInput.ON_MODEL, field().chosen)
+        assertEquals(listOf(SizeField.ANGLE.label), shown(), "about the top, its angle shown")
+        sample.datumPicked(draft, plane)
+        assertEquals(PlaneReference.Construction(plane), definition().plane, "the plane clicked")
+        assertEquals(listOf(SizeField.ANGLE.label), shown(), "about the plane, its angle shown")
+        sample.setDefinition(draft, field().choose(field().options.first()))
+        assertEquals(PlaneReference.Principal(SketchPlane.XY), definition().plane, "a plane parallel to the model's again")
+        sample.setDefinition(draft, field().choose(plane.value))
+        assertEquals(PlaneReference.Construction(plane), definition().plane, "the plane chosen by name")
+        assertEquals(emptyList(), sample.evaluation.problems)
     }
 
     @Test

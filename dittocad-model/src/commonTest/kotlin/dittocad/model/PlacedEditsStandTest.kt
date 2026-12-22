@@ -21,9 +21,11 @@ import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Operation
+import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RotationAxis
 import dittocad.model.document.ShellFeature
+import dittocad.model.document.SketchPlane
 import dittocad.model.document.TargetMode
 import dittocad.model.document.TargetScope
 import dittocad.model.evaluation.Evaluation
@@ -143,7 +145,11 @@ class PlacedEditsStandTest {
     fun aDraftTakesItsNeutralPlaneWhereTheSolidStands() = check("draft", quarter) { placing ->
         // The neutral plane through the placed solid's base: where the file has it, through its own.
         val origin = placing.point(Vec3.ZERO)
-        DraftFeature(listOf(faceAlong(Vec3.X)), "3 deg", origin = listOf(origin.x, origin.y, origin.z).map { "$it mm" })
+        DraftFeature(
+            listOf(faceAlong(Vec3.X)),
+            "3 deg",
+            PlaneReference.Principal(SketchPlane.XY, listOf(origin.x, origin.y, origin.z).map { "$it mm" }),
+        )
     }
 
     @Test

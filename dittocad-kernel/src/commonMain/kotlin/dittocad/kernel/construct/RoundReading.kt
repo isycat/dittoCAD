@@ -229,7 +229,29 @@ internal object RoundReading {
                 face.edges.none { looseness(it) > Tolerance.DEFAULT.linear } -> face.swept
                 else -> Swept.of(face, ::looseness)
             }
-            return read?.takeIf { railsBeside(face, it) == RAILS } ?: rolledOf(face) ?: read
+            return read?.takeIf { railsBeside(face, it) == RAILS }
+                ?: read?.let { crossEnded(face, it) }
+                ?: rolledOf(face)
+                ?: read
+        }
+
+        /**
+         * [read] with any edge running across [face]'s sweep added to its ends: a file's fillet whose other end meets
+         * another fillet along a slanted ellipse or spline instead of a circle.
+         */
+        private fun crossEnded(face: Face, read: Swept): Swept? {
+            val surface = face.surface.takeIf { it.splineBase != null && read.ends.isNotEmpty() } ?: return null
+            val extra = face.edges.filter { edge ->
+                if (edge in read.ends || neighbours[edge].orEmpty().any { (it.strays[edge] ?: 0.0) > LOOSEST_FIT }) return@filter false
+                val mid = surface.point(surface.parameters(edge.midpoint))
+                val bend = surface.bending(mid)
+                val way = edge.curve.derivative((edge.start + edge.end) / 2.0).normalized()
+                val across = face.normalAt(mid) cross bend.along
+                bend.runs && abs(way dot across) >= ALONG
+            }
+            if (extra.isEmpty()) return null
+            val wider = Swept(read.radius, read.ends + extra, read.sweep, read.convex, read.rolls)
+            return wider.takeIf { railsBeside(face, it) == RAILS }
         }
 
         /** How many edges of [face], [read] so, are no ends and run smoothly into a face beside it, as a fillet's rails do. */
@@ -487,6 +509,7 @@ internal object RoundReading {
         }
         val (near, far) = railed.takeIf { it.size == 2 && it.first().second !== it.last().second }?.let { listOf(it.take(1), it.drop(1)) }
             ?: sidesBetweenEnds(seen, face, swept, chain)
+            ?: splitRails(face, railed)
             ?: return null
         // A pipe with no arc turns through the angle between its faces' normals at its rails.
         val sweep = swept.sweep.takeUnless { it.isNaN() }
@@ -495,6 +518,20 @@ internal object RoundReading {
         val sides = near.mapTo(LinkedHashSet()) { it.second.name } to far.mapTo(LinkedHashSet()) { it.second.name }
         return Round(face.name, sides, arc, (near + far).mapTo(LinkedHashSet()) { it.first }, chain.names())
             .takeIf { sides.first.none(sides.second::contains) }
+    }
+
+    // An oblique end need not be a section circle. Each support must occupy a single run round the loop.
+    private fun splitRails(face: Face, rails: List<Pair<Edge, Face>>): List<List<Pair<Edge, Face>>>? {
+        if (rails.size <= 2) return null
+        val loop = face.loops.singleOrNull()?.coedges ?: return null
+        val across = rails.toMap()
+        if (loop.count { it.edge in across } != rails.size) return null
+        val runs = loop.indices.mapNotNull { i ->
+            val previous = loop[if (i == 0) loop.lastIndex else i - 1]
+            across[loop[i].edge]?.takeUnless { it === across[previous.edge] }
+        }
+        if (runs.size != 2 || runs.first() === runs.last()) return null
+        return rails.groupBy { it.second }.values.toList()
     }
 
     /**

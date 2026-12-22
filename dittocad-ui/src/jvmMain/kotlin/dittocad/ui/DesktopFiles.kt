@@ -21,7 +21,6 @@ import java.nio.file.ClosedWatchServiceException
 import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import java.nio.file.StandardWatchEventKinds
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -42,9 +41,12 @@ private const val STP = "stp"
 
 /**
  * Parts' files on the desktop: opened and saved through dittoCAD's own file picker, drawn in the window ([picker]),
- * each file's place its path, and every write made whole beside the file before it replaces it.
+ * each file's place its path, and every write made whole beside the file before it replaces it. A project's save leaves every file as it was or as
+ * saved ([ProjectSave]); [turns] is the file that keeps other windows out of it meanwhile ([ProjectTurn]).
  */
-class DesktopFiles(val picker: FilePicker = FilePicker()) : PlacedFiles {
+class DesktopFiles(val picker: FilePicker = FilePicker(), turns: Path? = null) : PlacedFiles {
+    private val turn = ProjectTurn(turns)
+
     /** The files watched and what the system has said of them ([changes]). */
     val watch = FileWatch()
 
@@ -102,7 +104,7 @@ class DesktopFiles(val picker: FilePicker = FilePicker()) : PlacedFiles {
         val root = File(place).absoluteFile
         val folder = root.parentFile
         try {
-            ProjectFiles.own(filesIn(folder), root.name).associateWith { fileText(File(folder, it).readBytes()) }
+            settled(root) { ProjectFiles.own(filesIn(folder), root.name).associateWith { fileText(File(folder, it).readBytes()) } }
         } catch (failed: IOException) {
             throw FileFailure(Language.spoken.pickerCouldNotBeRead(folder.path, failed.message.orEmpty()), failed)
         }
@@ -110,11 +112,10 @@ class DesktopFiles(val picker: FilePicker = FilePicker()) : PlacedFiles {
 
     override suspend fun writeProject(place: String, files: Map<String, String>, gone: Set<String>?, git: ProjectGitSetup?) {
         withContext(offWindowFiles) {
-            val folder = File(place).absoluteFile.parentFile
+            val root = File(place).absoluteFile
+            val folder = root.parentFile
             try {
-                files.forEach { (at, text) -> replace(File(folder, at).also { it.parentFile.mkdirs() }, text.encodeToByteArray()) }
-                (gone ?: ProjectFiles.stale(filesIn(folder).toSet(), files.keys)).forEach { File(folder, it).delete() }
-                emptiedIn(folder)
+                settled(root) { it.write(files, gone ?: ProjectFiles.stale(filesIn(folder).toSet(), files.keys)) }
             } catch (failed: IOException) {
                 throw FileFailure(Language.spoken.pickerCouldNotBeWritten(folder.path, failed.message.orEmpty()), failed)
             }
@@ -126,10 +127,19 @@ class DesktopFiles(val picker: FilePicker = FilePicker()) : PlacedFiles {
         val root = File(place).absoluteFile
         val folder = root.parentFile
         try {
-            ProjectPieces.open(FolderSource(folder), root.name, File(piece).absoluteFile.relativeTo(folder).invariantSeparatorsPath)
+            settled(root) {
+                ProjectPieces.open(FolderSource(folder), root.name, File(piece).absoluteFile.relativeTo(folder).invariantSeparatorsPath)
+            }
         } catch (failed: IOException) {
             throw FileFailure(Language.spoken.pickerCouldNotBeRead(folder.path, failed.message.orEmpty()), failed)
         }
+    }
+
+    /** [work] on the project whose own file is [root], no window saving it meanwhile, once a save of it cut off is settled. */
+    private fun <T> settled(root: File, work: (ProjectSave) -> T): T = turn.taken {
+        val save = ProjectSave(root.toPath())
+        save.settle()
+        work(save)
     }
 
     override suspend fun projectOf(place: String): String? {
@@ -166,7 +176,7 @@ class DesktopFiles(val picker: FilePicker = FilePicker()) : PlacedFiles {
             ?: return null
         withContext(offWindowFiles) {
             try {
-                replace(file, bytes)
+                writeWhole(file.toPath(), bytes)
             } catch (failed: IOException) {
                 throw FileFailure(Language.spoken.pickerCouldNotBeWritten(file.path, failed.message.orEmpty()), failed)
             }
@@ -223,17 +233,6 @@ class DesktopFiles(val picker: FilePicker = FilePicker()) : PlacedFiles {
         fun headOf(file: File): String = file.bufferedReader().use { reader ->
             generateSequence { reader.readLine() }.takeWhile(ProjectFiles::isHeadLine).joinToString("\n")
         }
-
-        /** [file] made [bytes], written whole beside it first, so a reader never sees it half written. */
-        fun replace(file: File, bytes: ByteArray) {
-            val writing = File(file.path + ".writing")
-            writing.writeBytes(bytes)
-            Files.move(writing.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-        }
-
-        /** A directory under [folder] a part or an assembly no longer has goes, where nothing else is left in it. */
-        fun emptiedIn(folder: File) = folder.walkBottomUp().onEnter { it == folder || !it.name.startsWith(".") }
-            .filter { it != folder && it.isDirectory && it.list()?.isEmpty() == true }.forEach(File::delete)
 
         /** The project's files under [folder] as a piece reads them, one by one; hidden folders such as `.git` passed over. */
         class FolderSource(private val folder: File) : ProjectPieces.Source {

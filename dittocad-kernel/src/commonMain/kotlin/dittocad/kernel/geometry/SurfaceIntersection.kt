@@ -470,7 +470,9 @@ private fun Surface.liesOnQuadric(quadric: Surface, tolerance: Tolerance, reach:
 private fun beside(a: Surface, b: Surface, tolerance: Tolerance, reach: Double, region: Aabb): Boolean = when {
     a is BSplineSurface -> (b is Plane && hullClearOfPlane(a.hull, b, reach, tolerance)) ||
         a.keepsToOneSideOf(b, tolerance, reach, region.grown(reach))
-    a is OffsetSurface && b is Plane -> offsetClearOfPlane(a, b, tolerance, reach, region)
+    a is OffsetSurface && b.hasConvexDistance ->
+        (b is Plane && hullClearOfPlane(a.hull, b, reach, tolerance)) || a.bends.clearOf(b, region, reach, tolerance) ||
+            (b is Plane && offsetClearOfPlane(a, b, tolerance, reach, region))
     else -> false
 }
 
@@ -490,7 +492,6 @@ private fun hullClearOfPlane(hull: Aabb, plane: Plane, reach: Double, tolerance:
 
 /** Whether [offset] keeps strictly off [plane] within [region], reaching [reach] past its border. */
 private fun offsetClearOfPlane(offset: OffsetSurface, plane: Plane, tolerance: Tolerance, reach: Double, region: Aabb): Boolean {
-    if (hullClearOfPlane(offset.hull, plane, reach, tolerance)) return true
     val margin = abs(offset.distance) + reach
     val shift = margin + tolerance.linear * 2.0
     val near = region.grown(margin)

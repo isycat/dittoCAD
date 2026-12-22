@@ -20,6 +20,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Vertex
+import dittocad.numbers.Message
 import kotlin.math.PI
 import kotlin.math.abs
 
@@ -216,10 +217,13 @@ internal class MixedCorner(
         if (at < sweep.edge.start - tolerance.linear || at > sweep.edge.end + tolerance.linear) {
             fail(
                 FailureKind.INVALID_INPUT,
-                "blends of ${sweep.section.noun} $size meeting at this corner reach past the end of an edge",
+                Message.say(
+                    "blends of ${sweep.section.noun} {} meeting at this corner reach past the end of an edge",
+                    Message.Size.Length(size),
+                ),
                 listOf(vertex.position),
                 faces.map(Face::name),
-                remedy = "use a smaller ${sweep.section.noun}",
+                fix = Message.of("use a smaller ${sweep.section.noun}"),
             )
         }
     }

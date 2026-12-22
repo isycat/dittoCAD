@@ -54,12 +54,9 @@ internal class ShapeRead : Forgettable {
             if (value != null) listed()
         }
 
-    /**
-     * Its signed distances at evenly spread points of curves' stretches ([levelsAlong]), each stretch's own: a face
-     * moved by one distance and then another asks them of the same edges' points every time.
-     */
+    // Consecutive offsets reuse the last stretch without keeping its curve alive.
     @Volatile
-    var along: Map<CurveStretch, DoubleArray>? = null
+    var along: StretchLevels? = null
         set(value) {
             field = value
             if (value != null) listed()
@@ -79,6 +76,14 @@ internal class ShapeRead : Forgettable {
     /** Border rims for polynomial slope strips ([slopeStrips]), cached per span and side and cleared at rest. */
     @Volatile
     var slopeRims: Map<Pair<ParameterSpan, BorderSide>, SlopeRim>? = null
+        set(value) {
+            field = value
+            if (value != null) listed()
+        }
+
+    /** How this surface is swept straight along one way ([asSwept]), cached as an immutable kind for the tolerance last asked. */
+    @Volatile
+    var swept: Pair<Double, SweepKind>? = null
         set(value) {
             field = value
             if (value != null) listed()
@@ -122,6 +127,7 @@ internal class ShapeRead : Forgettable {
         along = null
         turns = null
         slopeRims = null
+        swept = null
     }
 }
 

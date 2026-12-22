@@ -3,11 +3,14 @@ package dittocad.kernel.construct
 import dittocad.kernel.boolean.coincident
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.stillWanted
 import dittocad.kernel.diagnostics.tried
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.beyond
+import dittocad.kernel.geometry.hasBorder
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -85,14 +88,45 @@ internal class CornerSplits(
      */
     private fun peels(corner: Vertex): List<Int> {
         val round = round(corner)
+        val bounded = round.any { it.surface.hasBorder }
         return round.indices.mapNotNull { at ->
+            stillWanted()
             val (three, rest) = peelAt(round, at)
             val hits = rest.asSequence()
                 .map { tried { placed(corner, three, it) } }
                 .takeWhile { it != null && it.first.distanceTo(corner.position) > tolerance.linear }
                 .toList()
-            if (hits.size == rest.size) at to hits.all { it?.second == true } else null
-        }.sortedByDescending { it.second }.map { it.first }
+            if (hits.size == rest.size) {
+                val own = hits.first()!!.first
+                val past = if (bounded) peelBeyond(corner, three, rest, own) else 0.0
+                Triple(at, hits.all { it?.second == true }, past)
+            } else {
+                null
+            }
+        }.sortedWith(
+            compareBy<Triple<Int, Boolean, Double>> { if (it.third <= tolerance.linear) 0.0 else it.third }
+                .thenByDescending { it.second },
+        ).map { it.first }
+    }
+
+    private fun peelBeyond(corner: Vertex, three: List<Face>, rest: List<Face>, own: Vec3): Double {
+        val ownPast = three.maxOf { it.surface.beyond(own) }
+        if (rest.size != 2) return ownPast
+        val rem = listOf(three[0], three[2], rest[0], rest[1])
+        val splitPast = listOf(0, 1).mapNotNull { i ->
+            val a = rem[i]
+            val b = rem[(i + 1) % SPLIT]
+            val c = rem[(i + 2) % SPLIT]
+            val d = rem[(i + 3) % SPLIT]
+            val p1 = tried { placed(corner, listOf(a, b, c), d) }?.first ?: return@mapNotNull null
+            val p2 = tried { placed(corner, listOf(c, d, a), b) }?.first ?: return@mapNotNull null
+            if (p1.distanceTo(p2) <= tolerance.linear) return@mapNotNull null
+            maxOf(
+                listOf(a, b, c).maxOf { it.surface.beyond(p1) },
+                listOf(c, d, a).maxOf { it.surface.beyond(p2) },
+            )
+        }.minOrNull() ?: Double.POSITIVE_INFINITY
+        return maxOf(ownPast, splitPast)
     }
 
     private fun peelAt(round: List<Face>, at: Int): Pair<List<Face>, List<Face>> =
@@ -198,7 +232,7 @@ internal class CornerSplits(
      * way whose corners the fourth faces keep.
      */
     private fun worth(corner: Vertex, way: Way): Int =
-        listOf(onward(corner, way), sided(corner, way), way.one.second && way.other.second).fold(0) { worth, holds ->
+        listOf(sided(corner, way), onward(corner, way), way.one.second && way.other.second).fold(0) { worth, holds ->
             worth * 2 + if (holds) 1 else 0
         }
 

@@ -8,6 +8,7 @@ import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.ValueTest
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.math.hasHolding
 import dittocad.kernel.remembered
 import dittocad.numbers.Message
 import kotlin.concurrent.Volatile
@@ -821,7 +822,7 @@ private class Cover(
     private fun readFormedOffset(formed: OffsetSurface, centre: Vec3, far: Double, hint: FormedHint?): FormedRead? {
         val maxDist = hypot(far, far + soughtPast) + Tolerance.DEFAULT.linear
         if (hint != null && hint.dist - centre.distanceTo(hint.centre) > maxDist) return null
-        if (formed.base.pieceTree.holding(centre, maxDist + abs(formed.distance)).isEmpty()) return null
+        if (!formed.base.pieceTree.hasHolding(centre, maxDist + abs(formed.distance))) return null
         val uv = formed.parameters(centre)
         val delta = centre - formed.point(uv)
         return FormedRead(delta dot formed.normal(uv), formed.beyond(centre, uv), FormedHint(centre, uv, delta.length))

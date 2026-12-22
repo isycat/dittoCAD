@@ -18,16 +18,21 @@ import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.hermiteThrough
 import dittocad.kernel.geometry.offset
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
+import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.facesMeeting
+import dittocad.kernel.topology.interiorPoints
+import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.withLoops
 import kotlin.math.PI
 import kotlin.math.abs
@@ -371,6 +376,50 @@ internal class FaceSlabs(private val thickness: Double, private val tolerance: T
         val narrow = body.faces.filter(::narrower).map { it.name }.toSet()
         val sharp = if (narrow.isEmpty()) body else Heals.deleteFaces(body, narrow, tolerance).orFail()
         return Booleans.intersect(body, walls(sharp, open - narrow), tolerance).orFail()
+    }
+
+    /**
+     * Whether the walls of a shell of [body] leave nothing of it to take away: the slabs its hollow lies clear of cover
+     * it. A slab that cannot be built or taken away is left out, which can only leave more of the body, so a body said to
+     * be filled is. One all of narrow rounds that meet smoothly, as a sealing ring, holds no ball larger than they are,
+     * so the walls fill it.
+     */
+    fun fill(body: Body, open: Set<FaceName>): Boolean {
+        if (open.isEmpty() && body.faces.all(::narrower) && body.edges.all { meetsSmoothly(body, it) }) return true
+        if (hasRoom(body, open)) return false
+        val narrow = body.faces.filter(::narrower).map { it.name }.toSet()
+        val healed = if (narrow.isEmpty()) null else outcomeOf { Heals.deleteFaces(body, narrow, tolerance).orFail() }.orNull()
+        val (sharp, opened) = healed?.let { it to open - narrow } ?: (body to open)
+        return slabsOf(sharp, opened).runningFold(body) { left, slab ->
+            outcomeOf { Booleans.subtract(left, slab, tolerance).orFail() }.orNull() ?: left
+        }.any { it.isEmpty }
+    }
+
+    /** Whether a point straight in from a face of [body], just past its wall, lies past the walls of all faces but those in [open]. */
+    private fun hasRoom(body: Body, open: Set<FaceName>): Boolean {
+        val past = thickness + tolerance.linear * 2
+        return body.faces.asSequence().flatMap { face -> face.interiorPoints().map { it - face.normalAt(it) * past } }.any { p ->
+            body.facesMeeting(Aabb(p, p), thickness).none { near ->
+                near.name !in open && near.surface.point(near.surface.parameters(p)).distanceTo(p) <= thickness
+            } && body.locate(p, tolerance) == Containment.INSIDE
+        }
+    }
+
+    /** The slabs of the faces of [body] but those in [open], and what fills between and past them, those that can be built. */
+    private fun slabsOf(body: Body, open: Set<FaceName>): Sequence<Body> {
+        val kept = body.faces.filter { it.name !in open }
+        val regions = regions(body, kept).sortedByDescending { region -> region.maxOf { it.bounds.size.length } }
+        return regions.asSequence().flatMapIndexed { i, region ->
+            region.takeIf { it.size > 1 }?.let { outcomeOf { spread(it, "slab$i") }.orNull() }?.let(::listOf)
+                ?: region.mapIndexedNotNull { k, face -> outcomeOf { of(face, "slab$i.$k") }.orNull() }
+        } + sequence {
+            yieldAll(outcomeOf { fills(body, kept.map { it.name }.toSet()) }.orNull().orEmpty())
+            yieldAll(outcomeOf { runOns(body, open) }.orNull().orEmpty())
+        }
+    }
+
+    private fun meetsSmoothly(body: Body, edge: Edge): Boolean = body.facesOn(edge).let { on ->
+        on.size == 1 || (on.size == 2 && smooth(on[0], on[1], edge))
     }
 
     /** Whether [face] is a round bulging out of the body, narrower than the walls are thick. */

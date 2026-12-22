@@ -365,7 +365,7 @@ internal class InstructionCache(private val tolerance: Tolerance) {
         return kernel(
             null,
             when (solid.rounding) {
-                Solid.Blended.Rounding.FILLET -> Blends.fillet(body, edges, size, scope + solid.name, tolerance)
+                Solid.Blended.Rounding.FILLET -> Blends.filletMade(body, edges, size, scope + solid.name, tolerance)
                 Solid.Blended.Rounding.CHAMFER -> Blends.chamfer(body, edges, size, scope + solid.name, tolerance)
             },
         )

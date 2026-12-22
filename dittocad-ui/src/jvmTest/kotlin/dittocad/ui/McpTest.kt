@@ -193,17 +193,18 @@ class McpTest {
             workspace.mcp,
             2,
             "run_feature_draft",
-            """{"picks":[$face],"angle":"5 deg","neutral_plane":"XY","through":["1 mm","2 mm","3 mm"],"pull":"Against the normal"}""",
+            """{"picks":[$face],"angle":"5 deg","parallel_to":"XY","through":["1 mm","2 mm","3 mm"],"pull":"Against the normal"}""",
         )
         assertFalse(ran.getValue("isError").jsonPrimitive.boolean, "$ran")
         val draft = session.part.features.last().definition as DraftFeature
-        assertEquals(DraftFeature(draft.faces, "5 deg", SketchPlane.XY, listOf("1 mm", "2 mm", "3 mm"), flipped = true), draft)
+        val plane = PlaneReference.Principal(SketchPlane.XY, listOf("1 mm", "2 mm", "3 mm"))
+        assertEquals(DraftFeature(draft.faces, "5 deg", plane, flipped = true), draft)
         val values = checkNotNull(draft.values(session)).map { it.name }
         val schema = call(workspace.mcp, 3, "tools/list").getValue("result").jsonObject.getValue("tools").jsonArray
             .first { it.jsonObject.getValue("name").jsonPrimitive.content == "run_feature_draft" }.jsonObject
             .getValue("inputSchema").jsonObject.getValue("properties").jsonObject.keys
         assertEquals(listOf("picks") + values, schema.toList(), "the tool takes what the inspector shows, from one list")
-        val wrong = tool(workspace.mcp, 4, "run_feature_draft", """{"picks":[$face],"neutral_plane":"QQ"}""")
+        val wrong = tool(workspace.mcp, 4, "run_feature_draft", """{"picks":[$face],"parallel_to":"QQ"}""")
         assertTrue(wrong.getValue("isError").jsonPrimitive.boolean, "one of its options only")
     }
 

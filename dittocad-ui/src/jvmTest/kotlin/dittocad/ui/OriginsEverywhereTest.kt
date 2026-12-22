@@ -26,7 +26,7 @@ class OriginsEverywhereTest {
 
     @Test
     fun eachOriginHasItsArrowsWhereMovingItChangesSomething() {
-        val draft = DraftFeature(listOf(FaceReference("F1.side0")), plane = SketchPlane.XZ)
+        val draft = DraftFeature(listOf(FaceReference("F1.side0")), plane = PlaneReference.Principal(SketchPlane.XZ))
         assertEquals(listOf(1), axes(draft), "a draft's neutral plane along its normal")
         val around = PatternFeature(FeatureId("F1"), Placement.Around(Axis.Z))
         assertEquals(listOf(0, 1), axes(around), "a pattern's centre square to its axis")

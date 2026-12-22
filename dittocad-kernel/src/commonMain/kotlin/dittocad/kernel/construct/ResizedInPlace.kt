@@ -33,22 +33,33 @@ import kotlin.math.abs
 internal object ResizedInPlace {
     fun of(body: Body, faces: Set<FaceName>, radius: Double, tolerance: Tolerance): Outcome<Body> = outcomeOf {
         val worked = tolerance.over(body)
-        val byName = body.faces.associateBy { it.name }
         val facesOf = facesOfEdges(body)
-        val beside = { face: Face -> face.edges.flatMap { edge -> facesOf.getValue(edge) }.filter { it !== face }.distinct() }
         val roundOf = { face: Face -> if (face.surface is Plane) null else Rounds.roundOf(body, face.name, tolerance) }
         // A ball where three of the fillets meet at a corner is made anew at the new radius after them ([BallAnew]).
-        val balls = faces.mapNotNull { byName[it] }.filter { it.surface !is Plane && roundOf(it) == null && BallAnew.sphereOf(it) != null }
-        val patches = faces.mapNotNull { byName[it] }.filter {
+        val named = faces.mapNotNull { body.facesCalled(it).lastOrNull() }
+        val balls = named.filter { it.surface !is Plane && roundOf(it) == null && BallAnew.sphereOf(it) != null }
+        val patches = named.filter {
             it.surface !is Plane && roundOf(it) == null && BallAnew.sphereOf(it) == null && cornerPatch(it, facesOf, roundOf, worked)
         }
         val asked = (faces - balls.mapTo(LinkedHashSet()) { it.name } - patches.mapTo(LinkedHashSet()) { it.name }).map { name ->
-            byName[name]?.let(roundOf) ?: notBuilt(name, "a face resized that is no fillet")
+            body.facesCalled(name).lastOrNull()?.let(roundOf) ?: notBuilt(name, "a face resized that is no fillet")
         }
+        val continued = if (asked.size > 1) RoundSections(body, asked.associateBy { it.face }, radius, worked).continued() else body
+        roll(continued, faces, radius, tolerance, Selection(asked, balls, patches))
+    }
+
+    private data class Selection(val rounds: List<Round>, val balls: List<Face>, val patches: List<Face>)
+
+    private fun roll(body: Body, faces: Set<FaceName>, radius: Double, tolerance: Tolerance, selection: Selection): Body {
+        val (asked, balls, patches) = selection
+        val worked = tolerance.over(body)
+        val facesOf = facesOfEdges(body)
+        val beside = { face: Face -> face.edges.flatMap { edge -> facesOf.getValue(edge) }.filter { it !== face }.distinct() }
+        val roundOf = { face: Face -> if (face.surface is Plane) null else Rounds.roundOf(body, face.name, tolerance) }
         // The rounds rolled along a face made anew, each between it and another: made anew too, after it, and so on.
-        val remade = remadeRounds(asked, byName, beside, roundOf)
+        val remade = remadeRounds(asked, body, beside, roundOf)
         // A ball the resized fillets alone meet at, at their radius, is resized with them, named or not.
-        val atCorners = atCornerBalls(asked, faces, byName, facesOf, worked).filter { roundOf(it) == null }
+        val atCorners = atCornerBalls(asked, faces, body, facesOf, worked).filter { roundOf(it) == null }
         val around by lazy { facesAtVertices(body) }
         val patchAnew = { patch: Face ->
             BlendPatchAnew(
@@ -59,20 +70,26 @@ internal object ResizedInPlace {
             )
         }
         val remadeNames = remade.mapTo(LinkedHashSet()) { it.face }
-        val remadeFaces = remade.map { byName.getValue(it.face) }
-        val secondary = (remade - asked.toSet()).map { byName.getValue(it.face) }
+        val remadeFaces = remade.map { body.roundFace(it.face) }
+        val secondary = (remade - asked.toSet()).map { body.roundFace(it.face) }
         val keptBalls = secondaryBalls(secondary, faces + atCorners.map { it.name }, facesOf, roundOf, worked)
         val besideEdges = { face: Face ->
-            val known = byName[face.name] ?: face
+            val known = body.facesCalled(face.name).lastOrNull() ?: face
             known.edges.flatMap { edge -> facesOf[edge].orEmpty().filter { it !== known }.map { edge to it } }
         }
-        val upgraded = adjacentSplineRounds(remadeFaces, remadeNames, besideEdges, tolerance, worked)
+        val supports = asked.flatMapTo(LinkedHashSet()) { it.sides.first + it.sides.second } - remadeNames
+        val closed = supports.mapNotNull { SeamedRound.of(body.roundFace(it), remadeNames, besideEdges, worked) }.associateBy { it.face }
+        val others = adjacentSplineRounds(remadeFaces, remadeNames, besideEdges, tolerance, worked)
+        val upgraded = closed.values + others.filterNot { it.face in closed }
+        val support = { name: FaceName -> closed[name]?.support ?: body.roundFace(name) }
+        val requested = asked.associateBy { it.face }
+        val pinned = asked.mapNotNull { PinnedResize.of(body, it, requested, radius, worked) }.associateBy { it.face }
         val anew = upgraded + ordered(remade, asked).map { round ->
-            val face = byName.getValue(round.face)
+            val face = body.roundFace(round.face)
             checkNoSeam(face, facesOf)
-            val between = round.sides.first.map(byName::getValue) to round.sides.second.map(byName::getValue)
+            val between = round.sides.first.map(support) to round.sides.second.map(support)
             when {
-                round in asked -> RolledRound(face, between, worked, radius)
+                round in asked -> pinned[round.face] ?: RolledRound(face, between, worked, radius)
                 // A file's patch where three rounds meet at a corner, running smoothly into each along one edge, as an
                 // upright round's foot turns into the foot rounds either side of it: made anew between them as they lie.
                 cornerPatch(face, facesOf, roundOf, worked) -> patchAnew(face)
@@ -81,12 +98,18 @@ internal object ResizedInPlace {
         } + patches.map(patchAnew) + (balls + atCorners).map { ball ->
             ballAnew(ball, facesOf, remadeNames, worked, radius)
         } + keptBalls.map { it.second }
-        val move = ShiftMove(emptySet(), Vec3.ZERO, worked, body.bounds.size.length, anew = anew)
-        val result = Resurfacing(body, move, tolerance).result()
+        val move = rolling(body, requested, radius, worked, anew)
+        val joined = if (pinned.isEmpty()) body else EdgeCollapses(body, pinned.values.map { it.rail }).result()
+        val result = Resurfacing(joined, move, tolerance).result()
         val neighbours = (remadeFaces + patches + balls + atCorners + keptBalls.map { it.first })
             .flatMapTo(LinkedHashSet()) { beside(it).map { face -> face.name } }
-        checkPlanarHoles(result, byName, neighbours, worked)
-        result
+        checkPlanarHoles(result, body, neighbours, worked)
+        return result
+    }
+
+    private fun rolling(body: Body, asked: Map<FaceName, Round>, radius: Double, worked: Tolerance, anew: List<RoundAnew>): ShiftMove {
+        val sections = if (asked.size > 1) RoundSections(body, asked, radius, worked) else null
+        return ShiftMove(emptySet(), Vec3.ZERO, worked, body.bounds.size.length, anew = anew, sections = sections)
     }
 
     private fun checkNoSeam(face: Face, facesOf: Map<Edge, List<Face>>) {
@@ -96,18 +119,14 @@ internal object ResizedInPlace {
     }
 
     /** Rounds rolled along [asked] (and transitively along those), stopping before circling back to their supports. */
-    private fun remadeRounds(
-        asked: List<Round>,
-        byName: Map<FaceName, Face>,
-        beside: (Face) -> List<Face>,
-        roundOf: (Face) -> Round?,
-    ): List<Round> = generateSequence(asked to asked) { (known, fresh) ->
-        val names = known.mapTo(LinkedHashSet()) { it.face }
-        val supports = known.flatMapTo(LinkedHashSet()) { it.sides.first + it.sides.second }
-        val more = fresh.flatMap { beside(byName.getValue(it.face)) }.distinct().filter { it.name !in names && it.name !in supports }
-            .mapNotNull(roundOf).filter { round -> (round.sides.first + round.sides.second).any(names::contains) }
-        if (more.isEmpty()) null else (known + more) to more
-    }.last().first
+    private fun remadeRounds(asked: List<Round>, body: Body, beside: (Face) -> List<Face>, roundOf: (Face) -> Round?): List<Round> =
+        generateSequence(asked to asked) { (known, fresh) ->
+            val names = known.mapTo(LinkedHashSet()) { it.face }
+            val supports = known.flatMapTo(LinkedHashSet()) { it.sides.first + it.sides.second }
+            val more = fresh.flatMap { beside(body.roundFace(it.face)) }.distinct().filter { it.name !in names && it.name !in supports }
+                .mapNotNull(roundOf).filter { round -> (round.sides.first + round.sides.second).any(names::contains) }
+            if (more.isEmpty()) null else (known + more) to more
+        }.last().first
 
     /** [rounds] in the order they are made anew: those resized first, then each after the rounds it runs between. */
     private fun ordered(rounds: List<Round>, asked: List<Round>): List<Round> =
@@ -141,13 +160,13 @@ internal object ResizedInPlace {
     private fun atCornerBalls(
         asked: List<Round>,
         faces: Set<FaceName>,
-        byName: Map<FaceName, Face>,
+        body: Body,
         facesOf: Map<Edge, List<Face>>,
         worked: Tolerance,
     ): List<Face> {
         val resized = asked.mapTo(LinkedHashSet()) { it.face }
         val neighboursOf = { face: Face -> face.edges.flatMap { edge -> facesOf.getValue(edge) }.filter { it !== face }.distinct() }
-        return asked.flatMap { neighboursOf(byName.getValue(it.face)) }.distinct().filter { ball ->
+        return asked.flatMap { neighboursOf(body.roundFace(it.face)) }.distinct().filter { ball ->
             val sphere = BallAnew.sphereOf(ball)
             ball.name !in faces && ball.surface !is Plane && sphere != null &&
                 asked.any { abs(it.radius - sphere.radius) <= maxOf(worked.linear, LOOSEST_FIT) } &&
@@ -232,13 +251,15 @@ private fun adjacentSplineRounds(
     }
 }
 
+private fun Body.roundFace(name: FaceName): Face = facesCalled(name).lastOrNull() ?: notBuiltInPlace(name, "a missing fillet support")
+
 private fun notBuiltInPlace(face: FaceName, what: String): Nothing =
     fail(FailureKind.UNSUPPORTED_GEOMETRY, "$what is not resized in place yet", faces = listOf(face))
 
 /** Refuses [result] if a planar neighbour in [neighbours] has an inner hole that escaped its outer loop where it lay inside before. */
-private fun checkPlanarHoles(result: Body, byName: Map<FaceName, Face>, neighbours: Set<FaceName>, worked: Tolerance) {
+private fun checkPlanarHoles(result: Body, body: Body, neighbours: Set<FaceName>, worked: Tolerance) {
     val crossed = neighbours.firstOrNull { name ->
-        val before = byName[name]?.takeIf { it.surface is Plane && it.loops.size > 1 } ?: return@firstOrNull false
+        val before = body.facesCalled(name).lastOrNull()?.takeIf { it.surface is Plane && it.loops.size > 1 } ?: return@firstOrNull false
         val after = result.faceCalled(name)?.takeIf { it.surface is Plane && it.loops.size == before.loops.size }
             ?: return@firstOrNull false
         val outerIndex = before.loops.indices.maxBy { loopBounds(before.loops[it]).size.length }

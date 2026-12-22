@@ -1,5 +1,7 @@
 package dittocad.kernel.construct
 
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.gradient
@@ -20,18 +22,36 @@ import kotlin.math.sign
  */
 internal object BallReach {
     /**
-     * The middle of [ball], laid on [sphere], stands this from the corner for each unit of radius; null where the fillets
+     * The three contacts locate the middle of [ball] on [sphere]. There is no corner where the fillets
      * of [chain] beside it do not round three faces that meet at one corner, a radius from its centre.
      */
-    fun of(ball: Face, sphere: Sphere, chain: List<Round>, body: Body, tolerance: Tolerance): Double? {
-        val centre = sphere.frame.origin
-        val (a, b, c) = facesRound(ball, sphere, chain, body)?.map { face ->
-            val distance = face.surface.signedDistance(centre)
-            (face.surface.gradient(centre) * -sign(distance)).normalized()
-        }?.let { ways -> touching(ways, sphere.radius, tolerance) } ?: return null
+    fun of(ball: Face, sphere: Sphere, chain: List<Round>, body: Body, tolerance: Tolerance): Corner? {
+        val supports = facesRound(ball, sphere, chain, body) ?: return null
+        val ways = supports.map { toward(it, sphere.frame.origin) }
+        val (a, b, c) = touching(ways, sphere.radius, tolerance).takeIf { it.size == CORNER } ?: return null
         val volume = a dot (b cross c)
+        if (abs(volume) <= FLAT) return null
         val w = ((b cross c) + (c cross a) + (a cross b)) / volume
-        return (w.length - 1.0).takeIf { abs(volume) > FLAT && it > FLAT }
+        return Corner(supports, sphere, w, tolerance).takeIf { it.reach > FLAT }
+    }
+
+    class Corner(private val supports: List<Face>, private val sphere: Sphere, private val w: Vec3, private val fit: Tolerance) {
+        val reach = w.length - 1.0
+
+        fun radius(round: Round, distance: Double): Double? {
+            val change = if (round.arc.convex) -distance else distance
+            val straight = round.radius + change / reach
+            val cylinder = supports.mapNotNull { it.surface as? Cylinder }.distinct().singleOrNull() ?: return straight
+            val planes = supports.filter { it.surface is Plane }.map { toward(it, sphere.frame.origin) }
+            val (a, b) = touching(planes, sphere.radius, fit).takeIf { it.size == 2 } ?: return straight
+            val point = sphere.frame.origin + w.normalized() * (sphere.radius - change)
+            return BallOnCylinder(sphere, a, b, cylinder, fit).radiusAt(point)
+        }
+    }
+
+    private fun toward(face: Face, centre: Vec3): Vec3 {
+        val distance = face.surface.signedDistance(centre)
+        return (face.surface.gradient(centre) * -sign(distance)).normalized()
     }
 
     /**
@@ -39,9 +59,8 @@ internal object BallReach {
      * along a wall that holes have cut into several faces rounds each of them, all on one plane, touched at one point
      * (the nozzle's r4 floor round along wall y = 10). Null where they touch it at other than three places.
      */
-    private fun touching(ways: List<Vec3>, radius: Double, tolerance: Tolerance): List<Vec3>? =
+    private fun touching(ways: List<Vec3>, radius: Double, tolerance: Tolerance): List<Vec3> =
         ways.fold(emptyList<Vec3>()) { kept, way -> if (kept.any { it.distanceTo(way) * radius <= tolerance.linear }) kept else kept + way }
-            .takeIf { it.size == CORNER }
 
     /** The faces the fillets of [chain] beside [ball] round, each a radius from its centre; null where any is not. */
     private fun facesRound(ball: Face, sphere: Sphere, chain: List<Round>, body: Body): List<Face>? {

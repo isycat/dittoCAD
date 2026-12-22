@@ -34,7 +34,7 @@ internal fun lastGood(body: String): Boolean = body.startsWith(LAST_GOOD)
  * paints the other parts' faces as it did (558 parts, every body marked anew at each failed step, 2026-11-24).
  */
 internal fun Session.withLastGood(scene: Scene): Scene =
-    lastGoodBodies().takeIf { it.isNotEmpty() }?.let { scene.withOwn(scene.own + it) } ?: scene
+    lastGoodBodies().takeIf { it.isNotEmpty() }?.let { scene.withOwn(scene.found.then(it)) } ?: scene
 
 // The faces of [held] that [now] does not draw as it did, under an id of their own; null where none changed.
 @OptIn(MeshPlacing::class)

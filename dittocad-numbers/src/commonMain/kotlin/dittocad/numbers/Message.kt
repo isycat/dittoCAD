@@ -19,6 +19,11 @@ data class Message(val texts: List<String>, val sizes: List<Size>) {
             override fun written(notation: Notation) = notation.length(millimetres)
         }
 
+        /** A number with no unit, as a share or a count that is not whole. */
+        data class Number(val value: Double) : Size {
+            override fun written(notation: Notation) = notation.number(value)
+        }
+
         /** A length known exactly, as a size typed back is. */
         data class ExactLength(val millimetres: Real) : Size {
             override fun written(notation: Notation) = notation.length(millimetres)

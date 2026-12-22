@@ -944,6 +944,17 @@ fun PartFiles.projectRootOf(place: String?): String? {
 }
 
 /**
+ * Whether the file at [place] is a project's own or a piece of one as it now stands, known as such from here on: a
+ * document reopened by other means than Open is saved back with its project, never over it as one file.
+ */
+suspend fun PartFiles.rejoinsProject(place: String): Boolean = try {
+    placedStore?.read(place)?.let { file -> keptDocument(file) }
+    place in inProjects
+} catch (_: FileFailure) {
+    false
+}
+
+/**
  * Reloads open project and piece sessions whose root lives inside [repoRoot] from disk after a Git operation changed
  * the working tree. Returns null on success or the first read problem encountered.
  */

@@ -277,7 +277,7 @@ internal fun Level(
 @Composable
 private fun TypedValue(shown: String, read: (String) -> String?, modifier: Modifier, take: (String) -> Unit) {
     val edit = rememberValueEdit(shown, shown, { typed -> read(typed)?.let { FieldCheck.Valid(null, it) } ?: FieldCheck.Invalid("") }, take)
-    ValueBox(edit, modifier, FieldLook(invalid = edit.result is FieldCheck.Invalid))
+    ValueBox(edit, modifier)
 }
 
 /** [typed] as a level written as a whole percentage from 0 to [most], its percent sign optional; null where it is none. */

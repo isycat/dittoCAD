@@ -75,20 +75,41 @@ internal fun sweepAcross(plane: Plane, surface: Surface, tolerance: Tolerance): 
  * the floor so. Null where the curve or the surface is not so, or the curve runs along the wall a stretch.
  */
 internal fun sweptContact(curve: Curve, start: Double, end: Double, surface: Surface, tolerance: Tolerance): List<Double>? {
-    val spline = curve as? BSplineCurve ?: return null
-    val swept = (surface as? BSplineSurface)?.openSwept(tolerance) ?: return null
-    val along = swept.sweptAlong(tolerance) ?: return null
+    val spline = curve as? BSplineCurve
+    val surf = surface as? BSplineSurface
+    if (spline == null || surf == null) return null
+    val span = minOf(start, end)..maxOf(start, end)
+    val box = spline.boxOver(span)
+    val hullClear = box != null && surf.weights?.all { row -> row.all { it > 0.0 } } != false && !box.overlaps(surf.hull, tolerance.linear)
+    if (hullClear) return emptyList()
+    val swept = surf.openSwept(tolerance)
+    val along = swept?.sweptAlong(tolerance)
+    return if (swept == null || along == null) null else sweptContactOn(spline, span, swept, along, tolerance)
+}
+
+private fun sweptContactOn(
+    spline: BSplineCurve,
+    span: ClosedFloatingPointRange<Double>,
+    swept: BSplineSurface,
+    along: Vec3,
+    tolerance: Tolerance,
+): List<Double>? {
     val height = spline.points.first() dot along
-    val (low, high) = minOf(start, end) to maxOf(start, end)
-    val box = spline.boxOver(low..high)
-    val hullPositive = surface.weights?.all { row -> row.all { it > 0.0 } } != false
-    if (box != null && hullPositive && !box.overlaps(surface.hull, tolerance.linear)) return emptyList()
-    val heights = swept.net.flatten().map { it dot along }
-    return when {
-        spline.points.any { abs((it dot along) - height) > tolerance.linear } -> null
-        height < heights.min() - tolerance.linear || height > heights.max() + tolerance.linear -> emptyList()
-        else -> ProfileMeetings(spline.copy(points = spline.points.map { flat(it, along) }), swept.profile(along), along, tolerance)
-            .meetings()?.map { it.first }?.filter { it in low..high }?.sorted()
+    if (spline.points.any { abs((it dot along) - height) > tolerance.linear }) return null
+    var minH = Double.POSITIVE_INFINITY
+    var maxH = Double.NEGATIVE_INFINITY
+    for (row in swept.net) {
+        for (p in row) {
+            val h = p dot along
+            if (h < minH) minH = h
+            if (h > maxH) maxH = h
+        }
+    }
+    return if (height < minH - tolerance.linear || height > maxH + tolerance.linear) {
+        emptyList()
+    } else {
+        ProfileMeetings(spline.copy(points = spline.points.map { flat(it, along) }), swept.profile(along), along, tolerance)
+            .meetings()?.map { it.first }?.filter { it in span }?.sorted()
     }
 }
 
@@ -120,7 +141,8 @@ private class ProfileMeetings(
     /** Each place the profiles meet: [one]'s parameter there, the point, and whether they touch; null where they run along each other a stretch. */
     fun meetings(): List<Triple<Double, Vec3, Boolean>>? {
         val positive = one.weights?.all { it > 0.0 } != false && other.weights?.all { it > 0.0 } != false
-        if (positive && !Aabb.of(one.points).overlaps(Aabb.of(other.points), tolerance.linear)) return emptyList()
+        val otherHull = if (positive) Aabb.of(other.points) else null
+        if (otherHull != null && !Aabb.of(one.points).overlaps(otherHull, tolerance.linear)) return emptyList()
         val ts = SplineCrossings.samples(one)
         val feet = ts.map(::nearest)
         val sides = feet.map { (p, s) -> (p - other.point(s)) dot (along cross other.derivative(s)) }
@@ -129,7 +151,12 @@ private class ProfileMeetings(
             .map { i -> settled(SplineCrossings.halved(ts[i], ts[i + 1], sides[i] < 0.0, ::side)) }
         val least = ts.indices.filter { i ->
             (i == 0 || gaps[i] <= gaps[i - 1]) && (i == ts.lastIndex || gaps[i] <= gaps[i + 1])
-        }.map { i -> least(ts[maxOf(i - 1, 0)], ts[minOf(i + 1, ts.lastIndex)]) }
+        }.mapNotNull { i ->
+            val from = ts[maxOf(i - 1, 0)]
+            val to = ts[minOf(i + 1, ts.lastIndex)]
+            val clear = otherHull != null && one.boxOver(from..to)?.let { !it.overlaps(otherHull, tolerance.linear) } == true
+            if (clear) null else least(from, to)
+        }
         // Profiles that run along each other a stretch are one surface there, a coincidence and no meeting along lines.
         if (gaps.zipWithNext().any { (a, b) -> a <= tolerance.linear && b <= tolerance.linear }) return null
         // A crossing settled exactly comes before the least gap found near it, which golden steps find only so near; a
@@ -185,18 +212,28 @@ private class ProfileMeetings(
     }
 }
 
+/** Whether a B-spline surface is swept straight along v, along u, or neither. */
+internal enum class SweepKind { NONE, ALONG_V, ALONG_U }
+
 /** This surface with its profile along u, carried straight along v: as it is, or its two ways swapped; null where it is neither. */
-private fun BSplineSurface.asSwept(tolerance: Tolerance): BSplineSurface? = when {
-    sweptAlong(tolerance) != null -> this
-    degreeU == 1 && sweptAlongU(tolerance) != null -> BSplineSurface(
-        degreeV,
-        degreeU,
-        knotsV,
-        knotsU,
-        net.first().indices.map { j -> net.map { it[j] } },
-        weights?.let { w -> w.first().indices.map { j -> w.map { it[j] } } },
-    )
-    else -> null
+private fun BSplineSurface.asSwept(tolerance: Tolerance): BSplineSurface? {
+    val kind = shapeRead.swept?.takeIf { it.first == tolerance.linear }?.second ?: when {
+        sweptAlong(tolerance) != null -> SweepKind.ALONG_V
+        degreeU == 1 && sweptAlongU(tolerance) != null -> SweepKind.ALONG_U
+        else -> SweepKind.NONE
+    }.also { shapeRead.swept = tolerance.linear to it }
+    return when (kind) {
+        SweepKind.NONE -> null
+        SweepKind.ALONG_V -> this
+        SweepKind.ALONG_U -> BSplineSurface(
+            degreeV,
+            degreeU,
+            knotsV,
+            knotsU,
+            net.first().indices.map { j -> net.map { it[j] } },
+            weights?.let { w -> w.first().indices.map { j -> w.map { it[j] } } },
+        )
+    }
 }
 
 private fun BSplineSurface.sweptAlongU(tolerance: Tolerance): Vec3? {

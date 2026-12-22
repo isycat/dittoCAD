@@ -15,6 +15,7 @@ import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceRotation
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.ImportedFeature
+import dittocad.model.document.LoftFeature
 import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Part
 import dittocad.model.document.PatternFeature
@@ -64,9 +65,9 @@ private fun FeatureDefinition.placedBy(by: List<String>): FeatureDefinition = wh
     is PatternFeature -> (placement as? Placement.Around)?.let { copy(placement = it.copy(origin = plus(it.origin, by))) }
         ?: this
     is ShellFeature -> this
-    is DraftFeature -> copy(origin = plus(origin, by))
-    // A sweep stands where its sketches do.
-    is SweepFeature -> this
+    is DraftFeature -> copy(plane = plane.movedBy(by))
+    // A sweep and a loft stand where their sketches and faces do.
+    is SweepFeature, is LoftFeature -> this
     is ImportedFeature -> copy(origin = plus(origin, by))
     // An instance stands where its element does, wherever the instance is listed.
     // A rotation about a line through a point moves with that point; about the model's geometry, it follows that.

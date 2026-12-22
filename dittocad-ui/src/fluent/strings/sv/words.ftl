@@ -62,6 +62,7 @@ words-sketch-extrude = Pad | Pålägg | Dra | Extrudera urskärning
 words-sketch-cut = Extruderad urskärning | Ficka | Skär extrudering
 words-sketch-revolve = Svarv | Vrid | Revolution
 words-sketch-sweep = Bana | Rör
+words-sketch-loft = Loft | Skinn
 words-sketch-construction = Referensgeometri | Hjälplinje | Växla konstruktion
 words-sketch-offset = Förskjut kurvor | Förskjut objekt
 words-sketch-unlink-curves = Bryt länk | Gör oberoende

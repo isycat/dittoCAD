@@ -6,6 +6,8 @@ import dittocad.kernel.diagnostics.stillWanted
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.math.hasHolding
+import dittocad.kernel.math.hasOverlapping
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
@@ -605,12 +607,20 @@ private fun missesBoundedHull(curve: Curve, start: Double, end: Double, surface:
     return !box.overlaps(hull, tolerance.linear)
 }
 
+private fun missesBoundedPieces(curve: Curve, start: Double, end: Double, surface: Surface, tolerance: Tolerance): Boolean {
+    val hull = surface.boundedHull() ?: return false
+    val box = curve.boxOver(minOf(start, end)..maxOf(start, end)) ?: return false
+    return !box.overlaps(hull, tolerance.linear) || missesSplinePieces(box, surface, tolerance.linear)
+}
+
 private fun boundedNumericRoots(curve: Curve, start: Double, end: Double, surface: Surface, tolerance: Tolerance): List<Double> =
-    if (missesBoundedHull(curve, start, end, surface, tolerance)) emptyList() else numericRoots(curve, start, end, surface, tolerance)
+    if (missesBoundedPieces(curve, start, end, surface, tolerance)) emptyList() else numericRoots(curve, start, end, surface, tolerance)
 
 private fun numericRoots(curve: Curve, start: Double, end: Double, surface: Surface, tolerance: Tolerance): List<Double> {
+    stillWanted()
     val along = AlongSurface(surface, tolerance)
     val distance = { t: Double ->
+        stillWanted()
         CurveContactWork.distances += 1
         along.signedDistance(curve.point(t))
     }
@@ -661,7 +671,7 @@ private fun numericRoots(curve: Curve, start: Double, end: Double, surface: Surf
         .distinct().filter { it !in passed }
         // The signed distance jumps from one sheet of a coil to the next, and past a patch's border runs on in its tangent
         // plane: a sign changed there, or a nought met there, is no root. One is kept only where the curve lies on the surface.
-        .filter { t -> curve.point(t).let { p -> p.distanceTo(surface.point(surface.parameters(p))) } <= tolerance.linear }
+        .filter { t -> along.pointOnSurface(curve.point(t), tolerance.linear) }
     val span = Span(start, end, extremes.map { it.first }.toSet())
     return stretchEnds(deduplicated(roots, curve, tolerance, distance, span), distance, tolerance)
 }
@@ -734,6 +744,19 @@ private class AlongSurface(private val surface: Surface, tolerance: Tolerance) {
 
     // The last point's nearest, where that point lay within reach of the surface: none else, and the next is searched for whole.
     private var last: Vec2? = null
+
+    fun pointOnSurface(p: Vec3, within: Double): Boolean = when (surface) {
+        is BSplineSurface -> {
+            val uv = surface.parametersWithin(p, within, last) ?: return false
+            last = uv
+            p.distanceTo(surface.point(uv)) <= within
+        }
+        is OffsetSurface -> {
+            if (!surface.base.pieceTree.hasHolding(p, within + abs(surface.distance))) return false
+            p.distanceTo(surface.point(surface.parameters(p))) <= within
+        }
+        else -> p.distanceTo(surface.point(surface.parameters(p))) <= within
+    }
 
     fun signedDistance(p: Vec3): Double {
         val spline = surface as? BSplineSurface ?: return surface.signedDistance(p)
@@ -821,17 +844,11 @@ private fun nearSpans(curve: Curve, knots: List<Double>, surface: Surface, toler
     val proven = (surface as? OffsetSurface)?.bends
     // The first knot after the one at a place that the curve may have reached the surface by, from how clear of it that one lies.
     val reached = { at: Int ->
+        stillWanted()
         val p = curve.point(knots[at])
         val step = (knots[min(at + 1, knots.lastIndex)] - knots[at]) * speed
         val clear = if (proven != null) {
-            provenClear(
-                proven,
-                p,
-                step,
-                (knots.last() - knots[at]) * speed,
-                tolerance,
-            ) /
-                speed
+            provenClear(proven, p, step, (knots.last() - knots[at]) * speed, tolerance) / speed
         } else {
             (surface.clearance(p, step + tolerance.linear) - tolerance.linear) / speed
         }
@@ -839,8 +856,7 @@ private fun nearSpans(curve: Curve, knots: List<Double>, surface: Surface, toler
     }
     return generateSequence(0 to reached(0)) { (at, next) ->
         max(next - 1, at + 1).takeIf { it < knots.lastIndex }?.let { it to reached(it) }
-    }
-        .filter { (at, next) -> next == at + 1 }.map { it.first }.toList()
+    }.filter { (at, next) -> next == at + 1 }.map { it.first }.toList()
 }
 
 /**
@@ -867,12 +883,13 @@ private fun boxedNearSpans(curve: Curve, knots: List<Double>, surface: Surface, 
     if (knots.size < 2 || !surface.clears) return null
     val near = ArrayList<Int>()
     fun visit(from: Int, to: Int) {
+        stillWanted()
         val box = curve.boxOver(knots[from]..knots[to])
         if (box == null) {
             for (span in from until to) near.add(span)
             return
         }
-        if (surface.clearOf(box) > tolerance.linear) return
+        if (surface.clearOf(box) > tolerance.linear || missesSplinePieces(box, surface, tolerance.linear)) return
         if (to - from == 1) {
             near.add(from)
             return
@@ -888,6 +905,13 @@ private fun boxedNearSpans(curve: Curve, knots: List<Double>, surface: Surface, 
 /** Whether [Surface.clearance] or [boundedHull] tells how clear of this surface a box lies. */
 private val Surface.clears: Boolean get() =
     this is Plane || this is Cylinder || this is Sphere || this is Torus || boundedHull() != null
+
+/** Whether [box] misses every knot-span hull of a positive-weight B-spline or offset surface within [margin]. */
+private fun missesSplinePieces(box: Aabb, surface: Surface, margin: Double): Boolean = when (surface) {
+    is BSplineSurface -> surface.boundedHull() != null && !surface.pieceTree.hasOverlapping(box, margin)
+    is OffsetSurface -> surface.boundedHull() != null && !surface.base.pieceTree.hasOverlapping(box, margin + abs(surface.distance))
+    else -> false
+}
 
 /** The convex hull holding every point of [this] B-spline or its offset when its weights are positive. */
 private fun Surface.boundedHull(): Aabb? = when (this) {

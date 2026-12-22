@@ -28,6 +28,8 @@ import dittocad.kernel.math.Vec3
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.max
+import kotlin.math.min
 
 /**
  * A box holding the whole face: its bounds ([around]), or for a pipe's face those grown by its widest ball and brought in to the
@@ -82,10 +84,66 @@ internal val Face.closelyBoxed: Boolean get() = surface.let { !it.isSearched || 
  * the axis and a torus's turning points; and on a pipe of one radius at its [crests]. Null where that is not known but
  * by a search of the face.
  */
-internal fun Face.spanAlong(axis: Vec3): ClosedFloatingPointRange<Double>? = SpanSearch.of(this, axis)?.let { span ->
-    while (span.searchFurthest()) Unit
-    span.known
+internal fun Face.spanAlong(axis: Vec3): ClosedFloatingPointRange<Double>? {
+    val crests = knownTurns(axis) ?: return null
+    val bounds = if (axis in AXES) axisBoundsAlong(axis) else tiltedBoundsAlong(axis)
+    var low = bounds.first
+    var high = bounds.second
+    for (crest in crests) {
+        val h = crest dot axis
+        if ((h < low || h > high) && locate(crest, Tolerance.DEFAULT) != Containment.OUTSIDE) {
+            low = min(low, h)
+            high = max(high, h)
+        }
+    }
+    return if (low > high) null else (low - reach)..(high + reach)
 }
+
+private fun Face.axisBoundsAlong(axis: Vec3): Pair<Double, Double> {
+    var low = Double.POSITIVE_INFINITY
+    var high = Double.NEGATIVE_INFINITY
+    for (edge in edges) {
+        val b = edge.bounds
+        low = min(low, b.min dot axis)
+        high = max(high, b.max dot axis)
+    }
+    return low to high
+}
+
+private fun Face.tiltedBoundsAlong(axis: Vec3): Pair<Double, Double> {
+    var low = Double.POSITIVE_INFINITY
+    var high = Double.NEGATIVE_INFINITY
+    for (edge in edges) {
+        val a = edge.startVertex.position dot axis
+        val b = edge.endVertex.position dot axis
+        low = min(low, min(a, b))
+        high = max(high, max(a, b))
+    }
+    for (edge in edges) {
+        if (edge.curve is Line) continue
+        val b = edge.box
+        if (minAlong(b, axis) >= low && maxAlong(b, axis) <= high) continue
+        for (t in edge.outermostAlong(axis)) {
+            val h = edge.curve.point(t) dot axis
+            low = min(low, h)
+            high = max(high, h)
+        }
+    }
+    return low to high
+}
+
+private fun Edge.outermostAlong(axis: Vec3): List<Double> = when (val shape = curve) {
+    is IntersectionCurve -> shape.outermost(listOf(axis), start, end)
+    else -> extremes(axis)
+}
+
+private fun minAlong(box: Aabb, axis: Vec3): Double = (if (axis.x >= 0.0) box.minX else box.maxX) * axis.x +
+    (if (axis.y >= 0.0) box.minY else box.maxY) * axis.y +
+    (if (axis.z >= 0.0) box.minZ else box.maxZ) * axis.z
+
+private fun maxAlong(box: Aabb, axis: Vec3): Double = (if (axis.x >= 0.0) box.maxX else box.minX) * axis.x +
+    (if (axis.y >= 0.0) box.maxY else box.minY) * axis.y +
+    (if (axis.z >= 0.0) box.maxZ else box.minZ) * axis.z
 
 /**
  * Whether the face and [other] reach apart along [axis], a unit direction: their spans ([spanAlong]) overlapping by no
@@ -95,14 +153,38 @@ internal fun Face.spanAlong(axis: Vec3): ClosedFloatingPointRange<Double>? = Spa
  * two that overlap at their corners search none.
  */
 internal fun Face.apartAlong(other: Face, axis: Vec3, tolerance: Double): Boolean? {
-    val one = SpanSearch.of(this, axis) ?: return null
-    val two = SpanSearch.of(other, axis) ?: return null
+    val crests = knownTurns(axis) ?: return null
+    val otherCrests = other.knownTurns(axis) ?: return null
+    return if (firstLoopsOverlap(other, axis, tolerance)) {
+        false
+    } else {
+        val one = SpanSearch.of(this, axis, crests)
+        val two = SpanSearch.of(other, axis, otherCrests)
+        if (one == null || two == null) null else spansApart(one, two, tolerance)
+    }
+}
+
+private fun Face.firstLoopsOverlap(other: Face, axis: Vec3, tolerance: Double): Boolean {
+    if (axis in AXES || (loops.size <= 1 && other.loops.size <= 1)) return false
+    val a = firstLoopSpan(axis)
+    val b = other.firstLoopSpan(axis)
+    return a != null && b != null && overlapOf(a, b) > tolerance
+}
+
+private fun spansApart(one: SpanSearch, two: SpanSearch, tolerance: Double): Boolean {
     while (true) {
         if (overlapOf(one.known, two.known) > tolerance) return false
         val sure = overlapOf(one.most, two.most) <= tolerance
         val long = one.known.length > tolerance && two.known.length > tolerance
         if ((sure && long) || !searchedFurther(one, two, sure)) return sure && long
     }
+}
+
+// Overlap witnessed on any one loop still holds after every other loop and curve extreme is included.
+private fun Face.firstLoopSpan(axis: Vec3): ClosedFloatingPointRange<Double>? {
+    val boundary = loops.firstOrNull()?.coedges?.takeIf { it.isNotEmpty() } ?: return null
+    val heights = boundary.map { it.startVertex.position dot axis }
+    return heights.min()..heights.max()
 }
 
 /** Searches one more edge of either face: one reaching toward the other where the faces may yet overlap, first. */
@@ -127,7 +209,15 @@ private val ClosedFloatingPointRange<Double>.middle get() = (start + endInclusiv
 private class SpanSearch(private val axis: Vec3, heights: List<Double>, edges: List<Edge>, private val reach: Double) {
     private var low = heights.min()
     private var high = heights.max()
-    private val pending = edges.map { it to it.bounds.spanAlong(axis) }.toMutableList().also { prune(it) }
+    private val pending by lazy(LazyThreadSafetyMode.NONE) {
+        edges.mapNotNullTo(ArrayList()) { edge ->
+            if (edge.curve is Line) return@mapNotNullTo null
+            val box = edge.box
+            val bottom = minAlong(box, axis)
+            val top = maxAlong(box, axis)
+            if (bottom < low || top > high) edge to (bottom..top) else null
+        }
+    }
 
     val known: ClosedFloatingPointRange<Double> get() = (low - reach)..(high + reach)
 
@@ -150,7 +240,7 @@ private class SpanSearch(private val axis: Vec3, heights: List<Double>, edges: L
     private fun search(next: Pair<Edge, ClosedFloatingPointRange<Double>>?): Boolean {
         val edge = next?.first ?: return false
         pending.remove(next)
-        edge.extremes(axis).forEach { t ->
+        edge.outermostAlong(axis).forEach { t ->
             val height = edge.curve.point(t) dot axis
             low = minOf(low, height)
             high = maxOf(high, height)
@@ -164,8 +254,7 @@ private class SpanSearch(private val axis: Vec3, heights: List<Double>, edges: L
     }
 
     companion object {
-        fun of(face: Face, axis: Vec3): SpanSearch? {
-            val crests = face.knownTurns(axis) ?: return null
+        fun of(face: Face, axis: Vec3, crests: List<Vec3>): SpanSearch? {
             val turns = crests.filter { face.locate(it, Tolerance.DEFAULT) != Containment.OUTSIDE }.map { it dot axis }
             val edges = face.edges
             return if (axis in AXES) {
@@ -177,13 +266,6 @@ private class SpanSearch(private val axis: Vec3, heights: List<Double>, edges: L
             }
         }
     }
-}
-
-/** How far along [axis] the box reaches either way: its centre's height less and more its half size seen along it. */
-private fun Aabb.spanAlong(axis: Vec3): ClosedFloatingPointRange<Double> {
-    val middle = center dot axis
-    val reach = (abs(size.x * axis.x) + abs(size.y * axis.y) + abs(size.z * axis.z)) / 2
-    return (middle - reach)..(middle + reach)
 }
 
 /** Where the face's surface turns back along [axis] by formula ([spanAlong]), inside the face or not; null where only a search finds it. */
@@ -276,11 +358,22 @@ internal val Edge.box: Aabb
  */
 internal fun Edge.reaching(margin: Double): (Aabb) -> Boolean {
     val whole = box
-    if (!curve.halvedInBoxes) return { whole.overlaps(it, margin) }
-    val root = Piece(curve, minOf(start, end), maxOf(start, end))
+    val edgeCurve = curve
+    if (edgeCurve is Line) {
+        val origin = edgeCurve.point(minOf(start, end))
+        val length = abs(end - start) * edgeCurve.direction.length
+        val direction = edgeCurve.direction.normalized()
+        return { box -> whole.overlaps(box, margin) && box.meetsSegment(origin, direction, length, margin) }
+    }
+    if (!edgeCurve.halvedInBoxes) return { whole.overlaps(it, margin) }
+    val root = Piece(edgeCurve, minOf(start, end), maxOf(start, end))
     return { box ->
-        val near = box.grown(margin)
-        whole.overlaps(near) && (whole.within(near) || root.meets(near, margin))
+        if (!whole.overlaps(box, margin)) {
+            false
+        } else {
+            val near = box.grown(margin)
+            whole.within(near) || root.meets(near, margin)
+        }
     }
 }
 
@@ -297,7 +390,7 @@ private class Piece(private val curve: Curve, private val from: Double, private 
 }
 
 /** Whether this curve's pieces have boxes told in closed form that shrink to their points as they are halved ([boxOver]). */
-private val Curve.halvedInBoxes: Boolean get() = this is Line || this is Circle || this is Ellipse
+internal val Curve.halvedInBoxes: Boolean get() = this is Line || this is Circle || this is Ellipse
 
 private fun Aabb.within(other: Aabb): Boolean = minX >= other.minX && minY >= other.minY && minZ >= other.minZ &&
     maxX <= other.maxX && maxY <= other.maxY && maxZ <= other.maxZ

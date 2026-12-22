@@ -14,6 +14,7 @@ import dittocad.kernel.math.Vec2
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.LoftFeature
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RevolveFeature
 import dittocad.model.document.SweepFeature
@@ -51,34 +52,56 @@ internal fun Session.toggled(profile: ProfileDefinition.Sketched, region: String
  * sweeps no sketch's regions or the pointer is in none.
  */
 fun regionUnder(session: Session, feature: FeatureId, camera: Camera, size: Pair<Int, Int>, pixel: Offset): Input.Region? {
-    val sketch = session.definitionOf(feature)?.let(::profileOf)?.sketch ?: return null
-    val solved = session.evaluation.sketches[sketch] ?: return null
-    val at = onPlane(camera, solved.frame, Vec2(pixel.x.toDouble(), pixel.y.toDouble()), size.first, size.second) ?: return null
-    return regionAt(solved, at)?.let { Input.Region(sketch, it) }
+    val definition = session.definitionOf(feature) ?: return null
+    val on = Vec2(pixel.x.toDouble(), pixel.y.toDouble())
+    val eye = camera.ray(on.x, on.y, size.first, size.second)
+    // Of several sketches' regions there, as a loft's lie one behind another, the one in front.
+    return session.regionSketchesOf(definition).mapNotNull { sketch ->
+        val solved = session.evaluation.sketches[sketch] ?: return@mapNotNull null
+        val at = onPlane(camera, solved.frame, on, size.first, size.second) ?: return@mapNotNull null
+        regionAt(solved, at)?.let { Input.Region(sketch, it) to ((lifted(solved.frame, at) - eye.origin) dot eye.direction) }
+    }.minByOrNull { it.second }?.first
+}
+
+/** The sketches whose regions a click picks for [definition]: the one it sweeps, or for a loft every sketch there. */
+internal fun Session.regionSketchesOf(definition: FeatureDefinition): List<FeatureId> =
+    if (definition is LoftFeature) loftSketches(definition) else listOfNotNull(profileOf(definition)?.sketch)
+
+/** The regions of [sketch] that [definition] sweeps or runs through. */
+internal fun Session.sweptRegions(definition: FeatureDefinition, sketch: FeatureId): List<String> = if (definition is LoftFeature) {
+    loftedRegions(definition, sketch)
+} else {
+    profileOf(definition)?.takeIf { it.sketch == sketch }?.let(::regionsIn).orEmpty()
 }
 
 /** Whether [RegionsOverlay] draws: a feature that sweeps a sketch's regions is open in its context. */
-fun regionsShown(session: Session): Boolean =
-    session.view.inContext?.let { context -> session.definitionOf(context.feature)?.let(::profileOf) } != null
+fun regionsShown(session: Session): Boolean {
+    val definition = session.view.inContext?.let { session.definitionOf(it.feature) } ?: return false
+    return definition is LoftFeature || profileOf(definition) != null
+}
 
 /**
- * In the edit context of a feature that sweeps a sketch's regions, each region of that sketch drawn over the model:
- * those it sweeps filled in the picked colour, the others faint, the one under the pointer bold.
+ * In the edit context of a feature that sweeps a sketch's regions, each region of that sketch, or for a loft of every
+ * sketch, drawn over the model: those it sweeps filled in the picked colour, the others faint, the one under the pointer
+ * bold.
  */
 @Composable
 fun RegionsOverlay(session: Session, camera: () -> Camera, width: Int, height: Int) {
     val context = session.view.inContext ?: return
-    val profile = session.definitionOf(context.feature)?.let(::profileOf) ?: return
-    val solved = session.evaluation.sketches[profile.sketch] ?: return
-    val swept = session.regionsIn(profile).toSet()
+    val definition = session.definitionOf(context.feature) ?: return
+    val sketches = session.regionSketchesOf(definition).filter { it in session.evaluation.sketches }
+    val swept = sketches.flatMap { sketch -> session.sweptRegions(definition, sketch).map { Input.Region(sketch, it) } }.toSet()
     val colours = MaterialTheme.colorScheme
-    val regions = regionsOf(solved).map { region ->
-        val loops = (listOf(region.profile.outer) + region.profile.holes).map { loop ->
-            loopPoints(loop).mapNotNull { point ->
-                camera().project(lifted(solved.frame, point), width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
+    val regions = sketches.flatMap { sketch ->
+        val solved = session.evaluation.sketches.getValue(sketch)
+        regionsOf(solved).map { region ->
+            val loops = (listOf(region.profile.outer) + region.profile.holes).map { loop ->
+                loopPoints(loop).mapNotNull { point ->
+                    camera().project(lifted(solved.frame, point), width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
+                }
             }
+            Input.Region(sketch, region.name) to loops
         }
-        Input.Region(profile.sketch, region.name) to loops
     }
     Canvas(Modifier.fillMaxSize()) {
         regions.forEach { (region, loops) ->
@@ -91,7 +114,7 @@ fun RegionsOverlay(session: Session, camera: () -> Camera, width: Int, height: I
                 }
             }
             val lit = region == context.hovered
-            val picked = region.region in swept
+            val picked = region in swept
             drawPath(outline, if (picked) Picked.copy(alpha = FILL) else colours.primary.copy(alpha = FAINT_FILL))
             drawPath(outline, if (picked) Picked else colours.primary, style = Stroke((if (lit) BOLD else THIN).toPx()))
         }

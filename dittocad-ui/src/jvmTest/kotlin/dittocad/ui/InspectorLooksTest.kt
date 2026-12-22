@@ -157,17 +157,16 @@ class InspectorLooksTest {
     @Test
     fun anAngleTypedBackPutsBackWhatWasKept() {
         val taken = mutableListOf<String>()
-        fun edit(definition: String) = ValueEdit(definition, degreeSigned(definition), takesUnchanged = false).apply {
+        val edit = ValueEdit("90 deg", degreeSigned("90 deg"), takesUnchanged = false).apply {
             check = { FieldCheck.Valid(null, it) }
             onCommit = { taken += it }
             focused = true
         }
-        val first = edit("90 deg")
-        first.value = TextFieldValue("91°")
-        first.preview()
-        val second = edit("91°").apply { goOnFrom(first) }
-        second.value = TextFieldValue("90°")
-        second.preview()
+        edit.value = TextFieldValue("91°")
+        edit.preview()
+        edit.goOn("91°", "91°")
+        edit.value = TextFieldValue("90°")
+        edit.preview()
         assertEquals(listOf("91°", "90 deg"), taken, "typed back, the kept 90 deg is put back")
     }
 

@@ -6,6 +6,7 @@ import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
@@ -65,6 +66,7 @@ internal class BallAnew(
     private fun spineOf(round: Face, surface: Surface): Curve = when (surface) {
         is Cylinder -> Line(surface.frame.origin, surface.frame.z)
         is Torus -> Circle(surface.frame, surface.major)
+        is Pipe -> surface.spine
         // A round of another kind that stays, as a file's B-spline: the ball stays on its middle line, which
         // runs through the ball's centre square to the circle the two touch along.
         else -> stayingSpine(round, surface)
@@ -73,7 +75,7 @@ internal class BallAnew(
     private fun stayingSpine(round: Face, now: Surface): Curve {
         val circle = ball.edges.firstOrNull { it in round.edges }?.curve as? Circle
         if (now != round.surface || circle == null) {
-            notBuilt("a ball between rounds other than cylinders and tori is not made anew yet")
+            notBuilt("the middle line of a round beside the ball could not be found")
         }
         return Line(sphere.frame.origin, circle.frame.z)
     }
@@ -89,15 +91,28 @@ internal class BallAnew(
     }
 
     private inner class Ball(placing: RoundAnew.Placing) : RoundAnew.Made {
-        private val spines: List<Curve> = sides.map { side -> spineOf(side.first(), placing.surfaceOf(side.first())) }
+        private val rolled = sides.map { placing.surfaceOf(it.first()) }
+        private val spines = sides.mapIndexed { i, side -> spineOf(side.first(), rolled[i]) }
 
-        /** Where the middle lines meet: each step takes the middle of the feet on them, from where the ball was. */
-        private val centre: Vec3 = generateSequence(sphere.frame.origin) { c ->
-            spines.map { it.point(it.parameter(c)) }.reduce(Vec3::plus) / spines.size.toDouble()
-        }.take(MEETING_STEPS).last().also { c ->
-            if (off(spines, c) > meeting) {
-                notBuilt("the rounds round a ball no longer meet at one point where the move leaves them")
+        private val centre = SpineMeeting(spines, tolerance).near(sphere.frame.origin)
+            .takeIf { it.isFinite && off(spines, it) <= meeting }
+            ?: notBuilt("the rounds round a ball no longer meet at one point where the move leaves them")
+
+        private val axes = rolled.mapIndexedNotNull { i, surface ->
+            (surface as? Pipe)?.let { sides[i].first().name to axis(it) }
+        }.toMap()
+
+        private fun axis(pipe: Pipe): Vec3 {
+            val t = pipe.spine.parameter(centre)
+            val velocity = pipe.spine.derivative(t)
+            val rate = pipe.law?.rate(t) ?: pipe.rate
+            val radiusFits = abs(pipe.radiusAt(t) - radius) <= tolerance.linear
+            val square = abs(rate) <= tolerance.angular * velocity.length && abs(rate) * radius <= tolerance.linear * velocity.length
+            val regular = velocity.isFinite && velocity.length > 0.0
+            if (!radiusFits || !square || !regular) {
+                notBuilt("the swept round has no great circle of the ball at their meeting")
             }
+            return velocity.normalized()
         }
 
         private val by: Vec3 = centre - sphere.frame.origin
@@ -111,8 +126,6 @@ internal class BallAnew(
         override val distance: Double = -surface.signedDistance(middle) * if (outward) 1.0 else -1.0
 
         override val spine: Curve? get() = null
-
-        private val rolled: List<Surface> = sides.map { placing.surfaceOf(it.first()) }
 
         // A face its rounds run between it touches at one point, the foot of its centre there: a corner a file wrote
         // a little off that point is not carried on as far off it.
@@ -130,13 +143,15 @@ internal class BallAnew(
             val was = greatOf(edge) ?: return carried(edge)
             val square = when (on) {
                 is Cylinder -> on.frame.z
+                is Pipe -> axes[beside.name] ?: axis(on)
                 is Torus -> (centre - on.frame.origin).let { it - on.frame.z * (it dot on.frame.z) }.normalized() cross on.frame.z
                 // A round of another kind that stays: the circle the ball touches it along keeps its way.
                 beside.surface -> was.frame.z
                 else -> notBuilt("a ball made anew beside a ${on::class.simpleName} is not built yet")
             }
             val z = if ((square dot was.frame.z) < 0.0) square * -1.0 else square
-            val x = (was.frame.x - z * (was.frame.x dot z)).normalized()
+            val across = was.frame.x - z * (was.frame.x dot z)
+            val x = if (across.length > tolerance.angular) across.normalized() else z.anyPerpendicular()
             return Circle(Frame(centre, x, z cross x), radius)
         }
 
@@ -148,8 +163,6 @@ internal class BallAnew(
     companion object {
         /** The rounds a ball made anew lies between. */
         const val SIDES = 3
-
-        private const val MEETING_STEPS = 200
 
         /** How many times as far apart as they met its rounds' middle lines may meet where a move leaves them. */
         private const val LOOSER = 4.0

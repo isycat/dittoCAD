@@ -6,6 +6,7 @@ import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.LoftFeature
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RevolveAxis
@@ -94,6 +95,8 @@ private fun repointed(
         }
             ?.let { definition.copy(profile = it) }
         is SweepFeature -> moves(definition.profile)?.let { definition.copy(profile = it) }
+        is LoftFeature -> definition.profiles.map { moves(it) ?: it }.takeIf { it != definition.profiles }
+            ?.let { definition.copy(profiles = it) }
         else -> null
     }
 }

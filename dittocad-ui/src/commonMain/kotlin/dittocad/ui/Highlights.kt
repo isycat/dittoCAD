@@ -12,6 +12,7 @@ import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBodies
 import dittocad.viewport.SceneBody
+import dittocad.viewport.Weak
 
 /** The faces marked over their shading: those picked, those pointed at, and those failures name. */
 internal class Highlights(val picked: List<FaceKey>, val pointed: List<FaceKey>, val failed: Set<FaceName>, val whole: Boolean)
@@ -35,10 +36,11 @@ internal fun marksOf(
     val after = scene.after
     val ownFaces = scene.found.faceCount
     val lastId = scene.faceCount
-    if (kept == null || scene.afterDrawn.isEmpty() || marking.litIn(ownFaces + 1, lastId)) {
+    if (kept != null && scene.afterDrawn.isEmpty()) return kept.ownMarksOf(scene.found, marking)
+    if (kept == null || marking.litIn(ownFaces + 1, lastId)) {
         return RunMarks.Making(lastId + 1).also { marking.mark(it, scene.bodies, 0, 0) }.made()
     }
-    val own = RunMarks.Making(ownFaces + 1).also { marking.mark(it, scene.own, 0, 0) }.made()
+    val own = kept.ownMarksOf(scene.found, marking)
     // The faces of the bodies the scene does not draw ([Scene.aside]) marked with the rest after its own, passed by.
     val marks = kept.marksOf(after, ownFaces, marking)
     val aside = scene.asideFaces
@@ -60,6 +62,49 @@ internal class MarksKept {
     /** How many times the marks of the bodies after a scene's own were made: work, counted and never timed. */
     var madeAgain = 0
         private set
+
+    // The marks of the bodies a scene's own are laid over ([SceneBodies.layers]), none of their faces lit, as last made.
+    private var ownBase: Weak<SceneBodies>? = null
+    private var ownKey: List<Any?>? = null
+    private var ownMade: RunMarks? = null
+
+    /** How many of the scenes' own bodies were marked: work, counted and never timed. */
+    var ownMarked = 0L
+        private set
+
+    /**
+     * The marks of [own]'s faces, a scene's own, by their ids: those of the bodies found before an edit made once for
+     * all its steps while they are marked alike, and over them those of the bodies the step drew anew and of the few with
+     * a face lit. Where how they are marked cannot be known the same, each is marked.
+     */
+    fun ownMarksOf(own: SceneBodies, marking: Marking): MarkList {
+        val key = marking.ownKey
+        if (key == null) {
+            ownMarked += own.bodies.size
+            return RunMarks.Making(own.faceCount + 1).also { marking.mark(it, own.bodies, 0, 0) }.made()
+        }
+        val layers = own.layers
+        val base = ownMade?.takeIf { ownBase?.get() === layers.base && ownKey == key } ?: run {
+            ownMarked += layers.base.bodies.size
+            val making = RunMarks.Making(layers.base.faceCount + 1)
+            marking.unlit().mark(making, layers.base.bodies, 0, 0)
+            ownBase = Weak(layers.base)
+            ownKey = key
+            making.made().also { ownMade = it }
+        }
+        val places = (marking.litPlaces(own) + (0 until layers.comeAt.size).map { layers.comeAt[it] }).sorted()
+        if (places.isEmpty()) return base
+        ownMarked += places.size
+        val over = RunMarks.Making(own.faceCount + 1)
+        for (place in places) marking.mark(over, listOf(own.bodies[place]), own.firstAt(place), 0)
+        return LaidMarks(
+            own.faceCount + 1,
+            base,
+            over.made(),
+            IntArray(places.size) { own.firstAt(places[it]) + 1 },
+            IntArray(places.size) { own.firstAt(places[it]) + own.bodies[places[it]].mesh.faces.size },
+        )
+    }
 
     /** The marks of [after]'s faces, by their place among its faces, drawn after a scene's own [ownFaces] faces. */
     fun marksOf(after: SceneBodies, ownFaces: Int, marking: Marking): RunMarks {
@@ -90,7 +135,7 @@ internal class MarksKept {
  * [own]'s marks, then [kept]'s but those of the faces [aside], read through: the background's and the scene's own faces'
  * first.
  */
-private class Followed(private val own: RunMarks, private val kept: RunMarks, private val aside: IntRange) :
+private class Followed(private val own: MarkList, private val kept: RunMarks, private val aside: IntRange) :
     AbstractList<Mark?>(),
     MarkRuns {
     private val after: List<Mark?> = if (aside.isEmpty()) kept else Apart(kept, aside.first, aside.last - aside.first + 1)
@@ -118,11 +163,53 @@ private class Followed(private val own: RunMarks, private val kept: RunMarks, pr
     }
 }
 
+/** Marks by face id that say of a run of them that they are as another's. */
+internal interface MarkList :
+    List<Mark?>,
+    MarkRuns
+
+/**
+ * [base]'s marks, but those of the faces of ids [firsts] to [lasts], a run for each body marked apart from it, which are
+ * [over]'s: read through, never copied.
+ */
+private class LaidMarks(
+    override val size: Int,
+    private val base: RunMarks,
+    private val over: RunMarks,
+    private val firsts: IntArray,
+    private val lasts: IntArray,
+) : AbstractList<Mark?>(),
+    MarkList {
+    override fun get(index: Int): Mark? = runsOf(index, index)?.get(index)
+
+    // What marks ids [first] to [last], where one of the two marks them all; null where neither does.
+    private fun runsOf(first: Int, last: Int): RunMarks? {
+        var low = 0
+        var high = firsts.size
+        while (low < high) {
+            val middle = (low + high) ushr 1
+            if (lasts[middle] < first) low = middle + 1 else high = middle
+        }
+        return when {
+            low == firsts.size || last < firsts[low] -> base
+            first >= firsts[low] && last <= lasts[low] -> over
+            else -> null
+        }
+    }
+
+    override fun markedAs(other: List<Mark?>, first: Int, last: Int): Boolean {
+        if (other === this) return true
+        val mine = runsOf(first, last) ?: return false
+        val theirs = if (other is LaidMarks) other.runsOf(first, last) else other
+        return theirs != null && mine.markedAs(theirs, first, last)
+    }
+}
+
 /** How a face of [scene] is marked over its shading, as [highlights] light it, in [colors]. */
 internal class Marking(
-    scene: Scene,
+    private val scene: Scene,
     private val highlights: Highlights,
-    colors: ColorScheme,
+    private val colors: ColorScheme,
     private val reach: PicksReach,
     private val seeThrough: (String) -> Boolean,
 ) {
@@ -134,6 +221,19 @@ internal class Marking(
 
     /** What marks a face neither lit nor failing in [highlights]: the faces a failure names, and the colours. */
     val key: List<Any?> = listOf(highlights.failed, faded, failure, gone, clear)
+
+    /**
+     * What marks a face of the scene's own bodies that is not lit: [key], what is reached and what is seen through; null
+     * where either is not known by what it answers from.
+     */
+    val ownKey: List<Any?>? = (seeThrough as? SeenThrough)?.let { through -> reach.answers?.let { key + it + through.ids } }
+
+    /** This with nothing lit. */
+    fun unlit() = Marking(scene, Highlights(emptyList(), emptyList(), highlights.failed, highlights.whole), colors, reach, seeThrough)
+
+    /** The places among [own], the scene's own bodies, of those with a face picked or pointed at. */
+    fun litPlaces(own: SceneBodies): Set<Int> =
+        (picked.asSequence() + pointed.asSequence()).filter { it in 1..own.faceCount }.mapTo(HashSet()) { own.holding(it - 1) }
 
     // Each mark made see-through once, not once a face.
     private val seen = HashMap<Mark?, Mark>()
@@ -232,7 +332,7 @@ internal class RunMarks private constructor(
     private val alike: Array<Mark?>,
     private val apart: Array<Array<Mark?>?>,
 ) : AbstractList<Mark?>(),
-    MarkRuns {
+    MarkList {
     override fun get(index: Int): Mark? {
         if (index !in 0 until size) throw IndexOutOfBoundsException("$index of $size")
         val run = runAt(index)
@@ -352,17 +452,21 @@ private fun litMarks(whole: Boolean): List<Mark?> = listOf(
 
 /**
  * What the pointer reaches: [ofBody] for what holds for a whole body, null where its faces are asked one by one, as
- * [ofFace] answers.
+ * [ofFace] answers. While [answers], what they answer from, are equal, two answer alike; null where that is not known.
  */
-internal class PicksReach(val ofBody: (String) -> Boolean?, val ofFace: (FaceKey) -> Boolean) : (FaceKey) -> Boolean {
+internal class PicksReach(val ofBody: (String) -> Boolean?, val answers: List<Any?>? = null, val ofFace: (FaceKey) -> Boolean) :
+    (FaceKey) -> Boolean {
     override fun invoke(face: FaceKey): Boolean = ofBody(face.body) ?: ofFace(face)
 
     companion object {
         /** What reaches whole bodies, as [reached] says of each. */
-        fun ofBodies(reached: (String) -> Boolean) = PicksReach(reached) { reached(it.body) }
+        fun ofBodies(answers: List<Any?>? = null, reached: (String) -> Boolean) = PicksReach(reached, answers) { reached(it.body) }
+
+        /** Nothing. */
+        val NONE = ofBodies(listOf(false)) { false }
 
         /** Every face. */
-        val ALL = ofBodies { true }
+        val ALL = ofBodies(listOf(true)) { true }
     }
 }
 

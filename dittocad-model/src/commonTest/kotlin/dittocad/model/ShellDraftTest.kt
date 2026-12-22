@@ -2,30 +2,41 @@ package dittocad.model
 
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
+import dittocad.kernel.geometry.Plane
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
+import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.Datum
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.DraftFeature
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceLink
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Link
 import dittocad.model.document.Part
+import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchPlane
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.FeatureOutcome
+import dittocad.model.evaluation.frozenOf
+import dittocad.model.evaluation.linksOf
+import dittocad.model.evaluation.relinking
+import dittocad.model.evaluation.unlinking
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.tan
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /** Shells and drafts as features: a body hollowed or its walls tilted, after what made them, blends rounding first. */
@@ -52,6 +63,17 @@ class ShellDraftTest {
         assertNear(40.0 * 30.0 * 20.0 - 36.0 * 26.0 * 18.0, volumeOf(evaluate(shelled), block), "walls of 2 mm, open at the top")
         val (closed, _) = part.adding("shell", ShellFeature("2 mm", bodies = listOf(BodyId(block.value))))
         assertNear(40.0 * 30.0 * 20.0 - 36.0 * 26.0 * 16.0, volumeOf(evaluate(closed), block), "closed all round")
+    }
+
+    @Test
+    fun aShellWithNoRoomForAHollowAndADraftOfNoAngleLeaveTheBlockAsItIs() {
+        val (part, block) = block()
+        val top = listOf(FaceReference("${block.value}.top"))
+        val (filled, _) = part.adding("shell", ShellFeature("20 mm", open = top))
+        assertNear(40.0 * 30.0 * 20.0, volumeOf(evaluate(filled), block), "walls that fill it")
+        val sides = listOf(FaceReference("${block.value}.side0"))
+        val (upright, _) = part.adding("draft", DraftFeature(sides, "0 deg"))
+        assertNear(40.0 * 30.0 * 20.0, volumeOf(evaluate(upright), block), "drafted by nothing")
     }
 
     @Test
@@ -124,39 +146,147 @@ class ShellDraftTest {
     fun aBlocksSidesDraftedNarrowItUpwards() {
         val (part, block) = block()
         val sides = (0..3).map { FaceReference("${block.value}.side$it") }
-        val (drafted, _) = part.adding("draft", DraftFeature(sides, "5 deg", SketchPlane.XY))
+        val (drafted, _) = part.adding("draft", DraftFeature(sides, "5 deg"))
         val t = tan(5 * PI / 180)
         val slice = { z: Double -> (40 - 2 * z * t) * (30 - 2 * z * t) }
         // Simpson's rule, exact for a quadratic.
         assertNear(20.0 / 6 * (slice(0.0) + 4 * slice(10.0) + slice(20.0)), volumeOf(evaluate(drafted), block), "narrowing upwards")
         val (flipped, _) = part.adding(
             "draft",
-            DraftFeature(sides, "5 deg", SketchPlane.XY, listOf("0 mm", "0 mm", "20 mm"), flipped = true),
+            DraftFeature(sides, "5 deg", PlaneReference.Principal(SketchPlane.XY, listOf("0 mm", "0 mm", "20 mm")), flipped = true),
         )
         assertNear(20.0 / 6 * (slice(0.0) + 4 * slice(10.0) + slice(20.0)), volumeOf(evaluate(flipped), block), "pulled down from the top")
     }
 
-    /** A draft that names a flat face of its solid takes that face's plane as neutral plane and pulls along its outward normal. */
+    /** A draft about a flat face takes that face's plane as neutral plane, pulls along its outward normal and follows the face. */
     @Test
-    fun aDraftAboutAFlatFaceOfItsSolidPullsAlongThatFacesNormal() {
-        val (part, block) = block()
+    fun aDraftAboutAFlatFacePullsAlongThatFacesNormalAndFollowsIt() {
+        val part = Part().withParameter("height", "20 mm")
+            .adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "height")).first
+        val block = FeatureId("F1")
         val sides = (0..3).map { FaceReference("${block.value}.side$it") }
         val t = tan(5 * PI / 180)
         // About the top the sides keep their place there and the block widens below it; about the bottom, above it.
-        val slice = { z: Double -> (40 + 2 * z * t) * (30 + 2 * z * t) }
-        val widened = 20.0 / 6 * (slice(0.0) + 4 * slice(10.0) + slice(20.0))
-        listOf("top", "bottom").forEach { face ->
-            val (drafted, _) = part.adding("draft", DraftFeature(sides, "5 deg", neutral = FaceReference("${block.value}.$face")))
-            assertNear(widened, volumeOf(evaluate(drafted), block), "widening away from the $face")
+        val widened = { height: Double ->
+            val slice = { z: Double -> (40 + 2 * z * t) * (30 + 2 * z * t) }
+            height / 6 * (slice(0.0) + 4 * slice(height / 2) + slice(height))
+        }
+        val face = { name: String -> PlaneReference.Face(FaceLink(BodyId(block.value), "${block.value}.$name")) }
+        listOf("top", "bottom").forEach { name ->
+            val (drafted, draft) = part.adding("draft", DraftFeature(sides, "5 deg", face(name)))
+            assertNear(widened(20.0), volumeOf(evaluate(drafted), block), "widening away from the $name")
+            assertNear(widened(30.0), volumeOf(evaluate(drafted.withParameter("height", "30 mm")), block), "following the $name")
             assertEquals(
                 drafted,
                 DocumentFormat.decode(DocumentFormat.encode(Document.of(drafted))).parts.single(),
                 "reads back as written",
             )
+            val order = Evaluator().evaluate(drafted.updating(draft) { it.copy(priority = -5) }).order
+            assertTrue(order.indexOf(draft) > order.indexOf(block), "after the solid whose face it reads: $order")
         }
-        val (round, draft) = part.adding("draft", DraftFeature(sides, "5 deg", neutral = FaceReference("${block.value}.side0")))
-        val refused = assertIs<FeatureOutcome.Failed>(Evaluator().evaluate(round).outcomes[draft]).problem
+        val (flipped, _) = part.adding("draft", DraftFeature(sides, "5 deg", face("top"), flipped = true))
+        val narrowing = { z: Double -> (40 - 2 * z * t) * (30 - 2 * z * t) }
+        assertNear(
+            20.0 / 6 * (narrowing(0.0) + 4 * narrowing(10.0) + narrowing(20.0)),
+            volumeOf(evaluate(flipped), block),
+            "pulled against the top's normal",
+        )
+        val (along, draft) = part.adding("draft", DraftFeature(sides, "5 deg", face("side0")))
+        val refused = assertIs<FeatureOutcome.Failed>(Evaluator().evaluate(along).outcomes[draft]).problem
         assertTrue("crosses it nowhere" in refused.message, refused.message)
+    }
+
+    /** A draft about a flat face of another solid follows that solid's face. */
+    @Test
+    fun aDraftAboutAnotherSolidsFlatFaceFollowsThatFace() {
+        val post = ExtrudeFeature(ProfileDefinition.Rectangle("5 mm", "5 mm"), "level", origin = listOf("100 mm", "0 mm", "0 mm"))
+        val (part, block) = block()
+        val sides = (0..3).map { FaceReference("${block.value}.side$it") }
+        val (drafted, _) = part.withParameter("level", "20 mm").adding("post", post).first
+            .adding("draft", DraftFeature(sides, "5 deg", PlaneReference.Face(FaceLink(BodyId("F2"), "F2.top"))))
+        val t = tan(5 * PI / 180)
+        // The sides keep their place level with the post's top: below it the block is wider, above it narrower.
+        val volume = { level: Double ->
+            val slice = { z: Double -> (40 + 2 * (level - z) * t) * (30 + 2 * (level - z) * t) }
+            20.0 / 6 * (slice(0.0) + 4 * slice(10.0) + slice(20.0))
+        }
+        assertNear(volume(20.0), volumeOf(evaluate(drafted), block), "about the post's top, level with its own")
+        assertNear(volume(8.0), volumeOf(evaluate(drafted.withParameter("level", "8 mm")), block), "following the post's top down")
+    }
+
+    /**
+     * A draft about a construction plane that slants: the side at x = 40 turns about where it crosses the plane through
+     * the origin with normal (0, 0.6, 0.8), so x = 40 - tan(angle) * (0.6 y + 0.8 z) on it, and the volume taken is that
+     * over the side's 30 x 20. The draft follows the plane where it is moved.
+     */
+    @Test
+    fun aDraftAboutASlantedConstructionPlanePullsAlongItsNormalAndFollowsIt() {
+        val slant = { through: String ->
+            ConstructionFeature(
+                Datum.ThroughPoints(
+                    listOf(listOf("0 mm", "0 mm", through), listOf("10 mm", "0 mm", through), listOf("0 mm", "8 mm", "$through - 6 mm")),
+                ),
+            )
+        }
+        val (block, _) = block()
+        val (planed, plane) = block.withParameter("lift", "0 mm").adding("plane", slant("lift"))
+        val side = evaluate(block).solids.getValue(BodyId("F1")).faces.single { face ->
+            (face.surface as? Plane)?.frame?.let { abs(abs(it.z.x) - 1.0) < 1e-9 && abs(it.origin.x - 40.0) < 1e-9 } == true
+        }
+        val (drafted, draft) = planed.adding(
+            "draft",
+            DraftFeature(listOf(FaceReference(side.name.value)), "5 deg", PlaneReference.Construction(plane)),
+        )
+        val t = tan(5 * PI / 180)
+        val taken = { lift: Double -> t * 600.0 * (0.6 * 15.0 + 0.8 * (10.0 - lift)) }
+        assertNear(24000.0 - taken(0.0), volumeOf(evaluate(drafted), FeatureId("F1")), "about the slanted plane")
+        assertNear(
+            24000.0 - taken(4.0),
+            volumeOf(evaluate(drafted.withParameter("lift", "4 mm")), FeatureId("F1")),
+            "following the plane up",
+        )
+        assertEquals(
+            drafted,
+            DocumentFormat.decode(DocumentFormat.encode(Document.of(drafted))).parts.single(),
+            "reads back as written",
+        )
+        val order = Evaluator().evaluate(drafted.updating(draft) { it.copy(priority = -5) }).order
+        assertTrue(order.indexOf(draft) > order.indexOf(plane), "after the plane it reads: $order")
+        val (gone, lost) = block.adding(
+            "draft",
+            DraftFeature(listOf(FaceReference(side.name.value)), "5 deg", PlaneReference.Construction(FeatureId("F9"))),
+        )
+        val refused = assertIs<FeatureOutcome.Failed>(Evaluator().evaluate(gone).outcomes[lost]).problem
+        assertTrue("it drafts about is not there" in refused.message, refused.message)
+    }
+
+    /** A draft's plane or face is a link as any other: cut, the draft stays about where it lay; linked again, it follows. */
+    @Test
+    fun aDraftsNeutralPlaneIsALinkThatUnlinksToWhereItLayAndLinksAgain() {
+        val part = Part().withParameter("height", "20 mm")
+            .adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "height")).first
+            .adding("plane", ConstructionFeature(Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "height")))).first
+        val block = FeatureId("F1")
+        val sides = (0..3).map { FaceReference("${block.value}.side$it") }
+        val t = tan(5 * PI / 180)
+        // The sides keeping their place at z = 20, the block as high as it is.
+        val volume = { height: Double ->
+            val slice = { z: Double -> (40 - 2 * (z - 20) * t) * (30 - 2 * (z - 20) * t) }
+            height / 6 * (slice(0.0) + 4 * slice(height / 2) + slice(height))
+        }
+        listOf(
+            Link.Face(FaceLink(BodyId(block.value), "${block.value}.top")) to
+                PlaneReference.Face(FaceLink(BodyId(block.value), "${block.value}.top")),
+            Link.Plane(FeatureId("F2")) to PlaneReference.Construction(FeatureId("F2")),
+        ).forEach { (link, plane) ->
+            val (drafted, draft) = part.adding("draft", DraftFeature(sides, "5 deg", plane))
+            assertEquals(listOf<Link>(link), drafted.linksOf(draft))
+            val unlinked = assertNotNull(drafted.unlinking(draft, link, evaluate(drafted)))
+            assertEquals(listOf<Link>(link), unlinked.frozenOf(draft), "it remembers what it was linked to")
+            assertNear(volume(20.0), volumeOf(evaluate(unlinked), block), "about where it lay: $link")
+            assertNear(volume(30.0), volumeOf(evaluate(unlinked.withParameter("height", "30 mm")), block), "no longer following: $link")
+            assertEquals(drafted, unlinked.relinking(draft, link), "linked again as it was")
+        }
     }
 
     @Test
@@ -171,7 +301,12 @@ class ShellDraftTest {
         val (written, _) = part.adding("shell", ShellFeature("2 mm", open = listOf(FaceReference("${block.value}.top"))))
             .first.adding(
                 "draft",
-                DraftFeature(listOf(FaceReference("${block.value}.side0")), "2 deg", SketchPlane.XZ, flipped = true),
+                DraftFeature(
+                    listOf(FaceReference("${block.value}.side0")),
+                    "2 deg",
+                    PlaneReference.Principal(SketchPlane.XZ),
+                    flipped = true,
+                ),
             )
         assertEquals(written, DocumentFormat.decode(DocumentFormat.encode(Document.of(written))).parts.single(), "reads back as written")
     }

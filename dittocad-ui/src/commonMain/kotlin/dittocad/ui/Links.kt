@@ -190,7 +190,7 @@ fun Session.nameOf(feature: FeatureId): String = part.featureOrNull(feature)?.na
 
 /** What [link] reads, by name: a sketch as a link that opens it, a face by the feature that made it, a plane by its name. */
 @Composable
-private fun LinkName(session: Session, link: Link, modifier: Modifier) {
+internal fun LinkName(session: Session, link: Link, modifier: Modifier) {
     val part = session.part
     val named = session::nameOf
     when (link) {

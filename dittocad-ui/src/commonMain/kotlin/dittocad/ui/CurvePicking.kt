@@ -149,21 +149,25 @@ private fun drawnCurves(session: Session, camera: Camera, size: Pair<Int, Int>):
         }
     }
 
-/** Whether [CurvesOverlay] draws: a field waits for curves, or a feature with a path is open in its context. */
+/** Whether [CurvesOverlay] draws: a field waits for curves, a tool for a sketch, or a feature with a path is open in its context. */
 fun curvesShown(session: Session): Boolean =
-    session.view.pickingCurves != null || session.view.inContext?.let { session.pathOf(it.feature) != null } == true
+    session.view.pickingCurves != null || session.awaitsSketches || session.view.inContext?.let { session.pathOf(it.feature) } != null
+
+// A tool waiting for a sketch to make a volume of: each is there to click, as nothing else draws one not selected.
+private val Session.awaitsSketches: Boolean get() = view.waiting?.command?.id in SketchCommands.SWEEPS
 
 /**
- * While a field waits for curves, or the edit context of a feature with a path is open, every sketch's curves drawn over
- * the model: faint, the one under the pointer bold, those the path holds in the picked colour, as a sketch's picked
- * curves are.
+ * While a field waits for curves, a tool waits for a sketch, or the edit context of a feature with a path is open, every
+ * sketch's curves drawn over the model: faint, the one under the pointer bold, those the path holds in the picked
+ * colour, as a sketch's picked curves are.
  */
 @Composable
 fun CurvesOverlay(session: Session, camera: () -> Camera, width: Int, height: Int) {
     val context = session.view.inContext?.takeIf { session.pathOf(it.feature) != null }
     val (feature, hovered) = session.view.pickingCurves?.let { it.feature to it.hovered }
-        ?: context?.let { it.feature to (it.hovered as? Input.Curve)?.curve } ?: return
-    val picked = (session.pathOf(feature) as? PathReference.Curves)?.let { path -> path.curves.map { SketchCurveKey(path.sketch, it) } }
+        ?: context?.let { it.feature to (it.hovered as? Input.Curve)?.curve } ?: if (session.awaitsSketches) null to null else return
+    val picked = (feature?.let(session::pathOf) as? PathReference.Curves)
+        ?.let { path -> path.curves.map { SketchCurveKey(path.sketch, it) } }
         .orEmpty().toSet()
     val colours = androidx.compose.material3.MaterialTheme.colorScheme
     val curves = drawnCurves(session, camera(), width to height)
