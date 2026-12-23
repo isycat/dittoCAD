@@ -1,0 +1,98 @@
+package dittocad.kernel.blend
+
+import dittocad.kernel.construct.Heals
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
+import kotlin.math.abs
+
+/**
+ * The flat ends and sides of its cutter that a fillet called [name] left standing in the part made of [body]:
+ * none of them is a face of the part's or of the fillet's own. A fillet ends on the part's faces, so each is taken off
+ * and the faces round it, the fillet's among them, run on until they meet, as they do round a face deleted ([Heals]).
+ */
+internal class MadeUpEnds(private val body: Body, private val name: String, private val tolerance: Tolerance) {
+    /**
+     * [made] without them. Those that touch each other are taken off together. Where the faces round them do not close,
+     * or the fillet would draw back from its edge to meet them ([keepsFillet]), they stay.
+     */
+    fun off(made: Body): Body {
+        if (made === body) return made
+        val groups = groups(standing(made)).filter(::atOneEnd).ifEmpty { return made }
+        val without = groups.fold(made) { left, group -> closed(left, group) ?: left }
+        if (keepsFillet(made, without)) return without
+        return groups.fold(made) { left, group -> closed(left, group)?.takeIf { keepsFillet(made, it) } ?: left }
+    }
+
+    private fun standing(made: Body): List<Face> {
+        val was = body.faces.mapTo(LinkedHashSet()) { it.name }
+        return made.faces.filter { it.name !in was && isEnd(it.name) }
+    }
+
+    private fun isEnd(face: FaceName): Boolean = face.value.startsWith(name) && roleOf(face) in ENDS
+
+    /** What [face] was on the cutter. */
+    private fun roleOf(face: FaceName): String = face.value.substringBefore('~').substringAfterLast(']').removePrefix(name)
+
+    /**
+     * Whether the faces of [group] are what one end of the fillet can leave of its cutter: each of its sides once, and one
+     * of its two ends. Otherwise the cutter was left standing along the part, which the faces round it do not close over,
+     * and each way of taking some of them off is another search.
+     */
+    private fun atOneEnd(group: List<Face>): Boolean = group.map { roleOf(it.name) }.let { roles ->
+        roles.distinct().size == roles.size && !roles.containsAll(BOTH_ENDS)
+    }
+
+    private fun groups(ends: List<Face>): List<List<Face>> = ends.fold(emptyList()) { groups, end ->
+        val corners = cornersOf(end)
+        val (touching, apart) = groups.partition { group -> group.any { cornersOf(it).any(corners::contains) } }
+        apart + listOf(touching.flatten() + end)
+    }
+
+    private fun cornersOf(face: Face) = face.edges.flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) }
+
+    /**
+     * [made] without the ends [group], by the fewest of them the faces round close over: closing over one may close over
+     * the others too, and taking more of them moves faces that need not. Null where none closes over them all.
+     */
+    private fun closed(made: Body, group: List<Face>): Body? {
+        val names = group.map { it.name }
+        return subsets(names).firstNotNullOfOrNull { some ->
+            Heals.closedOver(made, some, tolerance)?.takeIf { left -> names.none { left.faceNamed(it) != null } }
+        }
+    }
+
+    /** The parts of [names] with any in them, the fewest first. */
+    private fun subsets(names: List<FaceName>): Sequence<Set<FaceName>> =
+        (1..names.size).asSequence().flatMap { count -> chosen(names, count) }
+
+    private fun chosen(names: List<FaceName>, count: Int): Sequence<Set<FaceName>> = when {
+        count == 0 -> sequenceOf(emptySet())
+        names.size < count -> emptySequence()
+        else -> chosen(names.drop(1), count - 1).map { it + names.first() } + chosen(names.drop(1), count)
+    }
+
+    /**
+     * Whether [closed] still has every other face of [made], and the fillet gave up no more of its own area than the ends
+     * taken off had: it may end aslant on the faces it now meets, but one that draws back along its edge to reach them is
+     * no fillet of that edge.
+     */
+    private fun keepsFillet(made: Body, closed: Body): Boolean {
+        val left = closed.faces.flatMapTo(LinkedHashSet()) { it.origins + it.name }
+        return made.faces.all { it.name in left || isEnd(it.name) } &&
+            areaOf(made, ends = false) - areaOf(closed, ends = false) <= areaOf(made, ends = true) - areaOf(closed, ends = true)
+    }
+
+    /** The area of the fillet's faces in [of], or of its cutter's [ends] there. */
+    private fun areaOf(of: Body, ends: Boolean): Double =
+        of.faces.filter { it.name.value.startsWith(name) && isEnd(it.name) == ends }.sumOf { abs(it.measure.area) }
+
+    private companion object {
+        val BOTH_ENDS = setOf(".low", ".high")
+
+        /** What a cutter's ends and sides are called after the fillet they cut. */
+        val ENDS =
+            setOf(".low", ".high", ".first", ".second", ".past.top", ".past.bottom")
+    }
+}

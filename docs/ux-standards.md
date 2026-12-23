@@ -1195,6 +1195,12 @@ The cut follows it (CutToolTest); the move tool follows it, with its handles as 
    A viewport that cannot draw the model says why in its middle and what to do about it, never blank and with no
    progress shown over it: a browser without WebGPU, or with no graphics it can use (`ModelSurface.draws`,
    WorkBeforeFirstPictureTest, StartCheck).
+   Graphics that stop while the app is used, as when their driver starts again, take nothing with them: the model comes
+   back by itself on new graphics, the page not loaded again and nothing asked, with the document, its edits not saved
+   and its undo as they were. Only while none can be had does the view say so, and saving works all that time; in the
+   browser, where the interface may have none either, the page offers a Save for each document with changes. Graphics
+   are asked for again at once, then after ever longer waits (`GraphicsAgain`): LostGpuTest, StartCheck, and
+   `graphics-lost` in the exe's window.
 11. **Nothing is a state a tool passes through** (owner, 2026-11-20). Every size a tool sets starts at 0 (an
    extrusion's distance, a plane's offset), and 0 is no failure: it makes and changes nothing until dragged or typed.
    So does any edit whose right answer is the part as it is: a fillet or chamfer of an edge with no corner, a shell whose

@@ -447,6 +447,9 @@ private class BooleanOperation(
     private fun settledResult(kept: List<Face>, arrangement: Arrangement, far: Set<Face>, near: List<Body>): Body {
         val (made, loosened) = settledNearChange(kept, arrangement, far, near) ?: settledWhole(kept, arrangement, far)
         val (body, since) = made
+        if (kind == BooleanKind.SUBTRACTION && tolerance.linear > asked.linear && arrangement.missesPlane(body)) {
+            preciseCut(far, near)?.let { return it }
+        }
         val carried = flatOnPlaneCarried(body, arrangement)
         val findings = BodyCheck.newFindings(body, listOf(target, tool), tolerance, loosened = loosened, carried = carried, since = since)
         if (findings.isNotEmpty()) {
@@ -460,6 +463,24 @@ private class BooleanOperation(
         return body
     }
 
+    // Keep the same nearby faces. At the requested precision there is no further refinement.
+    private fun preciseCut(far: Set<Face>, pieces: List<Body>): Body? {
+        val tight = BooleanOperation(
+            kind,
+            target,
+            tool,
+            asked,
+            asked,
+            spreading,
+            apart,
+            going,
+            split,
+            near,
+            settlingNearChange = settlingNearChange,
+        )
+        return outcomeOf { tight.made(far, pieces.first(), pieces.last()) }.orNull()?.also { taken = tight.taken }
+    }
+
     private fun simplifier() = Simplifier(tolerance, apart, HeldBy(listOf(target, tool)))
 
     /** The faces [kept] with every pass made over all of them, and the vertices left loose. */
@@ -469,7 +490,7 @@ private class BooleanOperation(
         requireManifold(manifold)
         val joined = Body(simplifier().run(manifold))
         val parted = separatePinchedVertices(separateShellVertices(joined))
-        val (settled, loosened) = settled(parted, arrangement.loosened)
+        val (settled, loosened) = settled(parted, arrangement.loosened, arrangement.looserThanBoth)
         if (settled === joined) settled.settledAt = tolerance
         return descended(settled, far).also { it.first.settledAt = settled.settledAt } to loosened
     }
@@ -502,7 +523,7 @@ private class BooleanOperation(
         val whole = made(joined)
         if (whole.first.shelledHeld.value.count > 1) return null
         val parted = separatePinchedVertices(joined, standing.touched::contains)
-        val (settled, loosened) = settled(parted, parted.flatMap(Face::edges).distinct(), arrangement.loosened)
+        val (settled, loosened) = settled(parted, parted.flatMap(Face::edges).distinct(), arrangement.loosened, arrangement.looserThanBoth)
         return (if (settled === joined) whole.also { it.first.settledAt = tolerance } else made(settled)) to loosened
     }
 

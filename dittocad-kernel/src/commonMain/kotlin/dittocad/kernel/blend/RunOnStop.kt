@@ -24,6 +24,7 @@ import dittocad.kernel.topology.locate
  */
 internal fun Corners.runOnStop(vertex: Vertex, ending: Ending, turns: List<Turn>, faces: List<Face>): Joint? {
     val onward = runningOn(vertex, ending, turns, faces) ?: return null
+    runOutBetween(vertex, ending, onward, between(turns, onward.first().third, onward.last().third))?.let { return it }
     val at = vertex.position
     val into = awayFrom(ending.edge, vertex)
     val plane = Plane(Frame.fromZ(at, into))

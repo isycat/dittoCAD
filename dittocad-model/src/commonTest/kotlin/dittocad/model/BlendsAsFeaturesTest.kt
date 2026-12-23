@@ -28,6 +28,8 @@ import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.over
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
+import dittocad.model.document.Document
+import dittocad.model.document.DocumentFormat
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceDeleteFeature
@@ -381,7 +383,8 @@ class BlendsAsFeaturesTest {
         val corners = Part().adding("block", block).first.adding("corners", BlendFeature(upright, "5 mm")).first
         val rounded = laidOver(corners, "2 mm")
         val read = readBack(rounded)
-        assertEquals(listOf("5 mm", "2 mm"), read.sizes())
+        // Each upright round runs on into no other, so is a row of its own; the one laid over them all comes after.
+        assertEquals(upright.map { "5 mm" } + "2 mm", read.sizes())
         assertSameVolume(bodyOf(rounded).properties.volume, bodyOf(read).properties.volume)
         // Deleting the one laid over leaves the corners as the file had them.
         val over = read.rows().last()
@@ -392,11 +395,50 @@ class BlendsAsFeaturesTest {
     fun aFilletUnderOneLaidOverItIsResizedUnderIt() {
         val start = Part().adding("block", block).first
         val read = readBack(laidOver(start.adding("corners", BlendFeature(upright, "5 mm")).first, "2 mm"))
-        val corners = read.rows().first()
-        val resized = read.updating(corners) { it.copy(definition = (it.definition as BlendFeature).copy(size = "4 mm")) }
+        val resized = read.rows().dropLast(1).fold(read) { part, corner ->
+            part.updating(corner) { it.copy(definition = (it.definition as BlendFeature).copy(size = "4 mm")) }
+        }
         // The round laid over the corners comes off, they are made anew at 4 mm, and it goes back over the loop they leave.
         val expected = bodyOf(laidOver(start.adding("corners", BlendFeature(upright, "4 mm")).first, "2 mm")).properties.volume
         assertSameVolume(expected, bodyOf(resized).properties.volume)
+    }
+
+    /**
+     * Only reading a foreign file makes its chains Fillets of their own. A saved document opens as it was saved: a Fillet
+     * that holds several of a file's chains keeps them all, read from the document's own format or from a STEP file that
+     * carries the document.
+     */
+    @Test
+    fun aSavedDocumentKeepsAFilletThatHoldsSeveralChains() {
+        val read = readBack(Part().adding("block", block).first.adding("corners", BlendFeature(upright, "5 mm")).first)
+        val rows = read.rows()
+        val edges = rows.flatMap { (read.feature(it).definition as BlendFeature).edges }
+        val saved = read.removing(rows.drop(1).toSet())
+            .updating(rows.first()) { it.copy(definition = (it.definition as BlendFeature).copy(edges = edges)) }
+        assertEquals(1, saved.rows().size)
+        val document = Document.of(saved)
+        val text = DocumentFormat.encode(document)
+        assertEquals(text, DocumentFormat.encode(DocumentFormat.decode(text)), "from the document's own format")
+        val step = StepDocuments.write(document, "block", Evaluator(), "2026-12-23T00:00:00Z", embed = true)
+        val opened = StepDocuments.read(step, "block.stepx")
+        assertTrue(opened.embedded)
+        assertEquals(text, DocumentFormat.encode(opened.document), "from a STEP file that carries the document")
+    }
+
+    /** A radius set in the row of one of a file's rounds changes that round, and none of the others the file made its size. */
+    @Test
+    fun aFilletThatRunsOnIntoNoOtherIsResizedAlone() {
+        val start = Part().adding("block", block).first
+        val read = readBack(start.adding("corners", BlendFeature(upright, "5 mm")).first)
+        assertEquals(upright.map { "5 mm" }, read.sizes())
+        val one = read.rows().first()
+        val edge = (read.feature(one).definition as BlendFeature).edges.single()
+        val sides = setOf(edge.first.value, edge.second.value).map { it.substringAfter('/') }.toSet()
+        val own = upright.single { setOf(it.first.value, it.second.value) == sides }
+        val resized = read.updating(one) { it.copy(definition = (it.definition as BlendFeature).copy(size = "4 mm")) }
+        val expected = start.adding("one", BlendFeature(listOf(own), "4 mm")).first
+            .adding("rest", BlendFeature(upright - own, "5 mm")).first
+        assertSameVolume(bodyOf(expected).properties.volume, bodyOf(resized).properties.volume)
     }
 
     /**
@@ -470,12 +512,15 @@ class BlendsAsFeaturesTest {
         val made = block.adding("corners", chamfers).first.adding("round", rounds).first
         val read = readBack(made)
         assertEquals("block", read.features.first().name)
-        assertEquals(setOf("Chamfer", "Fillet"), read.features.drop(1).map { it.name }.toSet())
+        // Each round ends on a chamfer at both ends, so runs on into no other: four rows, and the chamfers one.
+        val fillets = read.features.filter { (it.definition as? BlendFeature)?.shape == BlendShape.FILLET }.map { it.id }
+        assertEquals(topEdges.size, fillets.size)
+        assertEquals(listOf("Chamfer"), read.features.drop(1).map { it.name }.filter { it.startsWith("Chamfer") })
         assertSameVolume(bodyOf(made).properties.volume, bodyOf(read).properties.volume)
         val byName = { name: String -> read.features.single { it.name == name }.id }
         assertSameVolume(
             bodyOf(block.adding("corners", chamfers).first).properties.volume,
-            bodyOf(read.deleting(setOf(byName("Fillet")))).properties.volume,
+            bodyOf(read.deleting(fillets.toSet())).properties.volume,
         )
         assertSameVolume(
             bodyOf(block.adding("round", rounds).first).properties.volume,

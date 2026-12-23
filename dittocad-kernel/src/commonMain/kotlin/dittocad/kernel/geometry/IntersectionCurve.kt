@@ -125,7 +125,7 @@ class IntersectionCurve internal constructor(
         TracingWork.curvePoints += 1
         val near = piece.position(at)
         val sheets = if (intoTouchingEnd(piece, near)) {
-            OnSheets(near)
+            OnSheets(nearTouching(near, piece.velocity(at)))
         } else {
             overBothFrom(near, at, piece)
                 ?: foundSheetsAt(piece.index)?.let { sheet ->
@@ -160,8 +160,7 @@ class IntersectionCurve internal constructor(
 
     /**
      * Whether [near], on [piece], lies on a piece running into an end where the surfaces touch, where they still all but
-     * touch: a projection onto both slides along them there, and the trace, stepped as finely as the angle they cross at
-     * allows, is the curve, as its end knot is ([touchingEnd]).
+     * touch: a projection onto both can slide along them there ([nearTouching]).
      */
     private fun intoTouchingEnd(piece: TracePiece, near: Vec3): Boolean {
         val end = when (piece.index) {
@@ -170,6 +169,18 @@ class IntersectionCurve internal constructor(
             else -> return false
         }
         return touchingEnd(end) != null && meeting.crossingSine(near) < CROSSING
+    }
+
+    /**
+     * The curve's point by the trace's point [near], in the plane square to [direction], where the surfaces all but touch
+     * ([intoTouchingEnd]). A projection onto both is taken only within the trace's [errorBound]; past that it has slid, and
+     * the trace, stepped as finely as the angle they cross at allows, is the curve, as its end knot is ([touchingEnd]). So
+     * it is where [near] lies on both already, as at the end itself: no step from there finds the curve any better.
+     */
+    private fun nearTouching(near: Vec3, direction: Vec3): Vec3 {
+        val settled = listOf(first, second).all { abs(it.signedDistance(near)) <= SETTLED * (1.0 + near.largestComponent) }
+        if (settled) return near
+        return meeting.projection(near, direction)?.takeIf { it.distanceTo(near) <= errorBound } ?: near
     }
 
     /**
@@ -892,16 +903,26 @@ internal class Passing(val t: Double, val point: Vec3, val rate: Vec3, val own: 
 internal class Run(private val curve: IntersectionCurve, private val meeting: Meeting, val knots: List<Passing>) {
     private val direction = knots.first().rate
 
+    /**
+     * How far the curve may lie from a chord at one mark, square to [direction]: the trace's bound from the trace, and
+     * again where a chord ends on the curve between two of its knots, both aslant by up to [RUN_TURN].
+     */
+    private val stray = 2.0 * curve.errorBound / cos(RUN_TURN)
+
     /** The mark of each knot. */
     val marks: List<Double> = knots.map { (it.point - knots.first().point) dot direction }
 
-    /** The run's point at [mark], found from the chord between the knots either side of it, with its rate along the marks. */
+    /**
+     * The run's point at [mark], found from the chord between the knots either side of it, with its rate along the marks.
+     * Beside a point where the surfaces touch, a projection from the chord may come to another branch through it, past
+     * the trace's [IntersectionCurve.errorBound]: the point is then the curve's own.
+     */
     fun at(mark: Double): Passing {
         val index = marks.binarySearch(mark).let { if (it >= 0) it else -it - 2 }.coerceIn(0, marks.size - 2)
         val (from, to) = knots[index] to knots[index + 1]
         val share = (marks[index + 1] - marks[index]).let { if (it == 0.0) 0.0 else (mark - marks[index]) / it }
         val near = from.point + (to.point - from.point) * share
-        val p = meeting.projection(near, direction, from.point) ?: return onCurve(index, mark)
+        val p = meeting.projection(near, direction, from.point)?.takeIf { it.distanceTo(near) <= stray } ?: return onCurve(index, mark)
         val tangent = meeting.tangentAt(p, direction)
         return Passing(from.t + (to.t - from.t) * share, p, tangent / (tangent dot direction))
     }

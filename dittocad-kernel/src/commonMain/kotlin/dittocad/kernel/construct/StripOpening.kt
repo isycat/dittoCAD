@@ -39,7 +39,7 @@ internal class StripOpening private constructor(
     fun names(name: String, behind: (FaceName) -> FaceName): Map<FaceName, FaceName> {
         val leftSide = section.lastIndex
         return mapOf(
-            FaceName("$name.${ExtrusionRoles.side(0, 1)}") to behind(right),
+            FaceName("$name.${ExtrusionRoles.side(0, leftSide - 2)}") to behind(right),
             FaceName("$name.${ExtrusionRoles.side(0, leftSide)}") to behind(left),
         )
     }
@@ -87,7 +87,16 @@ internal class StripOpening private constructor(
             // At depth y the offset of each side reaches (thickness - y cos(angle)) / sin(angle) into the strip.
             fun left(y: Double) = (thickness + y * (a.normal dot frame.y)) / l
             fun right(y: Double) = strip.width - (thickness + y * (b.normal dot frame.y)) / r
-            if (right(0.0) - left(0.0) <= fit.linear) {
+            val mouth = right(0.0) - left(0.0)
+            val base = right(thickness) - left(thickness)
+            if (mouth < -fit.linear && base > fit.linear) {
+                // Overlapping walls meet inside the part and leave a triangular end on the cavity.
+                val depth = thickness * -mouth / (base - mouth)
+                val tip = Vec2(left(depth), depth)
+                val wedge = listOf(tip, Vec2(right(thickness), thickness), Vec2(left(thickness), thickness))
+                return StripOpening(frame, strip.length, wedge, a.wall.name, b.wall.name, fit)
+            }
+            if (mouth <= fit.linear) {
                 fail(
                     FailureKind.INVALID_INPUT,
                     "the walls behind ${a.wall.name} and ${b.wall.name} meet across ${face.name}",

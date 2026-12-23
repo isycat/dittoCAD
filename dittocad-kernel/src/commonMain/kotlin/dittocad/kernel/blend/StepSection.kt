@@ -1,6 +1,10 @@
 package dittocad.kernel.blend
 
 import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Face
+import kotlin.math.PI
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -42,10 +46,31 @@ internal class StepSection(val width: Double, val solid: Double, val open: Doubl
         return if (under >= 0.0) sqrt(under) - half else null
     }
 
+    /** Whether the concave edge's round of [fill] has room to rest on the step's face: its contact there lies on it. */
+    fun rests(fill: Double): Boolean = fill / tan(open / 2) <= width
+
     /** The centre of the concave edge's round of [fill]: on the step's face where it rests there, else on the convex edge. */
-    private fun filled(fill: Double): Vec2? {
-        val rests = fill / tan(open / 2)
-        return if (rests <= width) Vec2(rests, fill) else reach(off * fill - edge, up, fill)?.let { up * it + off * fill }
+    private fun filled(fill: Double): Vec2? =
+        if (rests(fill)) Vec2(fill / tan(open / 2), fill) else reach(off * fill - edge, up, fill)?.let { up * it + off * fill }
+
+    /** The centres of the rounds of [round] and [fill], the convex edge's first; null where they do not come together. */
+    fun centres(round: Double, fill: Double): Pair<Vec2, Vec2>? {
+        val concave = filled(fill) ?: return null
+        val start = edge + within * round
+        return reach(start - concave, down, round + fill)?.let { (start + down * it) to concave }
+    }
+
+    companion object {
+        /**
+         * The section of a step across [between] from [from], on its convex edge beside [outer], to [to], on its concave
+         * edge beside [inner].
+         */
+        fun across(from: Vec3, to: Vec3, outer: Face, between: Face, inner: Face): StepSection {
+            val turn = { a: Vec3, b: Vec3 -> atan2((a cross b).length, a dot b) }
+            val solid = PI - turn(outer.normalAt(from), between.normalAt(from))
+            val open = PI - turn(inner.normalAt(to), between.normalAt(to))
+            return StepSection(from.distanceTo(to), solid, open)
+        }
     }
 
     /**
@@ -53,9 +78,7 @@ internal class StepSection(val width: Double, val solid: Double, val open: Doubl
      * faces beyond its edges: how far from each edge. Null where the rounds do not come together so.
      */
     fun tangent(round: Double, fill: Double): Tangent? {
-        val concave = filled(fill) ?: return null
-        val start = edge + within * round
-        val convex = reach(start - concave, down, round + fill)?.let { start + down * it } ?: return null
+        val (convex, concave) = centres(round, fill) ?: return null
         val normal = (convex - concave) * (1.0 / (round + fill))
         val touch = concave + normal * fill
         val (across, outer, inner) = Triple(normal.x, down dot normal, up dot normal)

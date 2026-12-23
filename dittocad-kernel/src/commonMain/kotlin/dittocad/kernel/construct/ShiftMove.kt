@@ -350,7 +350,10 @@ internal class ShiftMove(
                 it !== ball
             }.let { round -> made.getValue(ball.name).touching(edge, round, surfaceOf(round)) }
             a.name in rounds && b.name in rounds -> anew.section(edge, spineOf(other))
-            carries(a) || carries(b) -> edge.curve.transformed(shift)
+            // The round carried runs on where the new one's middle line has moved along it: they part where the two lines touch.
+            carries(a) || carries(b) -> edge.curve.transformed(shift).let { with ->
+                with.takeIf(lies) ?: spineOf(other)?.let { anew.section(edge, it) } ?: with
+            }
             else -> edge.curve.takeIf(lies) ?: spineOf(other)?.let { anew.section(edge, it) } ?: edge.curve
         }
         if (!lies(curve)) {

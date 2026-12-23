@@ -42,6 +42,8 @@ internal class TouchingMitre(
     private val b: Ending,
     between: (Face, Face) -> Edge,
     private val tolerance: Tolerance,
+    /** How far an edge of the body lies off its faces, as a file's may. */
+    stray: (Edge) -> Double = { 0.0 },
 ) {
     private val s = listOf(a.first, a.second).single { it === b.first || it === b.second }
     private val x = other(a, s)
@@ -49,6 +51,9 @@ internal class TouchingMitre(
     private val g = between(x, y)
     private val reach = maxOf(a.size, b.size) * MITRE_REACH
     private val names = listOf(s, x, y).map(Face::name)
+
+    /** How nearly a contact meets `g`: as nearly as the file laid `g` on the faces the contacts lie on. */
+    private val onG = tolerance.copy(linear = maxOf(tolerance.linear, stray(g)))
 
     private fun other(ending: Ending, face: Face) = if (face === ending.first) ending.second else ending.first
 
@@ -112,8 +117,8 @@ internal class TouchingMitre(
             )
         }
         val start = Vertex(tubes?.start ?: crossing(a.contactOn(s), b.contactOn(s)))
-        val onX = crossing(a.contactOn(x), g.curve)
-        val onY = crossing(b.contactOn(y), g.curve)
+        val onX = crossingNear(a.contactOn(x), g.curve, vertex.position, onG)
+        val onY = crossingNear(b.contactOn(y), g.curve, vertex.position, onG)
         val (reachX, reachY) = alongG(onX) to alongG(onY)
         return when {
             abs(reachX - reachY) <= tolerance.linear -> {

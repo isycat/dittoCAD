@@ -80,8 +80,8 @@ internal object FaceMoves {
         val unsupported = refused.failure.kind == FailureKind.UNSUPPORTED_GEOMETRY && refused.failure.trace == null
         preBoundaryMove(move, refused, unsupported)?.let { return it }
         knifeEdgeAtBoundary(move, refused)?.let { throw FailureException(it) }
-        val recovered = atBoundary(refused, ready) ?: if (ready.originalOutline) curvedSlab(refused) else null
-        if (recovered != null) return recovered
+        val outline = atBoundary(refused, ready) ?: if (ready.originalOutline) curvedSlab(refused) else null
+        (outline ?: body.closedGroove(face, distance, tolerance, unsupported, going))?.let { return it }
         // A face of a loop where the surface crosses itself, or one meeting another in a knife edge, is refused as
         // that, whatever gave way first but a fault of the kernel's own, kept with where it was (decisions 12 and 21).
         val cause = refused.failure.takeIf { it.kind != FailureKind.INVALID_INPUT && it.trace == null }
@@ -164,6 +164,7 @@ internal object FaceMoves {
         fun meridian() = outcomeOf { MeridianSteps(body, tolerance).moved(face, distance) }.orNull()
         fun projected() = outcomeOf { ProjectedBands(body, picked, tolerance).moved(distance) }.orNull()
         return when (picked.surface) {
+            is BSplineSurface -> outcomeOf { ExtrudedSteps(body, picked, tolerance).supported(distance) }.orNull()
             is Plane -> CrossedTeeth(body, tolerance).moved(picked, distance)
                 ?: outcomeOf { CrossingStrips(body, picked, tolerance).moved(distance) }.orNull()
                 ?: outcomeOf { TrimmedBevels(body, picked, tolerance).moved(distance) }.orNull()
@@ -216,21 +217,6 @@ internal object FaceMoves {
         }
         return direct ?: outcomeOf { NormalSteps(body, picked, tolerance).moved(distance) }.orNull()
             ?: outcomeOf { RimSections(body, picked, tolerance).moved(distance) }.orNull()
-    }
-
-    private fun plainCylinder(body: Body, name: FaceName, tolerance: Tolerance): Boolean {
-        val face = body.faceCalled(name) ?: return false
-        val axis = (face.surface as? Cylinder)?.frame ?: return false
-        val put = face.edges.all { edge ->
-            body.facesOn(edge).all { wall ->
-                val plane = wall.surface as? Plane
-                val across = plane != null && (plane.frame.z cross axis.z).length <= tolerance.angular
-                val through = plane != null && abs(plane.frame.z dot axis.z) <= tolerance.angular &&
-                    abs(plane.signedDistance(axis.origin)) <= tolerance.linear
-                wall === face || across || through || smoothAlong(edge, face, wall, tolerance)
-            }
-        }
-        return put && Rounds.roundOf(body, name, tolerance) == null
     }
 
     fun stepped(body: Body, name: FaceName, distance: Double, tolerance: Tolerance): Body? {
@@ -329,15 +315,6 @@ internal object FaceMoves {
         )
     }
 
-    /**
-     * How many ways through [body] there are, as through a ring or a cup holed: its shells less half the Euler count
-     * of its vertices, edges and faces, each face counted once for itself and less once for each loop past its first.
-     */
-    private fun throughs(body: Body): Int {
-        val euler = body.vertices.size - body.edges.size + body.faces.sumOf { 2 - it.loops.size }
-        return body.shells.size - euler / 2
-    }
-
     private fun movedSo(move: Move, ready: Ready): Body = with(move) {
         movable(body, face)
         if (body.faceCalled(face)?.surface is Cylinder) RoundLand(body, tolerance).moved(face, distance)?.let { return it }
@@ -409,10 +386,13 @@ internal object FaceMoves {
         }.orNull()
     }
 
-    private fun alongWalls(move: Move, ready: Ready): Body = with(move) {
+    private fun alongWalls(move: Move, ready: Ready): Body = ChamferMoves.chamferOf(move.body, move.face, move.tolerance).let { chamfer ->
+        alongWalls(move.upTo(chamfer?.closesAt), ready, chamfer)
+    }
+
+    private fun alongWalls(move: Move, ready: Ready, chamfer: Chamfer?): Body = with(move) {
         // A chamfer moved is the chamfer cut again that much smaller or larger, through whatever crosses it
-        // ([ChamferMoves]). Where it has closed, or left nothing of a side, it goes no further by any way.
-        val chamfer = ChamferMoves.chamferOf(body, face, tolerance)
+        // ([ChamferMoves]). Where it has left nothing of a side, it goes no further by any way.
         val recut = chamfer?.let {
             whileWanted(going)
             ChamferMoves.moved(body, it, distance, tolerance)
@@ -511,13 +491,15 @@ internal object FaceMoves {
         Rounds.moveBall(body, face, distance, tolerance) ?: ChamferChains.takeIf { alone }?.moved(body, face, distance, tolerance)
 
     /**
-     * [face] moved by the volume it sweeps, its sides laid on the walls beside it ([SweptVolumes]), or past the holes it
+     * [face] cut again by itself where it is a stretch of a chamfer whose other stretches cannot go with it
+     * ([ChamferMoves.movedAlone]), or moved by the volume it sweeps, its sides laid on the walls beside it ([SweptVolumes]), or past the holes it
      * cuts into, filled for the move and bored again ([Bores]), or where it is a pin's wall pulled out past the edge of
      * what the pin stands on ([Pins]);
      * else what was [refused].
      */
     private fun otherwise(move: Move, ready: Ready, refused: Outcome<Body>): Body = with(move) {
-        SweptVolumes.movedOrNull(body, face, distance, tolerance)
+        ChamferMoves.movedAlone(body, face, distance, tolerance)
+            ?: SweptVolumes.movedOrNull(body, face, distance, tolerance)
             ?: SweptSlabs.moved(body, face, tolerance) { passingThrough(move) }
             ?: pinMoved(move, ready)
             ?: Bores.moved(body, ready.filled { Bores.filled(body, face, tolerance) }, tolerance) { filled ->
@@ -550,7 +532,10 @@ internal object FaceMoves {
     }
 
     /** A move asked for: [face] of [body] by [distance]. */
-    private class Move(val body: Body, val face: FaceName, val distance: Double, val tolerance: Tolerance, val going: () -> Boolean)
+    private class Move(val body: Body, val face: FaceName, val distance: Double, val tolerance: Tolerance, val going: () -> Boolean) {
+        /** This move, going no further than where the chamfer it pulls [closes]: past that its edge stays sharp (KB-30). */
+        fun upTo(closes: Double?) = if (closes == null || distance <= closes) this else Move(body, face, closes, tolerance, going)
+    }
 
     /**
      * [refused], and what stood in the way with the fillets beside the face off too, where that route was [around] and
@@ -891,4 +876,28 @@ private fun Outcome<Body>.asNotBuilt(): Outcome<Body> = if (this is Outcome.Fail
     Outcome.Failed(failure.copy(kind = FailureKind.UNSUPPORTED_GEOMETRY))
 } else {
     this
+}
+
+/**
+ * How many ways through [body] there are, as through a ring or a cup holed: its shells less half the Euler count
+ * of its vertices, edges and faces, each face counted once for itself and less once for each loop past its first.
+ */
+private fun throughs(body: Body): Int {
+    val euler = body.vertices.size - body.edges.size + body.faces.sumOf { 2 - it.loops.size }
+    return body.shells.size - euler / 2
+}
+
+private fun plainCylinder(body: Body, name: FaceName, tolerance: Tolerance): Boolean {
+    val face = body.faceCalled(name) ?: return false
+    val axis = (face.surface as? Cylinder)?.frame ?: return false
+    val put = face.edges.all { edge ->
+        body.facesOn(edge).all { wall ->
+            val plane = wall.surface as? Plane
+            val across = plane != null && (plane.frame.z cross axis.z).length <= tolerance.angular
+            val through = plane != null && abs(plane.frame.z dot axis.z) <= tolerance.angular &&
+                abs(plane.signedDistance(axis.origin)) <= tolerance.linear
+            wall === face || across || through || smoothAlong(edge, face, wall, tolerance)
+        }
+    }
+    return put && Rounds.roundOf(body, name, tolerance) == null
 }

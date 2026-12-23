@@ -6,6 +6,7 @@ import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.gradient
@@ -229,11 +230,23 @@ internal class CrossedRounds(
             val rolled = RolledRound(face, listOf(first.side.round) to listOf(last.side.wall), tolerance, move.resizedTo(end.crossed))
             val made = move.madeBeside(rolled)
             val wall = move.surfaceOf(last.side.wall)
-            val foot = curvesCrossing(made.touching(under, last.side.wall, wall), seam(last.side), last.side.corner.position)
+            val round = move.surfaceOf(first.side.round)
+            // The ball only touches the wall and the round it rolls on, along lines no search for a crossing finds.
+            val (entry, corner) = on(wall, first.centre) to last.side.corner
+            val onWall = made.touching(chord(under, corner, last.foot, entry), last.side.wall, wall)
+            val foot = curvesCrossing(onWall, seam(last.side), last.foot)
             val centre = centre(made, wall, foot)
+            val onRound = made.touching(chord(beside, first.side.corner, first.foot, on(round, centre)), first.side.round, round)
             val sections = index(entering, first.centre, mapOf(first.side.corner to first.foot, toWall to on(wall, first.centre))) +
-                index(leaving, centre, mapOf(last.side.corner to foot, toFace to on(move.surfaceOf(first.side.round), centre)))
+                index(leaving, centre, mapOf(last.side.corner to foot, toFace to on(round, centre))) +
+                RoundSections.Index(mapOf(under to onWall, beside to onRound), emptyMap())
             return Parted(laid, parted.anew + rolled, parted.sections + sections)
+        }
+
+        /** The straight edge between where [edge]'s end at [corner] now lies, [here], and its other end, [there], running its way. */
+        private fun chord(edge: Edge, corner: Vertex, here: Vec3, there: Vec3): Edge {
+            val (from, to) = if (edge.startVertex === corner) here to there else there to here
+            return Edge(Line(from, (to - from).normalized()), 0.0, from.distanceTo(to), edge.startVertex, edge.endVertex)
         }
 
         private fun farEnd(edge: Edge, corner: Vertex): Vertex = if (edge.startVertex === corner) edge.endVertex else edge.startVertex

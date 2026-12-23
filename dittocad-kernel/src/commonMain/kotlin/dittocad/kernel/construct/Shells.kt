@@ -103,7 +103,9 @@ object Shells {
             val made = faces.singleOrNull()?.let { DraftBoolean.ranOn(body, it, stretched, DraftMove(setOf(it), angle, neutral, fit), fit) }
                 ?: stretched
             val steps = DraftSteps(body, tolerance)
-            val alone = faces.singleOrNull()?.takeIf { drafted.size == 1 && steps.wanted(it) } ?: return made
+            val alone = faces.singleOrNull()
+                ?.takeIf { drafted.size == 1 && steps.wanted(it) && !steps.stands(made, it) }
+                ?: return made
             return steps.followed(made) { withFilletsLaidBack(body, faces, angle, neutral, tolerance) }
                 ?: steps.instead(made, alone, angle, neutral)
                 ?: made
@@ -264,7 +266,19 @@ object Shells {
      */
     fun shell(body: Body, thickness: Double, open: Set<FaceName>, name: String, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> {
         val valid = outcomeOf { checkOpening(body, thickness, open, tolerance) }
-        if (valid is Outcome.Failed) return valid
+        if (valid is Outcome.Failed) {
+            val picked = open.singleOrNull()?.let { body.facesCalled(it).singleOrNull() }
+            val made = if (picked != null && thickness > tolerance.linear) {
+                outcomeOf {
+                    BoreRecess(thickness, tolerance.over(body), body::facesOn).cut(picked, name) {
+                        shell(body, thickness, emptySet(), name, tolerance).orNull()
+                    }
+                }.orNull()
+            } else {
+                null
+            }
+            return made?.let { Outcome.Done(it) } ?: valid
+        }
         val tryDeMorganFirst = shouldTryDeMorganFirst(body, thickness)
         val fast = if (tryDeMorganFirst) fastDeMorganShell(body, thickness, open, name, tolerance) else null
         val made = fast?.let { Outcome.Done(it) } ?: standardShell(body, thickness, open, name, tolerance, !tryDeMorganFirst)
@@ -510,7 +524,8 @@ private fun shiftedShoulder(body: Body, face: Face, by: Vec3, tolerance: Toleran
     val normal = face.normalAt(plane.frame.origin)
     if ((by cross normal).length > tolerance.linear) return null
     val distance = by dot normal
-    return CrossedTeeth(body, tolerance).moved(face, distance)
+    return ClosedBevel(body, face, tolerance).pulled(distance)
+        ?: CrossedTeeth(body, tolerance).moved(face, distance)
         ?: outcomeOf { CrossingStrips(body, face, tolerance).moved(distance) }.orNull()
         ?: outcomeOf { TrimmedBevels(body, face, tolerance).moved(distance) }.orNull()
         ?: TangentShoulder(body, tolerance).shifted(face, by)

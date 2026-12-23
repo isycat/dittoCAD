@@ -147,17 +147,24 @@ internal fun separatePinchedVertices(faces: List<Face>, at: (Vertex) -> Boolean)
  * lies from them. A cut's curve passes a crossing on a file's loose edge as far off as the edge lies off its faces, and
  * further where the cut meets a face at a shallow angle: the vertex stood on the edge, the whole of that gap from the
  * curve's end. Amid the ends it lies half as far from each, as a file's tolerant vertex does, and the solid a cut makes
- * is no looser than it need be. A vertex that lies no nearer its edges' ends so is left where it is.
+ * is no looser than it need be. A vertex that lies no nearer its edges' ends so is left where it is. The vertices
+ * [looser] than the solids cut are set so too, though the tolerance, raised to a file's accuracy, holds them.
  */
-internal fun settled(body: Body, loosened: Map<Vertex, Double>): Pair<Body, Map<Vertex, Double>> =
-    settled(body.faces, body.edges, loosened).let { (faces, loose) -> (if (faces === body.faces) body else Body(faces)) to loose }
+internal fun settled(body: Body, loosened: Map<Vertex, Double>, looser: Set<Vertex>): Pair<Body, Map<Vertex, Double>> =
+    settled(body.faces, body.edges, loosened, looser).let { (faces, loose) -> (if (faces === body.faces) body else Body(faces)) to loose }
 
-/** [settled] of [faces], some of a solid's that hold every face at each of the [loosened] vertices, and their [edges]. */
-internal fun settled(faces: List<Face>, edges: List<Edge>, loosened: Map<Vertex, Double>): Pair<List<Face>, Map<Vertex, Double>> {
-    if (loosened.isEmpty()) return faces to loosened
+/** [settled] of [faces], some of a solid's that hold every face at each of the vertices [loosened] or [looser], and their [edges]. */
+internal fun settled(
+    faces: List<Face>,
+    edges: List<Edge>,
+    loosened: Map<Vertex, Double>,
+    looser: Set<Vertex>,
+): Pair<List<Face>, Map<Vertex, Double>> {
+    val asked = loosened.keys + looser
+    if (asked.isEmpty()) return faces to loosened
     val ends = edges
         .flatMap { listOf(it.startVertex to it.curve.point(it.start), it.endVertex to it.curve.point(it.end)) }
-        .filter { it.first in loosened }
+        .filter { it.first in asked }
         .groupBy({ it.first }, { it.second })
     val moved = ends.mapNotNull { (vertex, points) ->
         val amid = amid(points)
@@ -165,7 +172,8 @@ internal fun settled(faces: List<Face>, edges: List<Edge>, loosened: Map<Vertex,
         (vertex to (Vertex(amid) to now)).takeIf { now < was }
     }.toMap()
     if (moved.isEmpty()) return faces to loosened
-    return rebuilt(faces, moved.mapValues { it.value.first }) to (loosened - moved.keys + moved.values)
+    val stillLoose = moved.filterKeys { it in loosened }.values
+    return rebuilt(faces, moved.mapValues { it.value.first }) to (loosened - moved.keys + stillLoose)
 }
 
 /** The middle of the smallest ball that holds [points], as nearly as [BALL_STEPS] steps towards the farthest of them bring it. */

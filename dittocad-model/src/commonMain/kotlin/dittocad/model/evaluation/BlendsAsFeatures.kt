@@ -32,8 +32,8 @@ class BlendsAsFeatures(val part: Part, val rows: List<FeatureId>, val left: List
 /**
  * This part with every fillet and chamfer of [feature], a solid read from a file, a Fillet or Chamfer row after it, as
  * one made here is (Model: things), read from the file's own faces: each chain of linked fillets of one radius a Fillet
- * on the edges between the faces it lies between, each chamfer a Chamfer of its distances, one laid over another after
- * that one. The solid is stored as the file gives it: a row holds the blend the file has where its edges' two faces
+ * of its own on the edges between the faces it lies between, each chamfer a Chamfer of its distances, one laid over
+ * another after that one. The solid is stored as the file gives it: a row holds the blend the file has where its edges' two faces
  * meet across it ([heldBlendsOf]), so it makes nothing anew at the file's size, and the work of taking a blend off or
  * making it again is done only when the row is edited or deleted. Reading the blends takes one pass over the solid's
  * faces. Null where the feature is no single solid read from a file, or it has no blend.
@@ -99,7 +99,7 @@ fun Document.withBlendsAsFeatures(evaluator: Evaluator, tasks: Tasks = Tasks.ONE
 /**
  * One blend of a solid as one feature makes it: a chain of linked fillets of one radius, or a chamfer, its [faces], the
  * two [sides] each of its pieces lies between, its [shape] and its [size], a chamfer's [second] distance along the
- * second side of each piece.
+ * second side of each piece. A chain's fillets are its [pieces], a ball where they meet none of them.
  */
 internal class Blend(
     val faces: Set<FaceName>,
@@ -107,6 +107,7 @@ internal class Blend(
     val shape: BlendShape,
     val size: Double,
     val second: Double = size,
+    val pieces: List<BlendPiece> = emptyList(),
 ) {
     val sideFaces: Set<FaceName> = sides.flatMapTo(LinkedHashSet()) { it.first + it.second }
 
@@ -126,7 +127,7 @@ internal fun blendsOf(body: Body, tolerance: Tolerance): Pair<List<Blend>, List<
     val rounds = runCatching { Rounds.withSwept(body, tolerance) }.onFailure { if (it is DroppedException) throw it }
     val cuts = runCatching { Chamfers.of(body, tolerance) }.onFailure { if (it is DroppedException) throw it }
     val fillets = rounds.getOrNull().orEmpty().groupBy { it.chain + it.face }.map { (faces, chain) ->
-        Blend(faces, chain.map { it.sides }, BlendShape.FILLET, chain.first().radius)
+        Blend(faces, chain.map { it.sides }, BlendShape.FILLET, chain.first().radius, pieces = chain.map { BlendPiece(it.face, it.sides) })
     }
     val chamfers = cuts.getOrNull().orEmpty().map { cut ->
         val (first, second) = cut.first().distances
@@ -168,14 +169,15 @@ private fun underFirst(blends: List<Blend>): List<Blend> {
 }
 
 /**
- * [blends] as the rows that make them, in the order they go on: blends of one shape and size one after another, none
- * laid over another of them, are one row, as the edges a person picks at once.
+ * [blends] as the rows that make them, in the order they go on. A chain of fillets running smoothly on into each other
+ * is a row of its own, so a radius set in it changes that run and no other fillet the file made the same size. Chamfers
+ * of one size one after another, none laid over another of them, are one row, as the edges a person picks at once.
  */
 private fun rowsOf(blends: List<Blend>, near: Double): List<List<Blend>> = blends.fold(ArrayList<MutableList<Blend>>()) { rows, blend ->
     val last = rows.lastOrNull()?.takeIf { row ->
         val first = row.first()
-        val same = first.shape == blend.shape && sizeOf(first.size, near) == sizeOf(blend.size, near) &&
-            sizeOf(first.second, near) == sizeOf(blend.second, near)
+        val same = first.shape == BlendShape.CHAMFER && blend.shape == BlendShape.CHAMFER &&
+            sizeOf(first.size, near) == sizeOf(blend.size, near) && sizeOf(first.second, near) == sizeOf(blend.second, near)
         same && row.none { blend.liesOver(it) }
     }
     if (last == null) rows += mutableListOf(blend) else last += blend
@@ -210,7 +212,7 @@ internal fun sizeOf(radius: Double, near: Double): Double = (0..MOST_PLACES).asS
 }.firstOrNull { abs(it - radius) <= near } ?: radius
 
 /** The first of [base], "[base] 2", "[base] 3" and on that none of [taken] is. */
-private fun freeName(base: String, taken: Collection<String>): String {
+internal fun freeName(base: String, taken: Collection<String>): String {
     val names = taken.toCollection(LinkedHashSet())
     return generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base $it" }.first { it !in names }
 }

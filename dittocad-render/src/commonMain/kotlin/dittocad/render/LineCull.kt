@@ -472,10 +472,20 @@ internal class LineCuller(private val culling: LineCulling, val data: GpuBuffer,
         return culling.pass.addTask(shader, Vec3i(across, (groups + across - 1) / across, 1))
     }
 
-    /** How many lines the frame drawn last drew, as the culling counted them: read back from the GPU. */
+    /**
+     * How many lines the frame drawn last drew, as the culling counted them: read back from the GPU. None where no frame
+     * has culled them yet, as lines made since the last one, or for a GPU come in the place of one that was lost, and none
+     * where they are let go while they are read, as by a scene shown without them.
+     */
     suspend fun drawn(): Int {
+        if (args.gpuBuffer == null) return 0
         val read = Int32Buffer(DRAW_WORDS)
-        args.downloadData(read)
+        try {
+            args.downloadData(read)
+        } catch (failed: IllegalStateException) {
+            if (args.isReleased) return 0
+            throw failed
+        }
         return read[INSTANCE_COUNT]
     }
 

@@ -1,9 +1,12 @@
 package dittocad.render
 
 import de.fabmax.kool.KoolConfigJvm
+import de.fabmax.kool.closeContext
 import de.fabmax.kool.createContext
 import de.fabmax.kool.pipeline.backend.wgpu.RenderBackendWgpu4k
 import de.fabmax.kool.pipeline.backend.wgpu.WgpuAhead
+import de.fabmax.kool.pipeline.backend.wgpu.loseDevice
+import de.fabmax.kool.platform.Lwjgl3Context
 import dittocad.viewport.ModelFrame
 import dittocad.viewport.Scene
 import dittocad.viewport.Smoothing
@@ -14,6 +17,10 @@ import java.awt.Component
 import java.awt.Rectangle
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration
+
+/** Why a [SurfaceView] has no GPU to draw with now: none could ever be had, or the one there was stopped. */
+enum class Lacking { NEVER_HAD, STOPPED }
 
 /**
  * The [ModelView] drawn straight onto [target]: a window's or a canvas's own native surface, or pictures the interface's
@@ -25,7 +32,8 @@ import java.util.concurrent.TimeUnit
  * over it: an interface that is see-through where the model is shows the model under it.
  *
  * The one kool context of the JVM is made here, on the surface, for the warm-up or the first frame shown, whichever
- * comes first while the surface is showing. A JVM that shows its model this way does not use [Offscreen].
+ * comes first while the surface is showing; a GPU lost since, as when its driver stops, is let go with all that was made
+ * on it, and what is shown is drawn on another as soon as one can be had. A JVM that shows its model this way does not use [Offscreen].
  */
 class SurfaceView(private val target: FrameTarget) {
     constructor(surface: Component) : this(FrameTarget.OnComponent(surface))
@@ -64,14 +72,84 @@ class SurfaceView(private val target: FrameTarget) {
     private suspend fun render(): Boolean = drawing.withLock {
         if (gone || !target.displayable) return@withLock false
         target.renderFrame()
-        true
+        backend?.isLost != true
+    }
+
+    /**
+     * Does [work], which draws, and says what it came to; false where the GPU could not be had, or was lost by the end of
+     * it, whatever else went wrong then: everything made on it is let go, and the frame is drawn on another ([goWithout]).
+     */
+    private fun onGpu(work: () -> Boolean): Boolean {
+        val done = runCatching {
+            if (view == null) runBlocking { start() }
+            work()
+        }
+        if (view == null) {
+            System.err.println("dittoCAD: there is no GPU to draw with: ${done.exceptionOrNull()}")
+            target.renew()
+            goWithout()
+            return false
+        }
+        if (backend?.isLost != true) return done.getOrThrow()
+        System.err.println("dittoCAD: the GPU is lost, as when its driver stops: another is asked for")
+        letGo()
+        goWithout()
+        return false
+    }
+
+    /** Loses the GPU, as its driver stopping does: for the tests and the window's check. */
+    fun loseGpu() = thread.submit { checkNotNull(backend) { "no GPU is drawn with yet" }.loseDevice() }.get()
+
+    /** Lets go of the GPU that is lost and all that was made on it; what was shown is kept, to be drawn again. */
+    private fun letGo() {
+        losses++
+        context?.let(::closeContext)
+        context = null
+        backend = null
+        view = null
+        owner = null
+        sized = null
+        told = 0
+        toldAsked = SurfaceAsked()
+        target.renew()
+    }
+
+    /** Asks for a GPU again after a while ([GraphicsAgain]), at once the first time, and draws what is shown last on it. */
+    private fun goWithout() {
+        val wait = gpuAgain.wait()
+        if (wait > Duration.ZERO) lacks(if (losses > 0) Lacking.STOPPED else Lacking.NEVER_HAD)
+        waitsForGpu = true
+        later.schedule(
+            {
+                thread.execute {
+                    waitsForGpu = false
+                    // Made whether or not a frame is due: what says that there is none goes once there is.
+                    if (view == null && showing()) onGpu { true }
+                }
+                driver.again()
+            },
+            wait.inWholeMilliseconds,
+            TimeUnit.MILLISECONDS,
+        )
     }
 
     // Set on the frames' thread, read by [ready] on the window's.
     @Volatile private var view: ModelView? = null
 
-    /** The GPU the frames are drawn with, once the first is. */
-    private var backend: RenderBackendWgpu4k? = null
+    /** The GPU the frames are drawn with, once the first is, and kool's context on it: none while it is lost. */
+    @Volatile private var backend: RenderBackendWgpu4k? = null
+    private var context: Lwjgl3Context? = null
+
+    /** Told, on the frames' thread, why there is no GPU to draw with, and null once there is one again. */
+    @Volatile var lacks: (Lacking?) -> Unit = {}
+    private val gpuAgain = GraphicsAgain()
+
+    /** Whether nothing is drawn until the GPU is asked for again, a while after it could not be had. */
+    private var waitsForGpu = false
+
+    /** How many times the GPU was lost since this was made, each time let go for another. */
+    @Volatile var losses = 0
+        private set
 
     /** Shows the frame shown last again a little later, where its surface gave nothing to draw it into. */
     private val later = Executors.newSingleThreadScheduledExecutor { Thread(it, "kool again").apply { isDaemon = true } }
@@ -218,22 +296,26 @@ class SurfaceView(private val target: FrameTarget) {
             warmed = warmUpDue.settled
             return
         }
-        watch.over {
-            runBlocking {
-                val model = view ?: start()
-                warmUpFramesFor(warmSmoothing).forEach { frame ->
-                    model.show(frame)
-                    model.place(ModelPlace(0, 0, frame.framing.width, frame.framing.height))
-                    // A picture takes a new size or smoothing with the frame after: both are drawn.
-                    if (!render() || !render()) return@runBlocking
-                }
-            }
+        val warm = watch.over {
+            onGpu { warmFrames() }
         }
+        if (!warm) return
         warmed = true
         warmedAt = System.nanoTime()
         backend?.pipelineManager?.let { made ->
             warmUpCompiled = "${made.pipelinesMade} pipelines made in ${TimeUnit.NANOSECONDS.toMillis(made.pipelineNanos)} ms, " +
                 "${made.shaderModulesMade} shader modules in ${TimeUnit.NANOSECONDS.toMillis(made.shaderModuleNanos)} ms"
+        }
+    }
+
+    /** Draws the warm-up's frames; false where the surface went, or the GPU was lost, meanwhile. */
+    private fun warmFrames(): Boolean = runBlocking {
+        val model = checkNotNull(view)
+        warmUpFramesFor(warmSmoothing).all { frame ->
+            model.show(frame)
+            model.place(ModelPlace(0, 0, frame.framing.width, frame.framing.height))
+            // A picture takes a new size or smoothing with the frame after: both are drawn.
+            render() && render()
         }
     }
 
@@ -261,15 +343,17 @@ class SurfaceView(private val target: FrameTarget) {
      * size shows its frame again in any case.
      */
     private fun present(shown: Shown): Boolean {
-        if (!showing()) return false
+        // While there is no GPU the frame is kept, and drawn once there is one ([goWithout]).
+        if (!showing() || waitsForGpu) return false
         warmIfPending()
+        if (waitsForGpu) return false
         began = System.nanoTime()
-        return watch.over { presentOn(shown) }.also { presented ->
+        return watch.over { onGpu { presentOn(shown) } }.also { presented ->
             if (presented) {
                 tries = TRIES
                 warmUpDue.presented()
                 warmed = warmUpDue.settled
-            } else if (tries > 0) {
+            } else if (tries > 0 && !waitsForGpu) {
                 tries--
                 later.schedule(driver::again, AGAIN_MILLIS, TimeUnit.MILLISECONDS)
             }
@@ -283,7 +367,7 @@ class SurfaceView(private val target: FrameTarget) {
             // Nothing of the view's place is on the surface yet: nothing is presented, not even the clearing below,
             // which left the surface dark until the next change (owner, 2026-11-17), and it is tried again when shown again.
             if (within.isEmpty) return@runBlocking false
-            val model = view ?: start()
+            val model = checkNotNull(view)
             model.place(ModelPlace(within.x, within.y, within.width, within.height))
             if (shown.frame.owner !== owner) {
                 // Another view's model is on the surface: it is cleared at once, before this one's is made ready, which
@@ -357,9 +441,9 @@ class SurfaceView(private val target: FrameTarget) {
     /** The surface in its pixels: what lies inside a window's borders, at the scale of its screen. */
     private fun pixels(): Rectangle = target.pixels()
 
-    private suspend fun start(): ModelView {
+    private suspend fun start() {
         contextAskedAt = System.nanoTime()
-        val context = createContext(
+        val made = createContext(
             KoolConfigJvm(
                 renderBackend = RenderBackendWgpu4k,
                 windowSubsystem = target.subsystem,
@@ -371,16 +455,19 @@ class SurfaceView(private val target: FrameTarget) {
                 httpCacheDir = System.getProperty("java.io.tmpdir") + "/dittocad-kool-http",
             ),
         )
-        backend = (context.backend as? RenderBackendWgpu4k)?.also { gpu ->
+        context = made
+        backend = (made.backend as? RenderBackendWgpu4k)?.also { gpu ->
             // Fifo unless -Ddittocad.presentMode=mailbox asks for Mailbox: under Mailbox the reference view went dark
             // between frames and came back on each hover (2026-11-17), where Fifo had shown it for weeks.
             gpu.mailboxWanted = System.getProperty(PRESENT_MODE).equals("mailbox", ignoreCase = true)
         }
         contextMadeAt = System.nanoTime()
-        return ModelView(packs = packs).also {
+        ModelView(packs = packs).also {
             HeldGeometry.view(it, "surface")
-            context.scenes += it.kool
+            made.scenes += it.kool
             view = it
+            gpuAgain.had()
+            lacks(null)
         }
     }
 

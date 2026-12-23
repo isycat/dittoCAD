@@ -62,6 +62,11 @@ internal class RollingBall(
      * path is then that, walked on where it leaves them ([ranOn]), neither followed nor searched for anew.
      */
     private val drawnPath: Curve? = null,
+    /**
+     * The far edge of each face the ball passes over whole and turns on ([OverValley]): its centre stays the radius from that
+     * edge, and from the other face, and it touches the edge where it would have touched the face past it.
+     */
+    private val turning: Map<Face, Edge> = emptyMap(),
 ) {
     val first: Face = uses.single { it.second.forward }.first
     val second: Face = uses.single { !it.second.forward }.first
@@ -94,7 +99,20 @@ internal class RollingBall(
     /** How far a face's offset lies along its surface's normal: the ball's centre is the radius off the face, on its side. */
     private fun offsetBy(face: Face): Double = size * (if (convex) -1.0 else 1.0) * (if (face.forward) 1.0 else -1.0)
 
-    private fun offsetOf(face: Face): Surface = face.surface.offset(offsetBy(face))
+    private fun offsetOf(face: Face): Surface = turning[face]?.let { about(it, face) } ?: face.surface.offset(offsetBy(face))
+
+    /** Where a ball's centre may lie that passes through [turned], the edge of [face] it turns on: the radius from it all round. */
+    private fun about(turned: Edge, face: Face): Surface = when (val curve = turned.curve) {
+        is Line -> Cylinder(Frame.fromZ(curve.origin, curve.direction), size)
+        is Circle -> Torus(curve.frame, curve.radius, size)
+        else -> Pipe(curve, size, face.surface, -PI)
+    }
+
+    /** Whether the ball turns on an edge of either face. */
+    val turns: Boolean get() = turning.isNotEmpty()
+
+    /** Where the ball centred at [centre] touches the edge of [face] it turns on; null where it rolls on the face itself. */
+    fun turnedAt(face: Face, centre: Vec3): Vec3? = turning[face]?.let { it.curve.point(it.curve.parameter(centre)) }
 
     /** The ball where its centre lies on or past the axis its faces are turned about: their offsets have none of it. */
     private val pastAxis: BallPastAxis? = BallPastAxis.of(edge, first to second, if (convex) -size else size, tolerance)
@@ -217,6 +235,7 @@ internal class RollingBall(
      * carried straight on and a ball centred on it touches no face; one whose foot lies past a border is no centre here.
      */
     private fun centreOnFaces(): OnSheets? {
+        if (turns) return null
         val piece = chain.maxBy { it.midpoint.let { at -> (first.normalAt(at) cross second.normalAt(at)).length } }
         val half = (piece.start + piece.end) / 2
         val at = piece.curve.point(half)
@@ -306,7 +325,17 @@ internal class RollingBall(
             val key = FollowedFrom(seed.point)
             kept(intersect(asked.copy(within = key), Wanted(key, { false }, from = Seed(seed, ends, past))) { true })
         }.orEmpty()
-        val searched = followed.ifEmpty { if (drawnPath != null) emptyList() else kept(intersect(asked, null) { true }) }
+        // A ball turned on an edge has no foot on a face to seed its path from: between surfaces that meet in no line or
+        // circle, the branch is followed from its centre beside the edge, the region not covered in cells either.
+        val exact = listOf(firstOffset, secondOffset).all { it is Plane || it is Cylinder || it is Torus }
+        val searched = followed.ifEmpty {
+            when {
+                drawnPath != null -> emptyList()
+                turns && !exact ->
+                    listOfNotNull(nearCentre.takeIf(::onBoth)?.let { branchNear(firstOffset, secondOffset, it, region, ends, past) })
+                else -> kept(intersect(asked, null) { true })
+            }
+        }
         val centreOut = maxOf(firstOffset.beyond(nearCentre), secondOffset.beyond(nearCentre))
         val unsearched = centreOut > region.size.length * PAST_BORDER
         searched.minByOrNull { it.point(it.parameter(nearCentre)).distanceTo(nearCentre) }?.let(::betweenEnds)
@@ -323,7 +352,7 @@ internal class RollingBall(
     }
 
     /** Where the ball touches [face]: the centre path moved back onto it ([footOf]). */
-    private fun contact(face: Face): Curve = roundAxis(face.surface) ?: footOf(path, face.surface, tolerance)
+    private fun contact(face: Face): Curve = turning[face]?.curve ?: roundAxis(face.surface) ?: footOf(path, face.surface, tolerance)
 
     /** The contact on a cone [surface] round whose axis the ball rolls all the way: a circle about it ([aboutAxis]). */
     private fun roundAxis(surface: Surface): Circle? = (path as? Circle)?.takeIf { edge.isClosed }?.let { centres ->

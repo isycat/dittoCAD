@@ -3,6 +3,7 @@ package dittocad.kernel.boolean
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.geometry.BSplineCurve
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
@@ -13,6 +14,7 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.runsOn
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
@@ -29,6 +31,7 @@ import dittocad.kernel.topology.holds
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.parameterPolyline
 import dittocad.kernel.topology.poledClear
+import kotlin.math.abs
 
 /**
  * Removes boundary that separates nothing: an edge between two faces on one surface facing one way merges the faces,
@@ -139,7 +142,22 @@ internal class Simplifier(
             listOf(sphere.frame.z, -sphere.frame.z).map { sphere.frame.origin + it * sphere.radius }
                 .all { pole -> group.all { it.locate(pole, tolerance) == Containment.OUTSIDE } }
         } ?: poledClear(own, chained(boundary), kept = false)
+        own is BSplineSurface -> widestFor(group, own, boundary)
         else -> own
+    }
+
+    /**
+     * The surface a face merged from [group] lies on where [own] is a B-spline as a file drew it: that surface run on past
+     * its borders, as another of the faces lies on it, where the [boundary] goes on past them with it; else [own].
+     */
+    private fun widestFor(group: List<Face>, own: BSplineSurface, boundary: List<Coedge>): Surface {
+        val runOn = group.map { it.surface }.filterIsInstance<BSplineSurface>().firstOrNull { it != own && it.runsOn(own) } ?: return own
+        val leaves = boundary.map { it.edge }.distinct().any { edge ->
+            listOf(edge.startVertex.position, edge.midpoint, edge.endVertex.position).any {
+                abs(own.signedDistance(it)) > abs(runOn.signedDistance(it)) + Tolerance.DEFAULT.linear
+            }
+        }
+        return if (leaves) runOn else own
     }
 
     /**

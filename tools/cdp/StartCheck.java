@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -26,8 +27,10 @@ import javax.imageio.ImageIO;
  * are missing, fails it with the browser's own message; so does a touchpad's pinch left to the browser. It is opened
  * as in a browser without WebGPU, so the outcome is the same on a machine with no GPU. It is then opened with DOCUMENT,
  * a .dittocad file, as in a browser that has WebGPU and finds no graphics adapter for it: the viewport must say so, and
- * nothing may fail uncaught. The browser is Chrome, Chromium or Edge, private, signed in to nothing, in a throwaway
- * profile in WORK; DITTOCAD_BROWSER names another. WORK keeps the last pictures, started.png and no-adapter.png.
+ * nothing may fail uncaught. Last it is opened with DOCUMENT and the browser's own software WebGPU, and the graphics of
+ * the model and of the interface are taken away once the model is drawn: both must come back by themselves. The browser
+ * is Chrome, Chromium or Edge, private, signed in to nothing, in a throwaway profile in WORK; DITTOCAD_BROWSER names
+ * another. WORK keeps the last pictures, started.png, no-adapter.png and graphics-again.png.
  */
 public class StartCheck {
     static final Map<String, String> TYPES = Map.of(
@@ -42,8 +45,9 @@ public class StartCheck {
         Process browser = new ProcessBuilder(command(profile)).redirectErrorStream(true).redirectOutput(work.resolve("browser.log").toFile()).start();
         String failure;
         try {
-            failure = CompletableFuture.supplyAsync(() -> open(url, browser, profile, work)).completeOnTimeout(
-                "the app did not draw, or did not say why it draws no model, in " + LIMIT_SECONDS + " s: see the pictures in " + work, LIMIT_SECONDS, TimeUnit.SECONDS).get();
+            failure = CompletableFuture.supplyAsync(() -> open(url, browser, profile, work)).get(LIMIT_SECONDS, TimeUnit.SECONDS);
+        } catch (TimeoutException e) {
+            failure = "in " + LIMIT_SECONDS + " s the app did not " + awaited + ": see the pictures in " + work;
         } finally {
             stop(browser);
             server.stop(0);
@@ -52,6 +56,9 @@ public class StartCheck {
         System.out.println(failure == null ? "START CHECK OK: " + site : "START CHECK FAILED: " + failure);
         System.exit(failure == null ? 0 : 1);
     }
+
+    /** What the app is waited on to do. */
+    static volatile String awaited = "draw";
 
     /** The bound on a browser that hangs; the check itself ends as soon as the app draws or fails. */
     static final long LIMIT_SECONDS = 180;
@@ -68,6 +75,8 @@ public class StartCheck {
             Drive.events = msg -> { if (msg.contains("\"Runtime.exceptionThrown\"")) error.complete(message(msg)); };
             Drive.connect(Integer.parseInt(Files.readAllLines(portFile).getFirst()));
             Drive.send("Runtime.enable", "{}");
+            // Without it the browser takes the scripts a page is to begin with, and runs none of them.
+            Drive.send("Page.enable", "{}");
             Drive.send("Page.navigate", "{\"url\":\"" + url + "/index.html?no-webgpu\"}");
             boolean started = false;
             while (!started && !error.isDone()) {
@@ -81,8 +90,9 @@ public class StartCheck {
             if (pinched != null) return pinched;
             // Through a blank page, so the app's page is loaded anew.
             Drive.send("Page.navigate", "{\"url\":\"about:blank\"}");
-            Drive.send("Page.addScriptToEvaluateOnNewDocument", "{\"source\":\"" + NO_ADAPTER + "\"}");
+            String noAdapter = Drive.send("Page.addScriptToEvaluateOnNewDocument", "{\"source\":\"" + NO_ADAPTER + "\"}");
             Drive.send("Page.navigate", "{\"url\":\"" + url + "/index.html#load=" + url + DOCUMENT + "\"}");
+            awaited = "say why it draws no model, with no graphics adapter";
             boolean said = false;
             while (!said && !error.isDone()) {
                 Thread.sleep(200);
@@ -90,7 +100,23 @@ public class StartCheck {
                 byte[] picture = picture();
                 if (picture != null) Files.write(work.resolve("no-adapter.png"), picture);
             }
-            return error.isDone() ? "with no graphics adapter, " + error.join() : null;
+            if (error.isDone()) return "with no graphics adapter, " + error.join();
+            Matcher script = Pattern.compile("\"identifier\":\"([^\"]+)\"").matcher(noAdapter);
+            if (!script.find()) return "the browser did not name the script it was given: " + noAdapter;
+            Drive.send("Page.navigate", "{\"url\":\"about:blank\"}");
+            Drive.send("Page.removeScriptToEvaluateOnNewDocument", "{\"identifier\":\"" + script.group(1) + "\"}");
+            Drive.send("Page.addScriptToEvaluateOnNewDocument", "{\"source\":\"" + STANDS_IN + "\"}");
+            Drive.send("Page.navigate", "{\"url\":\"" + url + "/index.html#load=" + url + DOCUMENT + "\"}");
+            for (String until : List.of(PRESENTED, LOSE, DRAWN_AGAIN)) {
+                awaited = until.equals(DRAWN_AGAIN) ? "come back once its graphics were taken away" : "draw a document's model";
+                while (!Drive.send("Runtime.evaluate", "{\"awaitPromise\":true,\"expression\":\"" + until + "\"}").contains("\"value\":true")) {
+                    if (error.isDone()) return "with its graphics taken away, " + error.join();
+                    Thread.sleep(200);
+                }
+            }
+            byte[] picture = picture();
+            if (picture != null) Files.write(work.resolve("graphics-again.png"), picture);
+            return error.isDone() ? "with its graphics taken away, " + error.join() : null;
         } catch (Exception e) {
             return "the check could not run: " + e;
         }
@@ -120,6 +146,48 @@ public class StartCheck {
         + "const all = texts(document); "
         + "return all.some(t => t.includes('use the graphics of this computer')) && !all.includes('Drawing') })()";
 
+    /**
+     * Keeps the GPU devices and WebGL contexts the page is given, and gives the model's canvas an ordinary texture to be
+     * drawn into in place of its own, which the browser can't hand to the page without a graphics card.
+     */
+    static final String STANDS_IN = "window.devices = []; window.contexts = [];"
+        + "const ask = GPUAdapter.prototype.requestDevice;"
+        + "GPUAdapter.prototype.requestDevice = async function(...given) { const device = await ask.apply(this, given); devices.push(device); return device; };"
+        + "const canvas = GPUCanvasContext.prototype;"
+        + "canvas.configure = function(given) { this.given = given; this.texture = null; };"
+        + "canvas.unconfigure = function() { this.given = null; this.texture = null; };"
+        + "canvas.getCurrentTexture = function() { const { width, height } = this.canvas;"
+        + " if (!this.texture || this.texture.width != width || this.texture.height != height) this.texture = this.given.device.createTexture("
+        + "{ size: [width, height], format: this.given.format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });"
+        + " window.shown = this; return this.texture; };"
+        + "const context = HTMLCanvasElement.prototype.getContext;"
+        + "HTMLCanvasElement.prototype.getContext = function(kind, ...given) { const made = context.call(this, kind, ...given);"
+        + " if (kind == 'webgl2' && made && !contexts.includes(made)) contexts.push(made); return made; };";
+
+    /** Whether the model has been drawn. */
+    static final String PRESENTED = "devices.length == 1 && +(document.getElementById('dittocad-model')?.dataset.presents || 0) > 0";
+
+    /** Takes the graphics away, the model's and the interface's. */
+    static final String LOSE = "(() => { const before = contexts.length; window.lost = before; devices[0].destroy();"
+        + " contexts.forEach(it => it.getExtension('WEBGL_lose_context')?.loseContext()); return before > 0; })()";
+
+    /**
+     * Whether the interface is on graphics of its own again, one of it, and the model on another device: read back from
+     * what is drawn, a part of which is as bright as the model's lit face only with the model in it: the grid's lines are
+     * too thin to cover a fiftieth of the view.
+     */
+    static final String DRAWN_AGAIN = "(async () => { if (devices.length < 2 || contexts.length <= lost || !shown.texture) return false;"
+        + " if (document.querySelectorAll('#dittocad-model').length != 1 || shown.given.device != devices.at(-1)) return false;"
+        + " const { device } = shown.given, { texture } = shown, across = Math.ceil(texture.width / 64) * 256;"
+        + " const read = device.createBuffer({ size: across * texture.height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });"
+        + " const encoder = device.createCommandEncoder();"
+        + " encoder.copyTextureToBuffer({ texture }, { buffer: read, bytesPerRow: across }, [texture.width, texture.height]);"
+        + " device.queue.submit([encoder.finish()]); await read.mapAsync(GPUMapMode.READ);"
+        + " const bytes = new Uint8Array(read.getMappedRange()); let lit = 0;"
+        + " for (let y = 0; y < texture.height; y++) for (let x = 0; x < texture.width; x++) {"
+        + " const at = y * across + x * 4; if (Math.max(bytes[at], bytes[at + 1], bytes[at + 2]) > 96) lit++; }"
+        + " return lit * 50 > texture.width * texture.height; })()";
+
     /** The page as it looks now; null while the browser is still going to it and has none to show. */
     static byte[] picture() throws Exception {
         Matcher data = Pattern.compile("\"data\":\"([^\"]+)\"").matcher(Drive.send("Page.captureScreenshot", "{\"format\":\"png\"}"));
@@ -144,7 +212,9 @@ public class StartCheck {
         String browser = browser();
         List<String> command = new ArrayList<>(List.of(browser, "--headless=new", browser.contains("edge") ? "--inprivate" : "--incognito",
             "--disable-sync", "--no-first-run", "--no-default-browser-check", "--remote-debugging-port=0",
-            "--user-data-dir=" + profile.toAbsolutePath(), "--window-size=1280,900"));
+            "--user-data-dir=" + profile.toAbsolutePath(), "--window-size=1280,900",
+            // WebGPU drawn by the browser itself, the same on every machine.
+            "--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader", "--enable-unsafe-swiftshader"));
         // Chrome refuses its sandbox to root, which is who a container runs as.
         if ("root".equals(System.getProperty("user.name"))) command.add("--no-sandbox");
         command.add("about:blank");

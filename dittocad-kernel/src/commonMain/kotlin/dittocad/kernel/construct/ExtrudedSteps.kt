@@ -30,8 +30,38 @@ internal class ExtrudedSteps(
     private val neighbours: (Edge) -> List<Face> = body::facesOn,
 ) {
     private val fit = asked.over(body)
+    private val precision = asked
 
-    fun moved(distance: Double): Body? {
+    fun moved(distance: Double): Body? = section(distance)?.let { cut ->
+        val landing = cut.landing
+        if (SplineSheets(landing, fit).regular()) {
+            Step(cut.axis, distance, cut.uses).join(landing, cut.walls, cut.sides)
+        } else {
+            ClosingProfile(body, face, fit, distance).join(cut.walls, cut.sides, cut.axis)
+        }
+    }
+
+    fun supported(distance: Double): Body? {
+        if (distance <= fit.linear) return null
+        val cut = section(distance) ?: return null
+        val continuation = ProfileSupport(body, face, fit, neighbours)
+        val support = continuation.between(cut.sides) ?: return null
+        return if (SplineSheets(cut.landing, fit).regular()) {
+            Step(cut.axis, distance, cut.uses).supported(cut, support, continuation)
+        } else {
+            null
+        }
+    }
+
+    internal class Section(
+        val axis: Vec3,
+        val uses: List<Coedge>,
+        val walls: Map<Coedge, Face>,
+        val sides: List<Coedge>,
+        val landing: OffsetSurface,
+    )
+
+    private fun section(distance: Double): Section? {
         val surface = face.surface as? BSplineSurface ?: return null
         val uses = face.loops.singleOrNull()?.coedges ?: return null
         return direction(surface)?.takeIf { valid(uses, distance) }?.let { lifted(surface, it, distance, uses) }
@@ -40,16 +70,12 @@ internal class ExtrudedSteps(
     private fun valid(uses: List<Coedge>, distance: Double) =
         abs(distance) > fit.linear && uses.map { it.startVertex }.distinct().size == uses.size
 
-    private fun lifted(surface: BSplineSurface, axis: Vec3, distance: Double, uses: List<Coedge>): Body? {
+    private fun lifted(surface: BSplineSurface, axis: Vec3, distance: Double, uses: List<Coedge>): Section? {
         val (ends, sides) = uses.partition { it.edge.curve is BSplineCurve }
         if (ends.size != 2 || sides.size != ends.size || !sides.all { along(it.edge, axis) }) return null
         val walls = ends.associateWith { cap(it.edge, axis) ?: return null }
         val landing = OffsetSurface(surface, if (face.forward) distance else -distance)
-        return when {
-            walls.values.distinct().size != ends.size -> null
-            SplineSheets(landing, fit).regular() -> Step(axis, distance, uses).join(landing, walls, sides)
-            else -> ClosingProfile(body, face, fit, distance).join(walls, sides, axis)
-        }
+        return Section(axis, uses, walls, sides, landing).takeIf { walls.values.distinct().size == ends.size }
     }
 
     private fun cap(edge: Edge, axis: Vec3): Face? {
@@ -92,14 +118,20 @@ internal class ExtrudedSteps(
             return CrossingWalls(body, face, fit).join(listOf(surface), steps, walls, distance > 0)
         }
 
-        private fun profile(use: Coedge): Coedge? {
+        fun supported(cut: Section, support: ProfileSupport.Support, continuation: ProfileSupport): Body? {
+            val rims = cut.walls.keys.associateWith { profile(it, precision.linear) ?: return null }
+            val panel = strip(support.step) ?: return null
+            return continuation.join(cut, rims, support, panel, rails)
+        }
+
+        private fun profile(use: Coedge, accuracy: Double = fit.linear): Coedge? {
             val edge = use.edge
             val a = rails.getValue(edge.startVertex).endVertex
             val b = rails.getValue(edge.endVertex).endVertex
             val base = (edge.curve as BSplineCurve).between(edge.start, edge.end)
             val left = axis cross base.derivative(edge.start)
             val shift = if ((left dot face.normalAt(edge.startVertex.position)) > 0) distance else -distance
-            val rim = base.offsetInPlane(shift, axis, fit.linear)
+            val rim = base.offsetInPlane(shift, axis, accuracy)
             val top = Edge(rim, rim.from, rim.to, a, b)
             return Coedge(top, use.forward).takeIf { top.endGap <= fit.linear }
         }

@@ -17,9 +17,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Closing a corner ball alone leaves the three fillet cylinders round it meeting in a three-way mitre: the closed
- * ball's degree-6 corner peels down through degree 5 and 4 to plain corners, each plane and its two tangent cylinders
- * meeting at the crossing of their lines of tangency, and concave corners staying on the side each cylinder occupies.
+ * Closing a corner ball alone leaves the three fillet cylinders round it meeting in a three-way mitre: each plane and
+ * its two tangent cylinders meet where their lines of tangency cross, as they did, and the cylinders run on from there
+ * to one point, a concave corner's staying on the side each cylinder occupies.
  */
 class CornerSphereHealTest {
     @Test
@@ -35,8 +35,8 @@ class CornerSphereHealTest {
 
         val searched = MoveWork.splitMeetings
         val healed = Resurfacing(rounded, Unrounding(setOf(ball.name), emptySet()), Tolerance.DEFAULT).result()
-        // The degree-6 corner is asked 34 times, a corner with each other face in turn; each corner of three is searched once.
-        assertEquals(15, MoveWork.splitMeetings - searched, "corner meetings searched")
+        // The walls' corners stand and the fillets run on from them: no corner is split, and none searched for.
+        assertEquals(0, MoveWork.splitMeetings - searched, "corner meetings searched")
 
         assertEquals(emptyList(), BodyCheck.findingsSince(healed, listOf(rounded), Tolerance.DEFAULT).map { it.message })
         assertTrue(healed.faces.none { it.surface is Sphere }, "corner sphere removed")

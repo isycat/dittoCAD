@@ -102,6 +102,30 @@ internal object RoundReading {
         }
     }
 
+    /** [Rounds.smoothRun]. */
+    fun smoothRun(body: Body, face: FaceName, tolerance: Tolerance): Set<FaceName> {
+        val at = roundOf(body, face, tolerance) ?: return emptySet()
+        val rounds = at.chain.associateWith { if (it == face) at else roundOf(body, it, tolerance) }
+        val run = LinkedHashSet(setOf(face))
+        val open = ArrayDeque(run)
+        while (open.isNotEmpty()) {
+            val round = rounds[open.removeFirst()] ?: continue
+            val own = body.faceCalled(round.face) ?: continue
+            own.edges.forEach { edge ->
+                val next = body.facesOn(edge).firstOrNull { it !== own }?.let { rounds[it.name] } ?: return@forEach
+                if (runsOn(body, round, next, edge) && run.add(next.face)) open += next.face
+            }
+        }
+        return run
+    }
+
+    /** Whether the fillets [a] and [b] of [body] run on into each other across [edge]: smoothly, neither a side of the other. */
+    private fun runsOn(body: Body, a: Round, b: Round, edge: Edge): Boolean {
+        val beside = { one: Round, other: Round -> other.face in one.sides.first || other.face in one.sides.second }
+        val (one, other) = listOf(a, b).map { body.faceCalled(it.face) ?: return false }
+        return !beside(a, b) && !beside(b, a) && one.normalAtMiddleOf(edge).distanceTo(other.normalAtMiddleOf(edge)) <= FITTED
+    }
+
     /** [at] of [body] as a fillet, read from its neighbours alone: kept with the face for a body that holds it so. */
     private fun roundAlone(body: Body, at: Face, tolerance: Tolerance): Round? {
         val facesOf = facesOfEdges(body)

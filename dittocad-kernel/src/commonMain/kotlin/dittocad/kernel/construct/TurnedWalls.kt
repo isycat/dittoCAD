@@ -18,6 +18,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.over
+import dittocad.kernel.topology.spanAlong
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -25,7 +26,7 @@ import kotlin.math.hypot
 internal fun hollowUnderTeeth(body: Body, opening: FaceName?, wall: Double, name: String, asked: Tolerance): Body? {
     val face = opening?.let { body.faceCalled(it) } ?: return null
     val tolerance = asked.over(body)
-    val axis = narrowOpening(face, wall, tolerance) ?: return null
+    val axis = narrowOpening(face, wall, tolerance) ?: coveredFlank(face, wall, tolerance, body::facesBeside) ?: return null
     return TurnedWalls(body, axis, wall, tolerance).runs(face)
         ?.let { HollowSections(tolerance).loops(it) }
         ?.let { hollow(body, it, Frame(axis.origin, axis.x, axis.z), name, asked) }
@@ -43,6 +44,38 @@ private fun narrowOpening(face: Face, wall: Double, tolerance: Tolerance): Frame
         arc != null && (arc.frame.z cross axis.z).length <= tolerance.angular && arc.radius * abs(edge.end - edge.start) < 2 * wall
     }
     return axis.takeIf { narrow }
+}
+
+internal fun coveredFlank(face: Face, wall: Double, fit: Tolerance, neighbours: (Face) -> Set<Face>): Frame? {
+    val quadrilateral = face.surface is Plane && face.loops.size == 1 && face.edges.size == 4
+    if (!quadrilateral) return null
+    val root = neighbours(face).singleOrNull { it.forward && it.surface is Cylinder && it.edges.size == face.edges.size } ?: return null
+    val axis = (root.surface as Cylinder).frame
+    val rail = face.edges.singleOrNull { it in root.edges }
+    return axis.takeIf { rail != null && coveredAlong(face, rail, it, wall, fit) }
+}
+
+private fun coveredAlong(face: Face, rail: Edge, axis: Frame, wall: Double, fit: Tolerance): Boolean {
+    val line = rail.curve as? Line ?: return false
+    val normal = face.normalAt(rail.midpoint)
+    return (line.direction cross axis.z).length <= fit.angular && abs(normal dot axis.z) <= fit.angular &&
+        withinWall(face, rail, normal, wall - fit.linear)
+}
+
+// The whole flank must lie within one wall of the finite edge it shares with the root.
+private fun withinWall(face: Face, rail: Edge, normal: Vec3, limit: Double): Boolean {
+    val p = rail.startVertex.position
+    val end = rail.endVertex.position - p
+    if (end.length == 0.0) return false
+    val z = end.normalized()
+    val x = (normal cross z).normalized()
+    val span = face.spanAlong(z) ?: return false
+    val past = maxOf(0.0, (p dot z) - span.start, span.endInclusive - (p dot z) - end.length)
+    fun width(axis: Vec3): Double {
+        val extent = face.spanAlong(axis) ?: return Double.POSITIVE_INFINITY
+        return maxOf((p dot axis) - extent.start, extent.endInclusive - (p dot axis))
+    }
+    return hypot(hypot(width(x), width(z cross x)), past) < limit
 }
 
 private fun hollow(body: Body, loops: List<List<Vec2>>, half: Frame, name: String, asked: Tolerance): Body? {

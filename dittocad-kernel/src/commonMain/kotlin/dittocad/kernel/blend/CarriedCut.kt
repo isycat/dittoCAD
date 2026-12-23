@@ -12,18 +12,23 @@ import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.diagnostics.stillWanted
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Parabola
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.beyond
 import dittocad.kernel.geometry.runOnPastBorders
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
@@ -64,9 +69,10 @@ internal class CarriedCut(
 
     private val curvedCarry: Boolean get() = mode.curvedCarry
     private val useSpline: Boolean get() = mode.useSpline
-    private val own = setOf(ball.first.name, ball.second.name)
-
     private val edge = ball.edge
+
+    // The faces the ball rolls on, and the edge's own where it passes over one whole onto the next.
+    private val own = (listOf(ball.first, ball.second) + body.facesOn(edge)).mapTo(LinkedHashSet()) { it.name }
     private val size = ball.size
     val path = ball.path
     private val convex = ball.convex
@@ -188,21 +194,36 @@ internal class CarriedCut(
     private val ending: List<Face> by lazy { walls.filterNot { curvedCarry && alongside(it) } }
 
     /**
-     * The flat faces beside either of the wedge's two faces across an inside corner (filling, an outside one), which
-     * stand in the ball's way, the whole edge lying to one side of each.
+     * The faces beside either of the wedge's two faces across an inside corner (filling, an outside one), which stand
+     * in the ball's way, the whole edge lying to one side of each: the flat ones, and the round ones of an edge that
+     * ends on such a wall at both ends ([roundWalled]).
      */
     private val walls: List<Face> by lazy {
-        listOf(ball.first, ball.second).flatMap { face ->
+        val standing = listOf(ball.first, ball.second).flatMap { face ->
             face.edges.filter { it !== edge }.flatMap { between ->
                 body.facesOn(between).filter { other ->
-                    other.name !in own && other.surface is Plane && rises(face, other, between) == convex
+                    other.name !in own && (other.surface is Plane || other.surface is Cylinder) && rises(face, other, between) == convex
                 }
             }
         }.distinct().filter { wall ->
             val ahead = { p: Vec3 -> (wall.surface.signedDistance(p) * (if (wall.forward) 1.0 else -1.0)) * (if (convex) 1.0 else -1.0) }
             listOf(edge.startVertex.position, edge.midpoint, edge.endVertex.position).all { ahead(it) >= -tolerance.linear }
         }
+        val round = roundWalled(standing)
+        standing.filter { it.surface is Plane || round }
     }
+
+    /**
+     * Whether the round walls among [standing] end the wedge: where the wedge is of closed forms, which meet a cylinder
+     * in curves known outright while a rolled or fitted wedge's are followed step by step, and where a wall stands at
+     * each end of the edge. Past an end with no wall the edge's curve runs on, and a wedge carried round to the wall
+     * from behind would take what lies along it there.
+     */
+    private fun roundWalled(standing: List<Face>): Boolean = mode == Mode.PLAIN &&
+        listOf(ball.first, ball.second).all {
+            it.surface.let { s -> s is Plane || s is Cylinder || s is Cone || s is Sphere || s is Torus }
+        } &&
+        listOf(edge.startVertex, edge.endVertex).all { end -> standing.any { it in body.facesAt[end].orEmpty() } }
 
     // A wall square to the edge at both ends and not parallel to either blend face does not stand in the ball's way.
     private fun alongside(wall: Face): Boolean {
@@ -217,9 +238,9 @@ internal class CarriedCut(
         }
     }
 
-    /** [tool] less what of it lies past each of the [ending] faces' planes. */
+    /** [tool] less what of it lies past each of the [ending] faces' surfaces. */
     private fun ended(tool: Body): Body = ending.fold(tool) { left, wall ->
-        val plane = wall.surface as Plane
+        val plane = wall.surface as? Plane ?: return@fold endedRound(left, wall)
         val outward = plane.frame.z * (if (wall.forward == convex) 1.0 else -1.0)
         val box = left.bounds
         val halfBox = box.size * half
@@ -232,6 +253,26 @@ internal class CarriedCut(
         val span = two * reach
         val past = Solids.box(Vec3(span, span, span), "$name.past", Frame(corner, frame.x, frame.y), tolerance).orFail()
         Booleans.subtract(left, past, tolerance).orFail()
+    }
+
+    /**
+     * [left] less what of it lies past the round [wall]: behind a wall round a boss, what is within its cylinder, and
+     * behind the wall of a bore, what is outside it.
+     */
+    private fun endedRound(left: Body, wall: Face): Body {
+        val round = wall.surface as Cylinder
+        val box = left.bounds
+        val reach = box.size.length + (box.center - round.frame.origin).length
+        val whole = Solids.cylinder(
+            round.radius,
+            two * reach,
+            "$name.past",
+            Frame(round.frame.origin - round.frame.z * reach, round.frame.x, round.frame.y),
+            tolerance,
+        ).orFail()
+        // The solid lies within the cylinder where the wall faces out from its axis, the wedge emptying, or in to it, filling.
+        val within = wall.forward == convex
+        return if (within) Booleans.subtract(left, whole, tolerance).orFail() else Booleans.intersect(left, whole, tolerance).orFail()
     }
 
     private fun holdsEdge(lump: Body): Boolean = lump.bounds.contains(edge.midpoint, maxOf(tolerance.linear, body.fit))
@@ -276,7 +317,7 @@ internal class CarriedCut(
      */
     fun result(on: Body): Body {
         stillWanted()
-        CarriedRevolvedRing(ball, blendName, tolerance).build(on)?.let { return it }
+        if (!ball.turns) CarriedRevolvedRing(ball, blendName, tolerance).build(on)?.let { return it }
         val log = AttemptLog()
         if (!convex) {
             tryConcaveStopped(on, log)?.let { return it }
@@ -452,14 +493,34 @@ internal class CarriedCut(
     }
 
     companion object {
-        private class CutAsk(val body: Body, val joints: Set<Vertex>, val section: Section, val name: String, val tolerance: Tolerance)
+        private class CutAsk(
+            val body: Body,
+            val joints: Set<Vertex>,
+            val section: Section,
+            val name: String,
+            val tolerance: Tolerance,
+            val over: Passed,
+        )
+
+        /** Where balls pass over a face whole: turning on its far edge ([turns]), or rolling on the face next to it ([hops]). */
+        private class Passed(val turns: List<OverValley>, val hops: List<Hop>)
 
         /**
          * [body] with [edges] filleted: one edge, or a run of edges each running on into the next smoothly, the ball rolling
          * on over them, one wedge to each edge, the wedges meeting square to the path where the edges join. Null where the
-         * edges are no such run, or where the solid so made is not sound.
+         * edges are no such run, or where the solid so made is not sound. Each ball rolls between its edge's two faces,
+         * or, where it passes over one of them whole, on that one's far edge ([turns]) or, where that one runs smoothly
+         * into the next face, on the next face ([hops]).
          */
-        fun of(body: Body, edges: List<Edge>, section: Section, name: String, asked: Tolerance): Body? {
+        fun of(
+            body: Body,
+            edges: List<Edge>,
+            section: Section,
+            name: String,
+            asked: Tolerance,
+            turns: List<OverValley> = emptyList(),
+            hops: List<Hop> = emptyList(),
+        ): Body? {
             val tolerance = asked.over(body)
             val active = activeEdges(body, edges, section)?.takeUnless { list ->
                 list.any { e -> body.facesOn(e).let { it.size == 2 && smoothAlong(e, it[0], it[1], tolerance) } }
@@ -467,7 +528,7 @@ internal class CarriedCut(
             stillWanted()
             val ends = active.filterNot(Edge::isClosed).flatMap { listOf(it.startVertex, it.endVertex) }
             val joints = ends.filterTo(LinkedHashSet()) { vertex -> ends.count { it === vertex } > 1 }
-            val ask = CutAsk(body, joints, section, name, tolerance)
+            val ask = CutAsk(body, joints, section, name, tolerance, Passed(turns, hops))
             val reach = body.runOnReach((section as? Section.Round)?.radius ?: 0.0)
             val plain = outcomeOf { active.map { buildPiece(ask, it, Mode.CURVED, null, reach) } }.orNull()
             val runsOut = plain?.any { it.runsOut } == true
@@ -486,18 +547,30 @@ internal class CarriedCut(
         }
 
         private fun buildPiece(ask: CutAsk, edge: Edge, mode: Mode, drawn: Curve?, reach: Double): CarriedCut {
-            val uses = ask.body.facesOn(edge).map { face ->
-                val held = if (drawn != null && !runsInto(ask.body, face, edge)) runOn(face, reach, ask.tolerance) else face
-                held to face.loops.flatMap(Loop::coedges).first { it.edge === edge }
+            val uses = rolledOn(ask, edge).map { (face, use) ->
+                (if (drawn != null && !runsInto(ask.body, use.face, edge)) runOn(face, reach, ask.tolerance) else face) to use.coedge
             }
             return CarriedCut(
                 ask.body,
                 ask.joints,
-                RollingBall(edge, uses, ask.section, ask.name, ask.tolerance, drawn),
+                RollingBall(edge, uses, ask.section, ask.name, ask.tolerance, drawn, turningOn(ask, edge, uses)),
                 ask.name,
                 ask.tolerance,
                 mode,
             )
+        }
+
+        /** The far edge each of [uses]' faces has where the ball of [edge] turns on it ([OverValley]), by the face it is rolled as. */
+        private fun turningOn(ask: CutAsk, edge: Edge, uses: List<Pair<Face, Coedge>>): Map<Face, Edge> = uses.mapNotNull { (face, use) ->
+            ask.over.turns.firstOrNull { it.edge === edge && it.over.loops.any { loop -> use in loop.coedges } }?.let { face to it.on }
+        }.toMap()
+
+        private class Use(val face: Face, val coedge: Coedge)
+
+        /** The face the ball of [edge] rolls on at each of its two uses: the edge's own, or the next where it hops. */
+        private fun rolledOn(ask: CutAsk, edge: Edge): List<Pair<Face, Use>> = ask.body.facesOn(edge).map { face ->
+            val onto = ask.over.hops.firstOrNull { it.edge === edge && it.left === face }?.onto ?: face
+            onto to Use(face, face.loops.flatMap(Loop::coedges).first { it.edge === edge })
         }
 
         private fun ofAnalytic(ask: CutAsk, uncurved: List<CarriedCut>, curvedReady: List<CarriedCut>?): Body? {
@@ -593,10 +666,9 @@ internal class CarriedCut(
             stillWanted()
             val pieces = outcomeOf {
                 uncurved.map { piece ->
-                    val uses = ask.body.facesOn(piece.edge).map { face ->
-                        runOn(face, reach, ask.tolerance) to face.loops.flatMap(Loop::coedges).first { it.edge === piece.edge }
-                    }
-                    val ball = RollingBall(piece.edge, uses, ask.section, ask.name, ask.tolerance, piece.path)
+                    val uses = rolledOn(ask, piece.edge).map { (face, use) -> runOn(face, reach, ask.tolerance) to use.coedge }
+                    val turning = turningOn(ask, piece.edge, uses)
+                    val ball = RollingBall(piece.edge, uses, ask.section, ask.name, ask.tolerance, piece.path, turning)
                     CarriedCut(ask.body, ask.joints, ball, ask.name, ask.tolerance, mode)
                 }
             }.orNull() ?: return null

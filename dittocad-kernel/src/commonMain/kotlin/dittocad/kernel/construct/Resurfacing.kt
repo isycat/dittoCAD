@@ -1156,7 +1156,7 @@ private fun lyingStill(
 }
 
 /** How far apart two unit normals may be for their faces to meet smoothly. */
-private const val MEETING_STEPS = 12
+internal const val MEETING_STEPS = 12
 private const val CLOSES = OFFSETS_CLOSE
 private const val UNMET = UNMET_CORNER
 

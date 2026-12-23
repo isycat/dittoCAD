@@ -251,8 +251,10 @@ internal class Meeting(val first: Surface, val second: Surface) {
     }
 
     /** Whether [p] lies on both surfaces, as each one's nearest over its whole spread says, as nearly as a settled step leaves it. */
-    private fun settledOnBoth(p: Vec3): Boolean =
-        listOf(first, second).all { abs(it.signedDistance(p)) <= SETTLED * (1.0 + p.largestComponent) }
+    private fun settledOnBoth(p: Vec3): Boolean = listOf(first, second).all {
+        abs(it.signedDistance(p)) <=
+            SETTLED * (1.0 + p.largestComponent)
+    }
 
     /**
      * Whether [p] lies on both surfaces as nearly as its coordinates are written, and they cross there: it is then the

@@ -4,19 +4,25 @@ import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.Axis2
+import dittocad.kernel.construct.FlatRoundEnd
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.construct.Wedges
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.over
 import kotlin.math.PI
 import kotlin.math.abs
@@ -141,6 +147,52 @@ class FullRoundRemovalTest {
         val atTop = touch.x - (top - touch.y) * tan(lean)
         val profile = Profile.polygon(listOf(Vec2(-foot, 0.0), Vec2(foot, 0.0), Vec2(atTop, top), Vec2(-atTop, top)))
         return Solids.extrude(profile, Frame(Vec3.ZERO, Vec3.X, Vec3.Z), length, "rib").orThrow()
+    }
+
+    private fun finishedEnds(body: Body): Body {
+        val front = checkNotNull(body.faceNamed(FaceName("rib.bottom")))
+        val rolled = Blends.fillet(body, front.edges, 0.5, "front").orThrow()
+        val back = checkNotNull(rolled.faceNamed(FaceName("rib.top")))
+        return Blends.chamfer(rolled, back.edges, 0.5, "back").orThrow()
+    }
+
+    private fun upright(body: Body) = body.faces.single { (it.surface as? Cylinder)?.radius == radius }
+
+    @Test
+    fun aFullRoundCarriesTheRoundAndBevelAcrossItsFlatEnd() {
+        val body = finishedEnds(rib)
+        val pick = upright(body)
+        val wanted = checkedProperties(finishedEnds(flatRib()))
+        val made = Rounds.remove(body, setOf(pick.name)).orThrow()
+        assertEnd(made, Vec3.Z, middle + radius)
+        assertTrue(made.faceNamed(Wedges.endNameOf(pick.name))?.surface is Plane)
+        assertEquals(body.faces.size, made.faces.size)
+        assertTrue(body.faces.filterNot { it === pick }.all { made.faceNamed(it.name) != null })
+        assertEquals(2, made.edges.count { it.curve is Ellipse && it !in body.edges })
+        assertSolid(made, wanted.volume, wanted.area)
+    }
+
+    @Test
+    fun theEndReadsTheSameEdgesAmongUnrelatedSolids() {
+        val made = finishedEnds(rib)
+        val picked = upright(made)
+        fun reads(count: Int): Int {
+            val balls = List(count) { index ->
+                val centre = Vec3.X * (length + index * 3.0)
+                Face(Sphere(Frame.fromZ(centre, Vec3.Z), 1.0), true, emptyList(), FaceName("ball $index"))
+            }
+            val body = Body(made.faces + balls)
+            var seen = 0
+            val end = FlatRoundEnd(body, Tolerance.DEFAULT) { edge ->
+                seen++
+                body.facesOn(edge)
+            }
+            val bare = checkNotNull(end.removed(picked))
+            assertTrue(balls.all { bare.faceNamed(it.name) === it })
+            assertTrue(seen > 0)
+            return seen
+        }
+        assertEquals(reads(10), reads(1_000))
     }
 
     /** A bore drafted 3 degrees, 1.5 across its narrow end, down into the rib's top from above it halfway along. */

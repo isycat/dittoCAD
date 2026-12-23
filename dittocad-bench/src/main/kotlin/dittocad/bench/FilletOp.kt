@@ -13,7 +13,9 @@ import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Part
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
+import dittocad.model.evaluation.filletRunOf
 import dittocad.model.evaluation.makerOf
+import dittocad.model.evaluation.withRunSized
 import dittocad.numbers.Notation
 
 /**
@@ -56,11 +58,13 @@ internal class FilletOp(
         else -> null
     }
 
-    /** The part with the Fillet element holding [face] given the case's radius. */
+    /** The part with the smooth run of the fillet [face] given the case's radius, as the app sizes a picked fillet. */
     private fun resized(): Part? {
         val held = base.heldBlends[face.name]?.let(part::featureOrNull) ?: return null
         val blend = held.definition as? BlendFeature ?: return null
-        val sized = held.copy(definition = blend.copy(size = "${case.by} mm"))
+        val size = "${case.by} mm"
+        base.filletRunOf(face)?.let { return part.withRunSized(it, size).first }
+        val sized = held.copy(definition = blend.copy(size = size))
         return part.copy(features = part.features.map { if (it.id == held.id) sized else it })
     }
 

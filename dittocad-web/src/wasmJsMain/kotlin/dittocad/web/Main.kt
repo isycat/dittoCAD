@@ -1,7 +1,5 @@
 package dittocad.web
 
-import androidx.compose.ui.ExperimentalComposeUiApi
-import androidx.compose.ui.window.ComposeViewport
 import com.isycat.compose.web.focusCanvasOnPress
 import com.isycat.editormodule.frame.BrowserEditor
 import dittocad.ui.BrowserDocumentFiles
@@ -27,7 +25,7 @@ import toolkit.files.Preferences
  * The browser app on the editor module host, as on the desktop: its tabs, menu, keys and Preferences the host's, in
  * dittoCAD's own look, filling the page.
  */
-@OptIn(ExperimentalWasmJsInterop::class, ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalWasmJsInterop::class)
 fun main() {
     lateinit var workspace: Workspace
     val program = dittoProgram("dittocad") { workspace }
@@ -73,9 +71,8 @@ fun main() {
     // A click that moves the page's focus onto the app, after typing in a field, counts as any other.
     focusCanvasOnPress()
     // The host's look is the base; dittoCAD's own colours sit on top of it, in every popup, menu and dialog too.
-    ComposeViewport(checkNotNull(document.body) { "the page has no body to draw in" }) {
-        DittoOnHost { BrowserEditor(program, listOf(DittoCadModule(workspace)), settings) }
-    }
+    val modules = listOf(DittoCadModule(workspace))
+    PageInterface(workspace) { DittoOnHost { BrowserEditor(program, modules, settings) } }.show()
 }
 
 /** [key] as the keymap writes it where it is Alt with a letter or digit, Shift or not; null for any other press. */

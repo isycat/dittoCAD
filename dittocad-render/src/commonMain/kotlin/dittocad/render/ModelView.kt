@@ -267,7 +267,8 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
      */
     suspend fun linesDrawn(): Int {
         var drawn = 0
-        for (batch in batches.each) drawn += batch.linesDrawn()
+        // As they stand: a scene shown while they are read changes them.
+        for (batch in batches.each.toList()) drawn += batch.linesDrawn()
         return drawn
     }
 

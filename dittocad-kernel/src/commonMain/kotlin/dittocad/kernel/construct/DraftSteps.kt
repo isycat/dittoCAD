@@ -23,6 +23,15 @@ internal class DraftSteps(private val body: Body, private val tolerance: Toleran
     fun wanted(name: FaceName): Boolean = body.faceCalled(name)?.hasSmoothNeighbour() == true
 
     /**
+     * Whether the face [name] lies in [made] on the surface it lay on, at the asked angle already: the fillets beside it
+     * stay as they are then, since taken off and laid back they could only come out worse.
+     */
+    fun stands(made: Body, name: FaceName): Boolean {
+        val was = body.faceCalled(name)?.surface ?: return false
+        return made.faceCalled(name)?.liesOn(was, tolerance) == true
+    }
+
+    /**
      * What [laidBack] makes, the same draft with the fillets beside the face following it, which keeps them smooth and
      * needs no wall: null where none is made, or it is unsound or leaves more creases than [made].
      */

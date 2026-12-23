@@ -1,0 +1,235 @@
+diff --git a/src/lib.rs b/src/lib.rs
+index 421ac2b..89bdfc9 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -161,6 +161,8 @@ impl Drop for WGPUComputePipelineImpl {
+ struct QueueId {
+     context: Arc<Context>,
+     id: id::QueueId,
++    /// Whether the device is lost: its driver stopped, or it was taken away ([`wgpuDittoDeviceLose`]). Set for good.
++    lost: Arc<atomic::AtomicBool>,
+ }
+ impl Drop for QueueId {
+     fn drop(&mut self) {
+@@ -184,7 +186,7 @@ impl Drop for WGPUDeviceImpl {
+ 
+             match context.device_poll(self.id, wgt::PollType::Wait) {
+                 Ok(_) => (),
+-                Err(err) => handle_error_fatal(err, "WGPUDeviceImpl::drop"),
++                Err(err) => handle_error_unless_lost(&self.queue.lost, err, "WGPUDeviceImpl::drop"),
+             }
+ 
+             context.device_drop(self.id);
+@@ -369,7 +371,7 @@ impl Drop for WGPUTextureImpl {
+             if !self.has_surface_presented.load(atomic::Ordering::SeqCst) {
+                 match self.context.surface_texture_discard(surface_id) {
+                     Ok(_) => (),
+-                    Err(cause) => handle_error_fatal(cause, "wgpuTextureRelease"),
++                    Err(cause) => handle_error_unless_lost(&self.error_sink.lock().lost, cause, "wgpuTextureRelease"),
+                 }
+             }
+         }
+@@ -491,6 +493,7 @@ struct ErrorSinkRaw {
+     uncaptured_handler: UncapturedErrorCallback,
+     device_lost_handler: DeviceLostCallback,
+     device: Option<native::WGPUDevice>,
++    lost: Arc<atomic::AtomicBool>,
+ }
+ 
+ impl ErrorSinkRaw {
+@@ -500,6 +503,7 @@ impl ErrorSinkRaw {
+             uncaptured_handler: DEFAULT_UNCAPTURED_ERROR_HANDLER,
+             device_lost_handler,
+             device: None,
++            lost: Arc::default(),
+         }
+     }
+ 
+@@ -598,6 +602,20 @@ fn handle_error_fatal(
+     panic!("Error in {operation}: {f}", f = format_error(&cause));
+ }
+ 
++/// As [`handle_error_fatal`], unless the device is `lost`: whatever a call on it comes to then, the app goes on, and
++/// makes another device ([`wgpuDittoDeviceLost`]).
++fn handle_error_unless_lost(
++    lost: &atomic::AtomicBool,
++    cause: impl error::Error + Send + Sync + 'static,
++    operation: &'static str,
++) {
++    if lost.load(atomic::Ordering::SeqCst) {
++        log::warn!("{operation} on a lost device: {}", format_error(&cause));
++        return;
++    }
++    handle_error_fatal(cause, operation)
++}
++
+ fn handle_error(
+     sink_mutex: &Mutex<ErrorSinkRaw>,
+     source: impl error::Error + Send + Sync + 'static,
+@@ -815,6 +833,15 @@ pub unsafe extern "C" fn wgpuAdapterRequestDevice(
+                 error_sink.uncaptured_handler = error_callback;
+             }
+ 
++            let lost = error_sink.lost.clone();
++            let lose = lost.clone();
++            context.device_set_device_lost_closure(
++                device_id,
++                Box::new(move |reason, message| {
++                    log::warn!("The device is lost ({reason:?}): {message}");
++                    lose.store(true, atomic::Ordering::SeqCst);
++                }),
++            );
+             let error_sink = Arc::new(Mutex::new(error_sink));
+             let device = Arc::into_raw(Arc::new(WGPUDeviceImpl {
+                 context: context.clone(),
+@@ -822,6 +849,7 @@ pub unsafe extern "C" fn wgpuAdapterRequestDevice(
+                 queue: Arc::new(QueueId {
+                     context: context.clone(),
+                     id: queue_id,
++                    lost,
+                 }),
+                 error_sink: error_sink.clone(),
+             }));
+@@ -2913,10 +2941,8 @@ pub unsafe extern "C" fn wgpuQueueSubmit(
+     command_count: usize,
+     commands: *const native::WGPUCommandBuffer,
+ ) {
+-    let (queue_id, context) = {
+-        let queue = queue.as_ref().expect("invalid queue");
+-        (queue.queue.id, &queue.queue.context)
+-    };
++    let queue = queue.as_ref().expect("invalid queue");
++    let (queue_id, context) = (queue.queue.id, &queue.queue.context);
+ 
+     let command_buffers = make_slice(commands, command_count)
+         .iter()
+@@ -2928,7 +2954,7 @@ pub unsafe extern "C" fn wgpuQueueSubmit(
+         .collect::<SmallVec<[_; 4]>>();
+ 
+     if let Err(cause) = context.queue_submit(queue_id, &command_buffers) {
+-        handle_error_fatal(cause.1, "wgpuQueueSubmit");
++        handle_error_unless_lost(&queue.queue.lost, cause.1, "wgpuQueueSubmit");
+     }
+ }
+ 
+@@ -3862,7 +3888,7 @@ pub unsafe extern "C" fn wgpuSurfaceConfigure(
+     ));
+ 
+     match context.surface_configure(surface.id, device.id, &surface_config) {
+-        Some(cause) => handle_error_fatal(cause, "wgpuSurfaceConfigure"),
++        Some(cause) => handle_error_unless_lost(&device.queue.lost, cause, "wgpuSurfaceConfigure"),
+         None => {
+             let mut surface_data_guard = surface.data.lock();
+             *surface_data_guard = Some(SurfaceData {
+@@ -4016,7 +4042,11 @@ pub unsafe extern "C" fn wgpuSurfaceGetCurrentTexture(
+                 None => std::ptr::null_mut(),
+             };
+         }
+-        Err(cause) => handle_error_fatal(cause, "wgpuSurfaceGetCurrentTexture"),
++        Err(cause) => {
++            handle_error_unless_lost(&surface_data.error_sink.lock().lost, cause, "wgpuSurfaceGetCurrentTexture");
++            surface_texture.status = native::WGPUSurfaceGetCurrentTextureStatus_Lost;
++            surface_texture.texture = std::ptr::null_mut();
++        }
+     };
+ }
+ 
+@@ -4246,10 +4276,8 @@ pub unsafe extern "C" fn wgpuQueueSubmitForIndex(
+     command_count: usize,
+     commands: *const native::WGPUCommandBuffer,
+ ) -> native::WGPUSubmissionIndex {
+-    let (queue_id, context) = {
+-        let queue = queue.as_ref().expect("invalid queue");
+-        (queue.queue.id, &queue.queue.context)
+-    };
++    let queue = queue.as_ref().expect("invalid queue");
++    let (queue_id, context) = (queue.queue.id, &queue.queue.context);
+ 
+     let command_buffers = make_slice(commands, command_count)
+         .iter()
+@@ -4262,7 +4290,10 @@ pub unsafe extern "C" fn wgpuQueueSubmitForIndex(
+ 
+     match context.queue_submit(queue_id, &command_buffers) {
+         Ok(submission_index) => submission_index,
+-        Err(cause) => handle_error_fatal(cause.1, "wgpuQueueSubmitForIndex"),
++        Err(cause) => {
++            handle_error_unless_lost(&queue.queue.lost, cause.1, "wgpuQueueSubmitForIndex");
++            0
++        }
+     }
+ }
+ 
+@@ -4272,10 +4303,8 @@ pub unsafe extern "C" fn wgpuDevicePoll(
+     wait: bool,
+     submission_index: Option<&native::WGPUSubmissionIndex>,
+ ) -> bool {
+-    let (device_id, context) = {
+-        let device = device.as_ref().expect("invalid device");
+-        (device.id, &device.context)
+-    };
++    let device = device.as_ref().expect("invalid device");
++    let (device_id, context) = (device.id, &device.context);
+ 
+     let maintain = match wait {
+         true => match submission_index {
+@@ -4289,7 +4318,9 @@ pub unsafe extern "C" fn wgpuDevicePoll(
+         Ok(wgt::PollStatus::QueueEmpty) => true,
+         Ok(_) => false,
+         Err(cause) => {
+-            handle_error_fatal(cause, "wgpuDevicePoll");
++            // Nothing is under way on a lost device: nobody waits for it.
++            handle_error_unless_lost(&device.queue.lost, cause, "wgpuDevicePoll");
++            true
+         }
+     }
+ }
+@@ -4706,6 +4737,7 @@ struct SharedState {
+     device: id::DeviceId,
+     queue: id::QueueId,
+     texture: id::TextureId,
++    lost: Arc<atomic::AtomicBool>,
+     ready: hal::vulkan::shared::SharedSemaphore,
+     done: hal::vulkan::shared::SharedSemaphore,
+     acquire: hal::vulkan::shared::HandOver,
+@@ -4790,6 +4822,7 @@ pub unsafe extern "C" fn wgpuDittoSharedPictureCreate(
+             device: device.id,
+             queue: device.queue.id,
+             texture: texture_id,
++            lost: device.queue.lost.clone(),
+             ready,
+             done,
+             acquire,
+@@ -4866,7 +4899,12 @@ unsafe fn hand_over(state: &SharedState, wait: Option<ash::vk::Semaphore>, signa
+             let Some(queue) = queue else { return false };
+             state.context.texture_as_hal::<hal::api::Vulkan, _, _>(state.texture, |texture| {
+                 let Some(texture) = texture else { return false };
+-                device.hand_over(queue, buffer, texture, wait, signal, from, to, release).is_ok()
++                let handed = device.hand_over(queue, buffer, texture, wait, signal, from, to, release);
++                // Its own submission, which wgpu does not see fail.
++                if let Err(hal::DeviceError::Lost) = handed {
++                    state.lost.store(true, atomic::Ordering::SeqCst);
++                }
++                handed.is_ok()
+             })
+         })
+     })
+@@ -4933,3 +4971,19 @@ pub unsafe extern "C" fn wgpuDittoSharedPictureFree(picture: *const WGPUDittoSha
+         let _ = (picture, waits);
+     }
+ }
++
++/// Whether `device` is lost: its driver stopped or started again, or the GPU went. Nothing it is asked for is done from
++/// then on, and no call on it ends the process; the app lets it go and asks for another.
++#[no_mangle]
++pub unsafe extern "C" fn wgpuDittoDeviceLost(device: native::WGPUDevice) -> bool {
++    let device = device.as_ref().expect("invalid device");
++    device.queue.lost.load(atomic::Ordering::SeqCst)
++}
++
++/// Loses `device`, as its driver stopping does: for the tests of what the app does then.
++#[no_mangle]
++pub unsafe extern "C" fn wgpuDittoDeviceLose(device: native::WGPUDevice) {
++    let device = device.as_ref().expect("invalid device");
++    device.queue.lost.store(true, atomic::Ordering::SeqCst);
++    device.context.device_destroy(device.id);
++}

@@ -26,6 +26,15 @@ object Heals {
         deleted(body, faces, tolerance, roundsOf(body, tolerance))
 
     /**
+     * [body] without [faces], none of them a fillet's, the faces round them run on until they meet; null where they close
+     * no whole solid. [deleteFaces] without looking for fillets over the whole body first.
+     */
+    internal fun closedOver(body: Body, faces: Set<FaceName>, tolerance: Tolerance): Body? = outcomeOf {
+        val worked = tolerance.over(body)
+        refusingFaults(faces.toList(), FAULT) { filled(body, faces, worked) ?: closed(body, faces, tolerance, worked) }
+    }.orNull()
+
+    /**
      * The faces of [body]'s fillets, each with a fillet it comes off with: itself, or for the ball where three meet one
      * of those. Found when first asked for: what one delete after another of the same body's faces reads.
      */

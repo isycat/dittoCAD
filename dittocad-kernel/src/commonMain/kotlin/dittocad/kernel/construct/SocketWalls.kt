@@ -106,7 +106,10 @@ private class TurnedSocket(private val seat: Cone, private val t: Double, privat
         val seatStart = at(seat, 0.0, t)
         val inside = listOf(Vec2(0.0, seatStart), Vec2((limit - seatStart) * abs(seat.slope), limit), Vec2(0.0, limit))
         val outside = listOf(Vec2(0.0, start), Vec2(r, low), Vec2(r, high), Vec2(end, limit - t), Vec2(0.0, limit - t))
-        val ordered = start < low && low < seatStart && at(seat, r, t) < high && high < limit - t
+        val seatEnd = at(seat, r, t)
+        // The gap between tapers is linear in radius, so its minimum is at the axis or the rim.
+        val separated = start < seatStart && low < seatEnd
+        val ordered = start < low && separated && seatEnd < high && high < limit - t
         return if (ordered && end > fit.linear && r > end) SocketProfile(outside, inside, start, high, limit) else null
     }
 

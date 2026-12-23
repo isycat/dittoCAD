@@ -314,7 +314,8 @@ private fun worked(asked: Meet, going: () -> Boolean, wanted: Wanted?, onRestric
 
 /** Where [a] and [b] meet, found without tracing: in closed form, along a line they touch on, or along their sweep. */
 private fun untraced(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb?, going: () -> Boolean): SurfaceIntersection? =
-    pipeTouching(a, b, tolerance, region) ?: byFormula(a, b, tolerance) ?: alongATouchingLine(a, b, tolerance, region, going)
+    pipeTouching(a, b, tolerance, region) ?: byFormula(a, b, tolerance) ?: conesOfOneSlope(a, b, tolerance, region, going)
+        ?: alongATouchingLine(a, b, tolerance, region, going)
         ?: sweepsMeeting(a, b, tolerance)
 
 /** Where two surfaces of revolution about one axis, or two cones with one apex, meet, in closed form; null for any other pair. */
@@ -404,6 +405,51 @@ private fun cylinderCone(cylinder: Cylinder, cone: Cone, tolerance: Tolerance): 
         abs(cylinder.signedDistance(apex)) > tolerance.linear
     val onNappe = { p: Vec3 -> cone.radius + cone.slope * ((p - cone.frame.origin) dot cone.frame.z) > 0.0 }
     return if (followed) outcomeOf { rulingBranches(cylinder, cone, cone::quadric, tolerance, onNappe) }.orNull() else null
+}
+
+/**
+ * Where two cones of one slope about parallel axes meet. Their quadrics differ only in terms of the first degree, so
+ * all the two share lies in one plane, and that plane meets a cone in closed form; of those curves the ones on the
+ * nappe the other cone's radius runs on to are had. Where the other cone's apex lies on the first, the plane holds the
+ * line through both apexes and the two touch along it ([conesTouching]), or a curve runs through that apex from one
+ * nappe to the other, which is not worked here. Null for that, for any other pair, and for cones about one axis.
+ */
+private fun conesOfOneSlope(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb?, going: () -> Boolean): SurfaceIntersection? {
+    if (a !is Cone || b !is Cone) return null
+    val alike = abs(a.slope) > tolerance.angular && (b.frame.z cross a.frame.z).length <= tolerance.angular &&
+        abs(abs(a.slope) - abs(b.slope)) <= tolerance.angular
+    return if (alike) inTheirOnePlane(a, b, tolerance, region, going) else null
+}
+
+private fun inTheirOnePlane(a: Cone, b: Cone, tolerance: Tolerance, region: Aabb?, going: () -> Boolean): SurfaceIntersection? {
+    val z = a.frame.z
+    // Heights are measured along the first cone's axis from its origin; the second's slope is turned to run that way.
+    val to = b.frame.origin - a.frame.origin
+    val height = to dot z
+    val aside = to - z * height
+    val slope = if ((b.frame.z dot z) > 0.0) b.slope else -b.slope
+    val (wide, other) = a.radius to b.radius - slope * height
+    val normal = z * (2.0 * (a.slope * wide - slope * other)) - aside * 2.0
+    val level = other * other - wide * wide - (aside dot aside)
+    val apex = b.frame.origin - b.frame.z * (b.radius / b.slope)
+    val widthAt = { p: Vec3 -> b.radius + b.slope * ((p - b.frame.origin) dot b.frame.z) }
+    val onNappe = { curve: Curve -> listOf(0.0, 1.0).map { widthAt(curve.point(it)) }.maxBy(::abs) > 0.0 }
+    return when {
+        aside.length <= tolerance.linear -> null
+        abs(a.signedDistance(apex)) <= tolerance.linear -> conesTouching(a, b, tolerance)?.takeIf { it.isNotEmpty() }?.let(::touchingAlong)
+        else -> {
+            val shared = Plane(Frame.fromZ(a.frame.origin + normal * (level / (normal dot normal)), normal))
+            (withPlane(shared, a, tolerance, region, going) as? SurfaceIntersection.Curves)?.let { met ->
+                SurfaceIntersection.Curves(
+                    met.curves.filter(onNappe),
+                    met.crossings.filter {
+                        widthAt(it) > 0.0
+                    },
+                    met.touching.filter(onNappe),
+                )
+            }
+        }
+    }
 }
 
 /**

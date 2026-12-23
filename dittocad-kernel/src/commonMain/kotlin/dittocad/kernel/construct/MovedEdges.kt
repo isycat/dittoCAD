@@ -5,15 +5,16 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 
+/** An edge of a face a move carried out on a step: [foot] where it lay, and [top], its copy round the face moved. */
+data class MovedEdge(val foot: Edge, val top: Edge)
+
 // A step keeps the picked edge at its foot and carries its other copy to the moved face.
 internal class MovedEdges(
     private val before: Body,
     private val after: Body,
     private val neighbours: (Body, Edge) -> List<Face> = Body::facesOn,
 ) {
-    private class Pairing(val foot: Edge, val top: Edge)
-
-    fun paths(source: Face, moved: Face): Map<FaceName, List<Edge>> {
+    fun paths(source: Face, moved: Face): Map<FaceName, List<MovedEdge>> {
         val rim = source.edges.mapNotNull { edge ->
             neighbours(before, edge).singleOrNull { it !== source }?.let { edge to it.name }
         }.toMap()
@@ -23,7 +24,7 @@ internal class MovedEdges(
         }
         val direct = walls.flatMapTo(LinkedHashSet()) { it.second.origins }
         val directLinks = walls.mapNotNull { (top, panel) ->
-            foot(panel, top, rim)?.let { base -> rim.getValue(base) to Pairing(base, top) }
+            foot(panel, top, rim)?.let { base -> rim.getValue(base) to MovedEdge(base, top) }
         }
         val slabCandidates = walls.mapNotNull { (top, panel) ->
             if (foot(panel, top, rim) != null) return@mapNotNull null
@@ -52,7 +53,7 @@ internal class MovedEdges(
             } else {
                 pairs.isNotEmpty()
             }
-            if (complete) wall to pairs.map { it.top }.distinct() else null
+            if (complete) wall to pairs.distinctBy { it.top } else null
         }.toMap()
     }
 
@@ -64,7 +65,7 @@ internal class MovedEdges(
         return edge.takeIf { opposite && neighbours(after, edge).any { wall in it.origins } }
     }
 
-    private fun slabFootCandidates(panel: Face, top: Edge, rimWalls: Set<FaceName>): List<Pair<FaceName, Pairing>> {
+    private fun slabFootCandidates(panel: Face, top: Edge, rimWalls: Set<FaceName>): List<Pair<FaceName, MovedEdge>> {
         if (before.faceCalled(panel.name) != null) return emptyList()
         return panel.edges.mapNotNull { edge ->
             if (edge === top) return@mapNotNull null
@@ -73,7 +74,7 @@ internal class MovedEdges(
             if (!opposite) return@mapNotNull null
             val other = neighbours(after, edge).singleOrNull { it !== panel } ?: return@mapNotNull null
             val wall = other.origins.firstOrNull { it in rimWalls } ?: other.name.takeIf { it in rimWalls } ?: return@mapNotNull null
-            wall to Pairing(edge, top)
+            wall to MovedEdge(edge, top)
         }
     }
 }

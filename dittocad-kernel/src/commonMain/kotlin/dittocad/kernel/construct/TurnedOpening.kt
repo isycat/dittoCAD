@@ -101,7 +101,14 @@ internal class TurnedOpening(
             val top = height - thickness
             val foot = thickness / slope
             val scale = hypot(1.0, slope)
-            if ((top - foot) * scale <= fit.linear) {
+            val bore = radius + sign * thickness
+            val lip = radius + sign * slope * top
+            val end = -thickness * slope / (scale + 1.0)
+            val mouth = (top - foot) * scale
+            if (mouth < -fit.linear && top - end > fit.linear) {
+                return listOf(Vec2(bore, top), Vec2(lip + sign * thickness * scale, top), Vec2(bore, end))
+            }
+            if (mouth <= fit.linear) {
                 fail(
                     FailureKind.INVALID_INPUT,
                     "the walls behind ${tube.wall.name} and ${cap.wall.name} meet across ${slot.name}",
@@ -109,14 +116,12 @@ internal class TurnedOpening(
                     remedy = "use thinner walls",
                 )
             }
-            val bore = radius + sign * thickness
-            val lip = radius + sign * slope * top
             // At a fixed height the offset cone moves radially by thickness times the slant per unit height.
             return listOf(
                 Vec2(bore, foot),
                 Vec2(lip, top),
                 Vec2(lip + sign * thickness * scale, top),
-                Vec2(bore, -thickness * slope / (scale + 1.0)),
+                Vec2(bore, end),
             )
         }
 
@@ -139,7 +144,11 @@ internal class TurnedOpening(
             val axis = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
             val tool = Solids.revolve(Profile.polygon(section), frame, axis, tube.span, "$name.opening", fit).orNull() ?: return null
             val named = named(tool, name)
-            val witnesses = section.chunked(2).map { (a, b) -> point((a + b) * 0.5, tube.span / 2) }
+            val witnesses = if (section.size == 3) {
+                listOf(point(section.reduce(Vec2::plus) * (1.0 / section.size), tube.span / 2))
+            } else {
+                section.chunked(2).map { (a, b) -> point((a + b) * 0.5, tube.span / 2) }
+            }
             return Booleans.subtract(closed, named, fit).orNull()?.takeIf { made ->
                 witnesses.all { made.locate(it, fit) == Containment.OUTSIDE } && BodyCheck.soundSince(made, listOf(body), fit)
             }

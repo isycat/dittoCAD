@@ -15,6 +15,11 @@ folder and builds it with cargo, found as `-Pcargo`, `CARGO_HOME`'s bin, `~/.car
   nothing read back (`wgpuDittoSharedPicture*`, used by kool's `SharedTarget`): a texture whose memory, and a ready and
   a done semaphore, are exported by Windows handles, handed between wgpu's queue and the interface's with a queue
   family transfer. Vulkan on Windows; elsewhere the calls answer false.
+- `survive-lost-device.patch`: a device lost, as when its driver stops, no longer ends the process at the next call that
+  meets it: submitting, polling, configuring a surface or asking it for a texture come to nothing instead.
+  `wgpuDittoDeviceLost` says so, which kool asks after each frame, and lets the app make another device;
+  `wgpuDittoDeviceLose` loses one, for the tests. Any other error of those calls is fatal as before. It builds on
+  `shared-pictures.patch`, whose own submissions meet a loss too, and is applied after it.
 
 ## wgpu's own patches (`tools/wgpu`)
 

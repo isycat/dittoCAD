@@ -316,6 +316,10 @@ internal object DisplacingWork {
     @Volatile
     var curvePoints = 0L
 
+    /** How many knots and control points of curves without weights have been written, or moved along, for knots put into them. */
+    @Volatile
+    var curveMoved = 0L
+
     /** How many control points of surfaces have been remade by knots put into them. */
     @Volatile
     var surfacePoints = 0L
@@ -625,6 +629,7 @@ internal val BSplineCurve.clamped: Boolean
  */
 private fun BSplineCurve.withKnots(ts: List<Double>): BSplineCurve {
     if (ts.isEmpty()) return this
+    if (weights == null) return withKnotsUnweighted(ts)
     val knots = this.knots.toMutableList()
     var points = this.points
     var weights = this.weights
@@ -671,6 +676,71 @@ private fun BSplineCurve.withKnots(ts: List<Double>): BSplineCurve {
     return BSplineCurve(degree, knots, points, weights)
 }
 
+/**
+ * [withKnots] of a curve without weights. Each knot remakes the points of its piece alone, so the knots and points
+ * before it are written once and those after it are read from the curve as it was, none written again for a knot
+ * that leaves them be: halving a curve of thousands of pieces wrote every knot and point of it anew for each knot.
+ */
+private fun BSplineCurve.withKnotsUnweighted(ts: List<Double>): BSplineCurve {
+    val knots = Grown(this.knots)
+    val points = Grown(this.points)
+    for (t in ts) {
+        val piece = spanOf(knots, knots.size - degree - 1, t)
+        val share = { i: Int -> (t - knots[i]) / (knots[i + degree] - knots[i]) }
+        DisplacingWork.curvePoints += degree
+        val remade = (piece - degree + 1..piece).map { i ->
+            val s = share(i)
+            // A knot put in where one is already leaves the points it does not part as they were.
+            when {
+                s >= 1.0 -> points[i]
+                s > 0.0 -> (points[i] * s + points[i - 1] * (1.0 - s)) / (s + (1.0 - s))
+                else -> points[i - 1]
+            }
+        }
+        points.replace(piece - degree + 1, piece, remade)
+        knots.firstAfter(t).let { knots.replace(it, it, listOf(t)) }
+    }
+    return BSplineCurve(degree, knots.toList(), points.toList(), null)
+}
+
+/**
+ * A list read as [was] and changed a few places at a time, mostly ever further along it: what has been reached is
+ * [written] anew, the rest still read from [was], so a change costs what lies between it and the furthest reached,
+ * not the whole list.
+ */
+private class Grown<T>(private val was: List<T>) : AbstractList<T>() {
+    private val written = ArrayList<T>()
+
+    // How many of [was] have been written.
+    private var taken = 0
+
+    override val size: Int get() = written.size + was.size - taken
+
+    override fun get(index: Int): T = if (index < written.size) written[index] else was[taken + index - written.size]
+
+    /** The places [from] until [until] made [with]. */
+    fun replace(from: Int, until: Int, with: List<T>) {
+        val reached = written.size
+        while (written.size < until) written.add(was[taken++])
+        DisplacingWork.curveMoved += written.size - reached + written.size - until + with.size
+        written.subList(from, until).clear()
+        written.addAll(from, with)
+    }
+
+    /** The first place whose item [comes] after [t], the list in rising order: its size where none does. */
+    fun firstAfter(t: T, comes: Comparator<in T>): Int {
+        var (low, high) = 0 to size
+        while (low < high) {
+            val middle = (low + high) / 2
+            if (comes.compare(this[middle], t) > 0) high = middle else low = middle + 1
+        }
+        return low
+    }
+}
+
+/** The first place among rising knots whose knot is greater than [t]. */
+private fun Grown<Double>.firstAfter(t: Double): Int = firstAfter(t, naturalOrder())
+
 /** The piece [t] lies in, as the index of the knot it starts at, among [knots] of [count] functions ([Basis.span]). */
 private fun BSplineCurve.spanOf(knots: List<Double>, count: Int, t: Double): Int {
     var low = degree
@@ -684,8 +754,9 @@ private fun BSplineCurve.spanOf(knots: List<Double>, count: Int, t: Double): Int
 
 /**
  * This curve with each point moved as [move] says at its parameter, within [within] of where that takes it, its ends
- * within [endsWithin]: its pieces halved until its control points can follow, at most [HALVINGS] times; null where
- * they still cannot. Each try is fitted to and checked at [PER_POINT] points in each of its pieces and at [SAMPLES]
+ * within [endsWithin]: the pieces where it does not, and those beside them, are halved until its control points can
+ * follow, at most [HALVINGS] times; null where they still cannot. A move that turns sharply at one place along an edge
+ * halved the whole of it, thousands of pieces to fit one. Each try is fitted to and checked at [PER_POINT] points in each of its pieces and at [SAMPLES]
  * along it, so it follows the move between them too, however short its pieces. Where [ends] are given and the curve is clamped, its
  * ends go exactly there. At [kinks], parameters inside it where the move itself turns (as an offset along a face where
  * the face's curvature jumps), it is given a knot of the full degree and may turn there too: halving never reaches a
@@ -726,7 +797,9 @@ private fun BSplineCurve.followedAsIs(
 ): BSplineCurve? {
     // A curve that closes on itself still does: its two ends go to where they go on average.
     val closes = point(from).distanceTo(point(to)) <= Tolerance.DEFAULT.linear
-    return generateSequence(this) { it.halved() }.take(HALVINGS).firstNotNullOfOrNull { finer ->
+    // Each try's misses say which pieces the next halves: the tries are made one after another, each from the last.
+    var finer = this
+    repeat(HALVINGS) {
         // Points along the whole of it, and as many in each of its pieces as it has control points there: a file's edge
         // written with short pieces near an end has control points no even spread of points draws, which stay put.
         val pieces = finer.knots.filter { it in from..to }.plus(listOf(from, to)).distinct().sorted().zipWithNext()
@@ -734,16 +807,30 @@ private fun BSplineCurve.followedAsIs(
         val spread = (0..SAMPLES).map { from + (to - from) * it / SAMPLES }
         // Each kink is asked too, so the curve turns at it where the move does.
         val moves = (spread + pieces.map { it.first } + inPieces + kinks).distinct().sorted().map { it to move(it) }
-        finer.displaced(moves, keepJoins = true, kinks) { Vec3.ZERO }.let { moved ->
+        val moved = finer.displaced(moves, keepJoins = true, kinks) { Vec3.ZERO }.let { moved ->
             val joined = if (closes) ((moved.point(moved.from) + moved.point(moved.to)) * HALF).let { it to it } else null
             (ends ?: joined)?.let { moved.endingAt(it) } ?: moved
-        }.takeIf { moved ->
-            moves.withIndex().all { (i, at) ->
-                val (t, by) = at
-                moved.point(t).distanceTo(point(t) + by) <= if (i == 0 || i == moves.lastIndex) endsWithin else within
-            }
         }
+        // A piece is left as it is only where it follows twice as nearly as asked: halved with all the rest, as each
+        // was before, a piece that just followed came out several times nearer than it had to, and what is laid on
+        // the curve counts on some of that.
+        val fittedOff = moves.withIndex().filter { (i, at) ->
+            val (t, by) = at
+            moved.point(t).distanceTo(point(t) + by) > if (i == 0 || i == moves.lastIndex) endsWithin else within * HALF
+        }.map { it.value.first }
+        // Where it follows at every point it was fitted to, it is asked between them too: a piece left as it was is
+        // fitted at few points, and may stray between them where one halved with all the rest would not have.
+        val missed = fittedOff.ifEmpty {
+            moves.zipWithNext { a, b -> (a.first + b.first) * HALF }
+                .filter { t -> moved.point(t).distanceTo(point(t) + move(t)) > within * HALF }
+        }
+        if (missed.isEmpty()) return moved
+        // The pieces a missed point lies in or at the end of, and the piece either side of each.
+        val holding = pieces.indices.filter { i -> missed.any { it >= pieces[i].first && it <= pieces[i].second } }
+        val halved = holding.flatMap { listOf(it - 1, it, it + 1) }.distinct().filter { it in pieces.indices }
+        finer = finer.withKnots(halved.sorted().map { (pieces[it].first + pieces[it].second) * HALF })
     }
+    return null
 }
 
 /** The degree a curve of a lower one is raised to where it does not follow a move as it is ([followed]). */

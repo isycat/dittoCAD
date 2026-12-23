@@ -11,10 +11,11 @@ import kotlin.math.abs
 
 /**
  * Where [cutter] cuts a blend's [surface] across its sections, from v = [from] to v = [to]: at each v, the point of the
- * section where the cutter's signed distance is zero, by Newton's method on u from [near]. A blend ending at a face is
- * cut along this curve from its contact on one face to its contact on the other; a chamfer's sections are its
- * segments, v from 0 to 1, a fillet's its circles, v their angle. Where the face is square to the edge it is the
- * section itself. The parameter runs from 0 at [from] to 1 at [to].
+ * section where the cutter's signed distance is zero, by Newton's method on u, at [from] from [near], at [to] from [nearTo]
+ * and between them from the straight way between the two, so that a cutter curved enough to cross a section twice, as a round's
+ * torus, is met on the side both ends lie on. A blend ending at a face is cut along this curve from its contact on one
+ * face to its contact on the other; a chamfer's sections are its segments, v from 0 to 1, a fillet's its circles, v
+ * their angle. Where the face is square to the edge it is the section itself. The parameter runs from 0 at [from] to 1 at [to].
  */
 class SectionAcross internal constructor(
     val surface: Surface,
@@ -22,19 +23,26 @@ class SectionAcross internal constructor(
     private val near: Double,
     private val from: Double,
     private val to: Double,
+    private val nearTo: Double = near,
 ) : Curve {
     override val period: Double? get() = null
 
     private val spline = ((surface as? Ruled)?.first as? NormalFoot)?.takeIf { it.edge is BSplineCurve }
 
+    /** Where the cutter crosses the sections at [from] and at [to]; null where it misses either. */
+    private val ends: Pair<Double, Double>? by lazy { crossing(from, near)?.let { low -> crossing(to, nearTo)?.let { low to it } } }
+
     private fun at(t: Double): Vec2 {
         val v = from + (to - from) * t
-        return (outcomeOf { newton(v) }.orNull() ?: bracketed(v))?.let { Vec2(it, v) }
-            ?: fail(FailureKind.INVALID_INPUT, "a blend does not reach the face at its end", listOf(surface.point(Vec2(near, v))))
+        val seed = ends?.let { (low, high) -> low + (high - low) * t } ?: (near + (nearTo - near) * t)
+        return crossing(v, seed)?.let { Vec2(it, v) }
+            ?: fail(FailureKind.INVALID_INPUT, "a blend does not reach the face at its end", listOf(surface.point(Vec2(seed, v))))
     }
 
-    /** Newton's method on u from [near]; null where it does not settle, or a step runs off without end. */
-    private fun newton(v: Double): Double? = generateSequence(near to Double.MAX_VALUE) { (u, _) ->
+    private fun crossing(v: Double, seed: Double): Double? = outcomeOf { newton(v, seed) }.orNull() ?: bracketed(v, seed)
+
+    /** Newton's method on u from [seed]; null where it does not settle, or a step runs off without end. */
+    private fun newton(v: Double, seed: Double): Double? = generateSequence(seed to Double.MAX_VALUE) { (u, _) ->
         val uv = Vec2(u, v)
         val p = surface.point(uv)
         val step = cutter.signedDistance(p) / (cutter.gradient(p) dot surface.derivatives(uv).first)
@@ -42,29 +50,29 @@ class SectionAcross internal constructor(
     }.drop(1).take(STEPS).firstOrNull { (u, step) -> step <= SETTLED * (1.0 + abs(u)) }?.first
 
     /**
-     * Where the section at [v] crosses the cutter nearest to [near], found without the cutter's slope: where the cutter
-     * runs along the blend at [near], as a round the blended edge runs into, Newton's step there is without end. The
+     * Where the section at [v] crosses the cutter nearest to [seed], found without the cutter's slope: where the cutter
+     * runs along the blend at [seed], as a round the blended edge runs into, Newton's step there is without end. The
      * cutter is no nearer than its distance from the section's point, so the search steps out both ways by that
      * distance, doubled each time, until the distance changes sign, and finds the crossing between.
      */
-    private fun bracketed(v: Double): Double? {
+    private fun bracketed(v: Double, seed: Double): Double? {
         val off = OfNumber { u -> outcomeOf { cutter.signedDistance(surface.point(Vec2(u, v))) }.orNull() ?: Double.NaN }
-        val start = off(near)
-        if (start == 0.0 || !start.isFinite()) return near.takeIf { start == 0.0 }
-        return probes(abs(start))
+        val start = off(seed)
+        if (start == 0.0 || !start.isFinite()) return seed.takeIf { start == 0.0 }
+        return probes(seed, abs(start))
             .firstOrNull { u -> off(u).let { it.isFinite() && (it == 0.0 || (it < 0.0) != (start < 0.0)) } }
-            ?.let { past -> monotoneRoot(off, minOf(near, past), maxOf(near, past)) }
+            ?.let { past -> monotoneRoot(off, minOf(seed, past), maxOf(seed, past)) }
     }
 
     // A spline's parameter is not a length. Search up to both ends of the contact, including the ends themselves.
-    private fun probes(distance: Double): Sequence<Double> {
+    private fun probes(seed: Double, distance: Double): Sequence<Double> {
         val contact = spline
         val span = contact?.open
-            ?: return generateSequence(distance) { it * 2.0 }.take(STEPS).flatMap { sequenceOf(near - it, near + it) }
-        val reach = maxOf(near - span.start, span.endInclusive - near)
-        val step = distance / contact.edge.derivative(near).length
+            ?: return generateSequence(distance) { it * 2.0 }.take(STEPS).flatMap { sequenceOf(seed - it, seed + it) }
+        val reach = maxOf(seed - span.start, span.endInclusive - seed)
+        val step = distance / contact.edge.derivative(seed).length
         return generateSequence(step) { it * 2.0 }.takeWhile { it > 0.0 && it < reach }
-            .flatMap { sequenceOf(near - it, near + it) }.filter { it in span }
+            .flatMap { sequenceOf(seed - it, seed + it) }.filter { it in span }
             .plus(sequenceOf(span.start, span.endInclusive))
     }
 
@@ -88,16 +96,16 @@ class SectionAcross internal constructor(
     internal fun grown(by: Similarity): SectionAcross? {
         val grownSurface = by.surface(surface) ?: return null
         val grownCutter = by.surface(cutter) ?: return null
-        val (start, end) = listOf(from, to).map { grownSurface.parameters(by.point(surface.point(Vec2(near, it)))) }
-        return SectionAcross(grownSurface, grownCutter, start.x, start.y, end.y)
+        val (start, end) = listOf(near to from, nearTo to to).map { (u, v) -> grownSurface.parameters(by.point(surface.point(Vec2(u, v)))) }
+        return SectionAcross(grownSurface, grownCutter, start.x, start.y, end.y, end.x)
     }
 
     /** Moved by [transform]; a reflection may run the surface's parameters the other way, so the ends are found again. */
     override fun transformed(transform: Transform): SectionAcross {
         val moved = surface.transformed(transform)
-        if (!transform.reflects) return SectionAcross(moved, cutter.transformed(transform), near, from, to)
-        val (start, end) = listOf(from, to).map { moved.parameters(transform.point(surface.point(Vec2(near, it)))) }
-        return SectionAcross(moved, cutter.transformed(transform), start.x, start.y, end.y)
+        if (!transform.reflects) return SectionAcross(moved, cutter.transformed(transform), near, from, to, nearTo)
+        val (start, end) = listOf(near to from, nearTo to to).map { (u, v) -> moved.parameters(transform.point(surface.point(Vec2(u, v)))) }
+        return SectionAcross(moved, cutter.transformed(transform), start.x, start.y, end.y, end.x)
     }
 
     /** Where the tangent's share along [axis] changes sign, bracketed between evenly spread fractions across. */

@@ -25,8 +25,8 @@ import kotlin.test.assertEquals
  * a ceiling, its sides 0.054 mm wide at 45° and a 0.3 mm round at the back, and one inside edge between a side and the
  * ceiling filleted or chamfered, wider than the side. The blend fills the corner and runs on past the side, into the
  * open: what it adds stops at the ring's wall, as the pocket's own does. At the edge's inner end the side runs on into
- * the back's round without a crease; a blend narrower than the round runs on into it and is cut off by it, and one wider
- * stops square to its edge there.
+ * the back's round without a crease; the blend runs on into it and is cut off by it, and one wider than the round by the
+ * pocket's other side past it too.
  */
 class TickMarkBlendTest {
     /** A ring of radius 15 and 10 high, with a tick pocket in its wall from 0.46 up to 2.6, and its neighbours either side. */
@@ -61,11 +61,20 @@ class TickMarkBlendTest {
     }.also { assertEquals(1, it.size, "one edge between the side and the ceiling") }
 
     @Test
-    fun aBlendWiderThanATickMarksSideStopsSquareAtTheBacksRound() {
+    fun aBlendWiderThanTheBacksRoundRunsOnIntoItAndIsCutOffByItAndTheSidePastIt() {
         val body = ring()
         val before = checkedProperties(body).volume
-        // Its end square to the edge where the round turns away from the blend.
-        blendsFill(body, before, WIDE, setOf("[$CORNER]", "[$CORNER].end")) { 0.0 }
+        // It covers all of the pocket's ceiling, which reaches 0.354 from the side.
+        // Past the round's quarter turn the pocket's other side lies square to the edge, the round's radius past its end.
+        blendsFill(body, before, WIDE, setOf("[$CORNER]"), gone = setOf("tick0.top")) { s ->
+            if (s <
+                BACK
+            ) {
+                -sqrt(BACK * BACK - (s - BACK) * (s - BACK))
+            } else {
+                -BACK
+            }
+        }
     }
 
     @Test
@@ -78,9 +87,17 @@ class TickMarkBlendTest {
 
     /**
      * A fillet and a chamfer of [size] on the middle pocket's edge each add what lies under them in the pocket, each line
-     * of the section from [start] along the edge, and make the faces named [made] after the blend's kind.
+     * of the section from [start] along the edge, make the faces named [made] after the blend's kind, and leave none of
+     * the pocket's faces [gone].
      */
-    private fun blendsFill(body: Body, before: Double, size: Double, made: Set<String>, start: (Double) -> Double) {
+    private fun blendsFill(
+        body: Body,
+        before: Double,
+        size: Double,
+        made: Set<String>,
+        gone: Set<String> = emptySet(),
+        start: (Double) -> Double,
+    ) {
         val blends = listOf(
             Triple("f", Blends.fillet(body, notchTop(body), size, "f")) { s: Double -> size - sqrt(size * size - (size - s) * (size - s)) },
             Triple("c", Blends.chamfer(body, notchTop(body), size, "c")) { s: Double -> size - s },
@@ -92,7 +109,7 @@ class TickMarkBlendTest {
             assertEquals(under, added, under * 1e-6, "the $kind of $size adds what lies under it in the pocket")
             // What it adds at the walls lies on the walls' faces.
             val names = blended.faces.map { it.name.value }.toSet()
-            assertEquals(body.faces.map { it.name.value }.toSet() + made.map { kind + it }, names, "the $kind of $size")
+            assertEquals(body.faces.map { it.name.value }.toSet() - gone + made.map { kind + it }, names, "the $kind of $size")
         }
     }
 

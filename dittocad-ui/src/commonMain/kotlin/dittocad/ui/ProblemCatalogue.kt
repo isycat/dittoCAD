@@ -18,6 +18,10 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemIsPastTheHighestNumber(a[0]) },
     "rounds that run into each other across {}, whose width changes along it, are not built yet" to
         { s, a -> s.problemRoundsThatRunIntoEachOther(a[0]) },
+    "the face {} offset this far crosses itself" to
+        { s, a -> s.problemTheFaceOffsetThisFar(a[0]) },
+    "the face {} to offset is not a face of the body" to
+        { s, a -> s.problemTheFaceToOffsetIs(a[0]) },
     "the faces beside {} are too short for rounds that run into each other across it" to
         { s, a -> s.problemTheFacesBesideAreTooShort(a[0]) },
     "draft it by a smaller angle or about another neutral plane" to
@@ -198,6 +202,8 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemAFaceThatLiesAlong() },
     "a face is not read: " to
         { s, a -> s.problemAFaceIsNotRead() },
+    "a face its edge lay on was moved until it closed up, so the edge is gone" to
+        { s, a -> s.problemAFaceItsEdgeLay() },
     "a face it is the centroid of is not there now" to
         { s, a -> s.problemAFaceItIsThe() },
     "a face of it {}" to
@@ -824,6 +830,16 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemMoveThemApartOrTurn() },
     "move them to meet again, or unlink this part" to
         { s, a -> s.problemMoveThemToMeetAgain() },
+    "move that face back until it is there again, or pick another edge" to
+        { s, a -> s.problemMoveThatFaceBackUntil() },
+    "move {} back until that face is there again, or pick another edge" to
+        { s, a -> s.problemMoveBackUntilThatFace(a[0]) },
+    "move {} back until the two meet again, or pick another edge" to
+        { s, a -> s.problemMoveBackUntilTheTwo(a[0]) },
+    "moved as it is, {} has closed up the face beside it, so the edge between them is gone" to
+        { s, a -> s.problemMovedAsItIsHasClosed(a[0]) },
+    "moved as it is, {} no longer meets {}, so the edge between them is gone" to
+        { s, a -> s.problemMovedAsItIsNoLonger(a[0], a[1]) },
     "moved out {}, the walls beside the face lean in and close over all of it before it gets " +
         "there: none of the face is left" to
         { s, a -> s.problemMovedOutTheWallsBeside(a[0]) },
@@ -1144,6 +1160,12 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemTheFaceItRunsUp(a[0]) },
     "the face it turns{} is not there" to
         { s, a -> s.problemTheFaceItTurnsIs(a[0]) },
+    "the faces round the fillet do not close where it was" to
+        { s, a -> s.problemTheFacesRoundTheFillet() },
+    "the faces round the fillet do not meet it where it is offset to" to
+        { s, a -> s.problemTheFacesRoundTheFillet2() },
+    "the faces round the one offset do not meet" to
+        { s, a -> s.problemTheFacesRoundTheOne() },
     "the faces {} no longer meet, so {} has no edge to round" to
         { s, a -> s.problemTheFacesNoLongerMeet(a[0], a[1]) },
     "the faces {} to delete are not faces of the solid" to

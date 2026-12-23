@@ -894,7 +894,10 @@ class Tessellator(
             // Measured over a spread of its points where the face lies; the refinement checks every triangle against the surface itself.
             is BSplineSurface, is OffsetSurface -> chart.reach
             // Measured on the chart's own points: the face's bounds would trace its edges' extremes.
-            is Pipe -> if (!surface.varies) {
+            is Pipe -> if (!surface.varies && surface.spine is BSplineCurve) {
+                // A fitted spine gives no bound on its bend: the pipe's own bend is measured at the points instead.
+                reachAt(1.0 / points.maxOf { surface.bendAt(chart.point(it)) })
+            } else if (!surface.varies) {
                 reachAt(1.0 / surface.curvatureBound(chart.point(points.first()), points.maxOf { it.distanceTo(points.first()) }))
             } else {
                 // A canal's bending is taken as its narrowest ball's, or its spine's bend past its widest ball where that is more.

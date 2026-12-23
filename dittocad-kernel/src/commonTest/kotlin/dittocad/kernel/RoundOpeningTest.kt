@@ -4,8 +4,10 @@ import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.construct.Axis2
 import dittocad.kernel.construct.Profile
+import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.RoundOpening
 import dittocad.kernel.construct.RoundSector
+import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.construct.commonContact
 import dittocad.kernel.geometry.Cylinder
@@ -76,6 +78,55 @@ class RoundOpeningTest {
     fun aReverseWallDoesNotOpenOutward() {
         val inside = body.faces.single { !it.forward && it.surface is Cylinder }
         assertNull(RoundSector(wall, fit).way(inside, "wrong"))
+    }
+
+    private fun shoulder(): Body {
+        val r = radius + wall
+        val edge = wall / 2
+        val start = Vec2(radius - wall, -wall)
+        val outline = ProfileLoop.Path(
+            start,
+            listOf(
+                Segment.LineTo(Vec2(r - edge, -wall)),
+                Segment.ArcTo(Vec2(r, -edge), Vec2(r - edge, -edge), true),
+                Segment.LineTo(Vec2(r, length)),
+                Segment.ArcTo(Vec2(r + edge, length + edge), Vec2(r + edge, length), false),
+                Segment.LineTo(Vec2(r + wall, length + edge)),
+                Segment.LineTo(Vec2(r + wall, length + wall)),
+                Segment.LineTo(Vec2(radius - wall, length + wall)),
+                Segment.LineTo(start),
+            ),
+        )
+        return Solids.revolve(Profile(outline), frame, Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0)), angle, "shoulder").orThrow()
+    }
+
+    @Test
+    fun aFoldedEndOpensFromTheOffsetCapToTheOppositeCove() {
+        val part = shoulder()
+        val picked = part.faces.single { (it.surface as? Cylinder)?.radius == radius + wall }
+        for (size in listOf(10, 1000)) {
+            val others = (1..size).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (20.0 + it * 2.0), "box$it").faces }
+            val stock = Body(part.faces + others)
+            var seen = 0
+            val round = RoundOpening(stock, wall, fit) { stock.facesBeside(it).also { seen++ } }
+            val way = assertNotNull(round.betweenEnds(picked, "hollow") { body }).tool
+            assertEquals(1, seen)
+            assertNear(wall * (radius + wall / 2) * angle * length, checkedProperties(way).volume)
+            val outer = way.faces.single { it.forward && it.surface is Cylinder }
+            floor.edges.forEach { edge ->
+                val end = edge.midpoint + floor.normalAt(edge.midpoint) * wall
+                assertEquals(0.0, outer.edges.minOf { it.distanceTo(end) }, fit.linear)
+            }
+        }
+    }
+
+    @Test
+    fun aFlankWhoseRoundSurvivesDoesNotOpenFromTheCap() {
+        val part = shoulder()
+        val picked = part.faces.single { (it.surface as? Cylinder)?.radius == radius + wall }
+        val round = RoundOpening(part, wall / 2, fit)
+        assertNull(round.betweenEnds(picked, "hollow") { error("the round still meets its side") })
+        assertNull(RoundOpening(part, wall, fit).betweenEnds(picked, "hollow") { part })
     }
 
     private fun visits(count: Int): Int {

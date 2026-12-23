@@ -229,8 +229,10 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, val section: 
                 other.samples(SAMPLES).minOf { it.distanceTo(ballCentre) } / (if (other in moving) 2.0 else 1.0)
             }
         } else {
-            wall.edges.filter { beside(it) && it !in carried && overArc(it) }.map { other ->
-                other.heights().min() / (if (other in moving) 2.0 else 1.0)
+            // An edge of the wall behind the circle's plane is none the blend comes to: a pin a slot cuts into is one wall
+            // either side of the slot, and its far end lies round the axis within the arc, the whole pin's length behind it.
+            wall.edges.filter { beside(it) && it !in carried && overArc(it) }.mapNotNull { other ->
+                other.heights().filter { it > tolerance.linear }.minOrNull()?.let { it / (if (other in moving) 2.0 else 1.0) }
             }
         }
 

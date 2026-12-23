@@ -1,11 +1,16 @@
 package dittocad.desktop
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import de.fabmax.kool.platform.headless.SharedFrames
 import dittocad.render.FrameTarget
+import dittocad.render.Lacking
 import dittocad.render.SurfaceView
 import dittocad.ui.FrameRate
+import dittocad.ui.NotDrawn
 import dittocad.viewport.ModelFrame
 import dittocad.viewport.Smoothing
 import toolkit.pictures.SharedPictures
@@ -23,17 +28,33 @@ import java.util.IdentityHashMap
  */
 internal fun sharedDrawing(): ViewedSurface = SharedSurface()
 
+/** What the viewport says where this computer gives no graphics to draw the model with. */
+private const val NO_GRAPHICS_TITLE = "dittoCAD can't use the graphics of this computer to draw the model."
+private const val NO_GRAPHICS_HELP =
+    "It needs a graphics card with Vulkan. Update the graphics driver, then start dittoCAD again. Everything else works, saving too."
+
+/** What it says while graphics that worked are gone, until they are back. */
+private const val GRAPHICS_STOPPED_TITLE = "The graphics of this computer stopped, so the model can't be drawn."
+private const val GRAPHICS_STOPPED_HELP =
+    "Nothing you did is lost, and saving works. The model comes back by itself once the graphics do; if it does not, " +
+        "save, then start dittoCAD again."
+
 private class SharedSurface : ViewedSurface {
     private val target = FrameTarget.Shared()
     override val frameRate = FrameRate(PATH)
     override val view = SurfaceView(target).also { made ->
         // The interface draws again once a picture is finished: it draws only when something has changed.
         made.presented = ::showNewerPictures
+        made.lacks = { lacking = it }
     }
+
+    /** Why there is no GPU to draw with now, which the viewport says; null while there is one. */
+    private var lacking: Lacking? by mutableStateOf(null)
+    override val draws: Boolean get() = lacking == null
     private val gpuTimes: (Long) -> Unit = frameRate::gpu
     private val pictures = Pictures(target, view::again) {
         // A frame is a picture the window took to show: what reaches the screen, with what the window and GPU spent on it.
-        target.frames?.gpuTimes = if (frameRate.shown) gpuTimes else null
+        target.listen(if (frameRate.shown) gpuTimes else null)
         frameRate.shown(System.nanoTime(), WindowWork.nanos)
     }
 
@@ -44,7 +65,11 @@ private class SharedSurface : ViewedSurface {
     override fun draw(canvas: org.jetbrains.skia.Canvas, frame: ModelFrame, ready: () -> Unit) = view.show(frame, null, ready)
 
     @Composable
-    override fun Host(modifier: Modifier) = SharedView(pictures, modifier)
+    override fun Host(modifier: Modifier) = when (lacking) {
+        null -> SharedView(pictures, modifier)
+        Lacking.NEVER_HAD -> NotDrawn(NO_GRAPHICS_TITLE, NO_GRAPHICS_HELP, modifier)
+        Lacking.STOPPED -> NotDrawn(GRAPHICS_STOPPED_TITLE, GRAPHICS_STOPPED_HELP, modifier)
+    }
 
     private companion object {
         /** How the frame rate's readout names this way of drawing: into pictures the interface shares, nothing read back. */
@@ -74,10 +99,10 @@ private class Pictures(
         again()
     }
 
-    override val finished: Long get() = target.frames?.finished ?: 0L
+    override val finished: Long get() = target.finished
 
     override fun takeNewer(): SharedPictures.Picture? {
-        val newer = target.frames?.takeNewer() ?: return null
+        val newer = target.takeNewer() ?: return null
         taken++
         took()
         return synchronized(wrapped) {
@@ -88,7 +113,7 @@ private class Pictures(
     }
 
     override fun release(picture: SharedPictures.Picture) {
-        target.frames?.release((picture as Picture).made)
+        target.release((picture as Picture).made)
     }
 
     private class Picture(val made: SharedFrames.Picture) : SharedPictures.Picture {

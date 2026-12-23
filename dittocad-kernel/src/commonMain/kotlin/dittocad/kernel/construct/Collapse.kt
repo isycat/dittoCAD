@@ -6,6 +6,7 @@ import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -99,6 +100,12 @@ internal class Collapse(
     /** Coplanar or coincident faces of one wall that a cut parted, joined back into one face once the closing face goes. */
     private val mergedWalls = LinkedHashMap<Face, Face>()
 
+    /**
+     * The edges a corner's ball ran smoothly into its rounds along, each given up for the two the round then ends on:
+     * from the corner of the wall at either end, which stays, to the point where all those rounds meet ([closeBall]).
+     */
+    private val spokes = LinkedHashMap<Edge, List<Coedge>>()
+
     fun result(): Body {
         if (closing.isEmpty()) return body
         closing.forEach(::close)
@@ -133,6 +140,9 @@ internal class Collapse(
             val rail = rails[coedge.edge]
             val cut = cuts[coedge.edge].orEmpty().map { Coedge(standing(it.edge), it.forward) }
             when {
+                coedge.edge in spokes -> spokes.getValue(coedge.edge).let { ends ->
+                    if (coedge.forward) ends else ends.reversed().map { Coedge(it.edge, !it.forward) }
+                }.map { Coedge(standing(it.edge), it.forward) }
                 coedge.edge in spared -> cut
                 // Kept as it was until the side it lies on is put back ([SidesBetween]).
                 coedge.edge in between -> cut + coedge
@@ -234,14 +244,53 @@ internal class Collapse(
         // With one rail alone the face closes to a point on it, and the rail with it: a fillet's corner piece between a
         // face that stays and fillets that close.
         val along = coedges.filter { coedge -> alongRail(face, coedge.edge) }.let { rails -> if (rails.size == 1) emptyList() else rails }
-        if (closeDouble(face, along) || closePiece(face)) return
+        if (closeDouble(face, along) || closePiece(face) || closeBall(face, along)) return
         val sides = if (along.isEmpty()) null else sides(face, along)?.let { handedOver(face, it) } ?: refuse(face, along.size)
-        val staying = sides?.let { it.cuts.values.flatten() + it.before + it.after }.orEmpty().toSet()
+        val staying = sides?.let { it.cuts.values.flatten() + it.before + it.after + it.kept }.orEmpty().toSet()
         coedges.filterNot { it in along || it in staying }.forEach { coedge ->
             shrunk += coedge.edge
             join(coedge.startVertex, coedge.endVertex)
         }
         sides?.let(::closeAlong)
+    }
+
+    /**
+     * Closes [face] where it is a corner's ball between rounds that stay, each two of them running into a wall at one of
+     * its corners: those corners stay, and the rounds run on from them to where they all meet, looked for from between
+     * the ball's corners, as at a corner itself two of the rounds touch and say nothing of the way to the third. False
+     * where it is no such ball, or the rounds do not meet.
+     */
+    private fun closeBall(face: Face, along: List<Coedge>): Boolean {
+        val loop = face.loops.singleOrNull()?.coedges.orEmpty()
+        val rounds = loop.mapNotNull { use -> facesOf.getValue(use.edge).firstOrNull { it !== face } }
+        val apex = if (along.isEmpty() && isBallBetween(rounds, face, loop)) apexOf(rounds, loop) else null
+        if (apex == null) return false
+        val runs = loop.associate { use -> use.startVertex to spoke(use.startVertex, apex) }
+        loop.forEach { use ->
+            spokes[use.edge] = listOf(Coedge(runs.getValue(use.edge.startVertex), true), Coedge(runs.getValue(use.edge.endVertex), false))
+        }
+        return true
+    }
+
+    /** Whether [face] is a ball running smoothly into curved [rounds] that stay, all along its [loop], a wall at each of its corners. */
+    private fun isBallBetween(rounds: List<Face>, face: Face, loop: List<Coedge>): Boolean =
+        face.surface is Sphere && loop.size > 2 && rounds.size == loop.size && rounds.none { it.surface is Plane } &&
+            loop.all { use ->
+                smoothInto(facesOf, closing, face, use.edge) &&
+                    body.facesAt.getValue(use.startVertex).any { it !== face && it !in rounds }
+            }
+
+    /** Where [rounds] all meet, looked for from between the corners of [loop]; null where they do not. */
+    private fun apexOf(rounds: List<Face>, loop: List<Coedge>): Vertex? {
+        val between = loop.fold(Vec3.ZERO) { sum, use -> sum + use.startVertex.position } / loop.size.toDouble()
+        val at = meetingSteps(rounds.map { it.surface }, between, MEETING_STEPS)
+        return at.takeIf { rounds.all { round -> abs(round.surface.signedDistance(it)) <= within } }?.let(::Vertex)
+    }
+
+    /** The edge from [corner] to [apex], straight until the faces either side place it. */
+    private fun spoke(corner: Vertex, apex: Vertex): Edge {
+        val way = apex.position - corner.position
+        return Edge(Line(corner.position, way.normalized()), 0.0, way.length, corner, apex)
     }
 
     /** Closes a face along its [sides]: the face across the given rail goes on along the kept one, the ends between them shrunk. */
@@ -442,6 +491,36 @@ internal class Collapse(
         val from = loop.indexOf(kept)
         val given = (loop.drop(from + 1) + loop.take(from + 1)).filter { it in along && it != kept }
         return Sides(listOf(kept), given, cuts, from < 0).takeIf { given.size == along.size - 1 }
+            ?.let { takenOver(face, it, loop, across) }
+    }
+
+    /**
+     * The [sides] of [face], or, where they are apart and the gaps cut into the given one all end past where the two will
+     * meet, those that are no cuts into it: the kept one's face takes the whole [loop] over, gaps and all, and each piece
+     * of the given side stays the edge of its own face.
+     */
+    private fun takenOver(face: Face, sides: Sides, loop: List<Coedge>, across: (Coedge) -> Face?): Sides {
+        val kept = sides.kept.single()
+        val past = sides.apart && sides.cuts.values.all { pastTheEdge(face, it, sides.given.first(), kept, across) }
+        return if (past) Sides(loop, listOf(kept), emptyMap(), true) else sides
+    }
+
+    /**
+     * Whether a [cut] into [face] across its rail [given] runs on past the edge the faces either side of [face] meet in
+     * once it closes: a corner within the cut has no place on the face across [given], on that rail's side of the face
+     * across [kept]. Teeth cut through a rim into the round under it, down to where the round ends, do so: the gaps
+     * between them end on the face under the round, which then goes on up to the rim, round every gap.
+     */
+    private fun pastTheEdge(face: Face, cut: List<Coedge>, given: Coedge, kept: Coedge, across: (Coedge) -> Face?): Boolean {
+        val (wall, under) = (across(given) ?: return false) to (across(kept) ?: return false)
+        val side = under.surface.signedDistance(given.edge.midpoint)
+        return cut.zipWithNext().any { (before, _) ->
+            val corner = before.endVertex
+            val others = body.facesAt.getValue(corner).filter { it !== face }.map { it.surface }
+            val at = meetingSteps(others + wall.surface, corner.position, MEETING_STEPS)
+            val there = at.isFinite && (others + wall.surface).all { abs(it.signedDistance(at)) <= within }
+            !there || under.surface.signedDistance(at) * side < 0.0
+        }
     }
 
     /**
@@ -475,7 +554,7 @@ internal class Collapse(
         val (first, second) = (across(a) ?: return false) to (across(b) ?: return false)
         if (first === second) return true
         return coincident(first, second, Tolerance(within, SMOOTH)) &&
-            (first.normalAt(a.edge.midpoint) dot second.normalAt(b.edge.midpoint)) > 0.0
+            (first.normalAt(b.edge.midpoint) dot second.normalAt(b.edge.midpoint)) > 0.0
     }
 
     /**

@@ -101,7 +101,7 @@ internal class CornerSplits(
                 val past = if (bounded) peelBeyond(corner, three, rest, own) else 0.0
                 Triple(at, hits.all { it?.second == true }, past)
             } else {
-                null
+                stays(corner, three, rest)?.let { Triple(at, false, 0.0) }
             }
         }.sortedWith(
             compareBy<Triple<Int, Boolean, Double>> { if (it.third <= tolerance.linear) 0.0 else it.third }
@@ -129,22 +129,38 @@ internal class CornerSplits(
         return maxOf(ownPast, splitPast)
     }
 
+    /**
+     * Where the corner left goes when [three] already meet where [corner] stands, as two fillets and the face both run
+     * along do once the ball between them has closed: the [rest], with the faces either side of the middle one, meet
+     * elsewhere, and it is they that leave. Null where [three] do not meet there or the rest do not meet apart from it.
+     */
+    private fun stays(corner: Vertex, three: List<Face>, rest: List<Face>): Vec3? {
+        if (rest.size != SPLIT - 2) return null
+        val here = tried { placed(corner, three, rest.first()) }?.first
+        if (here == null || here.distanceTo(corner.position) > tolerance.linear) return null
+        return tried { placed(corner, listOf(three[2], rest[0], rest[1]), three[0]) }?.first
+            ?.takeIf { it.distanceTo(corner.position) > tolerance.linear }
+    }
+
     private fun peelAt(round: List<Face>, at: Int): Pair<List<Face>, List<Face>> =
         round.indices.map { round[(at + it) % round.size] }.let { it.take(CORNER) to it.drop(CORNER) }
 
     private fun peel(corner: Vertex, round: List<Face>) {
         val (three, rest) = peelAt(round, peeled[corner] ?: 0)
         val (a, b, c) = three
-        val found = tried { placed(corner, three, rest.first()) }?.first ?: refuse(corner)
+        // Where the three already meet at the corner it is the rest that leave it, for where they meet ([stays]).
+        val left = stays(corner, three, rest)
+        val found = left ?: tried { placed(corner, three, rest.first()) }?.first ?: refuse(corner)
         val one = Vertex(found)
-        edgesAt(corner).filter { b in facesOf.getValue(it) }.forEach { endsAt[it to corner] = one }
+        edgesAt(corner).filter { (b in facesOf.getValue(it)) == (left == null) }.forEach { endsAt[it to corner] = one }
         val chord = found - corner.position
         val made = Edge(Line(corner.position, chord.normalized()), 0.0, chord.length, corner, one)
         between += made
         listOf(a, c).forEach { face ->
             val coming = face.loops.flatMap { it.coedges }.first { it.endVertex === corner }
-            // Coming in beside B it arrives at the new corner, and the new edge takes it back to the one left.
-            after[coming] = Coedge(made, b !in facesOf.getValue(coming.edge))
+            // Coming in beside B it arrives at the new corner, and the new edge takes it back to the one left; where
+            // it is the rest that leave, the other way about.
+            after[coming] = Coedge(made, (b !in facesOf.getValue(coming.edge)) == (left == null))
         }
     }
 

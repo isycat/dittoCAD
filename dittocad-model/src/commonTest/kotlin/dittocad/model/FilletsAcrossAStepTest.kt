@@ -12,7 +12,6 @@ import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Evaluator
 import kotlin.math.abs
-import kotlin.math.hypot
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -39,12 +38,46 @@ class FilletsAcrossAStepTest {
         evaluation.solids.values.single()
     }
 
-    /** The shoulder's two circles, the wider first, each by the faces it lies between. */
-    private val edges: List<EdgeReference> = solid(shaft).let { body ->
+    /** The two circles of [part]'s shoulder, the wider first, each by the faces it lies between. */
+    private fun shoulder(part: Part): List<EdgeReference> = solid(part).let { body ->
         body.edges.filter { it.isClosed && abs(it.midpoint.z - STEP) < 1e-9 }
-            .sortedByDescending { edge -> edge.midpoint.let { hypot(it.x, it.y) } }
+            .sortedByDescending { edge -> edge.bounds.maxX - edge.bounds.minX }
             .map { edge -> body.facesOn(edge).map { FaceReference(it.name.value) } }
             .map { (a, b) -> EdgeReference(a, b) }
+    }
+
+    private val edges: List<EdgeReference> = shoulder(shaft)
+
+    // The thin shaft stands half a millimetre off the wide one's middle: the shoulder is 0.95 to 1.95 wide.
+    private val aside = Part().adding("wide", ExtrudeFeature(ProfileDefinition.Circle("5 mm"), "20 mm")).first
+        .adding("thin", thin.copy(origin = listOf("0.5 mm", "0 mm", "20 mm"))).first
+
+    @Test
+    fun filletsOfTheirOwnOnEitherEdgeOfAnOffCentreShoulderAreMadeAsOne() {
+        val circles = shoulder(aside)
+        // Of 0.6 the rounds run together where the shoulder is narrow only, and what is left of it lies between them.
+        listOf("1 mm" to "1 mm", "4 mm" to "4 mm", "2 mm" to "1 mm", "0.6 mm" to "0.6 mm").forEach { (round, fill) ->
+            val radii = listOf(round, fill)
+            val faces = if (round == "0.6 mm") 8 else 7
+            val volumes = listOf(listOf(0, 1), listOf(1, 0)).map { order ->
+                val part = order.fold(aside) { part, index ->
+                    part.adding("fillet $index", BlendFeature(listOf(circles[index]), radii[index])).first
+                }
+                val body = solid(part)
+                assertEquals(emptyList(), BodyCheck.findings(body), "$round $fill $order: a sound solid")
+                assertEquals(
+                    faces,
+                    body.faces.size,
+                    "$round $fill $order: two ends, two walls, three faces of the two rounds, and any shoulder left",
+                )
+                MassProperties.of(body).volume
+            }
+            assertEquals(volumes[0], volumes[1], 1e-9, "$round $fill: the same solid in either order")
+            if (round == fill) {
+                val one = solid(aside.adding("fillet", BlendFeature(circles, round)).first)
+                assertEquals(MassProperties.of(one).volume, volumes[0], 1e-9, "$round: as one fillet of both edges")
+            }
+        }
     }
 
     @Test

@@ -3,6 +3,7 @@ package dittocad.model.evaluation
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.construct.GrooveContact
 import dittocad.kernel.construct.InterruptedRim
+import dittocad.kernel.construct.MovedEdge
 import dittocad.kernel.construct.RaisedFloor
 import dittocad.kernel.construct.RefilledSlot
 import dittocad.kernel.construct.SectorSupport
@@ -12,6 +13,7 @@ import dittocad.kernel.construct.movedRims
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
@@ -25,7 +27,7 @@ import dittocad.model.document.FaceMoveFeature
 
 internal data class RimPaths(
     val continued: Map<FaceName, List<FaceName>> = emptyMap(),
-    val carried: Map<FaceName, List<Edge>> = emptyMap(),
+    val carried: Map<FaceName, List<MovedEdge>> = emptyMap(),
     val floor: RaisedFloor? = null,
     val slot: RefilledSlot? = null,
 )
@@ -44,6 +46,14 @@ internal data class ClosedRim(
         return definition.edges.singleOrNull()?.takeIf { it.near == null }?.let(::wall)
     }
 
+    /** Every edge of the fillet [definition] with the face beside the closed face there, none where one of them is elsewhere. */
+    private fun filletWalls(id: BodyId, definition: BlendFeature): List<Pair<EdgeReference, FaceName>>? {
+        if (definition.shape != BlendShape.FILLET || definition.forks.isNotEmpty() || definition.tangentFromOldFile) return null
+        if (definition.along != null || !picked(id, definition)) return null
+        val sides = definition.edges.map { edge -> wall(edge)?.let { edge to it } }
+        return sides.filterNotNull().takeIf { it.isNotEmpty() && it.size == sides.size }
+    }
+
     fun rounded(body: Body, id: BodyId, definition: BlendFeature, name: String, radius: () -> Double): Body? {
         val wall = filletWall(id, definition) ?: return null
         return sector?.rounded(body, wall, radius(), name)
@@ -53,9 +63,16 @@ internal data class ClosedRim(
     }
 
     fun continuedOn(body: Body, id: BodyId, definition: BlendFeature): List<Edge>? {
-        val side = filletWall(id, definition) ?: return null
-        return paths.carried[side]?.takeIf { edges -> edges.all { body.facesOn(it).size == 2 } }
-            ?: between(body, side)
+        val sides = filletWalls(id, definition) ?: return null
+        val each = sides.map { (edge, side) -> carriedTo(body, edge, side) ?: between(body, side).takeIf { edge.near == null } }
+        return each.filterNotNull().takeIf { it.size == each.size }?.flatten()?.distinct()
+    }
+
+    /** Where a move carried the edges [reference] names beside [side]: all of them, or the one that lay nearest its point. */
+    private fun carriedTo(body: Body, reference: EdgeReference, side: FaceName): List<Edge>? {
+        val moved = paths.carried[side]?.takeIf { edges -> edges.all { body.facesOn(it.top).size == 2 } } ?: return null
+        val named = reference.near?.let { (x, y, z) -> listOf(moved.minBy { it.foot.distanceTo(Vec3(x, y, z)) }) } ?: moved
+        return named.map { it.top }
     }
 
     private fun between(body: Body, side: FaceName): List<Edge>? {
@@ -169,7 +186,7 @@ private fun Volume.carriedAlong(
 ): Volume {
     val surviving = solid.facesAnswering(picked.name).filter { it !== picked }
     if (surviving.isEmpty()) return this
-    val paths = LinkedHashMap<FaceName, List<Edge>>()
+    val paths = LinkedHashMap<FaceName, List<MovedEdge>>()
     for (now in surviving) {
         for ((wall, edges) in movedRims(before, solid, picked, now)) {
             paths[wall] = (paths[wall].orEmpty() + edges).distinct()
@@ -183,7 +200,7 @@ private fun Volume.carriedAlong(
             surviving.flatMap { now -> Blends.edgesBetween(solid, now.name, after) }
         }.distinct()
         if (edges.isNotEmpty()) {
-            paths[wall.name] = edges
+            paths[wall.name] = edges.map { MovedEdge(it, it) }
         } else {
             goneWalls += wall.name
         }

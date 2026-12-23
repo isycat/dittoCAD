@@ -43,9 +43,10 @@ internal object Wedges {
         val chain = rounds.flatMap { it.chain }.toSet()
         val convex = convexOf(rounds)
         val balls = chain.mapNotNull { byName[it] }.filter { it.surface is Sphere }
-        val pieces = rounds.map { round -> prismOf(round, byName, balls.map { (it.surface as Sphere).frame.origin }) } +
+        val carried = CarriedRounds(body, tolerance)
+        val pieces = rounds.map { round -> prismOf(round, byName, balls.map { (it.surface as Sphere).frame.origin }, carried) } +
             balls.map { ballOf(it, rounds, byName, convex, tolerance) }
-        val crossing = if (convex) crossingHoles(body, rounds, null, tolerance) else emptyList()
+        val crossing = if (convex) crossingHoles(body, rounds, null, tolerance, carried) else emptyList()
         val wedge = pieces.map { piece -> crossing.fold(piece) { cut, hole -> Booleans.subtract(cut, hole, tolerance).orFail() } }
         val made = wedge.fold(body) { made, piece ->
             (if (convex) Booleans.union(made, piece, tolerance) else Booleans.subtract(made, piece, tolerance)).orFail()
@@ -53,8 +54,8 @@ internal object Wedges {
         val left = made.facesCalledAny(chain)
         if (left.isNotEmpty()) unsupported(rounds, "the fillet's faces ${left.joinToString { it.name.value }} were left after filling it")
         val ended = made.faces.map { face -> endOf(face, rounds, byName) ?: face }
-        val strays = ended.filter { it.name.value.startsWith(PREFIX) }
-        if (strays.isNotEmpty()) unsupported(rounds, "filling the fillet left faces of its own where the solid had none")
+        val strays = ended.any { it.name.value.startsWith(PREFIX) }
+        if (strays) unsupported(rounds, "filling the fillet left faces of its own where the solid had none")
         return Body(named(ended, body.faces.map { it.name }.filter { it !in chain }, emptyList()), null)
     }
 
@@ -67,7 +68,7 @@ internal object Wedges {
         val convex = convexOf(rounds)
         val chain = rounds.flatMap { it.chain }.toSet()
         val byName = sharp.faces.flatMap { face -> face.origins.map { it to face } }.toMap()
-        val holes = if (convex) emptyList() else crossingHoles(was, rounds, radius, tolerance)
+        val holes = if (convex) emptyList() else crossingHoles(was, rounds, radius, tolerance, null)
         // Run on past the whole wedge, whose sides stand a radius from the edge, so no end of them lies on one of its faces.
         val bosses = if (convex) crossingBosses(was, rounds, radius * BOSS_REACH, tolerance) else emptyList()
         val wasByName = was.faces.associateBy { it.name }
@@ -299,14 +300,12 @@ internal object Wedges {
     private fun convexOf(rounds: List<Round>): Boolean = rounds.map { it.arc.convex }.distinct().singleOrNull()
         ?: unsupported(rounds, "a chain of fillets both round an outside edge and fill an inside corner")
 
-    private fun prismOf(round: Round, byName: Map<FaceName, Face>, balls: List<Vec3>): Body {
+    private fun prismOf(round: Round, byName: Map<FaceName, Face>, balls: List<Vec3>, carried: CarriedRounds): Body {
         val face = byName.getValue(round.face)
         (face.surface as? Torus)?.let { return ringOf(round, it, byName) }
         val (n1, n2) = sectionOf(round, byName)
         val axis = (face.surface as Cylinder).frame
         val along = face.edges.flatMap(::samples).map { (it - axis.origin) dot axis.z }
-        // Into the cube of each ball it ends at, so the two overlap and no face is left between them.
-        val ends = balls.map { (it - axis.origin) dot axis.z }
         val far = farOf(face, axis, n1, n2)
         val r = signOf(round.arc.convex) * round.radius
         // A full round's flat end runs on along its axis as far as a face slanting across its end leaves it short.
@@ -324,10 +323,12 @@ internal object Wedges {
         val low = reaching(along.min())
         val high = reaching(along.max())
         val runOn = { at: Double, way: Vec3, them: List<Face> -> runOn(axis.origin + axis.z * at, way, section, them) }
-        val from =
-            along.min() - if (ends.any { abs(it - along.min()) <= ON * round.radius }) round.radius else runOn(along.min(), -axis.z, low)
-        val to =
-            along.max() + if (ends.any { abs(it - along.max()) <= ON * round.radius }) round.radius else runOn(along.max(), axis.z, high)
+        // Under a face that carries the fillet on past an end and stays, as far along the axis as that face reaches.
+        val under = if (far == null) carried.past(round, face, axis, along.min()..along.max()) else 0.0 to 0.0
+        // Into the cube of each ball it ends at, so the two overlap and no face is left between them.
+        val onBall = { end: Double -> balls.any { abs(((it - axis.origin) dot axis.z) - end) <= ON * round.radius } }
+        val from = along.min() - if (onBall(along.min())) round.radius else maxOf(runOn(along.min(), -axis.z, low), under.first)
+        val to = along.max() + if (onBall(along.max())) round.radius else maxOf(runOn(along.max(), axis.z, high), under.second)
         val span = Span(axis.origin + axis.z * from, axis.z, to - from)
         val whole = trims.fold(prism(span, n1 to n2, r, round.face, far)) { piece, trim ->
             // A trim may take the whole of it: the round then filled nothing.
@@ -742,8 +743,8 @@ internal object Wedges {
      * wedge that fills an outside fillet is cut through by them again, and the material put back in an inside corner. A
      * flat face there ends the fillet, as its prism ends.
      */
-    private fun crossingHoles(body: Body, rounds: List<Round>, past: Double?, tolerance: Tolerance): List<Body> =
-        crossing(body, rounds).filter { (_, hole) -> hole }.map { (face, _) ->
+    private fun crossingHoles(body: Body, rounds: List<Round>, past: Double?, tolerance: Tolerance, carried: CarriedRounds?): List<Body> =
+        crossing(body, rounds, carried = carried).filter { (_, hole) -> hole }.map { (face, _) ->
             solidAlong(face, past ?: (body.bounds.let { (it.max - it.min).length } * 2), HOLE, tolerance)
         }
 
@@ -773,6 +774,7 @@ internal object Wedges {
         body: Body,
         rounds: List<Round>,
         strict: Boolean = true,
+        carried: CarriedRounds? = null,
         beside: (Edge) -> List<Face> = { body.facesOf[it].orEmpty() },
     ): List<Pair<Face, Boolean>> {
         val chain = rounds.flatMap { it.chain }.toSet()
@@ -786,7 +788,7 @@ internal object Wedges {
             face.loops.flatMap { it.coedges }.filter { it.edge !in rails }.flatMap { use ->
                 beside(use.edge).filter { wall ->
                     wall.name !in chain && wall.name !in rounded && wall.surface !is Plane &&
-                        !endsAlong(face, wall) && !capsRound(face, wall, use)
+                        !endsAlong(face, wall) && !capsRound(face, wall, use) && carried?.on(use.edge, face, wall) != true
                 }
             }
         }.distinct().mapNotNull { face ->
@@ -895,7 +897,7 @@ internal object Wedges {
         ).orFail()
     }
 
-    private fun samples(edge: Edge): List<Vec3> = (0..SAMPLES).map { edge.curve.point(edge.start + (edge.end - edge.start) * it / SAMPLES) }
+    fun samples(edge: Edge): List<Vec3> = (0..SAMPLES).map { edge.curve.point(edge.start + (edge.end - edge.start) * it / SAMPLES) }
 
     private fun unsupported(rounds: List<Round>, what: String): Nothing = fail(
         FailureKind.UNSUPPORTED_GEOMETRY,

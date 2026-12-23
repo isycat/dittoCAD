@@ -39,12 +39,14 @@ internal class DraftShapes(
     // As near as the body's own edges lie to their faces counts as on a surface, and as smooth.
     private val fit = tolerance.over(body)
     private val within = fit.linear
-    private val own: List<Surface> = body.faces.map { it.surface }.distinct()
-    private val sloped: List<Surface> = (faces + body.roundsCarried(faces, neutral.z, tolerance)).let { drafted ->
-        val move = DraftMove(drafted, angle, neutral, tolerance)
-        body.faces.filter { it.name in drafted }.mapNotNull { runCatching { move.surfaceOf(it) }.getOrNull() }
+    private val own: Set<Surface> = body.faces.mapTo(LinkedHashSet()) { it.surface }
+    private val sloped: List<Surface> by lazy {
+        (faces + body.roundsCarried(faces, neutral.z, tolerance)).let { drafted ->
+            val move = DraftMove(drafted, angle, neutral, tolerance)
+            body.faces.filter { it.name in drafted }.mapNotNull { runCatching { move.surfaceOf(it) }.getOrNull() }
+        }
     }
-    private val radii: List<Double> = own.mapNotNull { (it as? Cylinder)?.radius ?: (it as? Torus)?.minor }.distinct()
+    private val radii: List<Double> by lazy { own.mapNotNull { (it as? Cylinder)?.radius ?: (it as? Torus)?.minor }.distinct() }
 
     // Whether every drafted face meets every face beside it at a real edge: none runs smoothly into its neighbour.
     private val sharp: Boolean by lazy {
@@ -70,6 +72,8 @@ internal class DraftShapes(
 
     /** Whether [face] lies on a surface the draft has to give. */
     private fun given(face: Face): Boolean {
+        // A face the draft left on its own surface is asked nothing more: only what the draft made or moved is looked at.
+        if (face.surface in own) return true
         val points = face.interiorPoints().ifEmpty { return true }
         val round = (face.surface as? Cylinder)?.radius ?: (face.surface as? Torus)?.minor
         if (step(face) || (round != null && radii.any { abs(it - round) <= within })) return true

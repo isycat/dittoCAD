@@ -135,7 +135,16 @@ class HeldBlendsFollowedTest {
         val narrow = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "7 mm"), "20 mm")).first
         val ends = listOf(EdgeReference(sides[0], sides[1]), EdgeReference(sides[1], sides[2]))
         val rounded = narrow.adding("ends", BlendFeature(ends, "3 mm")).first
-        val read = opened(rounded.adding("rim", BlendFeature(emptyList(), "1 mm", faces = listOf(top))).first)
+        val each = opened(rounded.adding("rim", BlendFeature(emptyList(), "1 mm", faces = listOf(top))).first)
+        // The file's two rounds run on into no other, so each is read as a row of its own; here one row holds both, as
+        // a person's Fillet on both edges does.
+        val (first, second) = each.features.filter { (it.definition as? BlendFeature)?.size == "3 mm" }
+        val both = (first.definition as BlendFeature).edges + (second.definition as BlendFeature).edges
+        val read = each.copy(
+            features = each.features.filter { it.id != second.id }.map {
+                if (it.id == first.id) it.copy(definition = (it.definition as BlendFeature).copy(edges = both)) else it
+            },
+        )
         val row = read.features.single { (it.definition as? BlendFeature)?.size == "3 mm" }
         val before = evaluated(read).solids.values.single()
 

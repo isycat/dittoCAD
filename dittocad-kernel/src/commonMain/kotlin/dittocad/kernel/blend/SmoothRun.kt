@@ -16,6 +16,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Vertex
 import kotlin.math.abs
 
@@ -58,6 +59,14 @@ internal class SmoothRun(
     private fun reaches(curve: Curve, p: Vec3) = curve.point(curve.parameter(p)).distanceTo(p) <= near
 
     /**
+     * Whether [curve], a contact of one of two fillets, passes [p], where the other's ball touches. Faces a file laid
+     * to run on into each other at the vertex part a little along `g`, so the two balls' contacts pass each other
+     * there by less than can be kept or shown ([LOOSEST_FIT]): the fillets are one run all the same, and the joint's
+     * vertices lie that loosely on them ([Joint.loose]).
+     */
+    private fun rollsBy(curve: Curve, p: Vec3) = curve.point(curve.parameter(p)).distanceTo(p) <= maxOf(near, LOOSEST_FIT)
+
+    /**
      * How nearly a contact must cross `g` to meet it there: as nearly as the contacts must meet each other. The two run
      * along `g`'s faces as a file put them, which are tangent only as nearly as its edges lie on them (report 405).
      */
@@ -76,14 +85,14 @@ internal class SmoothRun(
     }
 
     private fun rolledThrough(): Joint? {
-        val onSide = tried { crossingNear(a.contactOn(x), g.curve, at, meeting) }?.takeIf { reaches(b.contactOn(y), it) } ?: return null
+        val onSide = tried { crossingNear(a.contactOn(x), g.curve, at, meeting) }?.takeIf { rollsBy(b.contactOn(y), it) } ?: return null
         // The ball touches `x` there from one side or the other: from the side its contact on `s` is the blends' own.
         val (centre, onS) = listOf(1.0, -1.0).firstNotNullOfOrNull { way ->
             val centre = onSide + x.normalAt(onSide) * (a.size * way)
             // Past a side of a file's face the foot lies on the face carried on, as its signed distance has it.
             val foot = centre - s.surface.gradient(centre) * s.surface.signedDistance(centre)
             val touches = abs(centre.distanceTo(foot) - a.size) <= near
-            (centre to foot).takeIf { touches && reaches(a.contactOn(s), foot) && reaches(b.contactOn(s), foot) }
+            (centre to foot).takeIf { touches && rollsBy(a.contactOn(s), foot) && rollsBy(b.contactOn(s), foot) }
         } ?: return null
         val axis = ((onS - centre) cross (onSide - centre)).normalized()
         val (from, to) = Vertex(onS) to Vertex(onSide)

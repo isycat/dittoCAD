@@ -8,11 +8,15 @@ import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.construct.WallRun
+import dittocad.kernel.construct.coveredFlank
 import dittocad.kernel.construct.hollowUnderTeeth
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import kotlin.math.PI
 import kotlin.math.cos
@@ -49,6 +53,36 @@ class TurnedWallsTest {
             assertEquals(2, result.shells.size)
             assertEquals(body.faces.size + 3, result.faces.size)
             assertNear(body.properties.volume - PI * 2.5 * 2.5 * 3.0, checkedProperties(result).volume)
+        }
+    }
+
+    private fun flank(body: Body) = body.faces.first { face ->
+        face.surface is Plane && face.edges.size == 4 && face.edges.all { it.curve is Line }
+    }
+
+    @Test
+    fun aCoveredFlankLeavesTheSameHollowAsTheRoot() {
+        val body = toothed(96)
+        val pick = flank(body)
+        val result = Shells.shell(body, 0.5, setOf(pick.name), "hollow").orThrow()
+        assertEquals(2, result.shells.size)
+        assertEquals(body.faces.size + 3, result.faces.size)
+        assertNear(body.properties.volume - PI * 2.5 * 2.5 * 3.0, checkedProperties(result).volume)
+        assertNull(hollowUnderTeeth(body, pick.name, 0.2, "thin", tolerance))
+    }
+
+    @Test
+    fun onlyTheFlanksNeighboursTellWhetherTheWallCoversIt() {
+        val part = toothed(96)
+        val pick = flank(part)
+        for (count in listOf(10, 1000)) {
+            val others = List(count) { i ->
+                Solids.box(Vec3(1.0, 1.0, 1.0), "box$i", Frame.WORLD.copy(origin = Vec3(8.0 + 2.0 * i, 0.0, 0.0))).orThrow()
+            }
+            val group = Body(part.faces + others.flatMap { it.faces })
+            var seen = 0
+            assertNotNull(coveredFlank(pick, 0.5, tolerance) { group.facesBeside(it).also { seen++ } })
+            assertEquals(1, seen)
         }
     }
 

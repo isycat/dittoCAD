@@ -224,7 +224,7 @@ internal class Batch(layout: BatchLayout, val base: Int, culling: LineCulling?, 
     /** How many lines the frame drawn last drew, as each culled part counted them; every line of a part not culled. */
     suspend fun linesDrawn(): Int {
         var drawn = 0
-        for (part in parts) drawn += part.culler?.drawn() ?: part.count
+        for (part in parts.toList()) drawn += part.culler?.drawn() ?: part.count
         return drawn
     }
 

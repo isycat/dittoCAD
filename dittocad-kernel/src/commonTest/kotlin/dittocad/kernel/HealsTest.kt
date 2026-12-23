@@ -4,11 +4,14 @@ import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.Heals
+import dittocad.kernel.construct.Resurfacing
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.construct.Unrounding
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -17,6 +20,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -213,6 +217,22 @@ class HealsTest {
         assertNear(sharp.properties.volume, checkedProperties(left).volume, 1e-9, "the block sharp again:")
         assertEquals(sharp.faces.map { it.name }.toSet(), left.faces.map { it.name }.toSet())
     }
+
+    /** The ball alone closed up, its three fillets staying: they run on to the one point all three meet at. */
+    @Test
+    fun theBallAloneClosedUpLeavesItsFilletsMeetingAtOnePoint() {
+        val radius = 4.0
+        val rounded = Blends.fillet(plate, plate.edges.filter { it.touchesOrigin() }, radius, "edge").orThrow()
+        val ball = rounded.faces.single { it.surface is Sphere }
+        val closed = Resurfacing(rounded, Unrounding(setOf(ball.name), emptySet()), Tolerance.DEFAULT).result()
+        val gained = radius * radius * radius * (2.0 - sqrt(2.0) - PI / 6.0)
+        assertNear(checkedProperties(rounded).volume + gained, checkedProperties(closed).volume, 1e-9, "three crossing rounds")
+        val apex = radius - radius / sqrt(2.0)
+        val corner = closed.vertices.minBy { it.position.length }.position
+        assertTrue(corner.distanceTo(Vec3(apex, apex, apex)) < 1e-9, "at $corner")
+    }
+
+    private fun Edge.touchesOrigin(): Boolean = minOf(startVertex.position.length, endVertex.position.length) < 1e-9
 
     /**
      * A wall 2 thick with a block standing on it over [blocks] of its length, sharp, and with fillets of 1 round both

@@ -29,11 +29,14 @@ import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.FIT_MARGIN
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.locate
 import dittocad.numbers.Message
@@ -65,9 +68,19 @@ internal class Joint(
 
 /**
  * What a blend does past its own corner, at the vertex [at] an edge from that corner ends on: the edges it covers whole
- * are [gone], others there end at new [ends], and faces there follow the [links].
+ * are [gone], others there end at new [ends], and faces there follow the [links]. Where it runs on over more than one
+ * such edge, [onward] is what it does past the next.
  */
-internal class Past(val at: Vertex, val gone: Set<Edge>, val ends: Map<Edge, Vertex>, val links: Map<Face, List<Edge>>)
+internal class Past(
+    val at: Vertex,
+    val gone: Set<Edge>,
+    val ends: Map<Edge, Vertex>,
+    val links: Map<Face, List<Edge>>,
+    val onward: Past? = null,
+) {
+    /** This and every one past it, in the order the blend comes to them. */
+    val all: List<Past> get() = generateSequence(this, Past::onward).toList()
+}
 
 /** The share of an edge a stretch easing at one end may take where another eases at its other. */
 internal const val SHARED = 0.45
@@ -83,6 +96,8 @@ internal class Corners(
     internal val fit: Tolerance = tolerance,
     /** The faces' turns at any vertex of the body. */
     internal val turnsAt: (Vertex) -> List<Turn> = { emptyList() },
+    /** How far an edge of the body may lie off its faces, as a file laid it ([looselyLaid]): nothing for one that lies on them. */
+    internal val stray: (Edge) -> Double = { 0.0 },
 ) {
     fun joint(vertex: Vertex, turns: List<Turn>): Joint {
         val edges = turns.flatMap { listOf(it.arriving.edge, it.leaving.edge) }.distinct()
@@ -290,7 +305,9 @@ internal class Corners(
             outcomeOf { listOf(x to onX, y to onY).map { (face, edge) -> Vertex(reachOn(face, edge, z, vertex, sweep)) } }
         val (endX, endY) = when (reached) {
             is Outcome.Done -> reached.value
-            is Outcome.Failed -> return faded(vertex, turns, edges, faces) ?: overShortEdge(vertex, sweep.ending, turns, faces)
+            is Outcome.Failed -> return runOut(vertex, sweep.ending, turns, z)
+                ?: faded(vertex, turns, edges, faces)
+                ?: overShortEdge(vertex, sweep.ending, turns, faces)
                 ?: stoppedEnd(vertex, sweep.ending, z, onX, onY)
                 ?: throw FailureException(reached.failure)
         }
@@ -772,7 +789,7 @@ internal class Corners(
      * it, the crease is why: a file's faces that meet at a turn a ball cannot roll across are never taken as smooth.
      */
     private fun mitred(vertex: Vertex, a: Ending, b: Ending, between: (Face, Face) -> Edge): Joint? =
-        when (val made = outcomeOf { TouchingMitre(vertex, a, b, between, tolerance).joint() }) {
+        when (val made = outcomeOf { TouchingMitre(vertex, a, b, between, tolerance, stray).joint() }) {
             is Outcome.Done -> made.value
             is Outcome.Failed -> {
                 val crease = acrossFrom(vertex, a, b, between)?.crease() ?: throw FailureException(made.failure)
@@ -985,3 +1002,11 @@ private fun offAxis(point: Vec3, line: Line): Double {
     val offset = point - line.origin
     return (offset - line.direction * (offset dot line.direction)).length
 }
+
+/**
+ * How far [edge] of [body] may lie off the faces it bounds, as a file laid it, a few points of it gauged ([FIT_MARGIN]):
+ * a blend's contact on one of those faces meets the edge as nearly. Nothing for an edge that lies on its faces, or one
+ * beyond [LOOSEST_FIT], which is no edge of them to meet.
+ */
+internal fun looselyLaid(body: Body, edge: Edge): Double =
+    (body.looseness[edge] ?: 0.0).let { stray -> if (stray <= LOOSEST_FIT) stray * FIT_MARGIN else 0.0 }

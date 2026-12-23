@@ -36,6 +36,10 @@ internal object RingRounds {
     fun removed(body: Body, closing: Set<FaceName>, rounds: List<Round>, tolerance: Tolerance): Body? {
         val fillets = body.facesCalledAny(closing).toSet()
         if (fillets.isEmpty()) return null
+        return removeRolledRim(body, closing, rounds, tolerance) ?: removedNetwork(body, fillets, rounds, tolerance)
+    }
+
+    private fun removedNetwork(body: Body, fillets: Set<Face>, rounds: List<Round>, tolerance: Tolerance): Body? {
         val made = Network(body, fillets, rounds.associate { it.face to it.sides }, tolerance).faces() ?: return null
         val taken = carriedBody(body, made + fillets.associateWith { emptyList() }, emptyList())
         return taken.takeIf { BodyCheck.soundSince(it, listOf(body), tolerance) }

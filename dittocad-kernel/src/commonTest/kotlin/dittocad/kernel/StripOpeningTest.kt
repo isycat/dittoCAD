@@ -62,11 +62,26 @@ class StripOpeningTest {
     @Test
     fun wallsThatMeetAtTheMouthCannotLeaveAnOpening() {
         val (body, strip) = bevel()
-        for (t in listOf(0.5, 0.75)) {
-            val failure = assertIs<Outcome.Failed>(Shells.shell(body, t, setOf(strip.name), "s")).failure
-            assertEquals(FailureKind.INVALID_INPUT, failure.kind)
-            assertTrue(failure.faces.containsAll(listOf(strip.name, top, front)))
-        }
+        val failure = assertIs<Outcome.Failed>(Shells.shell(body, 0.5, setOf(strip.name), "s")).failure
+        assertEquals(FailureKind.INVALID_INPUT, failure.kind)
+        assertTrue(failure.faces.containsAll(listOf(strip.name, top, front)))
+    }
+
+    @Test
+    fun wallsThatCrossInsideThePartKeepTheOutsideAndMeetAtASharpCorner() {
+        val (body, strip) = bevel()
+        val t = 0.75
+        val closed = checkedProperties(Shells.shell(body, t, emptySet(), "s").orThrow()).volume
+        val made = Shells.shell(body, t, setOf(strip.name), "s").orThrow()
+        val depth = (2 * t - 1) / sqrt(2.0)
+        val height = t - depth
+        val center = strip.bounds.center
+        val normal = strip.normalAt(center)
+        assertNear(closed - 36 * height * height, checkedProperties(made).volume)
+        assertEquals(2, made.shells.size)
+        assertEquals(Containment.BOUNDARY, made.locate(center, fit))
+        assertEquals(Containment.INSIDE, made.locate(center - normal * (depth / 2), fit))
+        assertEquals(Containment.OUTSIDE, made.locate(center - normal * (depth + height / 2), fit))
     }
 
     @Test
@@ -100,26 +115,32 @@ class StripOpeningTest {
         for (count in listOf(10, 1000)) {
             val distant = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (50.0 + it * 2.0), "box$it").faces }
             val body = Body(part.faces + distant)
-            var seen = 0
-            assertNotNull(
-                StripOpening.between(strip, 0.2, fit) {
-                    seen++
-                    body.facesOn(it)
-                },
-            )
-            assertEquals(4, seen)
-            val cone = part.faces.first { it.surface is Cone }
-            var read = 0
-            var asked = false
-            TurnedOpening(body, 0.2, fit) {
-                read++
-                body.facesOn(it)
-            }.opened(cone.name, "s") {
-                asked = true
-                null
+            for (thickness in listOf(0.2, 0.75)) {
+                checkSection(part, strip, body, thickness)
             }
-            assertTrue(asked)
-            assertEquals(4, read)
         }
+    }
+
+    private fun checkSection(part: Body, strip: Face, body: Body, thickness: Double) {
+        var seen = 0
+        assertNotNull(
+            StripOpening.between(strip, thickness, fit) {
+                seen++
+                body.facesOn(it)
+            },
+        )
+        assertEquals(4, seen)
+        val cone = part.faces.first { it.surface is Cone }
+        var read = 0
+        var asked = false
+        TurnedOpening(body, thickness, fit) {
+            read++
+            body.facesOn(it)
+        }.opened(cone.name, "s") {
+            asked = true
+            null
+        }
+        assertTrue(asked)
+        assertEquals(4, read)
     }
 }

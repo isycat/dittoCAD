@@ -1776,7 +1776,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 blendedEdges(definition, id, volume.solid).isNotEmpty() || heldIn.of(volume.solid).isNotEmpty() ||
                     volume.closed?.appliesTo(volume.solid, id, definition) == true
             }
-            return rimBlend(standing, definition, sizeAt) ?: blendEdges(standing, definition, heldIn, sizeAt)
+            return rimBlend(standing, definition, sizeAt) ?: blendEdges(standing, definition, heldIn, sizeAt).withRuns(heldIn)
         }
 
         private fun blendEdges(
@@ -1820,7 +1820,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                     held.standingAs(standing),
                     heldFaces,
                     filed.values.any { it.isNotEmpty() } || (held.isEmpty() && heldIn.heldOnAnyFile()),
-                )
+                ) { bodies.movedAway(run.part, definition) }
             }
             val results = blending.keys.associateWith { id ->
                 val body = on.getValue(id)
@@ -3005,21 +3005,29 @@ private fun notResized(definition: BlendFeature) = FeatureFailure(
     ),
 )
 
+/** This, telling the run of each fillet [held] holds of a file's solid, where it holds any. */
+private fun Computed.withRuns(held: HeldBlends): Computed {
+    val done = (outcome as? FeatureOutcome.Done)?.takeIf { it.held.isNotEmpty() } ?: return this
+    return Computed(bodies, removed, done.copy(runs = held.runs()))
+}
+
 /**
  * What blend row [definition] makes with no edge left to make: the file's blends it holds as they stand ([held]); nothing
  * where it holds none but its edges lie on a file's solid ([filed]), as a delete of the solid's faces took them off and
- * the row holds them and makes them no more; else it fails, none of its edges being there.
+ * the row holds them and makes them no more; else it fails, none of its edges being there, saying which face's move took
+ * them away where one did ([movedAway]).
  */
 private fun unblended(
     definition: BlendFeature,
     held: Map<BodyId, Volume>,
     heldFaces: Map<FaceName, Pair<FaceName, FaceName>>,
     filed: Boolean,
+    movedAway: () -> Problem?,
 ): Computed = when {
     held.isNotEmpty() -> Computed(held, emptyList(), FeatureOutcome.Done(modified = held.keys.toList(), held = heldFaces))
     filed -> NOTHING_MADE
     else -> throw FeatureFailure(
-        Problem(
+        movedAway() ?: Problem(
             "none of the edges it ${definition.shape.word}s is there",
             remedy = "pick edges the part has, or restore the elements that made their faces",
         ),

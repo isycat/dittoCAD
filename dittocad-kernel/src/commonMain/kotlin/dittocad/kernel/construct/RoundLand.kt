@@ -21,9 +21,14 @@ import dittocad.kernel.topology.over
 import kotlin.math.abs
 
 // A cylindrical strip between notches ends at the intersection of its flanks or at their two roots.
-internal class RoundLand(private val body: Body, asked: Tolerance, private val neighbours: (Edge) -> List<Face> = body::facesOn) {
+internal class RoundLand(private val body: Body, asked: Tolerance, private val found: (Edge) -> List<Face> = body::facesOn) {
     private val tolerance = asked.over(body)
     private val borders = RoundBorders(tolerance)
+
+    /** The faces on each edge looked up so far: the slot and the strip ask about the same edges. */
+    private val known = LinkedHashMap<Edge, List<Face>>()
+
+    private fun neighbours(edge: Edge): List<Face> = known.getOrPut(edge) { found(edge) }
 
     fun moved(name: FaceName, distance: Double): Body? {
         val land = body.faceCalled(name) ?: return null
@@ -32,8 +37,9 @@ internal class RoundLand(private val body: Body, asked: Tolerance, private val n
         if (!land.forward || !distance.isFinite() || abs(distance) <= tolerance.linear) return null
         val radius = cylinder.radius + distance
         if (radius <= tolerance.linear) return null
-        val result = outcomeOf { Strip(land, cylinder, uses, radius).made() }.orNull() ?: return null
-        return result.takeIf { BodyCheck.soundSince(it, listOf(body), tolerance) }
+        val slot = outcomeOf { ShaftSlot(body, land, tolerance, ::neighbours).moved(distance) }.orNull()
+        return slot ?: outcomeOf { Strip(land, cylinder, uses, radius).made() }.orNull()
+            ?.takeIf { BodyCheck.soundSince(it, listOf(body), tolerance) }
     }
 
     private fun across(face: Face, edge: Edge) = neighbours(edge).singleOrNull { it !== face }

@@ -13,8 +13,10 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Containment
+import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
@@ -36,6 +38,69 @@ internal class RoundOpening(
         val slot = open.singleOrNull()?.let { body.facesCalled(it).singleOrNull() } ?: return null
         if (!suitable(slot)) return null
         return outcomeOf { through(slot, name) }.orNull()
+    }
+
+    class Passage(val core: Body, val tool: Body, val opens: (Body) -> Boolean)
+
+    // A convex end folds into its cap while the concave end keeps its tangency circle.
+    fun betweenEnds(slot: Face, name: String, hollow: () -> Body?): Passage? {
+        val side = slot.surface as? Cylinder ?: return null
+        if (!slot.forward || slot.loops.size != 1) return null
+        if (side.radius <= wall + tolerance.linear) return null
+        val ends = ends(slot, side) ?: return null
+        val core = hollow() ?: return null
+        val floor = core.facesMeeting(slot.bounds, wall + tolerance.linear).singleOrNull { face ->
+            face.forward && face.surface is Cylinder && ends.match(face)
+        } ?: return null
+        val tool = opening(floor, slot, name, tolerance) ?: return null
+        return Passage(core, tool) { opens(it, floor, slot, tolerance) }
+    }
+
+    private inner class Ends(val first: Edge, val last: Edge, val inset: Vec3) {
+        fun match(face: Face) = follows(face, first, inset) && follows(face, last, Vec3.ZERO)
+    }
+
+    private fun ends(slot: Face, side: Cylinder): Ends? {
+        val around = neighbours(slot)
+        val (rounds, planes) = around.partition { it.surface is Torus }
+        val flat = planes.size == 2 && planes.all { it.surface is Plane }
+        if (!flat || around.size != slot.edges.size || rounds.size != 2) return null
+        val roll = rounds.singleOrNull { it.forward } ?: return null
+        val cove = rounds.single { !it.forward }
+        val shift = wall - (roll.surface as Torus).minor
+        return if (shift <= tolerance.linear) null else inset(slot, side, roll, cove, shift)
+    }
+
+    private fun inset(slot: Face, side: Cylinder, roll: Face, cove: Face, shift: Double): Ends? {
+        val first = contact(slot, side, roll) ?: return null
+        val last = contact(slot, side, cove) ?: return null
+        val along = (last.midpoint - first.midpoint) dot side.frame.z
+        val inset = side.frame.z * if (along > 0) shift else -shift
+        return Ends(first, last, inset).takeIf { abs(along) > shift + tolerance.linear }
+    }
+
+    private fun contact(slot: Face, side: Cylinder, end: Face): Edge? {
+        val edge = slot.edges.singleOrNull { it in end.edges } ?: return null
+        val arc = edge.curve as? Circle ?: return null
+        val round = end.surface as Torus
+        val centred = listOf(arc.frame, round.frame).all {
+            (it.z cross side.frame.z).length <= tolerance.angular && side.frame.offAxis(it.origin) <= tolerance.linear
+        }
+        val point = edge.midpoint
+        val smooth = slot.normalAt(point).distanceTo(end.normalAt(point)) <= tolerance.angular
+        return edge.takeIf { centred && smooth && arc.frame.origin.distanceTo(round.frame.origin) <= tolerance.linear }
+    }
+
+    private fun follows(floor: Face, rim: Edge, inset: Vec3): Boolean {
+        val start = rim.curve as Circle
+        val target = start.frame.origin + inset
+        val at = rim.midpoint + inset - (rim.midpoint - start.frame.origin).normalized() * wall
+        return floor.edges.any { edge ->
+            val arc = edge.curve as? Circle ?: return@any false
+            val span = abs((edge.end - edge.start) - (rim.end - rim.start))
+            span <= tolerance.angular && arc.frame.origin.distanceTo(target) <= tolerance.linear &&
+                edge.midpoint.distanceTo(at) <= tolerance.linear
+        }
     }
 
     private fun suitable(slot: Face): Boolean {

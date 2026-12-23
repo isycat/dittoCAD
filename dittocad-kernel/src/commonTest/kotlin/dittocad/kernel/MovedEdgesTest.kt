@@ -40,7 +40,7 @@ class MovedEdgesTest {
         val moved = assertNotNull(raised.faceCalled(cap.name))
         val old = blank.faces.single { it.surface is Torus }
         val rim = MovedEdges(blank, raised).paths(cap, moved)
-        val edge = rim.getValue(old.name).single()
+        val edge = rim.getValue(old.name).single().top
         assertTrue(moved in raised.facesOn(edge))
         val rounded = Blends.fillet(raised, listOf(edge), fillet, "upper").orThrow()
         val major = radius - 2 * fillet

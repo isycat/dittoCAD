@@ -125,19 +125,6 @@ private fun Corners.closedUp(vertex: Vertex, ending: Ending): Joint? {
     }
 }
 
-/**
- * Whether [first] and [second] touch at [at], running on into each other without a crease, as nearly as a blend of
- * [size] on a solid of [fit] can tell: a fillet of their edge narrows to nothing there ([closedUp]).
- */
-internal fun touchingAt(first: Face, second: Face, at: Vec3, size: Double, fit: Tolerance): Boolean =
-    (first.normalAt(at) - second.normalAt(at)).length <= smoothWithin(size, fit)
-
-/**
- * How far apart two unit directions may lie and be one, for a blend of [size] on a solid of [fit]: a file's faces that
- * run on into each other do so only as nearly as it fits them, which turns them by up to the fit over the blend's size.
- */
-internal fun smoothWithin(size: Double, fit: Tolerance): Double = maxOf(SMOOTH, fit.linear / size)
-
 /** [cutEnd] where one face meets the blend's two. */
 private fun Corners.thirdFaceEnd(vertex: Vertex, ending: Ending, turns: List<Turn>, faces: List<Face>): Joint {
     if (faces.size != CORNER_FACES || turns.size != CORNER_FACES) {
@@ -152,18 +139,24 @@ private fun Corners.thirdFaceEnd(vertex: Vertex, ending: Ending, turns: List<Tur
     val smooth = smoothInto(z, vertex, ending, fit)
     if (smooth != null) requireNarrowerThanRound(vertex, ending, z, tolerance)
     val between = { a: Face, b: Face -> between(turns, a, b) }
-    val near = vertex.position
     // Where the face it runs on into does not cut it off, the blend runs out along the edge it runs on into, if it can,
     // else stops square to its edge.
     val other = smooth?.let { if (it === ending.first) ending.second else ending.first }
-    val past = smooth?.let {
+    val onward = smooth?.let {
         when (val found = outcomeOf { onwardPast(vertex, ending, checkNotNull(other), z, between(other, z)) }) {
-            is Outcome.Done -> found.value
+            is Outcome.Done -> it to found.value
             is Outcome.Failed -> return smoothFallback(vertex, ending, turns, faces, z)
                 ?: throw FailureException(found.failure)
         }
     }
-    val (across, ends) = endsOn(z, vertex, ending, smooth?.let { it to between(it, z) }, past)
+    return endedOn(vertex, ending, turns, z, onward)
+}
+
+/** [ending]'s joint where [z] cuts it off: where one of its faces runs on into [z], that face, and the way past [vertex], are [onward]. */
+private fun Corners.endedOn(vertex: Vertex, ending: Ending, turns: List<Turn>, z: Face, onward: Pair<Face, Pair<Vec3, Edge?>>?): Joint {
+    val between = { a: Face, b: Face -> between(turns, a, b) }
+    val near = vertex.position
+    val (across, ends) = endsOn(z, vertex, ending, onward?.first?.let { it to between(it, z) }, onward?.second)
     overCrease(vertex, ending, turns, z, ends)?.let { return it }
     val cap = along(
         across ?: capCurve(ending, z, ends.getValue(ending.first).position to ends.getValue(ending.second).position, tolerance),
@@ -180,7 +173,8 @@ private fun Corners.thirdFaceEnd(vertex: Vertex, ending: Ending, turns: List<Tur
 }
 
 private fun Corners.smoothFallback(vertex: Vertex, ending: Ending, turns: List<Turn>, faces: List<Face>, z: Face): Joint? =
-    faded(vertex, turns, edgesAt(turns), faces)
+    runOut(vertex, ending, turns, z)
+        ?: faded(vertex, turns, edgesAt(turns), faces)
         ?: grooveEnd(vertex, ending, turns, faces)
         ?: stoppedEnd(vertex, ending, z, between(turns, ending.first, z), between(turns, ending.second, z))
 
@@ -335,24 +329,6 @@ private fun Corners.creaseBeyond(vertex: Vertex, ending: Ending, turns: List<Tur
         ?.single { it !== f && it !== z } ?: return null
     return Crease(f, g, far, w, between(beyond, f, w), between(beyond, z, w))
 }
-
-/** Whether [at] lies on this edge's curve run on back past its end [vertex], the way the edge does not go. */
-internal fun Edge.runsBackTo(vertex: Vertex, at: Vec3, tolerance: Tolerance): Boolean {
-    val t = curve.parameter(at)
-    val back = if (vertex === startVertex) t < start else t > end
-    return back && curve.point(t).distanceTo(at) <= tolerance.linear
-}
-
-/** [edge]'s end other than [vertex]; null where both its ends are [vertex]. */
-private fun Edge.otherVertex(vertex: Vertex): Vertex? = when {
-    startVertex === vertex && endVertex !== vertex -> endVertex
-    endVertex === vertex && startVertex !== vertex -> startVertex
-    else -> null
-}
-
-/** The way out of [edge] at its end [at]. */
-private fun outward(edge: Edge, at: Vertex): Vec3 =
-    if (at === edge.endVertex) edge.curve.derivative(edge.end) else edge.curve.derivative(edge.start) * -1.0
 
 /**
  * A blend reaching a vertex where more faces meet than its own two and one more, as an upright's rounding reaching the
@@ -520,19 +496,6 @@ internal fun Corners.heldPair(vertex: Vertex, a: Ending, b: Ending, turns: List<
 /** The edges at the corner the [turns] go round. */
 private fun edgesAt(turns: List<Turn>): List<Edge> = turns.flatMap { listOf(it.arriving.edge, it.leaving.edge) }.distinct()
 
-/** The edge between faces [a] and [b] at the corner the [turns] go round. */
-private fun between(turns: List<Turn>, a: Face, b: Face): Edge =
-    turns.flatMap { listOf(it.arriving.edge, it.leaving.edge) }.distinct().single { edge ->
-        turns.count { (it.arriving.edge === edge || it.leaving.edge === edge) && (it.face === a || it.face === b) } == 2
-    }
-
-/**
- * The face of the blend's two that [z] runs on smoothly from at [vertex], as a wall into a corner's round: they touch and
- * do not cross, as nearly as a blend of the ending's size on a solid of [fit] can tell ([touchingAt]).
- */
-private fun smoothInto(z: Face, vertex: Vertex, ending: Ending, fit: Tolerance): Face? =
-    listOf(ending.first, ending.second).firstOrNull { touchingAt(it, z, vertex.position, ending.size, fit) }
-
 /**
  * The way the blend's contact on [other], its face that does not run on into [z], goes from [vertex] to where [z],
  * which the edge runs on smoothly along, cuts the blend off, with the edge it must end on there, if any: a round's whole
@@ -611,7 +574,7 @@ private fun beyond(face: Face, point: Vec3, tolerance: Tolerance): Boolean {
  * Where a blend's surface is cut by the face it ends on, between its contacts' [ends] there: a canal's across its circles,
  * since nothing is proven to cross it yet; others where the surfaces meet.
  */
-private fun capCurve(ending: Ending, cutter: Face, ends: Pair<Vec3, Vec3>, tolerance: Tolerance): Curve {
+internal fun capCurve(ending: Ending, cutter: Face, ends: Pair<Vec3, Vec3>, tolerance: Tolerance): Curve {
     val pipe = ending.surface as? Pipe
     return when {
         pipe != null && pipe.varies -> {
@@ -667,7 +630,7 @@ private fun shortOf(curve: Curve, surface: Surface, near: Vec3, size: Double, to
  * Where [curve] crosses [surface]: over a whole turn of a closed curve, half of it either way from [near] so that a
  * crossing at [near] never lies on the turn's own end, or within [size] times a reach of [near].
  */
-private fun crossings(curve: Curve, surface: Surface, near: Vec3, size: Double, tolerance: Tolerance): List<Vec3> {
+internal fun crossings(curve: Curve, surface: Surface, near: Vec3, size: Double, tolerance: Tolerance): List<Vec3> {
     val (from, to) = crossingSpan(curve, near, size)
     return curveSurfaceContact(curve, from, to, surface, tolerance).parameters.map(curve::point)
 }
@@ -732,25 +695,33 @@ private fun pipeFallback(surface: Surface, other: Surface, through: List<Vec3>, 
 
 /** Validated [SectionAcross] on [pipe] cut by [cutter] from [first] to [second], checked along its span and ends. */
 private fun pipeSection(pipe: Pipe, cutter: Surface, first: Vec3, second: Vec3, tolerance: Tolerance): SectionAcross? {
-    if (first.distanceTo(second) <= tolerance.linear) return null
     val uvFirst = pipe.parameters(first)
     val uvSecond = pipe.parameters(second)
     val sweep = wrapped(uvSecond.y - uvFirst.y, -PI, TWO_PI)
-    if (abs(sweep) <= tolerance.angular) return null
-    val curve = SectionAcross(pipe, cutter, (uvFirst.x + uvSecond.x) * 0.5, uvFirst.y, uvFirst.y + sweep)
+    if (first.distanceTo(second) <= tolerance.linear || abs(sweep) <= tolerance.angular) return null
+    // Round a closed path the two places may lie either side of its start: the short way between them is the section's.
+    val apart = (uvSecond.x - uvFirst.x).let { gap -> pipe.spine.period?.let { wrapped(gap, -it / 2, it) } ?: gap }
+    val curve = SectionAcross(pipe, cutter, uvFirst.x, uvFirst.y, uvFirst.y + sweep, uvFirst.x + apart)
     val steps = SECTION_REACH.toInt() * 2
-    val onBoth = (0..steps).all { step ->
-        val pt = outcomeOf { curve.point(step.toDouble() / steps) }.orNull() ?: return@all false
-        val du = pipe.derivatives(pipe.parameters(pt)).first
-        val grad = cutter.gradient(pt)
-        val transverse = du.length > tolerance.linear && grad.length > tolerance.linear &&
-            abs((grad / grad.length) dot (du / du.length)) > SMOOTH
-        transverse && abs(cutter.signedDistance(pt)) <= tolerance.linear && abs(pipe.signedDistance(pt)) <= tolerance.linear
+    val ways = (0..steps).map { step ->
+        outcomeOf { curve.point(step.toDouble() / steps) }.orNull()?.let { wayThrough(pipe, cutter, it, tolerance) }
     }
-    val matchesEnds = onBoth &&
-        curve.point(0.0).distanceTo(first) <= tolerance.linear &&
-        curve.point(1.0).distanceTo(second) <= tolerance.linear
-    return curve.takeIf { matchesEnds }
+    val oneWay = ways.all { it != null && it > SMOOTH } || ways.all { it != null && it < -SMOOTH }
+    return curve.takeIf {
+        oneWay && it.point(0.0).distanceTo(first) <= tolerance.linear && it.point(1.0).distanceTo(second) <= tolerance.linear
+    }
+}
+
+/**
+ * How [pipe] runs through [cutter] along its spine at [at]: the sine it crosses at, positive out through it. Null off either.
+ * Where the pipe bends, the cutter may cross it more than once at one place round it. Crossings next to each other run
+ * through the cutter opposite ways, so a section that keeps to one of them runs through it one way all along.
+ */
+private fun wayThrough(pipe: Pipe, cutter: Surface, at: Vec3, tolerance: Tolerance): Double? {
+    val along = pipe.derivatives(pipe.parameters(at)).first
+    val out = cutter.gradient(at)
+    val on = abs(cutter.signedDistance(at)) <= tolerance.linear && abs(pipe.signedDistance(at)) <= tolerance.linear
+    return if (on && minOf(along.length, out.length) > tolerance.linear) out.normalized() dot along.normalized() else null
 }
 
 internal const val CORNER_FACES = 3

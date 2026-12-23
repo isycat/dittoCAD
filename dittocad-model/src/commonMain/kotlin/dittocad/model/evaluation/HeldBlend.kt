@@ -10,6 +10,7 @@ import dittocad.kernel.construct.FullRounds
 import dittocad.kernel.construct.Heals
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.facesReadAsRound
+import dittocad.kernel.construct.removeAlone
 import dittocad.kernel.construct.resizedAtTrims
 import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.Outcome
@@ -42,9 +43,16 @@ import kotlin.math.abs
 
 /**
  * A blend of a file's solid a row holds ([heldBlendsOf]): its [faces] on the body, and the size the file made it,
- * [size], a chamfer's [second] distance, and the faces either side of it, [sides].
+ * [size], a chamfer's [second] distance, and the faces either side of it, [sides]. It is [apart] where the row holds only
+ * some fillets of a chain the file made as one, and other rows the rest ([FilletRun]): it is sized without them.
  */
-internal class HeldBlend(val faces: Set<FaceName>, val size: Double, val second: Double, val sides: Pair<Set<FaceName>, Set<FaceName>>) {
+internal class HeldBlend(
+    val faces: Set<FaceName>,
+    val size: Double,
+    val second: Double,
+    val sides: Pair<Set<FaceName>, Set<FaceName>>,
+    val apart: Boolean = false,
+) {
     /** Whether it lies between [a] and [b], one on each side: a corner's round beside both, between two others, does not. */
     fun lies(a: FaceName, b: FaceName): Boolean = (a in sides.first && b in sides.second) || (b in sides.first && a in sides.second)
 
@@ -72,7 +80,7 @@ private fun HeldBlend.followedOnto(body: Body, scope: String, filed: Body, toler
     val (first, second) = now(sides.first) to now(sides.second)
     if (first.isEmpty() || second.isEmpty()) return null
     val name = { those: Set<Face> -> those.mapTo(LinkedHashSet()) { it.name } }
-    return HeldBlend(name(own), size, second = this.second, sides = name(first) to name(second))
+    return HeldBlend(name(own), size, second = this.second, sides = name(first) to name(second), apart = apart)
 }
 
 /** Whether this surface has the shape of [other] wherever each stands: its kind, and its radii or slope within [tolerance]. */
@@ -140,26 +148,40 @@ internal fun heldBlendsOf(definition: BlendFeature, body: Body, tolerance: Toler
                 held.lies(a, b) && held.faces.any(byFirst::contains) && held.faces.any(bySecond::contains)
             }
         }.distinctBy { it.faces }
-        definition.ownAmong(blends, a, b, maxOf(TOUCHING, body.fit)) { rows }
+        val chains = blends.map { ChainPieces(it, body) { piecesOf(it, body, fine) } }
+        definition.ownAmong(chains, edge, maxOf(TOUCHING, body.fit)) { rows }
     }.distinctBy { it.faces }
 }
 
+/** The fillets of the chain [blend] of [body]; none for a chamfer. */
+private fun piecesOf(blend: HeldBlend, body: Body, tolerance: Tolerance): List<BlendPiece> =
+    blend.faces.mapNotNull { name -> Rounds.roundOf(body, name, tolerance)?.let { BlendPiece(it.face, it.sides) } }
+
 /**
- * Those of [blends], all between the faces [a] and [b], that are this row's: all of them, unless other [rows] of its part
- * name the two faces too, when each row holds the blend of its own size ([shared]), sizes within [near] the same. A
- * single blend is shared out too: a row picked later on an edge between the two faces does not take the file's.
+ * Those of [chains], all between the two faces [edge] names, that are this row's: all of them, unless other [rows] of its
+ * part name the two faces too, when each row holds the blend of its own size ([shared]), sizes within [near] the same. A
+ * single blend is shared out too: a row picked later on an edge between the two faces does not take the file's. An edge
+ * that says which blend it means, near a point on it, holds that one, and no other row does. Of a chain whose fillets
+ * several rows name between them, a row holds its own ([ChainPieces.heldBy]).
  */
 private fun BlendFeature.ownAmong(
-    blends: List<HeldBlend>,
-    a: FaceName,
-    b: FaceName,
+    chains: List<ChainPieces>,
+    edge: EdgeReference,
     near: Double,
     rows: () -> List<SizedRow>,
 ): List<HeldBlend> {
-    if (blends.isEmpty()) return blends
-    val naming = rows().filter { row -> row.definition.shape == shape && row.definition.edgesNamed.any { it.joins(a, b) } }
+    if (chains.isEmpty()) return emptyList()
+    val sized = rows().filter { it.definition.shape == shape }
+    val (a, b) = FaceName(edge.first.value) to FaceName(edge.second.value)
+    val named = chains.filter { chain -> edge.near != null && chain.isPinnedBy(edge) }
+    if (named.isNotEmpty()) return named.mapNotNull { it.heldBy(this, sized) }
+    val pinned = { row: BlendFeature -> chains.any { chain -> row.edgesNamed.any { it.joins(a, b) && chain.isPinnedBy(it) } } }
+    val left = chains.filterNot { chain -> sized.any { row -> chain.isPinnedWholeBy(row.definition, a, b) } }
+    val naming = sized.filter { row -> row.definition.edgesNamed.any { it.joins(a, b) } && !pinned(row.definition) }
     val own = naming.indexOfFirst { it.definition == this }.takeIf { it >= 0 } ?: naming.indexOfFirst { it.definition.edges == edges }
-    return if (naming.size < 2 || own < 0) blends else shared(blends, naming, near)[own].orEmpty()
+    val held = left.map { it.blend }
+    val mine = if (naming.size < 2 || own < 0) held else shared(held, naming, near)[own].orEmpty()
+    return left.filter { it.blend in mine }.mapNotNull { it.heldBy(this, sized) }
 }
 
 /**
@@ -185,9 +207,9 @@ private fun statedBlendsOf(
     val between = beside.bySide[a].orEmpty().filter { it.shape == definition.shape && lies(it) }
         .map { blend ->
             val sides = blend.sides.flatMapTo(LinkedHashSet()) { it.first } to blend.sides.flatMapTo(LinkedHashSet()) { it.second }
-            HeldBlend(blend.faces, blend.size, blend.second, sides)
+            ChainPieces(HeldBlend(blend.faces, blend.size, blend.second, sides), filed) { blend.pieces }
         }
-    return definition.ownAmong(between, a, b, maxOf(TOUCHING, filed.fit), rows)
+    return definition.ownAmong(between, edge, maxOf(TOUCHING, filed.fit), rows)
 }
 
 /** The blends a file's solid states, each under every face it lies beside. */
@@ -197,7 +219,7 @@ private class StatedBlends(val bySide: Map<FaceName, List<Blend>>)
 private data class BlendsStated(val tolerance: Tolerance)
 
 /** Whether this edge is named by the faces [a] and [b], either way round. */
-private fun EdgeReference.joins(a: FaceName, b: FaceName): Boolean =
+internal fun EdgeReference.joins(a: FaceName, b: FaceName): Boolean =
     (first.value == a.value && second.value == b.value) || (first.value == b.value && second.value == a.value)
 
 /**
@@ -250,6 +272,13 @@ internal class HeldBlends(
      * is read once, its placed copies' surfaces never moved for it.
      */
     fun of(body: Body): List<HeldBlend> = readOn(body.standing ?: body)
+
+    /** The blends the row holds on [filed], a file's solid named under [scope] on the part, named as the file names them. */
+    fun onFile(filed: Body, scope: String): List<HeldBlend> =
+        HeldBlends(definition.unscoped(scope), tolerance, rows.map { SizedRow(it.definition.unscoped(scope), it.size) }).of(filed)
+
+    /** What tells the run of each fillet the row holds of a file's solid. */
+    fun runs(): FilletRuns = FilletRuns(definition, rows, files())
 
     /** The blends the row held on [was] whose own faces still stand on [body], which a resize made from it. */
     fun stillOn(body: Body, was: Body): List<HeldBlend> =
@@ -315,7 +344,7 @@ internal class HeldBlends(
         val own = definition.unscoped(scope)
         if (own.edges.isEmpty()) return@flatMapTo emptyList()
         val near = maxOf(TOUCHING, solid.body.fit)
-        HeldBlends(own, tolerance, rows.map { SizedRow(it.definition.unscoped(scope), it.size) }).of(solid.body)
+        onFile(solid.body, scope)
             .filter { abs(it.size - size) <= near && abs(it.second - second) <= near }
             .flatMap { blend -> blend.faces.map { FaceName(scope + it.value) } }
     }
@@ -377,11 +406,18 @@ internal class HeldBlends(
 
     private fun resizeRest(body: Body, rest: List<HeldBlend>, size: Double): Outcome<Body> {
         val faces = rest.flatMapTo(LinkedHashSet()) { it.faces }
+        if (rest.any { it.apart }) return resizeApart(body, faces, size)
         val validSize = definition.shape == BlendShape.FILLET && size.isFinite() && size > 0.0
         val whole = resizeWhole(body, faces, size, validSize)
         val smoothEnd = whole is Outcome.Done && validSize && endsSmoothlyOnUnblended(definition, body, whole.value, tolerance)
         return if ((whole is Outcome.Done && !smoothEnd) || rest.size <= 1) whole else resizeEach(body, rest, size, whole)
     }
+
+    /** [body] with the fillets [faces], of a chain other rows hold the rest of, made [size]: those stay as they are. */
+    private fun resizeApart(body: Body, faces: Set<FaceName>, size: Double): Outcome<Body> =
+        body.latestResult(ResizedUnder(faces.toList(), size, tolerance)) {
+            if (size > 0.0) Rounds.resize(body, faces, size, tolerance, alone = true) else Rounds.removeAlone(body, faces, tolerance)
+        }
 
     private fun resizeWhole(body: Body, faces: Set<FaceName>, size: Double, validSize: Boolean): Outcome<Body> {
         val trimmed = if (definition.shape == BlendShape.FILLET) Rounds.resizedAtTrims(body, faces, size, tolerance) else null
@@ -574,7 +610,8 @@ private fun Part.withOff(row: BlendFeature, evaluator: Evaluator): Outcome<Part>
             val groups = heldBlendsOf(unscoped, file.body, tolerance, rows.map { it.row })
             val held = groups.flatMapTo(LinkedHashSet()) { it.faces }
             if (held.isEmpty()) return@fold at
-            val off = takenOff(row.shape, file.body, held, tolerance)
+            val alone = if (groups.any { it.apart }) Rounds.removeAlone(file.body, held, tolerance) else null
+            val off = (alone ?: takenOff(row.shape, file.body, held, tolerance))
                 .orElse { takenOffEach(row.shape, file.body, groups, tolerance) }
                 .orElse {
                     part.withNeighboursOff(row, scope, file.body, held, tolerance)?.let { bare ->

@@ -809,6 +809,7 @@ thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/blend/VaryingSe
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/boolean/Arrangement.kt	CORNER_REACH	64.0
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/boolean/Arrangement.kt	CROSSING_ALONG	0.05
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/boolean/Arrangement.kt	NEAREST_TURNS	24
+thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/boolean/Arrangement.kt	GAP	1e-3
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/boolean/Arrangement.kt	OVERLAP_FLOOR	1e-3
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/boolean/Arrangement.kt	OVERLAP_MARGIN	0.01
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/boolean/Arrangement.kt	PASSED_BY	2.0

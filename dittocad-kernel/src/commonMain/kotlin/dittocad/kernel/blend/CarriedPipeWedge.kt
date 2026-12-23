@@ -69,8 +69,11 @@ internal class CarriedPipeWedge(
 
     private fun footOn(surface: Surface, centre: Vec3): Vec3 = surface.point(surface.parameters(centre))
 
-    private fun contactPoint(contact: Curve, surface: Surface, at: Double, centre: Vec3): Vec3 =
-        if (!useSpline && contact is ContactCurve && contact.spine === path) contact.point(at) else footOn(surface, centre)
+    /** Where the ball centred at [centre] touches [face], or the edge of it the ball turns on. */
+    private fun touchOn(face: Face, centre: Vec3): Vec3 = ball.turnedAt(face, centre) ?: footOn(face.surface, centre)
+
+    private fun contactPoint(contact: Curve, face: Face, at: Double, centre: Vec3): Vec3 = ball.turnedAt(face, centre)
+        ?: if (!useSpline && contact is ContactCurve && contact.spine === path) contact.point(at) else footOn(face.surface, centre)
 
     private fun sideForward(face: Face): Boolean = face.forward == convex
 
@@ -78,8 +81,8 @@ internal class CarriedPipeWedge(
     private inner class Cut(val at: Double) {
         val centre = path.point(at)
         val along = path.derivative(at).normalized()
-        val onFirst = Vertex(contactPoint(ball.firstContact, ball.first.surface, at, centre))
-        val onSecond = Vertex(contactPoint(ball.secondContact, ball.second.surface, at, centre))
+        val onFirst = Vertex(contactPoint(ball.firstContact, ball.first, at, centre))
+        val onSecond = Vertex(contactPoint(ball.secondContact, ball.second, at, centre))
         val apex = Vertex(apexOf(centre, along, onFirst.position, onSecond.position))
         val capOrigin: Vec3
         val capAxis: Vec3
@@ -268,7 +271,7 @@ internal class CarriedPipeWedge(
                 stillWanted()
                 outcomeOf {
                     val c = path.point(t)
-                    apexOf(c, path.derivative(t).normalized(), footOn(ball.first.surface, c), footOn(ball.second.surface, c))
+                    apexOf(c, path.derivative(t).normalized(), touchOn(ball.first, c), touchOn(ball.second, c))
                 }.orNull()
             }
         }
@@ -460,8 +463,8 @@ internal class CarriedPipeWedge(
     private fun buildArcFrame(u: Double, grid: ArcGrid): ArcFrame? {
         val c = path.point(u)
         val rawT = path.derivative(u)
-        val pA = footOn(ball.first.surface, c)
-        val pB = footOn(ball.second.surface, c)
+        val pA = touchOn(ball.first, c)
+        val pB = touchOn(ball.second, c)
         val chord = pB - pA
         if (rawT.length <= 0.0 || chord.length <= tolerance.linear) return null
         val al = rawT.normalized()

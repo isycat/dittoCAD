@@ -53,12 +53,23 @@ class FadedEndTest {
         assertTrue(volumes.zipWithNext().all { (smaller, larger) -> larger < smaller }, "$volumes")
     }
 
-    /** The shelled block, open at the top, its walls 2 thick: an arc of its rim alone, up to nearly as wide as the wall. */
+    /**
+     * The shelled block, open at the top, its walls 2 thick: an arc of its rim alone, up to nearly as wide as the wall. The
+     * outer arc's walls fall away from the ball past its ends, and it eases out; the inner arc's close in on it, and
+     * rolling on it runs out on them, its one face narrowing to nothing.
+     */
     @Test
     fun anArcOfAShellsRimRunsOutUnderTheWallsThickness() {
         val shelled = Shells.shell(block, WALL, setOf(FaceName("box.top")), "s").orThrow()
-        level(shelled, 20.0).filter { it.curve is Circle }.forEach { rim ->
-            listOf(0.5, 1.0, 1.5, 1.9).forEach { size -> assertRunsOut(Blends.fillet(shelled, listOf(rim), size, "f").orThrow(), true) }
+        val (inner, outer) = level(shelled, 20.0).filter { it.curve is Circle }.partition { (it.curve as Circle).radius < ROUNDING }
+        assertEquals(listOf(2, 2), listOf(inner.size, outer.size))
+        listOf(0.5, 1.0, 1.5, 1.9).forEach { size ->
+            outer.forEach { rim -> assertRunsOut(Blends.fillet(shelled, listOf(rim), size, "f").orThrow(), true) }
+            inner.forEach { rim ->
+                val made = Blends.fillet(shelled, listOf(rim), size, "f").orThrow()
+                checkedProperties(made)
+                assertEquals(shelled.faces.size + 1, made.faces.size, "a fillet of $size's one face")
+            }
         }
     }
 

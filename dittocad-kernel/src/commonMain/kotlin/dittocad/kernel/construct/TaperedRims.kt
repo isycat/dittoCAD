@@ -23,6 +23,9 @@ import kotlin.math.sign
 internal class TaperedRims(private val open: Set<FaceName>, private val fit: Tolerance, private val incident: (Edge) -> List<Face>) {
     class Section(val profile: Profile, val start: Double, val sweep: Double)
 
+    val bores = BoreEnds(open, fit, incident)
+    val slots = BallSlots(open, fit, incident)
+
     private class Rim(val edge: Edge, val circle: Circle, val cone: Cone) {
         val use = Coedge(edge, (circle.frame.z dot cone.frame.z) > 0.0)
         val sweep = edge.end - edge.start
@@ -41,7 +44,7 @@ internal class TaperedRims(private val open: Set<FaceName>, private val fit: Tol
             val neck = (height == span.start) == (cone.slope > 0.0)
             limit(wall, end, thickness.takeIf { neck })
         }
-        if (limits.isEmpty()) return profile
+        if (limits.isEmpty()) return bores.shoulder(wall, cone, thickness, profile) ?: profile
         val points = profile.map { p ->
             val end = if (p.y <= span.start) span.start else span.endInclusive
             val trim = limits.singleOrNull { abs(it.height - end) <= fit.linear }

@@ -773,10 +773,15 @@ is a bug with a fix plan in the backlog, never an accepted limitation (§7).
 - **Blends at corners with curved faces or edges** beyond the corners built (ball corners, set-back patches, smooth
   runs, mitres, chamfer apexes, blends of both kinds made in turn) are refused. Blends of both kinds that neither the
   sweep nor the cut makes are made in turn, the concave ones first and the convex ones carried on round them, else the
-  other way round (`InTurn`). A blend whose third face at its end turns away from it, or whose edge runs on smoothly
-  into an edge not blended, stops square to its edge in a flat end face (`StoppedEnd`). Fillets roll on B-spline faces over
-  their offsets ([OffsetSurface]), and along traced edges, whose centre paths are open traces. Past a B-spline's side
-  the distance is to the patch carried on straight, and its bend there is measured from the gradient, not the side's.
+  other way round (`InTurn`). The fill of an inside corner whose wall runs on into a round tighter than the ball goes on
+  straight until the body closes the hollow under it (`SectionCut`). A ball wider than a tooth on a round shaft takes
+  that tooth's corner down to the shaft, and leaves the shaft and the teeth beside it as they were (`heldToTooth`). A
+  fillet whose edge runs on smoothly into an edge not blended rolls on past its end over the same two surfaces, and the
+  faces beyond trim its one face down to nothing (`RunOut`). Only where the ball does not come out on those faces does it
+  stop square to its edge in a flat end face (`StoppedEnd`, `RunOnStop`), as does a blend whose third face at its end
+  turns away from it. Fillets roll on B-spline faces over their offsets ([OffsetSurface]), and along traced edges, whose
+  centre paths are open traces. Past a B-spline's side the distance is to the patch carried on straight, and its bend
+  there is measured from the gradient, not the side's.
 - **Variable-radius blends** are not built.
 - **Face moves on imported solids where rounds must be remade together** are refused, with the round named: a chain of
   rounds where one is remade and the next is carried whole, a corner where rounds made anew meet and no longer meet at

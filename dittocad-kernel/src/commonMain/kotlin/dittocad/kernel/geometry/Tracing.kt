@@ -1397,6 +1397,9 @@ internal class Marcher(
     // The length of the walk's last step: the next tries twice it first ([step]).
     private var stepped = Double.POSITIVE_INFINITY
 
+    // How many of the walk's last steps went no further than a point lies off a surface unseen.
+    private var crept = 0
+
     /** The branch through [seed], or null where it can be followed neither way: a seed past a border, where the curve ends. */
     fun trace(seed: Vec3): Trace? = trace(OnSheets(seed), wholly = false)
 
@@ -1454,6 +1457,7 @@ internal class Marcher(
         var ahead = heading
         var on = OnSheets(start)
         stepped = Double.POSITIVE_INFINITY
+        crept = 0
         missedAt.fill(Double.POSITIVE_INFINITY)
         repeat(MAX_STEPS) {
             stillWanted()
@@ -1531,6 +1535,7 @@ internal class Marcher(
         val drawn = arrayListOf(drawnOf(on))
         val twin = if (meeting.twinned) arrayListOf(twinOf(on)) else null
         stepped = Double.POSITIVE_INFINITY
+        crept = 0
         missedAt.fill(Double.POSITIVE_INFINITY)
         repeat(MAX_STEPS) {
             stillWanted()
@@ -1639,6 +1644,7 @@ internal class Marcher(
         val start = minOf(top, 2 * stepped)
         (tried(asked, start, shortest, 0.0) ?: tried(asked, top, 0.0, start))?.let { found ->
             stepped = found.second
+            crept = if (stepped <= reach * OFF_SURFACE) crept + 1 else 0
             return found.first
         }
         return if (shortest > 0.0 || creased(here, heading)) {
@@ -1650,14 +1656,16 @@ internal class Marcher(
 
     /**
      * The longest step [asked] from [first] down, halving, whose bend is proven, with its length: none shorter than [MAX_HALVINGS]
-     * halvings of an eighth of the region, and past a border none shorter than [shortest], that itself the last tried;
-     * none as short as [above], where the lengths below it were tried already.
+     * halvings of an eighth of the region, nor, once as many steps in a row were as short, than a point lies off a surface
+     * unseen; past a border none shorter than [shortest], that itself the last tried; none as short as [above], where the
+     * lengths below it were tried already.
      */
     private fun tried(asked: StepFrom, first: Double, shortest: Double, above: Double): Pair<Pair<OnSheets, Double>, Double>? {
         val from = asked.at
         val heading = asked.ends.first()
         val here = from.point
-        val least = reach * FIRST_STEP / (1L shl MAX_HALVINGS)
+        // Beside a fold no longer step is ever proven, and at that pace a walk comes to no end of its curve.
+        val least = reach * if (crept < MAX_HALVINGS) FIRST_STEP / (1L shl MAX_HALVINGS) else OFF_SURFACE
         var length = first
         var last = false
         while (length > above) {

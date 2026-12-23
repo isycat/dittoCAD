@@ -35,7 +35,15 @@ internal class RimChanges(
         } else {
             closedLoopPath(wall, now, was, afterLoops, old)
         } ?: return null
-        return path.map { it.name }.takeIf { path.all { face -> face.name in supports && face.origins.none(old::contains) } }
+        return continuing(path).map { it.name }
+            .takeIf { names -> names.isNotEmpty() == path.isNotEmpty() && names.all(supports::contains) }
+            ?.takeIf { path.none { face -> face.origins.any(old::contains) } }
+    }
+
+    /** [path] without the walls a move left at its ends, where a face beside the one closed up stayed: they are the edge's ends. */
+    private fun continuing(path: List<Face>): List<Face> {
+        val made = { face: Face -> face.origins.none { before.facesAnswering(it).isNotEmpty() } }
+        return path.dropWhile(made).dropLastWhile(made)
     }
 
     private fun closedLoopPath(

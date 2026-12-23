@@ -14,6 +14,19 @@ feature type: those are listed last as recommendations and wait for the owner.
   moves, and another app leave the step too. The move is made at every distance, never refused for the step. A
   countersink the face is pushed past is as before. Model rule it complies with: a face move adds no element. Undone by
   reverting the one commit that brings it.
+- **Where a chamfer's distance has no answer near its edge's ends, it is held at the edge's middle.** On the rim of a
+  groove tighter than the chamfer, no section square to the edge reaches the distance all along. There the bevel is made
+  as another app makes every chamfer: both faces moved into the body by one amount, that amount set by the distance at the
+  edge's middle. Every chamfer the constant distance can make still keeps it along the whole edge, as another app does.
+  Reason: these were refused, and another app makes them. Undone by reverting the one commit that brings it.
+
+### Decided while the owner was away; hers to reverse
+
+- **A fillet that stops at a pocket's corner runs out onto the faces past its edge.** It rolls on past the edge's end
+  and is cut off by the part's own faces, instead of easing out to nothing before the corner or ending in a flat face
+  of its own. Where running out cannot be built, the fillet still eases
+  out as before. The order is set in one place (`smoothFallback` in `blend/Ending.kt`), so putting the easing first
+  reverses it. Nothing stored changes, and no element kind or stored type is added.
 
 ## 2026-12-21
 

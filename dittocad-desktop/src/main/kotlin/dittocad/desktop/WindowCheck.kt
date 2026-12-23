@@ -38,7 +38,7 @@ private const val WINDOW_WIDTH = 1443
 private const val WINDOW_HEIGHT = 900
 
 /** The share of a screenshot's middle the model must cover, in coloured pixels, as the UI check asks of its pictures. */
-private const val SCREENSHOT_COVERED = 0.01
+internal const val SCREENSHOT_COVERED = 0.01
 
 /** Clicks are tried on a grid this many window units apart, out from the viewport's middle, until one picks a face. */
 private const val CLICK_GRID = 24
@@ -149,7 +149,7 @@ private class WindowCheckRun(private val files: List<String>, private val edits:
         // The size the check's clicks and drags are laid out for.
         WindowWaits.onWindow { frame.setSize(WINDOW_WIDTH, WINDOW_HEIGHT) }
         WindowWaits.watch(frame, pace)
-        if (edits.isNotEmpty()) windowEdits(workspace, desktopFiles, edits, frame)
+        if (edits.isNotEmpty()) windowEdits(workspace, surface, desktopFiles, edits, frame)
         files.forEach { file ->
             WindowRun(workspace, scene, File(file), surface, { window.frame }, pace).check()
             faults.peek()?.let { stop("${File(file).name}: something failed as it opened and was used: $it") }
@@ -195,7 +195,7 @@ private fun checkWorkspace(kept: Path, surface: ModelDrawing, files: DesktopFile
 )
 
 /** Makes each of [edits] in [window], as [WINDOW_EDITS] names them, in place of the check's own steps. */
-private fun windowEdits(workspace: Workspace, files: DesktopFiles, edits: List<String>, window: java.awt.Window) {
+private fun windowEdits(workspace: Workspace, surface: ViewedSurface, files: DesktopFiles, edits: List<String>, window: java.awt.Window) {
     edits.firstOrNull { it !in WINDOW_EDITS }?.let { stop("unknown --ui-edit $it") }
     val target = waitFor("the component the window hears keys on") { WindowWaits.onWindow { inputCanvas(window) } }
     val onWindow = { action: () -> Unit -> WindowWaits.onWindow(action) }
@@ -211,6 +211,11 @@ private fun windowEdits(workspace: Workspace, files: DesktopFiles, edits: List<S
             PREFERENCES_REPORT -> preferencesReport(workspace, window, target, WindowSteps(onWindow, awaitUntil) { stop("$edit: $it") })
             OWNER_LOOK -> ownerLook(workspace, window, onWindow, awaitUntil) { stop("$edit: $it") }
             REPORT_MARKUP -> reportMarkup(workspace, window, target, WindowSteps(onWindow, awaitUntil) { stop("$edit: $it") })
+            GRAPHICS_LOST -> {
+                val picture = { windowPicture(window).getOrElse { stop("$edit: the window's pixels could not be taken: ${it.message}") } }
+                val steps = WindowSteps(onWindow, awaitUntil) { stop("$edit: $it") }
+                graphicsLost(workspace, surface, { middleColoured(picture()) }, steps)
+            }
             FILE_PICKERS -> {
                 val steps = WindowSteps(onWindow, awaitUntil) { stop("$edit: $it") }
                 filePickers(PickerWindow(workspace, files.picker, target, { windowPicture(window) }, steps))
@@ -244,6 +249,15 @@ private val faults = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
 private fun <T : Any> waitFor(what: String, standing: () -> String = { "" }, value: () -> T?): T = WindowWaits.waitFor(what, standing) {
     faults.peek()?.let { stop("$what: something failed while it was waited for: $it") }
     value()
+}
+
+/** How much of [picture]'s middle half is coloured, as a model is and the window around it is not. */
+private fun middleColoured(picture: androidx.compose.ui.graphics.ImageBitmap): Double {
+    val pixels = picture.toPixelMap()
+    val looked = (picture.height / QUARTER until picture.height - picture.height / QUARTER step LOOK_STEP).flatMap { y ->
+        (picture.width / QUARTER until picture.width - picture.width / QUARTER step LOOK_STEP).map { x -> x to y }
+    }
+    return looked.count { (x, y) -> coloured(pixels[x, y].toArgb()) }.toDouble() / looked.size
 }
 
 private class WindowRun(
@@ -310,11 +324,7 @@ private class WindowRun(
         val picture = windowPicture(window()).getOrElse {
             stop("$name: a bug report could not take the window's pixels: ${it.message}")
         }
-        val pixels = picture.toPixelMap()
-        val looked = (picture.height / QUARTER until picture.height - picture.height / QUARTER step LOOK_STEP).flatMap { y ->
-            (picture.width / QUARTER until picture.width - picture.width / QUARTER step LOOK_STEP).map { x -> x to y }
-        }
-        val share = looked.count { (x, y) -> coloured(pixels[x, y].toArgb()) }.toDouble() / looked.size
+        val share = middleColoured(picture)
         val shown = "%.1f%% of its middle coloured".format(share * PERCENT)
         if (share < SCREENSHOT_COVERED) {
             // Kept for a person to look at: this has read 0.7% and 1.2% of a model that reads 18% in most runs.

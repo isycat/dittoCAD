@@ -4,7 +4,10 @@ import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
+import dittocad.kernel.check.area
+import dittocad.kernel.construct.BoreRecess
 import dittocad.kernel.construct.BoreRow
+import dittocad.kernel.construct.BoreStrip
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Rounds
@@ -138,6 +141,54 @@ class BoreRowTest {
         assertTrue(lips.size >= 2)
         lips.forEach { assertEquals(size, it.minor, fit.linear) }
         return made
+    }
+
+    @Test
+    fun theEndRecessStopsAtTheWidenedNeighbour() {
+        val stock = Bores(old).solid()
+        val slot = assertNotNull(stock.faceNamed(picked))
+        val rim = radius + old
+        val spacing = 2.0
+        val half = PI - acos(rim / (2 * spacing))
+        for (size in listOf(10, 1000)) {
+            val others = List(size) { box(1.0, 1.0, 1.0, Vec3(20.0, 2.0 * it, 0.0), "box$it") }
+            val group = Body(stock.faces + others.flatMap { it.faces })
+            var reads = 0
+            val recess = BoreRecess(spacing - radius, fit) { group.facesOn(it).also { reads++ } }
+            val cut = assertNotNull(recess.cut(slot, "recess") { stock })
+            assertEquals(4, reads)
+            assertTrue(BodyCheck.findings(cut).isEmpty())
+            val outer = cut.faces.single { face -> (face.surface as? Cylinder)?.let { abs(it.radius - rim) <= fit.linear } == true }
+            assertNear(2 * half * rim * old, outer.area())
+        }
+    }
+
+    @Test
+    fun aCoveredRecessNeedsNoHollow() {
+        val stock = Bores(old).solid()
+        val slot = assertNotNull(stock.faceNamed(picked))
+        val recess = BoreRecess(depth, fit, stock::facesOn)
+        assertNull(recess.cut(slot, "hidden") { error("the other wall already covers the lip") })
+    }
+
+    @Test
+    fun bothNeighboursLimitTheRecessInsideTheRow() {
+        val spacing = 2.0
+        val rim = radius + old
+        fun arc(r: Double): Edge {
+            val angle = PI / 2 - acos(spacing / (2 * r))
+            val curve = Circle(Frame.WORLD, r)
+            return Edge(curve, -angle, angle, Vertex(curve.point(-angle)), Vertex(curve.point(angle)))
+        }
+        val centres = listOf(Vec2(0.0, spacing), Vec2(0.0, -spacing))
+        val strip = BoreStrip(radius, rim, spacing - radius, fit)
+        val profile = assertNotNull(strip.profile(centres, arc(radius), arc(rim)))
+        val tool = Solids.extrude(profile, Frame.WORLD, old, "recess").orThrow()
+        assertTrue(BodyCheck.findings(tool).isEmpty())
+        val outer = tool.faces.single { face -> (face.surface as? Cylinder)?.let { abs(it.radius - rim) <= fit.linear } == true }
+        val half = PI / 2 - acos(rim / (2 * spacing))
+        assertNear(2 * half * rim * old, outer.area())
+        assertNull(BoreStrip(radius, rim, depth, fit).profile(centres, arc(radius), arc(rim)))
     }
 
     @Test

@@ -120,7 +120,9 @@ internal class SmoothNeighbours private constructor(
     private fun goneWith(edge: Edge, face: Face, ends: Pair<Vec3, Vec3>?): Curve {
         val gone = goes.getValue(face.name)
         val curve = edge.curve as? BSplineCurve ?: edge.curve.asCubic(edge.start, edge.end, tolerance.linear * AS_CUBIC)
-        val goes = { t: Double -> gone(curve.point(t)) }
+        // Each point is asked its place on the face from that of the point asked nearest it along the edge.
+        val beside = (gone as? CarriedFace.Gone)?.along(curve, tolerance.linear + (face.strays[edge] ?: 0.0))
+        val goes = beside ?: { t: Double -> gone(curve.point(t)) }
         val whole = abs(edge.start - curve.from) + abs(edge.end - curve.to) <= (curve.to - curve.from) * WHOLE
         val off = ends?.takeIf { whole }?.let { (start, end) ->
             maxOf(start.distanceTo(curve.point(curve.from) + goes(curve.from)), end.distanceTo(curve.point(curve.to) + goes(curve.to)))
@@ -359,13 +361,51 @@ internal class CarriedFace private constructor(private val laid: Laid, private v
      * How a point of the face goes, its surface carried onto [now] (as [carried] made it): to the point of [now] at the
      * parameters it had on the surface as written.
      */
-    fun goneTo(now: Surface): (Vec3) -> Vec3 {
-        val was = laid.surfaceOf(laid.spline)
-        return { p -> laid.paramsOf(p).let { uv -> now.point(uv) - was.point(uv) } }
+    fun goneTo(now: Surface): Gone = Gone(laid, laid.surfaceOf(laid.spline), now)
+
+    /** How a point of a face goes whose surface, [was] as written, is carried onto [now]: [CarriedFace.goneTo]. */
+    class Gone(private val laid: Laid, private val was: Surface, private val now: Surface) : (Vec3) -> Vec3 {
+        override fun invoke(p: Vec3): Vec3 = at(laid.paramsOf(p))
+
+        /**
+         * How each point of [curve] goes, an edge of the face that lies [within] of it, by its parameter: the first
+         * asked is searched for over the whole surface, each after it from the place of the point asked nearest it
+         * along the curve, which lies beside it on the face. An edge followed at thousands of points asked a whole
+         * search for each.
+         */
+        fun along(curve: Curve, within: Double): (Double) -> Vec3 {
+            val asked = ArrayList<Pair<Double, Vec2>>()
+            return { t ->
+                val at = asked.binarySearch { it.first.compareTo(t) }
+                val p = curve.point(t)
+                val uv = when {
+                    at >= 0 -> asked[at].second
+                    asked.isEmpty() -> laid.paramsOf(p)
+                    else -> {
+                        val after = -at - 1
+                        val near = listOfNotNull(asked.getOrNull(after - 1), asked.getOrNull(after)).minBy { abs(it.first - t) }
+                        laid.paramsNear(p, near.second, within)
+                    }
+                }
+                if (at < 0) asked.add(-at - 1, t to uv)
+                at(uv)
+            }
+        }
+
+        private fun at(uv: Vec2): Vec3 = now.point(uv) - was.point(uv)
     }
 
-    /** A B-spline [spline], [paramsOf] its parameters of a point of the face, and [surfaceOf] the face's surface it is the base of. */
-    class Laid(val spline: BSplineSurface, val paramsOf: (Vec3) -> Vec2, val surfaceOf: (BSplineSurface) -> Surface)
+    /**
+     * A B-spline [spline], [paramsOf] its parameters of a point of the face, [paramsNear] those searched for first from
+     * the parameters of a point beside it, taken where they come within a distance of the point, and [surfaceOf] the
+     * face's surface it is the base of.
+     */
+    class Laid(
+        val spline: BSplineSurface,
+        val paramsOf: (Vec3) -> Vec2,
+        val paramsNear: (Vec3, Vec2, Double) -> Vec2,
+        val surfaceOf: (BSplineSurface) -> Surface,
+    )
 
     /**
      * The edges [along] of [face], each with the face moved beside it there and how [loose] it lies, that run along one
@@ -643,18 +683,22 @@ internal class CarriedFace private constructor(private val laid: Laid, private v
 
         /** [face]'s surface written as a B-spline, with its parameters and the way back to a surface of its kind. */
         private fun laidOf(face: Face): Laid? = when (val surface = face.surface) {
-            is BSplineSurface -> Laid(surface, surface::parameters) { it }
-            is OffsetSurface -> Laid(surface.base, surface::parameters) { OffsetSurface(it, surface.distance) }
+            is BSplineSurface -> laid(surface) { it }
+            is OffsetSurface -> Laid(surface.base, surface::parameters, surface::parametersNear) { OffsetSurface(it, surface.distance) }
             is Cone -> heights(face) { surface.parameters(it).y }.let { (from, to) ->
-                surface.written(face.edges.first().midpoint, from, to).let { Laid(it, it::parameters) { s -> s } }
+                surface.written(face.edges.first().midpoint, from, to).let { laid(it) { s -> s } }
             }
             is Cylinder -> heights(face) { surface.parameters(it).y }.let { (from, to) ->
-                surface.written(face.edges.first().midpoint, from, to, outward = true).let { Laid(it, it::parameters) { s -> s } }
+                surface.written(face.edges.first().midpoint, from, to, outward = true).let { laid(it) { s -> s } }
             }
             // A torus is written whole, its seams away from the face: the edge carried runs round it, and it is cut there.
-            is Torus -> surface.written(face.edges.first().midpoint, outward = true).let { Laid(it, it::parameters) { s -> s } }
+            is Torus -> surface.written(face.edges.first().midpoint, outward = true).let { laid(it) { s -> s } }
             else -> null
         }
+
+        /** [spline] laid with its own parameters, the base of the surface [surfaceOf] makes of it. */
+        private fun laid(spline: BSplineSurface, surfaceOf: (BSplineSurface) -> Surface): Laid =
+            Laid(spline, spline::parameters, { p, near, within -> spline.parametersNear(p, near, within) }, surfaceOf)
 
         /** The lowest and highest of [height] over [face]'s edges. */
         private fun heights(face: Face, height: (Vec3) -> Double): Pair<Double, Double> =

@@ -14,6 +14,9 @@ import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import kotlin.math.PI
+import kotlin.math.acos
+import kotlin.math.asin
+import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -28,8 +31,13 @@ class SeamStopTest {
         return Booleans.subtract(blank, tool).orThrow()
     }
 
+    /**
+     * The round's ball rolls on past both ends of the slot's round end over its flat walls, which cut its face down until
+     * it runs out through the block's end 0.4 along them: no flat face stops it. What it takes is its section turned half
+     * round the round end's axis, and past that, a ring at a time, what lies beyond the walls and within the block.
+     */
     @Test
-    fun aRoundStopsSquareAtTheStraightWallsOfTheSlot() {
+    fun aRoundRollsOnOverTheStraightWallsOfTheSlot() {
         val body = roundSlot()
         val rim = body.edges.filter { it.curve is Circle }.maxBy { it.midpoint.z }
         val radius = 0.5
@@ -37,10 +45,15 @@ class SeamStopTest {
         val section = radius * radius * (1 - PI / 4)
         val centroid = radius * (10 - 3 * PI) / (12 - 3 * PI)
         val swept = (rim.curve as Circle).radius + centroid
-        assertNear(section * swept * PI, checkedProperties(body).volume - checkedProperties(made).volume)
-        val stops = made.faces.filter { it.name.value.startsWith("round[") && it.surface is Plane }
-        assertEquals(2, stops.size)
-        stops.forEach { stop -> assertNear(0.0, (stop.surface as Plane).signedDistance(Vec3.ZERO)) }
+        val rings = 4000
+        val past = (0 until rings).sumOf { i ->
+            val out = radius * (i + 0.5) / rings
+            val at = 2.0 + out
+            val turned = minOf(acos(2.0 / at), asin(0.4 / at))
+            2 * turned * at * (radius - sqrt(radius * radius - (radius - out) * (radius - out))) * radius / rings
+        }
+        assertNear(section * swept * PI + past, checkedProperties(body).volume - checkedProperties(made).volume, 1e-5)
+        assertEquals(1, made.faces.count { it.name.value.startsWith("round[") })
     }
 
     private fun steppedPost(): Body {

@@ -311,7 +311,7 @@ private class Session(
     private val sides = CylinderSides(open, fit, body::facesOn)
     private val slabs = FaceSlabs(thickness, fit)
     private val tapers = TaperedRims(open, fit, body::facesOn)
-    private val analytics = AnalyticWalls(thickness, fit, tapers)
+    private val analytics = AnalyticWalls(thickness, fit, tapers, CylinderStops(open, fit, body::facesOn))
     private val openedFaces = body.facesCalledAny(open)
     private val bore = openedFaces.singleOrNull()?.let { BoreOpening.from(it, fit, body::facesOn) }
     private val bodySize = body.bounds.size
@@ -324,12 +324,25 @@ private class Session(
     private var nameId = 0
 
     fun build(opening: RimOpening? = null, flush: Face? = null, asked: Tolerance = fit): Body? {
+        val slot = openedFaces.singleOrNull()
+        if (slot?.surface is Cylinder && slot.forward && bore == null) {
+            outcomeOf { openedBetweenEnds(slot) }.orNull()?.let { return it }
+        }
         val kept = body.faces.filter { it.name !in open }
         if ((open.isNotEmpty() && openedFaces.isEmpty()) || kept.isEmpty()) return null
         val deferred = if (opening == null && finisher.shouldDeferOpen()) buildDeferredOpen(kept) else null
         val made = deferred ?: buildStandard(kept, opening, flush)
         return finisher.verified(made, asked) { Session(body, thickness, open, name, fit).trimmed(body, kept, null) }
             ?.takeIf { bore == null || bore.opens(body, it, thickness, fit) }
+    }
+
+    private fun openedBetweenEnds(slot: Face): Body? {
+        val round = RoundOpening(body, thickness, fit)
+        val passage = round.betweenEnds(slot, name) {
+            Session(body, thickness, emptySet(), name, fit).trimmed(body, body.faces, null)
+        } ?: return null
+        val closed = finisher.finishClosedCavity(passage.core) ?: return null
+        return cutCavity(closed, passage.tool, fit)?.takeIf(passage.opens)?.let { finisher.checked(it, fit) }
     }
 
     private fun buildStandard(kept: List<Face>, opening: RimOpening?, flush: Face?): Body? {
@@ -825,6 +838,10 @@ private class Session(
 
     private fun primaryWallFor(f: Face, index: CoaxialIndex): Pair<List<Face>, Body>? {
         if (bore != null && f === bore.side) return bore.tool(thickness, fit)?.let { listOf(f) to it }
+        return tapers.slots.wall(body, f, thickness) ?: regularWall(f, index)
+    }
+
+    private fun regularWall(f: Face, index: CoaxialIndex): Pair<List<Face>, Body>? {
         val sector = sides.on(f)
         if (sector != null) return analytics.wallSolid(f, sector)?.let { listOf(f) to it }
         coaxialWallFor(f, index)?.let { return it }
@@ -838,6 +855,7 @@ private class Session(
     }
 
     private fun primaryCylinderWall(f: Face, cyl: Cylinder): Body? {
+        tapers.bores.bottom(f, cyl, thickness)?.let { return it }
         if (!f.forward && tapers.followsCylinderSides(f)) return analytics.wallSolid(f)
         val concave = if (!f.forward && !hasOpenedCoaxial(openedFaces, f)) {
             concaveHoleCylWall(body, f, cyl, thickness, fit)
@@ -919,9 +937,8 @@ private class Session(
             allInward -> null
             pl is ProfileLoop.Round && !hasOpenedAdj && pl.radius <= thickness + fit.linear -> null
             pl is ProfileLoop.Round && !hasOpenedAdj -> {
-                val wall = adjFaces.singleOrNull()?.takeIf { it.forward }?.surface as? Cylinder
-                val follows = wall != null && (wall.frame.z cross plane.frame.z).length <= fit.angular &&
-                    abs(wall.radius - pl.radius) <= fit.linear && rawLoop.coedges.singleOrNull()?.edge?.isClosed == true
+                if (tapers.slots.followsRound(face, rawLoop)) return pl
+                val follows = tapers.bores.follows(rawLoop, adjFaces.singleOrNull(), plane, pl.radius)
                 pl.copy(radius = pl.radius - if (follows) thickness else min(back, pl.radius * quarter))
             }
             else -> pl
@@ -995,7 +1012,7 @@ private class CavityFinisher(
         }?.let { checked(it, asked) }
     }
 
-    private fun checked(made: Body, precision: Tolerance): Body? {
+    fun checked(made: Body, precision: Tolerance): Body? {
         val cavityPrefix = "$name.c"
         val carved = made.faces.any { it.name.value.startsWith(cavityPrefix) && body.faceNamed(it.name) == null }
         val minVol = fit.linear * fit.linear * fit.linear
@@ -1062,7 +1079,7 @@ private class CavityFinisher(
             ?: finishCavityPerShell(body, cavity, openedFaces, name, fit)
     }
 
-    private fun finishClosedCavity(cavity: Body): Body? {
+    fun finishClosedCavity(cavity: Body): Body? {
         val clearOfSkin = cavity.faces.none { cf -> body.facesMeeting(cf.bounds, fit.linear).isNotEmpty() }
         val inside = if (clearOfSkin) {
             cavity.shells.all { sh ->
@@ -1781,7 +1798,12 @@ private fun subtractTouchingShells(body: Body, shells: List<Body>, openedFaces: 
 }
 
 /** Builds clean analytic wall solids and outward caps for Cylinder, Cone, Torus, and Sphere faces. */
-private class AnalyticWalls(private val thickness: Double, private val fit: Tolerance, private val tapers: TaperedRims? = null) {
+private class AnalyticWalls(
+    private val thickness: Double,
+    private val fit: Tolerance,
+    private val tapers: TaperedRims? = null,
+    private val stops: CylinderStops? = null,
+) {
     fun wallSolid(face: Face, sector: CylinderSides.Sector? = null): Body? = when (val s = face.surface) {
         is Cylinder -> cylinderWallSolid(face, s, sector)
         is Cone -> coneWallSolid(listOf(face), s, face.forward)
@@ -1900,7 +1922,9 @@ private class AnalyticWalls(private val thickness: Double, private val fit: Tole
         } else if (lon.sweep >= TWO_PI - fit.angular) {
             fullCylinderWall(cyl, face.forward, axial, back, "shell.")
         } else {
-            sectorCylinderWall(cyl, face.forward, axial, lon, back)
+            val end = stops?.on(face, thickness, back)
+            end?.wall { a, b -> sectorCylinderWall(cyl, true, AxialSpan(a, b), lon, back) }
+                ?: sectorCylinderWall(cyl, face.forward, axial, lon, back)
         }
     }
 
@@ -2000,9 +2024,13 @@ private class AnalyticWalls(private val thickness: Double, private val fit: Tole
     /** The outline of the wall under [faces]: as their tapered rims shape it, or [poly] where they have none. */
     private fun coneProfile(faces: List<Face>, cone: Cone, forward: Boolean, axial: AxialSpan, poly: List<Vec2>): Profile {
         val single = faces.singleOrNull()
-        val joined = single?.takeIf { it.forward == forward }?.let { tapers?.joined(it, axial.zMin..axial.zMax, poly, thickness) }
-        val interrupted = if (single == null && forward) tapers?.interrupted(faces, cone, thickness) else null
-        return interrupted ?: Profile.polygon(joined ?: poly)
+        val shaped = single?.takeIf { it.forward == forward }?.let { tapers?.joined(it, axial.zMin..axial.zMax, poly, thickness) }
+            ?: single?.let { face ->
+                val ends = tapers?.bores
+                if (face.forward) ends?.shoulder(face, cone, thickness, poly) else ends?.taper(face, cone, thickness, poly)
+            }
+        val interrupted = if (single == null) tapers?.interrupted(faces, cone, thickness) else null
+        return interrupted ?: Profile.polygon(shaped ?: poly)
     }
 
     private fun coneAxialSpan(samples: List<Vec3>, cone: Cone): AxialSpan? {
@@ -2270,7 +2298,18 @@ private class AnalyticWalls(private val thickness: Double, private val fit: Tole
     private fun sphereSpan(face: Face, sphere: Sphere): SphereSpan? {
         val halfPi = PI / 2.0
         if (face.loops.isEmpty()) return SphereSpan(sphere.frame, -halfPi, halfPi, AngleSpan(0.0, TWO_PI))
-        return coaxialCircleSphereSpan(face, sphere) ?: generalSphereSpan(face, sphere)
+        return coaxialCircleSphereSpan(face, sphere) ?: neckSpan(face, sphere) ?: generalSphereSpan(face, sphere)
+    }
+
+    private fun neckSpan(face: Face, sphere: Sphere): SphereSpan? {
+        val halfPi = PI / 2.0
+        val use = tapers?.slots?.neck(face) ?: return null
+        val rim = use.edge.curve as Circle
+        val axis = rim.frame.z
+        val frame = Frame.fromZ(sphere.frame.origin, axis, rim.frame.x)
+        val lat = asin((((rim.frame.origin - sphere.frame.origin) dot axis) / sphere.radius).coerceIn(-1.0, 1.0))
+        val full = AngleSpan(0.0, TWO_PI)
+        return if (use.forward == face.forward) SphereSpan(frame, lat, halfPi, full) else SphereSpan(frame, -halfPi, lat, full)
     }
 
     private fun generalSphereSpan(face: Face, sphere: Sphere): SphereSpan? {

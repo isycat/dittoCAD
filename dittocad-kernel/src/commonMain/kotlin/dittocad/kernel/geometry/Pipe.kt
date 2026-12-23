@@ -164,6 +164,17 @@ data class Pipe(
         }
     }
 
+    /**
+     * How sharply a pipe of one radius bends at [p], a point of it: round its ball, or along its spine, whose bend
+     * towards [p] the radius draws in and away from it draws out; without bound where the pipe folds there.
+     */
+    internal fun bendAt(p: Vec3): Double {
+        val u = spine.parameter(p)
+        val towards = spine.curvature(u) dot (p - spine.point(u)).normalized()
+        val left = 1.0 - radius * towards
+        return if (left <= 0.0) Double.POSITIVE_INFINITY else maxOf(1.0 / radius, abs(towards) / left)
+    }
+
     override fun point(uv: Vec2): Vec3 = if (!varies) {
         ring(uv.x).let { it.centre + (it.toward * cos(uv.y) + it.across * sin(uv.y)) * radius }
     } else {

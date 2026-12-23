@@ -84,7 +84,8 @@ fun curveSurfaceNearest(curve: Curve, start: Double, end: Double, surface: Surfa
     return minOf(distance(knots[nearest]), distance(extreme(distance, span, false, fastest(curve), tolerance.linear)))
 }
 
-private fun liesOnSurface(curve: Curve, start: Double, end: Double, surface: Surface, tolerance: Tolerance): Boolean {
+/** Whether [curve] keeps within the linear [tolerance] of [surface] all the way between [start] and [end]. */
+internal fun liesOnSurface(curve: Curve, start: Double, end: Double, surface: Surface, tolerance: Tolerance): Boolean {
     val along = AlongSurface(surface, tolerance)
     val liesAt = { t: Double -> abs(along.signedDistance(curve.point(t))) <= tolerance.linear }
     return liesAt(start) && liesAt(end) && liesAt((start + end) * HALF_WAY) &&

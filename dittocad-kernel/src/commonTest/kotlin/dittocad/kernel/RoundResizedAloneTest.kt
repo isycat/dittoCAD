@@ -1,8 +1,15 @@
 package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
+import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Rounds
+import dittocad.kernel.construct.Solids
+import dittocad.kernel.construct.removeAlone
+import dittocad.kernel.construct.smoothRun
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.FaceName
@@ -37,6 +44,29 @@ class RoundResizedAloneTest {
         val upright = uprightOf(rounded)
         val made = Rounds.resize(rounded, upright, LARGER).orThrow()
         assertEquals(emptyList(), Rounds.of(made).map { it.radius }.filter { abs(it - LARGER) > NEAR }, "every fillet of the chain resized")
+    }
+
+    /**
+     * A block whose corner is cut off by a flat narrower than the fillets on its top: with the whole chain off, the flat's
+     * fillet has nowhere to go back to. The volumes are those of the block's outline set in at each height by each fillet.
+     */
+    @Test
+    fun aFilletBesideAnEdgeShorterThanItsRadiusIsResizedAlone() {
+        val outline = listOf(Vec2(0.0, 0.0), Vec2(40.0, 0.0), Vec2(40.0, 30.0), Vec2(1.0, 30.0), Vec2(0.0, 29.0))
+        val block = Solids.extrude(Profile.polygon(outline), Frame(Vec3.ZERO, Vec3.X, Vec3.Y), 20.0, "block").orThrow()
+        val ends = listOf(Vec3(0.0, 0.0, 20.0), Vec3(0.0, 29.0, 20.0), Vec3(1.0, 30.0, 20.0), Vec3(40.0, 30.0, 20.0))
+        val edges = ends.zipWithNext { a, b -> block.edges.single { it.midpoint.distanceTo((a + b) / 2.0) <= NEAR } }
+        val body = Blends.fillet(block, edges, 2.0, TOP).orThrow()
+        assertEquals(23931.0498, body.properties.volume, 1e-3)
+        val long = body.faces.filter { it.surface is Cylinder }.minBy { it.bounds.minY }.name
+        listOf(1.0 to 23949.3295, 3.0 to 23899.9436, 5.0 to 23799.0945).forEach { (radius, volume) ->
+            val made = Rounds.resize(body, setOf(long), radius, alone = true).orThrow()
+            assertEquals(volume, checkedProperties(made).volume, 1e-3, "resized to $radius")
+        }
+        assertEquals(setOf(long), Rounds.smoothRun(body, long), "it runs on into neither fillet it meets at a mitre")
+        val bare = checkedProperties(Rounds.removeAlone(body, setOf(long)).orThrow())
+        assertTrue(bare.volume > body.properties.volume, "the edge is sharp again")
+        assertEquals(2, Rounds.of(Rounds.removeAlone(body, setOf(long)).orThrow()).size, "the others stay")
     }
 
     /** The block with its upright edge at the corner rounded, then the top's two edges meeting it. */

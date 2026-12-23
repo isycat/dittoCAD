@@ -29,8 +29,8 @@ internal fun tangentChains(body: Body, edges: List<Edge>, joins: (Edge) -> Boole
     return chained.toList()
 }
 
-// A branch stops the chain even when only one of its continuations is selected.
-private fun Body.continuation(edge: Edge, vertex: Vertex, smooth: Double): Edge? {
+/** The one edge [edge] runs on into smoothly at [vertex], as [tangentChains] says; a branch has none, whichever of its edges is asked for. */
+internal fun Body.continuation(edge: Edge, vertex: Vertex, smooth: Double): Edge? {
     val out = leaving(edge, vertex)
     val sides = facesOn(edge)
     return edgesEnding(vertex).filter {

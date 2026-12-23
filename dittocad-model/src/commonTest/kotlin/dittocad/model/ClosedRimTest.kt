@@ -1,10 +1,20 @@
 package dittocad.model
 
+import dittocad.exchange.step.StepExport
+import dittocad.exchange.step.StepSolid
+import dittocad.kernel.blend.Blends
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
+import dittocad.kernel.construct.MovedEdge
+import dittocad.kernel.construct.Solids
+import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BlendFeature
+import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.ExtrudeFeature
@@ -15,10 +25,15 @@ import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.locatingFace
+import dittocad.model.evaluation.ClosedRim
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.FeatureOutcome
+import dittocad.model.evaluation.RimPaths
 import dittocad.model.evaluation.Watched
 import dittocad.model.evaluation.pressingOrPulling
+import dittocad.model.exchange.StepDocuments
+import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -57,6 +72,92 @@ class ClosedRimTest {
         assertEquals(48000.0, volume(closed))
         assertEquals(original, volume(open))
         assertEquals(48000.0, volume(closed))
+    }
+
+    @Test
+    fun aFilletOnBothEdgesOfABevelThatClosesUpFollowsTheRimAsOneOnEitherEdgeDoes() {
+        val evaluator = Evaluator()
+        val rim = EdgeReference(FaceReference(hole.value), FaceReference("F1.top"))
+        val bevelled = drilled.adding("bevel", BlendFeature(listOf(rim), "2 mm", BlendShape.CHAMFER)).first
+        val bevel = evaluator.evaluate(bevelled).bodies.values.single().solid.faces.single { it.surface is Cone }.name
+        fun closed(vararg sides: String): Pair<FeatureOutcome?, Double> {
+            val edges = sides.map { EdgeReference(FaceReference(bevel.value), FaceReference(it)) }
+            val (rounded, blend) = bevelled.adding("round", BlendFeature(edges, "0.5 mm"))
+            val result = evaluator.evaluate(rounded.pressingOrPulling(bevel, "1.5 mm").first)
+            val solid = result.bodies.values.single().solid
+            assertTrue(BodyCheck.findings(solid).isEmpty())
+            return result.outcomes[blend] to MassProperties.of(solid).volume
+        }
+        val (one, followed) = closed("F1.top")
+        assertIs<FeatureOutcome.Done>(one)
+        val (both, same) = closed("F1.top", hole.value)
+        assertIs<FeatureOutcome.Done>(both)
+        assertEquals(followed, same)
+        assertIs<FeatureOutcome.Failed>(closed("F1.top", "F1.side0").first)
+    }
+
+    /** A block with round upright edges, its whole top rim bevelled, read from a file: flat bevels run into cones. */
+    private fun bevelledFile(leg: Double): Part {
+        val fit = Tolerance.DEFAULT
+        val height = 10.0
+        val raw = Solids.box(Vec3(30.0, 20.0, height), "stock").orThrow()
+        val upright = raw.edges.filter { abs(it.midpoint.z - height / 2) < fit.linear }
+        val stock = Blends.fillet(raw, upright, 5.0, "corner").orThrow()
+        val top = stock.faces.single { it.name.value == "stock.top" }
+        val bevelled = Blends.chamfer(stock, top.edges, leg, "bevel").orThrow()
+        val file = StepExport.write("bevelled", listOf(StepSolid("bevelled", bevelled)), "")
+        return StepDocuments.read(file, "bevelled.step", asDocument = false).document.parts.single()
+    }
+
+    @Test
+    fun aFilletBesideABevelPulledOutUntilItClosesRoundsTheCornerLeftBetweenItsRoundEnds() {
+        val leg = 0.5
+        val radius = 0.4
+        val part = bevelledFile(leg)
+        val evaluator = Evaluator()
+        val body = evaluator.evaluate(part).bodies.values.single().laidOut()
+        val slope = Vec3(0.0, -1.0, 1.0).normalized()
+        val bevel = body.faces.single { it.surface is Plane && it.normalAt(it.edges.first().midpoint).distanceTo(slope) < 1e-6 }
+        val wall = body.facesBeside(bevel).single { it.surface is Plane && abs(it.normalAt(it.edges.first().midpoint).y + 1.0) < 1e-6 }
+        val edge = EdgeReference(FaceReference(bevel.name.value), FaceReference(wall.name.value))
+        val (round, fillet) = part.adding("round", BlendFeature(listOf(edge), "$radius mm"))
+        fun volume(of: Part): Double {
+            val result = evaluator.evaluate(of)
+            assertTrue(result.problems.isEmpty(), result.problems.joinToString { it.message })
+            val solid = result.bodies.values.single().laidOut()
+            assertTrue(BodyCheck.findings(solid).isEmpty())
+            if (fillet in result.outcomes) assertIs<FeatureOutcome.Done>(result.outcomes[fillet])
+            return MassProperties.of(solid).volume
+        }
+        fun pulled(from: Part, by: Double) = (slope * by).let { to ->
+            from.locatingFace(FaceLocation(FaceReference(bevel.name.value), listOf(to.x, to.y, to.z).map { "$it mm" }), null)
+        }
+        // Past half the bevel's own width it is gone, and the wall and the top meet square.
+        val gone = leg
+        val length = 20.0
+        assertEquals(volume(part) + leg * leg / 2 * length, volume(pulled(part, gone)), 1e-6)
+        val rounded = radius * radius * (1 - PI / 4) * length
+        assertEquals(volume(pulled(part, gone)) - rounded, volume(pulled(round, gone)), 1e-6)
+        assertEquals(volume(round), volume(pulled(round, 0.0)), 1e-9)
+    }
+
+    @Test
+    fun aFilletWhoseEdgeIsToldApartByAPointFollowsThatEdgeUpTheStep() {
+        val body = Evaluator().evaluate(block).bodies.values.single().solid
+        val top = body.faces.single { it.name.value == "F1.top" }
+        val base = body.faces.single { it.name.value == "F1.bottom" }
+        val feet = base.edges.toList()
+        val tops = feet.map { foot -> top.edges.minBy { it.midpoint.distanceTo(foot.midpoint) } }
+        val wall = FaceName("wall")
+        val paths = RimPaths(carried = mapOf(wall to feet.zip(tops, ::MovedEdge)))
+        val rim = ClosedRim(top.name, emptySet(), emptyMap(), paths)
+        fun followed(near: Vec3?): List<Edge>? {
+            val at = near?.let { listOf(it.x, it.y, it.z) }
+            val edge = EdgeReference(FaceReference(top.name.value), FaceReference(wall.value), at)
+            return rim.continuedOn(body, BodyId("F1"), BlendFeature(listOf(edge), "1 mm"))
+        }
+        feet.zip(tops).forEach { (foot, moved) -> assertEquals(listOf(moved), followed(foot.midpoint)) }
+        assertEquals(tops, followed(null))
     }
 
     @Test

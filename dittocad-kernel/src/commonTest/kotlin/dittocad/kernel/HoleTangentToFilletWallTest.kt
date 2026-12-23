@@ -2,6 +2,7 @@ package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.construct.RoundWork
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.construct.Wedges
@@ -68,6 +69,16 @@ class HoleTangentToFilletWallTest {
             assertNear(checkedProperties(holed(radius, leaning)).volume, checkedProperties(resized).volume, 1e-9, "$leaning at $radius:")
             assertEquals(body.faces.map { it.name }.toSet(), resized.faces.map { it.name }.toSet(), "every face named as it was")
         }
+    }
+
+    /** The faces beside a fillet close over it the same way whatever size it goes back at. */
+    @Test
+    fun aFilletTriedAtOneSizeAfterAnotherComesOffOnce() {
+        val body = holed(1.0)
+        val rounds = Rounds.of(body).map { it.face }.toSet()
+        val before = RoundWork.closings
+        listOf(0.6, 1.4).forEach { radius -> Rounds.resize(body, rounds, radius).orThrow() }
+        assertEquals(1L, RoundWork.closings - before, "the faces beside the fillet closed over it once")
     }
 
     /** Put back by its wedge, as where blending the edge anew is refused: the fillet runs on into the hole and no further. */

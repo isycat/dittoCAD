@@ -8,13 +8,14 @@ import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.sqrt
 import kotlin.test.Test
+import kotlin.test.assertEquals
 
 /**
  * KB-07: both top edges of a wall thinner than its two fillets together filleted, at one radius together or at two one
- * after the other, the larger before or after. The rounds run into each other: each cuts away what lies outside its own
- * round, and they meet in a ridge along the wall, below its top, where the lower round takes over from the other. The
- * wall's section is then the rectangle under the lower of the two rounds at each point across it, in closed form: its
- * volume to the last bits.
+ * after the other, the larger before or after. Where the second cannot roll on the first, the rounds run into each
+ * other: each cuts away what lies outside its own round, and they meet in a ridge along the wall, below its top, where
+ * the lower round takes over from the other. The wall's section is then the rectangle under the lower of the two rounds
+ * at each point across it, in closed form: its volume to the last bits.
  */
 class ThinWallFilletsTest {
     private val wall = box(WIDTH, LENGTH, HEIGHT, name = "wall")
@@ -36,6 +37,32 @@ class ThinWallFilletsTest {
         val next = longTopEdges(first).single { edge -> first.faces.none { it.name.value.startsWith("first") && edge in it.edges } }
         val filleted = Blends.fillet(first, listOf(next), right, "second").orThrow()
         assertNear(volumeUnder(left, right), checkedProperties(filleted).volume, 1e-12, "filleted $left mm, then $right mm:")
+    }
+
+    /**
+     * A second round small enough to roll on the first: its ball, touching the wall's side, would touch the top past
+     * where the first round took it, and a ball of its radius touches the side and the first round. It rolls there,
+     * and nothing is left of the top: the section lies under the first round as far as the ball's contact on it, and
+     * under the ball from there.
+     */
+    @Test
+    fun aSecondRoundThatReachesPastTheTopRollsOnTheFirst() {
+        val (left, right) = ROLLED_ON
+        val first = Blends.fillet(wall, longTopEdges(wall).take(1), left, "first").orThrow()
+        val next = longTopEdges(first).single { edge -> first.faces.none { it.name.value.startsWith("first") && edge in it.edges } }
+        val filleted = Blends.fillet(first, listOf(next), right, "second").orThrow()
+        // The ball's centre, right from the side, lies the radii's difference from the first round's centre.
+        val across = left - (WIDTH - right)
+        val up = sqrt((left - right) * (left - right) - across * across)
+        val contact = left - across * left / (left - right)
+        val under = { u: Double ->
+            (u * sqrt(maxOf(0.0, right * right - u * u)) + right * right * asin((u / right).coerceIn(-1.0, 1.0))) / 2
+        }
+        val centre = WIDTH - right
+        val ball = (HEIGHT - left + up) * (WIDTH - contact) + under(WIDTH - centre) - under(contact - centre)
+        val volume = LENGTH * (Round(left, left, true).areaUnder(0.0, contact) + ball)
+        assertNear(volume, checkedProperties(filleted).volume, 1e-12, "filleted $left mm, then $right mm:")
+        assertEquals(1, filleted.shells.size)
     }
 
     /**
@@ -89,6 +116,9 @@ class ThinWallFilletsTest {
         val TOGETHER = listOf(1.0, 1.2, 1.5, 1.9, 2.0)
 
         // The smaller first and the larger first, and a round larger than the wall after a small one.
-        val APART = listOf(1.2 to 1.5, 1.5 to 1.2, 0.5 to 1.8, 1.8 to 0.5, 0.9 to 1.3, 1.0 to 2.5)
+        val APART = listOf(1.2 to 1.5, 1.5 to 1.2, 0.5 to 1.8, 0.9 to 1.3, 1.0 to 2.5)
+
+        // A round after one so much larger that a ball of the second touches the wall's side and the first round.
+        val ROLLED_ON = 1.8 to 0.5
     }
 }

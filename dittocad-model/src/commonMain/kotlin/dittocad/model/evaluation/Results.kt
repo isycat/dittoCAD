@@ -160,6 +160,8 @@ sealed interface FeatureOutcome {
          * each with a face beside it on either side, the two it blends.
          */
         val held: Map<FaceName, Pair<FaceName, FaceName>> = emptyMap(),
+        /** What tells the run of each fillet among those faces ([Evaluation.filletRunOf]). */
+        val runs: FilletRuns? = null,
     ) : FeatureOutcome
 
     data class Failed(val problem: Problem) : FeatureOutcome

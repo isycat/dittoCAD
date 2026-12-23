@@ -13,6 +13,7 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
@@ -74,10 +75,7 @@ internal class NormalSteps(
         return smoothAlong(edge, face, other, tolerance)
     }
 
-    private fun rail(v: Vertex, distance: Double): Edge {
-        val delta = face.normalAt(v.position) * distance
-        return Edge(Line(v.position, delta.normalized()), 0.0, delta.length, v, Vertex(v.position + delta))
-    }
+    private fun rail(v: Vertex, distance: Double): Edge = rail(v, face.normalAt(v.position) * distance).edge
 
     fun strip(use: Coedge, rails: Map<Vertex, Edge>, advance: Double, sheets: SplineSheets?): Strip? {
         val edge = use.edge
@@ -100,7 +98,8 @@ internal class NormalSteps(
         return Strip(use, Coedge(top, use.forward), surface, ((normal dot outward) > 0.0) == use.forward)
     }
 
-    private fun circular(curve: Circle, advance: Double): Pair<Circle, Surface>? {
+    /** The circle [curve], an edge of the face, where the face offset by [advance] has it, and the surface swept between. */
+    fun circular(curve: Circle, advance: Double): Pair<Circle, Surface>? {
         val shift = shift(curve, advance) ?: return null
         if (curve.radius + shift.across <= tolerance.linear) return null
         return shift.lift(curve) to shift.swept(curve)
@@ -164,6 +163,12 @@ internal class NormalSteps(
             across == 0.0 -> Cylinder(circle.frame, circle.radius)
             else -> Cone(circle.frame, circle.radius, across / along)
         }
+    }
+
+    companion object {
+        /** The straight edge from [v] by [delta]. */
+        fun rail(v: Vertex, delta: Vec3): Coedge =
+            Coedge(Edge(Line(v.position, delta.normalized()), 0.0, delta.length, v, Vertex(v.position + delta)), true)
     }
 
     class Strip(val base: Coedge, val top: Coedge, val surface: Surface, val forward: Boolean) {

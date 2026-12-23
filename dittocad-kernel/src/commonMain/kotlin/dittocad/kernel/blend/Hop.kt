@@ -1,16 +1,22 @@
 package dittocad.kernel.blend
 
 import dittocad.kernel.construct.smoothAlong
+import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.diagnostics.tried
+import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.missesRoll
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.locate
+import dittocad.kernel.topology.over
 
 /**
  * Where a fillet's ball, rolled along [edge] between [wall] and [left], would touch [left] past its border: [left] runs
@@ -28,7 +34,18 @@ internal class Hop(val edge: Edge, val wall: Face, val left: Face, val onto: Fac
 internal class Crossing(val from: Double, val ahead: Boolean, val section: Plane, val foot: Vec3, val centre: Vec3)
 
 /** The hops of the balls of [chosen] edges of this body, rolled at [size], across edges whose middles are [reached] ([Hop]). */
-internal fun Body.hopsOf(chosen: List<Edge>, size: Double, reached: List<Vec3>, name: String, tolerance: Tolerance): List<Hop> {
+internal fun Body.hopsOf(chosen: List<Edge>, size: Double, reached: List<Vec3>, name: String, tolerance: Tolerance): List<Hop> =
+    hopsAcross(chosen, size, name, tolerance) { valley -> reached.any { it.distanceTo(valley.midpoint) <= tolerance.linear } }
+
+/**
+ * The hops of the balls of [chosen] edges of this body, rolled at [size], that roll on the next face along their whole
+ * edge, across whichever smooth edge of a face the ball would touch only past its border ([Hop]): the fillet of such an
+ * edge lies between its other face and the next one, whatever else failed to build it.
+ */
+internal fun Body.wholeHopsOf(chosen: List<Edge>, size: Double, name: String, tolerance: Tolerance): List<Hop> =
+    hopsAcross(chosen, size, name, tolerance, among = null).filter { it.crossing == null }
+
+private fun Body.hopsAcross(chosen: List<Edge>, size: Double, name: String, tolerance: Tolerance, among: ((Edge) -> Boolean)?): List<Hop> {
     val uses = usesOf
     val section = Section.Round(size)
     return chosen.filter { !it.isClosed }.flatMap { edge ->
@@ -36,14 +53,13 @@ internal fun Body.hopsOf(chosen: List<Edge>, size: Double, reached: List<Vec3>, 
         val plain by lazy { tried { RollingBall(edge, users, section, name, tolerance) } }
         users.flatMap { (left, _) ->
             val wall = users.single { it.first !== left }.first
-            // A smooth edge from one of the edge's own ends is the corner's there, where the ball runs on along the next edge.
-            val ends = setOf(edge.startVertex, edge.endVertex)
-            left.edges.filter { valley ->
-                valley !== edge && valley.startVertex !in ends && valley.endVertex !in ends &&
-                    reached.any { it.distanceTo(valley.midpoint) <= tolerance.linear }
-            }.mapNotNull { valley ->
-                val onto = uses[valley]?.map { it.first }?.singleOrNull { it !== left }?.takeIf { it !== wall } ?: return@mapNotNull null
-                if (!smoothAlong(valley, left, onto, tolerance)) return@mapNotNull null
+            val valleys = valleysOf(edge, left, wall, among, tolerance).ifEmpty { return@flatMap emptyList() }
+            // Where the ball between the edge's own faces touches this one past its border: none where it never does.
+            val past = plain?.let { ball -> pastBorder(ball, edge, left, tolerance) }
+            // Sought with no failure to go by, only a ball known to pass over the face whole hops: past its border at every station.
+            if (among == null && (past == null || past.size <= STATIONS)) return@flatMap emptyList()
+            valleys.filter { (valley, _) -> past == null || past.any { it.mayCross(valley) } }.mapNotNull { (valley, onto) ->
+                if (onto.missesRollFrom(wall, size, tolerance)) return@mapNotNull null
                 val moved = users.map { if (it.first === left) onto to it.second else it }
                 val rolled = tried { RollingBall(edge, moved, section, name, tolerance) } ?: return@mapNotNull null
                 hopOf(Hop(edge, wall, left, onto, valley), plain, rolled, size, tolerance)
@@ -52,7 +68,34 @@ internal fun Body.hopsOf(chosen: List<Edge>, size: Double, reached: List<Vec3>, 
     }
 }
 
+// A hop has to touch the next face itself, even when the path continues past its ends.
+private fun Face.missesRollFrom(wall: Face, size: Double, tolerance: Tolerance): Boolean {
+    val tube = wall.surface as? Cylinder ?: return false
+    val patch = surface as? BSplineSurface ?: return false
+    return patch.missesRoll(tube, if (forward == wall.forward) -size else size, tolerance)
+}
+
+/**
+ * The smooth edges of [left] the ball of [edge] may roll across, each with the face beyond it: those [among] takes, or
+ * any where it is null, but none from one of the edge's own ends, nor one that [wall] lies beyond.
+ */
+private fun Body.valleysOf(edge: Edge, left: Face, wall: Face, among: ((Edge) -> Boolean)?, tolerance: Tolerance): List<Pair<Edge, Face>> {
+    // A smooth edge from one of the edge's own ends is the corner's there, where the ball runs on along the next edge.
+    val ends = setOf(edge.startVertex, edge.endVertex)
+    return left.edges.filter { valley ->
+        valley !== edge && valley.startVertex !in ends && valley.endVertex !in ends && among?.invoke(valley) != false
+    }.mapNotNull { valley ->
+        val onto = usesOf[valley]?.map { it.first }?.singleOrNull { it !== left }?.takeIf { it !== wall } ?: return@mapNotNull null
+        (valley to onto).takeIf { smoothAlong(valley, left, onto, tolerance) }
+    }
+}
+
 private const val STATIONS = 16
+
+/** The points of [edge] a ball rolled along it is looked at from: its ends, and evenly between them. */
+internal fun stationsAlong(edge: Edge): List<Vec3> = (0..STATIONS).map {
+    edge.curve.point(edge.start + (edge.end - edge.start) * it / STATIONS)
+}
 
 /** [whole] where its ball, [rolled] onto the next face, does so along the whole edge or from one crossing on; else null. */
 private fun hopOf(whole: Hop, plain: RollingBall?, rolled: RollingBall, size: Double, tolerance: Tolerance): Hop? {
@@ -74,6 +117,23 @@ private fun hopOf(whole: Hop, plain: RollingBall?, rolled: RollingBall, size: Do
             }
         }
     }
+}
+
+/** A place where a ball touches a face's surface past the face's border: [at] on its edge, the ball touching at [foot]. */
+private class PastBorder(val at: Vec3, val foot: Vec3) {
+    /**
+     * Whether the contact may have left the face across [valley]: a border it crossed lies between the edge and the
+     * contact, under the ball, so no farther from the contact than the edge is.
+     */
+    fun mayCross(valley: Edge): Boolean = valley.curve.point(valley.curve.parameter(foot)).distanceTo(foot) <= at.distanceTo(foot)
+}
+
+/** The stations of [edge] where [ball], rolled along it, touches [left]'s surface outside the face. */
+private fun pastBorder(ball: RollingBall, edge: Edge, left: Face, tolerance: Tolerance): List<PastBorder> = (0..STATIONS).mapNotNull { i ->
+    val at = edge.curve.point(edge.start + (edge.end - edge.start) * i / STATIONS)
+    val centre = ball.path.point(ball.path.parameter(at))
+    val foot = left.surface.point(left.surface.parameters(centre))
+    PastBorder(at, foot).takeIf { left.locate(foot, tolerance) == Containment.OUTSIDE }
 }
 
 /** Whether [ball], at the place on its path nearest [p], touches [left] within it. */
@@ -133,3 +193,27 @@ private fun rootOn(edge: Edge, low: Double, high: Double, f: (Vec3) -> Double): 
 }
 
 private const val BISECTIONS = 60
+
+/**
+ * The fillet of [edges] of this body where a ball passes over one of its edge's faces whole and rolls on the face that
+ * one runs into smoothly, along the whole edge ([wholeHopsOf]): cut away between the faces the ball does touch
+ * ([CarriedCut]), so the strip it passes over goes with the cut and no face is left on that strip's surface under the
+ * next face. What is left of a strip above the face the ball rolls on, cut loose from the body, lies past the ball and
+ * goes too. Null where the ball of any of the edges does not, or the cut is not sound or does not stay [inside].
+ */
+internal fun Body.rolledPast(edges: List<Edge>, section: Section, name: String, tolerance: Tolerance, inside: (Body) -> Boolean): Body? {
+    val round = (section as? Section.Round)?.takeUnless { it.varies } ?: return null
+    // A run with an edge whose ball does not hop is blended as before: its fillet steps where the two kinds join.
+    val hops = wholeHopsOf(edges, round.radius, name, tolerance).takeIf { hops -> edges.all { edge -> hops.any { it.edge === edge } } }
+        ?: return null
+    val passed = hops.map { it.left.name }.toSet()
+    return outcomeOf { CarriedCut.of(this, edges, section, name, tolerance.over(this), hops = hops) }.orNull()
+        ?.lessLoose(passed, shells.size)?.takeIf(inside)
+}
+
+/** This body less its lumps that faces named [passed] lie on, where it has more lumps than the [whole] it was cut from had. */
+private fun Body.lessLoose(passed: Set<FaceName>, whole: Int): Body {
+    if (shells.size <= whole) return this
+    val kept = shells.filter { shell -> shell.none { it.name in passed } }
+    return if (kept.isEmpty() || kept.size == shells.size) this else Body(kept.flatten())
+}

@@ -5,6 +5,7 @@ import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -44,5 +45,14 @@ class SectionAcrossTest {
             assertEquals(sqrt(2.0 * radius * height - height * height), abs(p.x), 1e-9, "on the round at height $height")
             assertTrue(abs(round.signedDistance(p)) <= 1e-9, "on the round")
         }
+    }
+
+    /** A tube is crossed twice by a section, on its outer side and its inner one: a cut whose ends lie outside stays outside. */
+    @Test
+    fun aCutAcrossATubeStaysOnTheSideItsEndsLieOn() {
+        val across = Vec3(0.0, 0.55, 0.8)
+        val blend = Plane(Frame(Vec3(0.0, -5.3, -0.4), Vec3.X, across.normalized()))
+        val cut = SectionAcross(blend, Torus(Frame.WORLD, 8.0, 0.5), 3.0, 0.0, across.length)
+        (0..8).map { cut.point(it / 8.0) }.forEach { p -> assertTrue(hypot(p.x, p.y) > 8.0, "outside the tube's middle at $p") }
     }
 }

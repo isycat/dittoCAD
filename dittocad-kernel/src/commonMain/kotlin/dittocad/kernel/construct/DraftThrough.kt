@@ -26,21 +26,34 @@ import kotlin.math.abs
  * plane runs on: into the body until it comes out, or outward until it meets the body again. Past an edge it stops
  * where the neighbour closes the piece off, at that neighbour's own surface carried on: one that rises from the face
  * where the piece is cut away, one that falls away from it where the piece is added. Along an edge the face runs
- * smoothly over it stops at a wall square to the face, for that neighbour stays as it was.
+ * smoothly over it stops at a wall square to the face there, for that neighbour stays as it was.
  */
 internal class DraftThrough(private val body: Body, private val face: Face, private val tolerance: Tolerance) {
     private val margin = face.bounds.size.length
-    private val out = face.normalAt(face.edges.first().midpoint)
     private val within = face.interiorPoints().firstOrNull()
 
     /** What betters [made], the draft of the face to [target]: the flat face's whole plane, or the round face's cone run on. */
     fun further(made: Body, target: Surface, targetForward: Boolean): Body? =
-        instead(made, target, targetForward) ?: deeper(made, target, targetForward)
+        instead(made, target, targetForward) ?: deeper(made, target, targetForward) ?: flattened(made, target, targetForward)
 
     /** [body] cut or filled along [target], the face's drafted surface, where [made], the same draft, left such walls, or null. */
     fun instead(made: Body, target: Surface, targetForward: Boolean): Body? {
         val flat = (target as? Plane)?.takeIf { face.surface is Plane && leavesWalls(made) } ?: return null
-        return along(flat, targetForward) ?: throughCorner(flat)?.let { along(it, targetForward) }
+        return along(flat, targetForward)
+            ?: throughCorner(flat)?.let { along(it, targetForward) }
+            ?: DraftOutline(body, face, tolerance).across(flat, targetForward)
+    }
+
+    /**
+     * [body] cut or filled along [target], the plane a round face is drafted to, as far as the faces beside
+     * the face close the piece off, where that takes or adds another amount than [made], the same draft made another
+     * way; null where it is the same, or no such piece is made.
+     */
+    private fun flattened(made: Body, target: Surface, targetForward: Boolean): Body? {
+        val flat = (target as? Plane)?.takeIf { face.surface is Cone || face.surface is Cylinder } ?: return null
+        val through = along(flat, targetForward) ?: return null
+        val other = abs(MassProperties.of(made).volume - MassProperties.of(through).volume)
+        return through.takeIf { other > tolerance.linear * margin * margin }
     }
 
     private fun along(flat: Plane, targetForward: Boolean): Body? {
@@ -55,6 +68,9 @@ internal class DraftThrough(private val body: Body, private val face: Face, priv
      * [flat] turned about the line it meets the face in, to pass through the corner of the body it passes nearest
      * within the tolerance: a part is written no finer than that, so the plane meant that corner, and a cut that misses
      * it leaves a strip narrower than the tolerance that no solid holds. Null where it passes no corner so.
+     *
+     * A stopgap: the subtraction fails on such a strip because the arrangement does not join edges that lie within the
+     * tolerance of each other. Once it does, the plane is cut as it stands and this turn goes.
      */
     private fun throughCorner(flat: Plane): Plane? {
         val own = face.surface
@@ -69,18 +85,19 @@ internal class DraftThrough(private val body: Body, private val face: Face, priv
     }
 
     /**
-     * [body] cut along [target], the cone a round face on the outside of the body is drafted to, as far as the faces
-     * beside it close the cut off, where that takes more than [made], the same draft with those faces stretched to meet
-     * the cone, took: there the cone runs on past a face [made] stopped it at. Null where it takes no more, or no such
-     * cut is made; a cone that faces inward, as a hole's, is left as [made] has it.
+     * [body] cut along [target], the cone a round face is drafted to where that cuts into the body, as far as the faces
+     * beside it close the cut off, where that takes another amount than [made], the same draft made another way, took:
+     * there the cone runs on past a face [made] stopped it at, or keeps to the face where [made] cut round past it.
+     * Null where it takes the same, or no such cut is made.
      */
     fun deeper(made: Body, target: Surface, targetForward: Boolean): Body? {
         val cone = (target as? Cone)?.takeIf { face.surface is Cone || face.surface is Cylinder } ?: return null
-        if (!targetForward || !holdsFace(cone, true)) return null
+        if (!holdsFace(cone, targetForward)) return null
         val limits = face.edges.map { edge -> limitAt(edge, true) ?: return null }.filterIsInstance<Limit.At>()
-        val cut = cutWithin(listOf(Limit.At(cone, true)) + limits) { lumps -> lumps.all { besideFace(it, cone.frame) } } ?: return null
-        val more = MassProperties.of(made).volume - MassProperties.of(cut).volume
-        return cut.takeIf { more > tolerance.linear * margin * margin && BodyCheck.findingsSince(it, listOf(body), tolerance).isEmpty() }
+        val cut =
+            cutWithin(listOf(Limit.At(cone, targetForward)) + limits) { lumps -> lumps.all { besideFace(it, cone.frame) } } ?: return null
+        val other = abs(MassProperties.of(made).volume - MassProperties.of(cut).volume)
+        return cut.takeIf { other > tolerance.linear * margin * margin && BodyCheck.findingsSince(it, listOf(body), tolerance).isEmpty() }
     }
 
     /** Whether [lump] keeps to the part of the turn about [axis] the face spans: a cut that runs on round it is no cut of this face. */
@@ -112,7 +129,7 @@ internal class DraftThrough(private val body: Body, private val face: Face, priv
         val normal = beside.normalAt(edge.midpoint)
         val rises = ((within - edge.midpoint) dot normal) > tolerance.linear
         return when {
-            normal.distanceTo(out) <= SMOOTH_NORMALS -> wallOver(edge)?.let { Limit.At(it, true) }
+            normal.distanceTo(face.normalAt(edge.midpoint)) <= SMOOTH_NORMALS -> wallOver(edge)?.let { Limit.At(it, true) }
             rises != cuts -> Limit.None
             else -> Limit.At(beside.surface, beside.forward == cuts).takeIf { holdsFace(it.surface, it.forward) }
         }
@@ -128,11 +145,17 @@ internal class DraftThrough(private val body: Body, private val face: Face, priv
 
     /** [body] with what lies open before the face, within every one of [limits], added to it; null where nothing does. */
     private fun filledWithin(limits: List<Limit.At>): Body? {
-        val before = halfSpaceBox(face.surface as Plane, face.forward, grown(body.bounds, margin) to margin, name, tolerance)
+        val about = grown(body.bounds, margin) to margin
+        val before = when (val own = face.surface) {
+            is Plane -> halfSpaceBox(own, face.forward, about, name, tolerance)
+            else -> limits.firstNotNullOfOrNull { limit ->
+                (limit.surface as? Plane)?.let { halfSpaceBox(it, limit.forward, about, name, tolerance) }
+            }?.within(Limit.At(own, face.forward))
+        }
         val room = limits.fold(before) { left, limit -> left?.within(limit) } ?: return null
         val open = Booleans.subtract(room, body, tolerance).orNull() ?: return null
         // A piece no face closes off runs out to the edge of the room it was cut from: the plane meets the body nowhere there.
-        val inside = grown(body.bounds, margin)
+        val inside = about.first
         val lumps = lumpsOf(open)?.takeIf { lumps -> lumps.all { inside.holds(it.bounds) } }
         return lumps?.fold(body as Body?) { left, lump -> left?.let { Booleans.union(it, lump, tolerance).orNull() } }
     }
@@ -163,9 +186,10 @@ internal class DraftThrough(private val body: Body, private val face: Face, priv
     /** The plane through the straight [edge] square to the face, its normal to the face's own side of it. */
     private fun wallOver(edge: Edge): Plane? {
         if (within == null || edge.curve !is Line) return null
-        val across = ((edge.endVertex.position - edge.startVertex.position) cross out).normalized()
+        val outThere = face.normalAt(edge.midpoint)
+        val across = ((edge.endVertex.position - edge.startVertex.position) cross outThere).normalized()
         val inward = if (((within - edge.midpoint) dot across) > 0.0) across else -across
-        return Plane(Frame.fromZ(edge.midpoint, inward, out))
+        return Plane(Frame.fromZ(edge.midpoint, inward, outThere))
     }
 
     private val name = "${face.name.value}.draft"

@@ -21,6 +21,7 @@ import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -74,6 +75,13 @@ class ChainPastAStrangerTest {
         val made = assertNotNull(Rounds.resizedApart(body, setOf(picked), WIDER, Tolerance.DEFAULT), "it is made")
         val radii = made.faces.mapNotNull { (it.surface as? Cylinder)?.radius }.sorted()
         assertEquals(listOf(RADIUS, WIDER), radii, "the radii")
+    }
+
+    @Test
+    fun aCornersBallIsNotResizedApart() {
+        val body = rodded()
+        val ball = body.faces.single { it.surface is Sphere }.name
+        assertNull(Rounds.resizedApart(body, setOf(ball), WIDER, Tolerance.DEFAULT), "the ball is no fillet of two sides")
     }
 
     private companion object {

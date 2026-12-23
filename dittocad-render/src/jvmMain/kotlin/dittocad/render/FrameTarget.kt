@@ -11,6 +11,7 @@ import java.awt.Container
 import java.awt.Frame
 import java.awt.Rectangle
 import java.awt.event.HierarchyEvent
+import java.util.IdentityHashMap
 import javax.swing.JComponent
 import javax.swing.RootPaneContainer
 
@@ -18,9 +19,12 @@ import javax.swing.RootPaneContainer
  * Where a [SurfaceView]'s frames go: a window's or a canvas's own native surface ([OnComponent]), which the GPU presents
  * to, or pictures shared with the interface's own graphics API, which shows them in its window ([Shared]).
  */
-sealed interface FrameTarget {
-    /** The window subsystem kool draws through. */
+interface FrameTarget {
+    /** The window subsystem kool draws through: another once [renew]ed. */
     val subsystem: WindowSubsystem
+
+    /** Ready for another GPU context, on the frames' thread: the one drawn with is lost and let go. */
+    fun renew()
 
     /** Draws a frame, on the frames' thread. */
     suspend fun renderFrame()
@@ -42,8 +46,14 @@ sealed interface FrameTarget {
 
     /** [surface]'s own native surface: a window's, inside its borders, or a canvas's. */
     class OnComponent(private val surface: Component) : FrameTarget {
-        private val window = SwingWindowSubsystem(providedCanvas = surface, makeFocusable = false)
+        private var window = made()
         override val subsystem: WindowSubsystem get() = window
+
+        private fun made() = SwingWindowSubsystem(providedCanvas = surface, makeFocusable = false)
+
+        override fun renew() {
+            window = made()
+        }
 
         override suspend fun renderFrame() = window.renderFrame()
 
@@ -91,14 +101,50 @@ sealed interface FrameTarget {
      * model. Nothing is read back, and the model's place is the whole picture.
      */
     class Shared : FrameTarget {
-        private val window = HeadlessWindowSubsystem(initialSize = Vec2i(1, 1), frameLoop = HeadlessFrameLoop.Manual, sharesFrames = true)
+        private var window = made()
+
+        private fun made() = HeadlessWindowSubsystem(initialSize = Vec2i(1, 1), frameLoop = HeadlessFrameLoop.Manual, sharesFrames = true)
+
+        override fun renew() {
+            window = made()
+            // The interface goes on showing the last picture until the first of the new context's: it is told of that one.
+            frames = Following(window, before = finished)
+        }
+
         override val subsystem: WindowSubsystem get() = window
 
         @Volatile private var size = Rectangle()
         private var shown: () -> Unit = {}
 
-        /** The pictures, once the GPU's context is made. */
-        val frames: SharedFrames? get() = window.sharedFrames
+        /** The pictures of the context drawn with now, and how many the ones [before] it finished. */
+        private class Following(private val window: HeadlessWindowSubsystem, private val before: Long) {
+            val made: SharedFrames? get() = window.sharedFrames
+            val finished: Long get() = before + (made?.finished ?: 0L)
+        }
+
+        @Volatile private var frames = Following(window, before = 0L)
+
+        /** Whose each picture the interface holds is, to be handed back to. Guarded by itself. */
+        private val taken = IdentityHashMap<SharedFrames.Picture, SharedFrames>()
+
+        /** How many pictures have been finished, of every context drawn with: it only grows. */
+        val finished: Long get() = frames.finished
+
+        /** The newest picture finished since the last call, the interface's to show from now; null where none is newer. */
+        fun takeNewer(): SharedFrames.Picture? {
+            val from = frames.made ?: return null
+            return from.takeNewer()?.also { synchronized(taken) { taken[it] = from } }
+        }
+
+        /** The interface no longer reads [picture], whichever context drew it. */
+        fun release(picture: SharedFrames.Picture) {
+            synchronized(taken) { taken.remove(picture) }?.release(picture)
+        }
+
+        /** Told how long the GPU took over each picture, where one listens ([SharedFrames.gpuTimes]). */
+        fun listen(gpuTimes: ((nanos: Long) -> Unit)?) {
+            frames.made?.gpuTimes = gpuTimes
+        }
 
         override suspend fun renderFrame() {
             // A new size is taken with the frame drawn after it is set ([HeadlessWindowSubsystem.renderFrame]).
@@ -129,6 +175,6 @@ sealed interface FrameTarget {
             this.shown = shown
         }
 
-        override fun describe() = "shared at ${size.width}x${size.height}, ${frames?.finished ?: 0} pictures finished"
+        override fun describe() = "shared at ${size.width}x${size.height}, $finished pictures finished"
     }
 }
