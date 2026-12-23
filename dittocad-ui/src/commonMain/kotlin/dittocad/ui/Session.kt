@@ -164,6 +164,9 @@ class Session(
     internal var bodiesMeshedAhead = 0
         internal set
 
+    /** Of [bodiesMeshedAhead], the solids let go of what meshing read of them as each was meshed: all but the open part's. */
+    internal var solidsLetGoAhead = 0
+
     /** How many times a part was evaluated anew, its result not kept: the work an edit costs, counted (owner, performance). */
     internal var partsEvaluated = 0
 

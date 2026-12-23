@@ -435,6 +435,14 @@ internal class Arrangement(
      */
     private fun reachAlong(edge: Edge): Double = maxOf(tolerance.linear, strays[edge] ?: 0.0)
 
+    /** Whether [edge] comes within its reach ([reachAlong]) of [point]: its box, which holds every point of it, is asked first. */
+    private fun withinReach(edge: Edge, point: Vec3): Boolean {
+        val reach = reachAlong(edge)
+        if (!edge.bounds.contains(point, reach)) return false
+        BooleanWork.neared()
+        return edge.distanceTo(point) <= reach
+    }
+
     private fun splitAt(edge: Edge, vertex: Vertex): Split? {
         if (vertex === canonical.getValue(edge.startVertex) || vertex === canonical.getValue(edge.endVertex)) return null
         val t = edge.parameterOf(vertex.position)
@@ -521,7 +529,7 @@ internal class Arrangement(
      */
     private fun crossings(edge: Edge, face: Face): List<Split> = crossingsOf(edge, face).flatMap { (t, point) ->
         val where = face.locate(point, tolerance)
-        val loosely = { face.edges.any { it in strays && it.distanceTo(point) <= reachAlong(it) } }
+        val loosely = { face.edges.any { it in strays && withinReach(it, point) } }
         if (where == Containment.OUTSIDE && !loosely()) return@flatMap emptyList()
         val vertex = crossingVertex(edge, t, point)
         val sine = abs(edge.curve.derivative(t).normalized() dot face.surface.normal(face.surface.parameters(point)))
@@ -532,7 +540,7 @@ internal class Arrangement(
         // A point the face holds within as far as one of its loose edges strays of that edge lies on it as nearly as
         // the file says where the edge is: it splits the edge too.
         val bounding = if (where == Containment.BOUNDARY) face.edges else face.edges.filter { it in strays }
-        val met = bounding.filter { it.distanceTo(point) <= reachAlong(it) }
+        val met = bounding.filter { withinReach(it, point) }
         (listOf(edge) + met).mapNotNull { splitAt(it, vertex) }
     }
 
@@ -561,7 +569,7 @@ internal class Arrangement(
                 curveSurfaceContact(curve, from, to, sides[1 - k].surface, tolerance).parameters.map(curve::point)
             }
         }.takeIf { it.isNotEmpty() }?.flatten()
-            ?.filter { edge.distanceTo(it) <= reachAlong(edge) }
+            ?.filter { withinReach(edge, it) }
             ?.map { edge.parameterOf(it) to it }
     }
 

@@ -1,9 +1,13 @@
 package dittocad.kernel
 
+import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Ellipse
+import dittocad.kernel.geometry.Harmonic
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
@@ -11,11 +15,14 @@ import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.TracingWork
 import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.geometry.intersect
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
 import kotlin.math.abs
 import kotlin.math.sqrt
 import kotlin.test.Test
@@ -66,6 +73,50 @@ class SurfacesTest {
         assertEquals(listOf(-1.0, 7.0), circles.map { it.frame.origin.z }.sorted())
         val touching = Cylinder(Frame(Vec3(1.0, 2.0, -40.0), Vec3.X, Vec3.Y), 5.0)
         assertEquals(1, assertIs<SurfaceIntersection.Curves>(intersect(touching, sphere, tolerance)).curves.size)
+    }
+
+    @Test
+    fun almostParallelCylindersStayNestedAcrossTheRequestedBox() {
+        val slope = 9.05390990694155e-9
+        val region = Aabb(Vec3(-2.0, -2.0, -2.0), Vec3(2.0, 2.0, 2.0))
+        val small = Cylinder(Frame.fromZ(Vec3.ZERO, Vec3.X), 0.3)
+        val counts = listOf(10, 1000).map { count ->
+            val origin = Vec3.X * (-count.toDouble())
+            val tilt = Frame.fromZ(origin, Vec3(1.0, 0.0, slope))
+            val tube = cylinder(0.6, 2.0 * count, tilt, "tilt")
+            val wall = tube.faces.single { it.surface is Cylinder }
+            val boxes = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.Y * (3.0 * it), "box$it").faces }
+            val body = Body(tube.faces + boxes)
+            val large = body.faceNamed(wall.name)!!.surface as Cylinder
+            val before = TracingWork.meetings
+            val result = intersect(small, large, tolerance, region)
+            assertTrue(assertIs<SurfaceIntersection.Curves>(result).curves.isEmpty())
+            TracingWork.meetings - before
+        }
+        assertEquals(listOf(1L, 1L), counts)
+        val far = Cylinder(Frame.fromZ(Vec3.Y, Vec3(1.0, 0.0, slope)), 0.6)
+        assertTrue(assertIs<SurfaceIntersection.Curves>(intersect(small, far, tolerance)).curves.isEmpty())
+    }
+
+    @Test
+    fun aLocalSeparationDoesNotHideTheTwoCrossingsOutsideIt() {
+        val a = Cylinder(Frame.WORLD, 1.0)
+        val b = Cylinder(Frame.fromZ(Vec3.ZERO, Vec3.X), 3.0)
+        val region = Aabb(Vec3(-1.0, -1.0, -1.0), Vec3(1.0, 1.0, 1.0))
+        assertTrue(assertIs<SurfaceIntersection.Curves>(intersect(a, b, tolerance, region)).curves.isEmpty())
+        val all = assertIs<SurfaceIntersection.Curves>(intersect(a, b, tolerance))
+        assertEquals(2, all.curves.size)
+        for (curve in all.curves) {
+            val p = curve.point(0.0)
+            assertNear(0.0, a.signedDistance(p))
+            assertNear(0.0, b.signedDistance(p))
+        }
+    }
+
+    @Test
+    fun anUndefinedDiscriminantCannotBeIsolated() {
+        val failed = assertIs<Outcome.Failed>(outcomeOf { Harmonic(Double.NaN, 1.0).zeros() })
+        assertEquals(FailureKind.INVALID_RESULT, failed.failure.kind)
     }
 
     @Test

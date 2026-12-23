@@ -719,6 +719,7 @@ nothing-picked-no-made = Nothing picked: no { $kind } made
 nothing-starts-slicers-here = nothing starts slicers here
 nothing-that-sizes-the-face-moves = nothing that sizes the face moves it along this distance
 nothing-to-change-no-made = Nothing to change: no { $kind } made
+changes-nothing-right-now = The { $kind } changes nothing right now
 nothing-trimmed-drag-across-the-curves = Nothing trimmed: drag across the curves to trim
 now-too = now { $verb } { $it } too
 number = Number

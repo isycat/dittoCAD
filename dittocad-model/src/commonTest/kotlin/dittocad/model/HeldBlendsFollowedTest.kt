@@ -131,6 +131,25 @@ class HeldBlendsFollowedTest {
     }
 
     @Test
+    fun twoHeldFilletsResizedUntilTheFaceBetweenThemIsUsedUpMeetEachOther() {
+        val narrow = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "7 mm"), "20 mm")).first
+        val ends = listOf(EdgeReference(sides[0], sides[1]), EdgeReference(sides[1], sides[2]))
+        val rounded = narrow.adding("ends", BlendFeature(ends, "3 mm")).first
+        val read = opened(rounded.adding("rim", BlendFeature(emptyList(), "1 mm", faces = listOf(top))).first)
+        val row = read.features.single { (it.definition as? BlendFeature)?.size == "3 mm" }
+        val before = evaluated(read).solids.values.single()
+
+        val resized = row.copy(definition = (row.definition as BlendFeature).copy(size = "4 mm"))
+        val after = evaluated(read.copy(features = read.features.map { if (it.id == row.id) resized else it }))
+
+        val body = after.solids.values.single()
+        val held = after.heldBlends.filterValues { it == row.id }.keys
+        assertEquals(2, held.size, "the row holds both its fillets still")
+        held.forEach { name -> assertEquals(4.0, (body.faces.single { it.name == name }.surface as Cylinder).radius, 1e-9) }
+        assertTrue(body.properties.volume < before.properties.volume, "larger fillets take more off the block")
+    }
+
+    @Test
     fun aHoleCutIntoAFaceBesideAHeldChamferLeavesItHeld() {
         val read = opened(Part().adding("block", block).first.adding("cut", BlendFeature(topEdges, "2 mm", BlendShape.CHAMFER)).first)
         val before = evaluated(read)

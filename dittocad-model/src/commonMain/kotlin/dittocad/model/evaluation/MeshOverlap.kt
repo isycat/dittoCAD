@@ -5,6 +5,7 @@ import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.BodyMesh
+import dittocad.kernel.mesh.MeshCorners
 import dittocad.kernel.mesh.xAt
 import dittocad.kernel.mesh.yAt
 import dittocad.kernel.mesh.zAt
@@ -102,12 +103,22 @@ internal object MeshOverlap {
     }
 
     /**
-     * A mesh's triangles in its own frame, nine numbers each, and their boxes in a tree: the same wherever the mesh is
-     * placed, so every part placing the same mesh reads one ([Placed]). Each part placing its own copy held the buggy's
-     * meshes over again as numbers and boxes, a part for each of its 642 placings of 198 solids.
+     * A mesh's triangles in its own frame and their boxes in a tree: the same wherever the mesh is placed, so every part
+     * placing the same mesh reads one ([Placed]). A triangle's nine numbers are read from the mesh's own points through
+     * its corners, never kept again: beside the tree this keeps one number a triangle, its face, and one a face. Kept
+     * over again, nine numbers a triangle, they held 71 MB of the RC buggy's meshes a second time while a search ran
+     * (2026-12-23).
      */
     class Triangles(mesh: BodyMesh) {
-        private val corners: DoubleArray
+        private val points: List<List<Vec3>> = mesh.faces.map { it.positions }
+        private val cornersOf: List<MeshCorners> = mesh.faces.map { it.triangles }
+
+        /** The face of each triangle, by its place in the mesh's faces. */
+        private val faceOf: IntArray
+
+        /** How many triangles come before each face's first. */
+        private val before: IntArray = IntArray(cornersOf.size)
+
         private val count: Int
 
         /** The mesh's box in its own frame. */
@@ -119,78 +130,87 @@ internal object MeshOverlap {
         /** The mesh's first corner in its own frame, where it has one. */
         val first: Vec3?
 
-        /** The face of each triangle, by its place in the mesh's faces. */
-        private val faceOf: IntArray
-
         /** The names of the faces of the mesh, by their places in its faces. */
         val names: List<FaceName> = mesh.faces.map { it.face.name }
 
         /** The faces the mesh has triangles of. */
         val shown: Set<Face> = mesh.faces.filter { it.triangles.isNotEmpty() }.mapTo(LinkedHashSet()) { it.face }
 
+        /** How many numbers this keeps of its own beside the tree and the mesh's: what a test counts. */
+        val numbersKept: Int get() = faceOf.size + before.size
+
         init {
-            val all = mesh.faces.sumOf { it.triangles.size }
-            corners = DoubleArray(all * AXES)
-            faceOf = IntArray(all / CORNERS)
-            var next = 0
             var triangle = 0
-            mesh.faces.forEachIndexed { at, face ->
-                repeat(face.triangles.size / CORNERS) { faceOf[triangle++] = at }
-                val points = face.positions
-                face.triangles.forEach { index ->
-                    corners[next++] = points.xAt(index)
-                    corners[next++] = points.yAt(index)
-                    corners[next++] = points.zAt(index)
-                }
-            }
-            count = all / CORNERS
-            own = boxOf(corners)
-            tree = BoxTree(List(count) { triangleBox(it) })
-            first = if (count == 0) null else Vec3(corners[0], corners[1], corners[2])
+            cornersOf.forEachIndexed { at, corners -> before[at] = triangle.also { triangle += corners.size / CORNERS } }
+            count = triangle
+            faceOf = IntArray(count)
+            cornersOf.forEachIndexed { at, corners -> faceOf.fill(at, before[at], before[at] + corners.size / CORNERS) }
+            val numbers = DoubleArray(TRIANGLE)
+            val boxes = List(count) { t -> triangleBox(numbers.also { read(t, it) }) }
+            own = boxes.takeIf { it.isNotEmpty() }?.reduce(Aabb::union) ?: Aabb(Vec3.ZERO, Vec3.ZERO)
+            tree = BoxTree(boxes)
+            first = if (count == 0) null else numbers.also { read(0, it) }.let { Vec3(it[0], it[1], it[2]) }
         }
 
         /** The place in the mesh's faces of the face triangle [t] is of. */
         fun faceOf(t: Int): Int = faceOf[t]
 
-        private fun triangleBox(t: Int): Aabb {
-            val base = t * TRIANGLE
-            return Aabb(
-                Vec3(lowest(base, 0), lowest(base, 1), lowest(base, 2)),
-                Vec3(highest(base, 0), highest(base, 1), highest(base, 2)),
-            )
+        /** Triangle [t]'s nine numbers in the mesh's own frame, read from the mesh's points into [out]. */
+        private fun read(t: Int, out: DoubleArray) {
+            val face = faceOf[t]
+            val corners = cornersOf[face]
+            val from = points[face]
+            val base = (t - before[face]) * CORNERS
+            for (k in 0 until CORNERS) {
+                val index = corners[base + k]
+                out[k * AXES] = from.xAt(index)
+                out[k * AXES + 1] = from.yAt(index)
+                out[k * AXES + 2] = from.zAt(index)
+            }
         }
 
-        private fun lowest(base: Int, axis: Int): Double =
-            min(corners[base + axis], min(corners[base + AXES + axis], corners[base + 2 * AXES + axis]))
+        private fun triangleBox(numbers: DoubleArray): Aabb = Aabb(
+            Vec3(lowest(numbers, 0), lowest(numbers, 1), lowest(numbers, 2)),
+            Vec3(highest(numbers, 0), highest(numbers, 1), highest(numbers, 2)),
+        )
 
-        private fun highest(base: Int, axis: Int): Double =
-            max(corners[base + axis], max(corners[base + AXES + axis], corners[base + 2 * AXES + axis]))
+        private fun lowest(numbers: DoubleArray, axis: Int): Double =
+            min(numbers[axis], min(numbers[AXES + axis], numbers[2 * AXES + axis]))
+
+        private fun highest(numbers: DoubleArray, axis: Int): Double =
+            max(numbers[axis], max(numbers[AXES + axis], numbers[2 * AXES + axis]))
 
         /** Triangle [t]'s nine numbers carried by [into], written into [out]. */
         fun cornersInto(t: Int, into: Transform, out: DoubleArray) {
-            val base = t * TRIANGLE
+            read(t, out)
+            if (into == Transform.IDENTITY) return
             for (k in 0 until CORNERS) {
-                val from = base + k * AXES
-                val p = if (into == Transform.IDENTITY) null else into.point(Vec3(corners[from], corners[from + 1], corners[from + 2]))
-                out[k * AXES] = p?.x ?: corners[from]
-                out[k * AXES + 1] = p?.y ?: corners[from + 1]
-                out[k * AXES + 2] = p?.z ?: corners[from + 2]
+                val p = into.point(Vec3(out[k * AXES], out[k * AXES + 1], out[k * AXES + 2]))
+                out[k * AXES] = p.x
+                out[k * AXES + 1] = p.y
+                out[k * AXES + 2] = p.z
             }
         }
 
         /** The middle of triangle [t] stepped [by] against its outward normal, in the mesh's own frame; null where it has no area. */
         fun middleInward(t: Int, by: Double): Vec3? {
-            val base = t * TRIANGLE
-            val a = Vec3(corners[base], corners[base + 1], corners[base + 2])
-            val b = Vec3(corners[base + AXES], corners[base + AXES + 1], corners[base + AXES + 2])
-            val c = Vec3(corners[base + 2 * AXES], corners[base + 2 * AXES + 1], corners[base + 2 * AXES + 2])
+            val n = DoubleArray(TRIANGLE).also { read(t, it) }
+            val a = Vec3(n[0], n[1], n[2])
+            val b = Vec3(n[AXES], n[AXES + 1], n[AXES + 2])
+            val c = Vec3(n[2 * AXES], n[2 * AXES + 1], n[2 * AXES + 2])
             val across = (b - a) cross (c - a)
             return across.length.takeIf { it > 0.0 }?.let { (a + b + c) / CORNERS.toDouble() - across * (by / it) }
         }
 
         /** Whether [p], in the mesh's own frame, is inside the mesh and further than [depth] from every one of its triangles. */
-        fun deepInside(p: Vec3, depth: Double): Boolean = inside(p) &&
-            tree.overlapping(Aabb(p, p), depth).none { TriangleGap.squaredDistance(corners, it * TRIANGLE, p.x, p.y, p.z) <= depth * depth }
+        fun deepInside(p: Vec3, depth: Double): Boolean {
+            if (!inside(p)) return false
+            val numbers = DoubleArray(TRIANGLE)
+            return tree.overlapping(Aabb(p, p), depth).none {
+                read(it, numbers)
+                TriangleGap.squaredDistance(numbers, 0, p.x, p.y, p.z) <= depth * depth
+            }
+        }
 
         /**
          * Whether [p], in the mesh's own frame, is inside the mesh: a ray up Z from it, nudged off the mesh's edges,
@@ -200,25 +220,28 @@ internal object MeshOverlap {
             if (!own.contains(p)) return false
             val x = p.x + NUDGE
             val y = p.y + NUDGE * NUDGE_Y
-            return tree.countMeeting(Vec3(x, y, p.z), UP, own.maxZ - p.z) { crossedAbove(it, x, y, p.z) } % 2 == 1
+            val numbers = DoubleArray(TRIANGLE)
+            val crossed = tree.countMeeting(Vec3(x, y, p.z), UP, own.maxZ - p.z) {
+                read(it, numbers)
+                crossedAbove(numbers, x, y, p.z)
+            }
+            return crossed % 2 == 1
         }
 
-        /** Whether triangle [t] lies over the point at [x], [y] across X and Y, higher than [z] there. */
-        private fun crossedAbove(t: Int, x: Double, y: Double, z: Double): Boolean {
-            val base = t * TRIANGLE
-            val ax = corners[base]
-            val ay = corners[base + 1]
-            val bx = corners[base + AXES]
-            val by = corners[base + AXES + 1]
-            val cx = corners[base + 2 * AXES]
-            val cy = corners[base + 2 * AXES + 1]
+        /** Whether the triangle of [n] lies over the point at [x], [y] across X and Y, higher than [z] there. */
+        private fun crossedAbove(n: DoubleArray, x: Double, y: Double, z: Double): Boolean {
+            val ax = n[0]
+            val ay = n[1]
+            val bx = n[AXES]
+            val by = n[AXES + 1]
+            val cx = n[2 * AXES]
+            val cy = n[2 * AXES + 1]
             val area = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay)
             if (area == 0.0) return false
             val u = ((bx - x) * (cy - y) - (cx - x) * (by - y)) / area
             val v = ((cx - x) * (ay - y) - (ax - x) * (cy - y)) / area
             val w = 1.0 - u - v
-            return u >= 0.0 && v >= 0.0 && w >= 0.0 &&
-                u * corners[base + 2] + v * corners[base + AXES + 2] + w * corners[base + 2 * AXES + 2] > z
+            return u >= 0.0 && v >= 0.0 && w >= 0.0 && u * n[2] + v * n[AXES + 2] + w * n[2 * AXES + 2] > z
         }
     }
 
@@ -252,17 +275,6 @@ internal object MeshOverlap {
 
         /** Whether [p], in the mesh's own frame, is inside the mesh and further than [depth] from every one of its triangles. */
         fun deepInside(p: Vec3, depth: Double): Boolean = triangles.deepInside(p, depth)
-    }
-
-    private fun boxOf(corners: DoubleArray): Aabb {
-        if (corners.isEmpty()) return Aabb(Vec3.ZERO, Vec3.ZERO)
-        val low = DoubleArray(AXES) { Double.POSITIVE_INFINITY }
-        val high = DoubleArray(AXES) { Double.NEGATIVE_INFINITY }
-        corners.forEachIndexed { index, value ->
-            low[index % AXES] = min(low[index % AXES], value)
-            high[index % AXES] = max(high[index % AXES], value)
-        }
-        return Aabb(Vec3(low[0], low[1], low[2]), Vec3(high[0], high[1], high[2]))
     }
 
     internal const val AXES = 3

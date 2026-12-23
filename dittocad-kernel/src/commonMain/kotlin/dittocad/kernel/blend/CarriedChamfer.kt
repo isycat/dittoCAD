@@ -41,7 +41,7 @@ internal object CarriedChamfer {
                 val faces = body.facesOn(edge).takeIf { it.size == 2 } ?: return@outcomeOf null
                 current = CarriedChamferContext(ask, edge, faces).applyTo(current) ?: return@outcomeOf null
             }
-            current.takeIf { BodyCheck.findingsSince(it, listOf(body), fit).isEmpty() }
+            current.takeIf { made -> made.faces.none(ask::isWall) && BodyCheck.findingsSince(made, listOf(body), fit).isEmpty() }
         }.orNull()
     }
 }
@@ -54,6 +54,14 @@ internal class ChamferAsk(
     val name: String,
     val fit: Tolerance,
 ) {
+    /**
+     * Whether [face], of what is made, is a wall of a wedge left standing: any face of one but its bevel, which every wedge
+     * names [BEVELS]. An end or a side that lies in a face of the body is that face, and answers to its name too.
+     */
+    fun isWall(face: Face): Boolean = face.origins.all { origin ->
+        origin.value.startsWith("$name.chamfer.") && BEVELS.none { origin.value.startsWith("$name.chamfer.$it") }
+    }
+
     /**
      * The unit normal of the plane two picked edges that run smoothly on into each other at [joint] both end their wedges
      * on: square to the way they run, halving the turn between them where a file's two curves meet as a little apart as
@@ -71,6 +79,11 @@ internal class ChamferAsk(
         val ahead = if (end === startVertex) 1.0 else -1.0
         val forward = if (end === startVertex) start else this.end
         return curve.derivative(forward).normalized() * (ahead * (if (this.end >= start) 1.0 else -1.0))
+    }
+
+    private companion object {
+        /** A swept wedge's bevel, whole or in the two halves of a ring, and the first side of a wedge extruded or revolved. */
+        val BEVELS = listOf("face", "side0")
     }
 }
 
@@ -154,6 +167,9 @@ internal class CarriedChamferContext(val ask: ChamferAsk, val edge: Edge, faces:
         val past = Solids.box(Vec3(span, span, span), "$name.past", Frame(corner, frame.x, frame.y), fit).orFail()
         Booleans.subtract(left, past, fit).orFail()
     }
+
+    /** Whether [made] keeps no wall of this wedge; not asked beside a picked edge it runs on into, whose own wedge takes its end off. */
+    fun leavesNoWall(made: Body): Boolean = joints.isNotEmpty() || made.faces.none(ask::isWall)
 
     fun holdsEdge(lump: Body): Boolean = lump.bounds.contains(edge.midpoint, max(fit.linear, body.fit))
 

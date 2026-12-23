@@ -97,7 +97,12 @@ tasks.register<Exec>("startCheck") {
         languageVersion.set(JavaLanguageVersion.of(libs.versions.jdk.get().toInt()))
     }
     executable = java.get().executablePath.asFile.absolutePath
-    args(rootProject.file("tools/cdp/StartCheck.java"), site.get().asFile, layout.buildDirectory.dir("start-check").get().asFile)
+    args(
+        rootProject.file("tools/cdp/StartCheck.java"),
+        site.get().asFile,
+        layout.buildDirectory.dir("start-check").get().asFile,
+        rootProject.file("samples/sample-model.dittocad"),
+    )
 }
 
 // `gradlew :dittocad-web:link`: what the landing check builds of the browser app. The app and its STEP worker linked,

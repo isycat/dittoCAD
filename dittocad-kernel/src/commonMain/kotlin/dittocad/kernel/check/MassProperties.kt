@@ -112,10 +112,13 @@ internal fun Face.boundedArea(): Double = if (tiled) {
     tiles.sumOf { it.boundedArea() }
 } else {
     boundaryIntegral(areaAlone = true).let { round ->
-        // Round a cylinder, which closes to no point, a ring with no second ring bounds no band: u runs on a whole turn.
-        if (surface is Cylinder && abs(round.sweep) > PI) Double.NEGATIVE_INFINITY else -round.area
+        // Round a surface that closes to no point a ring with no second ring bounds no band: u runs on a whole turn.
+        if (surface.isEndless && abs(round.sweep) > PI) Double.NEGATIVE_INFINITY else -round.area
     }
 }
+
+/** Whether u goes round this surface and it closes to no point: a cylinder, and a torus wider than its tube. */
+private val Surface.isEndless: Boolean get() = this is Cylinder || (this is Torus && closings().isEmpty())
 
 /**
  * Whether [this] face's loops bound more than [least] of its surface, where a rough sum tells it beyond doubt: the
@@ -139,8 +142,8 @@ internal fun Face.boundsClearlyMoreThan(least: Double): Boolean {
         }
         rough.exactly(closedSides(loop, base))
     }
-    // Round a cylinder a ring that runs more than half a turn bounds no band ([boundedArea]): the full sum tells which.
-    if (surface is Cylinder && abs(rough.sweep) + ROUGH_MARGIN * rough.sweepSpread >= PI) return false
+    // There a ring that runs more than half a turn bounds no band ([boundedArea]): the full sum tells which.
+    if (surface.isEndless && abs(rough.sweep) + ROUGH_MARGIN * rough.sweepSpread >= PI) return false
     // A box no smaller than the face's, its traced edges not searched along for their extremes ([box]).
     val size = box.size.let { it dot it }
     return -rough.area - ROUGH_MARGIN * rough.spread - size * ROUNDED > least

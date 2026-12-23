@@ -8,6 +8,7 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.floor
+import kotlin.math.sign
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -152,15 +153,36 @@ data class Ellipse(val frame: Frame, val major: Double, val minor: Double) : Cur
 
     override fun parameter(p: Vec3): Double {
         val offset = p - frame.origin
-        var t = atan2((offset dot frame.y) / minor, (offset dot frame.x) / major)
-        repeat(NEAREST_POINT_STEPS) {
-            val tangent = derivative(t)
-            val curvatureTerm = point(t) - frame.origin
-            val gradient = (point(t) - p) dot tangent
-            val slope = (tangent dot tangent) - ((point(t) - p) dot curvatureTerm)
-            if (slope > 0.0) t -= gradient / slope
+        // Of a face moved past its own axis, both radii are below nought: its points lie across the centre.
+        val (x, y) = (offset dot frame.x) * sign(major) to (offset dot frame.y) * sign(minor)
+        val t = nearestInQuarter(abs(x), abs(y))
+        val half = if (x < 0.0) PI - t else t
+        return wrapped(if (y < 0.0) -half else half, 0.0, TWO_PI)
+    }
+
+    /**
+     * The parameter nearest ([x], [y]), neither below nought: in its own quarter, where the way to it grows nearer from
+     * one end and further from the other. Newton's steps are held between the two, as near the end of a long thin ellipse
+     * they swing past it.
+     */
+    private fun nearestInQuarter(x: Double, y: Double): Double {
+        val (a, b) = abs(major) to abs(minor)
+        var (low, high) = 0.0 to PI / 2
+        var t = atan2(y / b, x / a)
+        while (true) {
+            val (c, s) = cos(t) to sin(t)
+            val (dx, dy) = (a * c - x) to (b * s - y)
+            val gradient = dy * b * c - dx * a * s
+            val slope = a * a * s * s + b * b * c * c - dx * a * c - dy * b * s
+            if (gradient > 0.0) high = t else low = t
+            val stepped = if (slope > 0.0) t - gradient / slope else high
+            if (stepped == t) return t
+            val next = if (stepped > low && stepped < high) stepped else (low + high) / 2
+            // Not strictly between the two: the bracket is as narrow as numbers go, or the point asked lies at no finite
+            // place, as an unbounded line's end does, and none of the ellipse is nearest it.
+            if (!(next > low && next < high)) return t
+            t = next
         }
-        return wrapped(t, 0.0, TWO_PI)
     }
 
     override fun transformed(transform: Transform) = Ellipse(frame.transformed(transform), major, minor)
@@ -176,10 +198,6 @@ data class Ellipse(val frame: Frame, val major: Double, val minor: Double) : Cur
         frame.origin.distanceTo(other.frame.origin) <= tolerance.linear &&
         (frame.z cross other.frame.z).length <= tolerance.angular &&
         (frame.x cross other.frame.x).length <= tolerance.angular
-
-    private companion object {
-        const val NEAREST_POINT_STEPS = 6
-    }
 }
 
 /** The extremes of `a cos t + b sin t` within one period. */

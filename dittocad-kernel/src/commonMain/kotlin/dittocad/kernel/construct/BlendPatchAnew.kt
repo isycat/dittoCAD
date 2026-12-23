@@ -25,6 +25,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Vertex
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -94,7 +95,7 @@ internal class BlendPatchAnew(
             val lines = vertices.associateWith(::touchingLines)
             val crossed = vertices.mapNotNull { vertex ->
                 val (one, other) = lines.getValue(vertex).takeIf { it.size >= 2 } ?: return@mapNotNull null
-                vertex to crossing(one, other, went(vertex.position))
+                vertex to curvesCrossing(one, other, went(vertex.position))
             }.toMap()
             vertices.associateWith { vertex ->
                 val faces = around(vertex)
@@ -128,7 +129,7 @@ internal class BlendPatchAnew(
                 if (corner == null || on == null || turning == null) {
                     null
                 } else {
-                    crossing(sectionOf(turning, on, corner), line, went(vertex.position))
+                    curvesCrossing(sectionOf(turning, on, corner), line, went(vertex.position))
                 }
             }
 
@@ -164,7 +165,8 @@ internal class BlendPatchAnew(
                 // A round's end lies where the corners the round now ends at lie along it: on a cylinder, in the plane
                 // through both nearest square to its axis, which they may no longer both lie square to.
                 turning != null && on is Cylinder -> endOn(turning, on, start, end)
-                turning != null && on is Torus -> sectionOf(turning, on, (start + end) / 2.0)
+                turning != null && on is Torus && sectionOf(turning, on, (start + end) / 2.0).passes(start, end) ->
+                    sectionOf(turning, on, (start + end) / 2.0)
                 curve is Circle && on is Plane -> arcOn(edge, curve, on, start, end)
                 curve is Line -> (end - start).normalized().let { way ->
                     if ((way dot curve.direction) < 0.0) Line(end, way * -1.0) else Line(start, way)
@@ -173,6 +175,9 @@ internal class BlendPatchAnew(
                 else -> laid(edge, splines.getValue(edge), on, start, end)
             }
         }
+
+        private fun Curve.passes(vararg points: Vec3): Boolean =
+            points.all { point(parameter(it)).distanceTo(it) <= maxOf(tolerance.linear, LOOSEST_FIT) }
 
         /**
          * The rim on [on], a plane, that [was] made anew: the circle there through [start] and [end] that runs on from
@@ -513,7 +518,7 @@ internal class BlendPatchAnew(
 }
 
 /** Where [one] and [other] cross, or pass nearest, nearest [near]: Gauss–Newton steps on the gap between them. */
-private fun crossing(one: Curve, other: Curve, near: Vec3): Vec3 {
+internal fun curvesCrossing(one: Curve, other: Curve, near: Vec3): Vec3 {
     val (s, t) = (0 until CROSSING_STEPS).fold(one.parameter(near) to other.parameter(near)) { (s, t), _ ->
         val gap = one.point(s) - other.point(t)
         val (a, b) = one.derivative(s) to other.derivative(t) * -1.0

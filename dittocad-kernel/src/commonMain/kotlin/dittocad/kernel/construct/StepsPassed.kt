@@ -1,10 +1,15 @@
 package dittocad.kernel.construct
 
+import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
@@ -12,39 +17,61 @@ import kotlin.math.abs
 
 /**
  * A step a face has moved past: the [walls] that ran from its loop [rim] to a [floor], as a counterbore's from a plate's
- * top down to its floor, or a boss's up to its top, where the floor faces as the face does and goes too; or as a short
- * bore's from a countersink widened past it down to the plate's bottom, where the floor meets the face at an angle and
- * [stays], the face now ending on it.
+ * top down to its floor, or a boss's up to its top, where the floor faces as the face does and the step [stands]; or as
+ * a short bore's from a countersink widened past it down to the plate's bottom, where the floor meets the face at an
+ * angle, the walls go and the face now ends on it.
  */
-internal class PassedStep(val face: Face, val rim: Loop, val walls: Set<Face>, val floor: Face, val floorRim: Loop, val stays: Boolean)
+internal class PassedStep(val face: Face, val rim: Loop, val walls: Set<Face>, val floor: Face, val floorRim: Loop, val stands: Boolean) {
+    /** The edges its walls meet each other along, from its rim to its floor. */
+    val between: Set<Edge> = (rim.coedges + floorRim.coedges).map { it.edge }.toSet().let { ends ->
+        walls.flatMap { it.edges }.filter { it !in ends }.toSet()
+    }
+}
 
 /**
- * [body] with each of [steps] gone: its walls taken out, and a floor that faces as the face that moved past it does too,
- * the floor's other loops, the openings in it, now loops of that face. A plate's top pushed below its counterbores'
- * floors keeps the holes beneath them; a top pulled above a boss's top no longer has the boss's loop. A floor that stays
- * gives the face its loop round the walls instead, the two now meeting along it: a countersink widened past its bore
- * goes on through to the plate's bottom. The faces keep their names. The edges the floor had with the faces below its
- * openings, or the loop it now shares with the face, [made], are now the moved face's, on no curve yet: where the two
- * meet is found for them, which is all a [Resurfacing] asks before it places them on the moved surfaces.
+ * [body] with each of [steps] passed. A flat floor that faces as the face that moved past it does stands where it was, a
+ * plate's counterbore's above its top pushed below it, a boss's top sunk in the top pulled above it: the walls between
+ * the two run the other way now, so they are turned over, and the edges between them with them. Where the face's moved
+ * surface crosses the floor instead, the walls are taken out and the face has the floor's loop round them, the two now
+ * meeting along it: a countersink widened past its bore goes on through to the plate's bottom. The faces keep their
+ * names. The edges of the loop the two now share, [made], are now the moved face's, on no curve yet: where the two meet
+ * is found for them, which is all a [Resurfacing] asks before it places them on the moved surfaces.
+ * Walls that meet each other along a curve are not turned over: refused as [refusal].
  */
-internal class StepsPassed(private val body: Body, private val steps: List<PassedStep>) {
-    val made: Set<Edge> = steps.flatMap { step -> taken(step).flatMap { it.coedges.map { c -> c.edge } } }.toSet()
+internal class StepsPassed(private val body: Body, private val steps: List<PassedStep>, private val refusal: String) {
+    private val crossed = steps.filterNot { it.stands }
+    private val turned = steps.filter { it.stands }
 
-    /** The loops of [step]'s floor that its face takes in place of its rim: the floor's openings, or its loop round the walls. */
-    private fun taken(step: PassedStep): List<Loop> =
-        if (step.stays) listOf(step.floorRim.reversed()) else step.floor.loops.filter { it !== step.floorRim }
+    val made: Set<Edge> = crossed.flatMap { step -> step.floorRim.coedges.map { it.edge } }.toSet()
+
+    /** The edges that run from each step standing's rim to its floor, each running the other way. */
+    private val back: Map<Edge, Edge> = turned.flatMap { it.between }.associateWith { edge ->
+        val along = edge.curve as? Line ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, refusal, listOf(edge.midpoint))
+        Edge(Line(edge.startVertex.position, -along.direction), 0.0, edge.end - edge.start, edge.startVertex, edge.endVertex)
+    }
+
+    /** [wall] of a step that stands, turned over. */
+    private fun over(wall: Face): Face = Face(
+        wall.surface,
+        !wall.forward,
+        wall.loops.map { loop -> Loop(loop.coedges.map { use -> back[use.edge]?.let { Coedge(it, use.forward) } ?: use }) },
+        wall.name,
+        wall.origins,
+    )
 
     fun result(): Body {
-        val gone = steps.flatMap { if (it.stays) it.walls else it.walls + it.floor }.toSet()
-        val rims = steps.groupBy { it.face }
+        val gone = crossed.flatMap { it.walls }.toSet()
+        val over = turned.flatMap { it.walls }.toSet()
+        val rims = crossed.groupBy { it.face }
         return Body(
             body.faces.filterNot { it in gone }.map { face ->
+                if (face in over) return@map over(face)
                 val passed = rims[face] ?: return@map face
                 val left = face.loops.filterNot { loop -> passed.any { it.rim === loop } }
                 Face(
                     face.surface,
                     face.forward,
-                    left + passed.flatMap(::taken),
+                    left + passed.map { it.floorRim.reversed() },
                     face.name,
                     face.origins,
                 )
@@ -57,10 +84,12 @@ internal class StepsPassed(private val body: Body, private val steps: List<Passe
          * The steps of [body] a face that moves onto [moved] has passed: each loop of it whose every edge is shared with
          * a face that stays, those faces, its walls, meeting each other, the loop, and one face more that stays, its
          * floor, along one loop of the floor's, every corner of that loop lying on the other side of the face's moved
-         * surface from where it lay. A flat floor facing as a flat face does goes with the walls; one the face's moved
-         * surface meets at an angle round that loop stays. A floor the moved face only reaches, lying on it, is no step
-         * passed yet; one it neither meets nor faces as, as a plate's bottom its top is pushed past, is the body turned
-         * inside out, not a step.
+         * surface from where it lay. A flat floor facing as a flat face does is a step that stands, where the face lies
+         * all round it; where the walls run round the face instead, as an engraved letter's round its floor, the face
+         * goes on past the one they rose to, which is no step of its. A floor the face's moved surface meets at an angle
+         * round that loop is one whose walls go. A floor the moved face only reaches, lying on it, is no step passed yet;
+         * one it neither meets nor faces as, as a plate's bottom its top is pushed past, is the body turned inside out,
+         * not a step.
          */
         fun of(body: Body, facesOf: Map<Edge, List<Face>>, moved: (Face) -> Surface, stays: (Face) -> Boolean, tolerance: Tolerance) =
             Finder(facesOf, moved, stays, tolerance).let { finder ->
@@ -83,11 +112,28 @@ internal class StepsPassed(private val body: Body, private val steps: List<Passe
                 .flatMap { edge -> facesOf.getValue(edge).filter { it !in walls }.map { edge to it } }
             val floorEdges = beyond.map { it.first }.toSet()
             val floor = beyond.map { it.second }.distinct().singleOrNull()?.takeIf { it !== face && stays(it) } ?: return null
-            val goes = face.surface is Plane && floor.surface is Plane && facesAlike(floor, face)
+            val stands = face.surface is Plane && floor.surface is Plane && facesAlike(floor, face) && !outlines(rim, face)
             return floor.loops.singleOrNull { loop -> loop.coedges.all { it.edge in floorEdges } }
-                ?.takeIf { it.coedges.size == floorEdges.size && passed(face, it) && (goes || meetsAcross(face, floor, it)) }
-                ?.let { PassedStep(face, rim, walls, floor, it, stays = !goes) }
+                ?.takeIf { it.coedges.size == floorEdges.size && passed(face, it) }
+                ?.takeIf { if (stands) runsTo(floor, rim) else meetsAcross(face, floor, it) }
+                ?.let { PassedStep(face, rim, walls, floor, it, stands) }
         }
+
+        /** Whether the walls round [rim] run from it to [floor]: turned over, as they are once the face has passed it, they do not. */
+        private fun runsTo(floor: Face, rim: Loop): Boolean {
+            val edge = rim.coedges.first().edge
+            val (wall, use) = facesOf.getValue(edge).firstNotNullOf { wall ->
+                wall.loops.filter { it !== rim }.flatMap { it.coedges }.firstOrNull { it.edge === edge }?.let { wall to it }
+            }
+            val forth = edge.curve.derivative((edge.start + edge.end) / 2) * (if (use.forward) 1.0 else -1.0)
+            val way = floor.edges.first().midpoint - edge.midpoint
+            val down = floor.normalAt(floor.edges.first().midpoint).let { it * (way dot it) }
+            return ((wall.normalAtMiddleOf(edge) cross forth) dot down) > 0.0
+        }
+
+        /** Whether [rim] is the loop round the outside of [face], its other loops all within it. */
+        private fun outlines(rim: Loop, face: Face): Boolean =
+            face.loops.maxBy { loop -> loop.coedges.map { it.edge.bounds }.reduce(Aabb::union).size.length } === rim
 
         /** Whether [floor] faces as [face] does. */
         private fun facesAlike(floor: Face, face: Face): Boolean {

@@ -9,6 +9,7 @@ import dittocad.kernel.mesh.Tessellator
 import dittocad.model.evaluation.MeshOverlap
 import kotlin.math.PI
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -68,6 +69,16 @@ class MeshOverlapTest {
         assertTrue(at(10.0) to at(0.0) in pairs, "the shared faces")
         assertTrue(pairs.none { (mine, _) -> mine == at(0.0) }, "the first's far side")
         assertTrue(pairs.none { (_, theirs) -> theirs == at(10.0) }, "the second's far side")
+    }
+
+    /** A search's triangles keep no copy of the mesh's points: one number a triangle and one a face, however fine the mesh. */
+    @Test
+    fun aMeshsTrianglesAreReadFromItsOwnPointsNeverKeptAgain() {
+        listOf(CHORD, CHORD / 16).forEach { chord ->
+            val mesh = Tessellator(chord).mesh(Solids.cylinder(5.0, 12.0, "pin", Frame.WORLD).orThrow()).orThrow()
+            val triangles = mesh.faces.sumOf { it.triangles.size } / 3
+            assertEquals(triangles + mesh.faces.size, MeshOverlap.Triangles(mesh).numbersKept, "$triangles triangles")
+        }
     }
 
     private companion object {

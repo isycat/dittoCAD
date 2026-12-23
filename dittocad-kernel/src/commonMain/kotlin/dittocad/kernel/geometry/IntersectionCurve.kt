@@ -348,10 +348,20 @@ class IntersectionCurve internal constructor(
      */
     override fun parameter(p: Vec3): Double {
         val kept = feet
-        if (kept != null && kept.last == p) return kept.lastAt
-        if (kept?.earlier == p) return kept.earlierAt
-        return nearestTo(p).also { feet = Feet(p, it, kept?.last, kept?.lastAt ?: 0.0) }
+        if (kept != null && kept.recent.of == p) return kept.recent.at
+        if (kept?.earlier?.of == p) return kept.earlier.at
+        val seed = cubicFoot(p, trace.nearest(p))
+        val found = kept?.beside(p)?.takeIf { pieceOf(it) == pieceOf(seed) }?.let { closedInFrom(it, p) } ?: nearestFrom(seed, p)
+        val at = trace.period?.let { wrapped(found.at, 0.0, it) } ?: found.at
+        feet = Feet(Kept(p, at, found.from, apart(seed, at)), kept?.recent)
+        return at
     }
+
+    private fun pieceOf(t: Double): Int = trace.numbers.pieceIndexAt(trace.within(t))
+
+    /** How far apart two parameters lie along the curve, the short way round a closed one. */
+    private fun apart(a: Double, b: Double): Double =
+        abs(trace.within(a) - trace.within(b)).let { gap -> trace.period?.let { min(gap, it - gap) } ?: gap }
 
     /**
      * The last two points whose parameters were asked for, with them. A surface round the curve, as a ball rolled along
@@ -361,10 +371,47 @@ class IntersectionCurve internal constructor(
      */
     private var feet: Feet? = null
 
-    private class Feet(val last: Vec3, val lastAt: Double, val earlier: Vec3?, val earlierAt: Double)
+    /** The foot [at] found of the point [of], the last parameter stepped [from] to find it, and how far [off] it the cubics' foot lay. */
+    private class Kept(val of: Vec3, val at: Double, val from: Double, val off: Double)
+
+    private class Feet(val recent: Kept, val earlier: Kept?) {
+        /**
+         * Where the foot of the nearer of the two points to [p] was last stepped from, where [p] lies nearer that point
+         * than the cubics' foot lay from its foot: steps from there start nearer [p]'s foot than the cubics' foot of
+         * [p] is likely to lie, at a point of the curve already found. Null otherwise.
+         */
+        fun beside(p: Vec3): Double? {
+            val fromRecent = recent.of.distanceTo(p)
+            val fromEarlier = earlier?.of?.distanceTo(p) ?: Double.POSITIVE_INFINITY
+            val nearer = if (earlier == null || fromRecent <= fromEarlier) recent else earlier
+            return nearer.from.takeIf { minOf(fromRecent, fromEarlier) < nearer.off }
+        }
+    }
+
+    /** A foot found [at], and the last parameter the steps to it were taken [from], where the curve's point is kept. */
+    private class Foot(val at: Double, val from: Double)
 
     /**
-     * A step [nearestTo] takes from [t] to [next], the curve's point running at [speed] there, where the point's offset
+     * The foot of [p] by Newton's steps from [start], where the foot of a point beside [p] was stepped from, on the piece
+     * the cubics' foot of [p] lies on: the steps [nearestFrom] takes, begun nearer. Null where a step is not Newton's or
+     * closes no more than the one before: the steps are then taken from the cubics' foot, as for any point. A solve
+     * that closes in on a point of a pipe asks the foot of each of its last steps on the pipe's spine, a billionth of a
+     * millimetre from the one before, and each took its two projections onto the spine's surfaces anew.
+     */
+    private fun closedInFrom(start: Double, p: Vec3): Foot? {
+        var t = start
+        var along = Double.POSITIVE_INFINITY
+        while (true) {
+            val step = stepFrom(t, p)?.takeIf { it.newton && it.along < along } ?: return null
+            TraceWork.footSteps++
+            if (abs(step.next - t) * step.speed <= SETTLED || step.next == t) return Foot(step.next, t)
+            along = step.along
+            t = step.next
+        }
+    }
+
+    /**
+     * A step [nearestFrom] takes from [t] to [next], the curve's point running at [speed] there, where the point's offset
      * along the curve is [along] and its distance [distance]: by Newton's method on the offset if [newton], else down the
      * distance. Where it leads is kept if the step there closes what this one was taken to close.
      */
@@ -379,13 +426,13 @@ class IntersectionCurve internal constructor(
         fun closedBy(after: Step, least: Least): Boolean = if (newton) after.along < least.along else after.distance < least.distance
     }
 
-    /** The least offset along the curve and the least distance of the points [nearestTo] has kept, each of any step's. */
+    /** The least offset along the curve and the least distance of the points [nearestFrom] has kept, each of any step's. */
     private class Least(val along: Double = Double.POSITIVE_INFINITY, val distance: Double = Double.POSITIVE_INFINITY) {
         fun with(step: Step) = Least(min(along, step.along), min(distance, step.distance))
     }
 
-    private fun nearestTo(p: Vec3): Double {
-        var t = cubicFoot(p, trace.nearest(p))
+    private fun nearestFrom(seed: Double, p: Vec3): Foot {
+        var t = seed
         // Newton's steps on the distance, each judged by what it closes: where the curve bends away from the point, a
         // step towards the root of the offset along the curve, taken if that offset shrinks; elsewhere, past the curve's
         // own centre of bending or where the surfaces touch and the bending is not told, a step down the distance, taken
@@ -420,7 +467,7 @@ class IntersectionCurve internal constructor(
                 }
             }
         }
-        return trace.period?.let { wrapped(t, 0.0, it) } ?: t
+        return Foot(t, before?.t ?: t)
     }
 
     /**
@@ -448,7 +495,7 @@ class IntersectionCurve internal constructor(
         return if (speed > SETTLED && moved < before && moved.isFinite()) next to moved else at to 0.0
     }
 
-    /** The step [nearestTo] takes from [t] towards the foot of [p]; null where the curve has no way to go. */
+    /** The step [nearestFrom] takes from [t] towards the foot of [p]; null where the curve has no way to go. */
     private fun stepFrom(t: Double, p: Vec3): Step? {
         // The piece found once a step, for the curve's point, its tangent and how far a step may go.
         val within = trace.within(t)

@@ -719,6 +719,7 @@ nothing-picked-no-made = 선택한 항목이 없어 { $kind }을(를) 만들지 
 nothing-starts-slicers-here = 여기서는 슬라이서가 시작되지 않습니다
 nothing-that-sizes-the-face-moves = 면의 크기를 정하는 것 중 이 거리만큼 면을 움직이는 것이 없습니다
 nothing-to-change-no-made = 변경할 내용이 없어 { $kind }을(를) 만들지 않았습니다
+changes-nothing-right-now = { $kind }은(는) 지금 아무것도 변경하지 않습니다
 nothing-trimmed-drag-across-the-curves = 트림된 것이 없습니다. 곡선 위로 드래그하여 트림하세요
 now-too = 이제 { $it }도 { $verb }
 number = 숫자

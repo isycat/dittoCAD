@@ -39,6 +39,7 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.FIT_MARGIN
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.LOOSEST_FIT
@@ -47,6 +48,7 @@ import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.facesCalledAny
 import dittocad.kernel.topology.facesMeeting
+import dittocad.kernel.topology.holds
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.over
@@ -244,9 +246,11 @@ internal object DeMorganShell {
         val (target, untouched) = isolateOpenedShell(fullBody, open, fit) ?: return null
         val slot = target.facesCalledAny(open).singleOrNull()
         val opening = slot?.let { RimOpening.of(it, target::facesOn) }
-        val flat = slot?.takeIf { PlaneOpening.flush(it, fit, target::facesOn) }
-        val joined = if (flat != null || opening != null) {
-            outcomeOf { Session(target, thickness, open, name, fit).build(opening, flat) }.orNull()
+        val flush = slot?.takeIf {
+            PlaneOpening.flush(it, fit, target::facesOn) || PlaneOpening.barrel(it, fit, target::facesOn)
+        }
+        val joined = if (flush != null || opening != null) {
+            outcomeOf { Session(target, thickness, open, name, fit).build(opening, flush) }.orNull()
         } else {
             null
         }
@@ -276,6 +280,27 @@ internal object DeMorganShell {
     }
 }
 
+private fun FaceSlabs.joinCorners(
+    start: Body,
+    regions: List<List<Face>>,
+    handled: Set<Face>,
+    fit: Tolerance,
+    across: (Face, Edge) -> Face?,
+): Body? {
+    val walls = regions.asSequence().flatten().filter { it in handled && it.surface is Cylinder }.distinct()
+    val joins = walls.flatMap { wall -> cylinderJoins(wall) { across(wall, it) } }.toList()
+    if (joins.isEmpty()) return start
+    return shellBatches(joins.map { it.bounds.grown(fit.linear) }).fold(start) { hollow, batch ->
+        val tools = batch.map { joins[it] }
+        val cut = if (tools.size == 1) {
+            subtractIfTouching(hollow, tools.single(), fit)
+        } else {
+            subtractIfTouching(hollow, CompoundTool(tools), fit)
+        }
+        cut ?: return null
+    }
+}
+
 private class Session(
     private val body: Body,
     private val thickness: Double,
@@ -283,9 +308,12 @@ private class Session(
     private val name: String,
     private val fit: Tolerance,
 ) {
+    private val sides = CylinderSides(open, fit, body::facesOn)
     private val slabs = FaceSlabs(thickness, fit)
-    private val analytics = AnalyticWalls(thickness, fit, TaperedRims(open, fit, body::facesOn))
+    private val tapers = TaperedRims(open, fit, body::facesOn)
+    private val analytics = AnalyticWalls(thickness, fit, tapers)
     private val openedFaces = body.facesCalledAny(open)
+    private val bore = openedFaces.singleOrNull()?.let { BoreOpening.from(it, fit, body::facesOn) }
     private val bodySize = body.bounds.size
     private val appliedPlanes = mutableListOf<Face>()
     private val appliedCyls = mutableListOf<Cylinder>()
@@ -295,18 +323,19 @@ private class Session(
     private val gapCarver = OpenedBsplineGapCarver(body, openedFaces, open, thickness, fit, ::compactNames)
     private var nameId = 0
 
-    fun build(opening: RimOpening? = null, flat: Face? = null, asked: Tolerance = fit): Body? {
+    fun build(opening: RimOpening? = null, flush: Face? = null, asked: Tolerance = fit): Body? {
         val kept = body.faces.filter { it.name !in open }
         if ((open.isNotEmpty() && openedFaces.isEmpty()) || kept.isEmpty()) return null
         val deferred = if (opening == null && finisher.shouldDeferOpen()) buildDeferredOpen(kept) else null
-        val made = deferred ?: buildStandard(kept, opening, flat)
+        val made = deferred ?: buildStandard(kept, opening, flush)
         return finisher.verified(made, asked) { Session(body, thickness, open, name, fit).trimmed(body, kept, null) }
+            ?.takeIf { bore == null || bore.opens(body, it, thickness, fit) }
     }
 
-    private fun buildStandard(kept: List<Face>, opening: RimOpening?, flat: Face?): Body? {
-        val start = if (flat != null) body else extendOpened(openedFaces) ?: return null
+    private fun buildStandard(kept: List<Face>, opening: RimOpening?, flush: Face?): Body? {
+        val start = if (flush != null || bore != null) body else extendOpened(openedFaces) ?: return null
         return trimmed(start, kept, opening)?.let { cavity ->
-            finisher.finishCavity(cavity)?.takeIf { !it.isEmpty && (flat == null || PlaneOpening.opens(cavity, flat, it, fit)) }
+            finisher.finishCavity(cavity, flush)?.takeIf { !it.isEmpty && (flush == null || PlaneOpening.opens(cavity, flush, it, fit)) }
         }
     }
 
@@ -448,7 +477,7 @@ private class Session(
     }
 
     private fun clipGlobals(start: Body, kept: List<Face>): Pair<Body, List<Face>>? =
-        clipGlobalFeatures(start, kept, GlobalClipState(body, thickness, fit, ::compactNames, appliedPlanes to appliedCyls))
+        clipGlobalFeatures(start, kept, GlobalClipState(body, thickness, fit, ::compactNames, appliedPlanes to appliedCyls), openedFaces)
 
     private fun trimLocalFaces(start: Body, local: List<Face>, opening: RimOpening? = null): Body? {
         val handled = LinkedHashSet<Face>()
@@ -505,7 +534,10 @@ private class Session(
         val index = CoaxialIndex(active)
         val deferred = mutableListOf<Face>()
         val state = TrimState(index, handled, deferred)
-        return runFirstPass(afterSmooth, active, state)
+        val joined = slabs.joinCorners(afterSmooth, regions, handled, fit) { wall, edge ->
+            body.facesOn(edge).singleOrNull { it !== wall && it.name !in open }
+        } ?: return null
+        return runFirstPass(joined, active, state)
             ?.let { runRetryPasses(it, deferred, RetryContext(index, handled, LinkedHashSet())) }
     }
 
@@ -648,7 +680,7 @@ private class Session(
         if (items.isEmpty() || start.isEmpty) return start
         if (items.size == 1) return applySingleItem(start, items.single(), state)
         val compound = CompoundTool(items.map { it.second })
-        val merged = subtractIfTouching(start, compound, fit)
+        val merged = subtractIfTouching(start, compound, fit.forCavity())
         if (merged != null && !merged.isEmpty) {
             for ((fs, _) in items) state.handled += fs
             return compactNames(merged)
@@ -660,7 +692,7 @@ private class Session(
 
     private fun applySingleItem(start: Body, item: Pair<List<Face>, Body>, state: TrimState): Body {
         val (fs, tool) = item
-        val sub = subtractIfTouching(start, tool, fit)
+        val sub = whenOverlapping(start, tool) { cutCavity(start, tool, fit) }
         val ok = sub != null && (!sub.isEmpty || fs.any { isNarrowConvex(it, thickness, fit) })
         return if (ok) {
             state.handled += fs
@@ -792,29 +824,22 @@ private class Session(
             ?: fallbackCurvedWall(f)?.let { subtractIfTouching(hollow, it, fit) }
 
     private fun primaryWallFor(f: Face, index: CoaxialIndex): Pair<List<Face>, Body>? {
+        if (bore != null && f === bore.side) return bore.tool(thickness, fit)?.let { listOf(f) to it }
+        val sector = sides.on(f)
+        if (sector != null) return analytics.wallSolid(f, sector)?.let { listOf(f) to it }
         coaxialWallFor(f, index)?.let { return it }
-        val quarter = 0.25
         val tool = when (val s = f.surface) {
             is Plane -> primaryPlaneWall(f)
             is Cylinder -> primaryCylinderWall(f, s)
             is Cone, is Torus, is Sphere -> analytics.wallSolid(f)
-            is BSplineSurface -> if (s.foldsOffset(if (f.forward) -thickness else thickness)) {
-                null
-            } else {
-                buildSeamedClosedBsplineSlab(f, thickness * quarter, -thickness, fit)
-                    ?: buildSeamedClosedBsplineSlab(f, 0.0, -thickness, fit)
-                    ?: singletonBsplineSlab(f, thickness, fit)
-                    ?: CurvedOffsetSlab.backShiftOf(f, -thickness, fit)
-                        ?.let { CurvedOffsetSlab.slabBetween(body, f, it, -thickness, fit) }
-            }
-            else -> CurvedOffsetSlab.backShiftOf(f, -thickness, fit)
-                ?.let { CurvedOffsetSlab.slabBetween(body, f, it, -thickness, fit) }
+            else -> curvedSlab(body, f, thickness, fit)
         }
         return tool?.let { listOf(f) to it }
     }
 
     private fun primaryCylinderWall(f: Face, cyl: Cylinder): Body? {
-        val concave = if (!f.forward && !hasOpenedCoaxial(f)) {
+        if (!f.forward && tapers.followsCylinderSides(f)) return analytics.wallSolid(f)
+        val concave = if (!f.forward && !hasOpenedCoaxial(openedFaces, f)) {
             concaveHoleCylWall(body, f, cyl, thickness, fit)
                 ?: if (body.fit > LOOSEST_FIT) analytics.zExtendedCylinderWall(f, cyl, widenSector = true) else null
         } else {
@@ -835,7 +860,7 @@ private class Session(
     }
 
     private fun coaxialWallFor(f: Face, index: CoaxialIndex): Pair<List<Face>, Body>? {
-        if (hasOpenedCoaxial(f)) return null
+        if (hasOpenedCoaxial(openedFaces, f)) return null
         return when (val s = f.surface) {
             is Cylinder -> axialCluster(index.cyls[cylKey(s, f.forward)].orEmpty(), f, s.frame, fit)
                 .takeIf { it.size >= 2 }?.let { cl -> analytics.mergedCylinderWall(cl, s, f.forward)?.let { cl to it } }
@@ -845,22 +870,6 @@ private class Session(
                 .takeIf { it.size >= 2 }?.let { cl -> analytics.torusWallSolid(cl, s, f.forward)?.let { cl to it } }
             else -> null
         }
-    }
-
-    private fun hasOpenedCoaxial(f: Face): Boolean = when (val s = f.surface) {
-        is Cylinder -> openedFaces.any { o ->
-            val os = o.surface
-            os is Cylinder && o.forward == f.forward && cylKey(os, o.forward) == cylKey(s, f.forward)
-        }
-        is Cone -> openedFaces.any { o ->
-            val os = o.surface
-            os is Cone && o.forward == f.forward && coneKey(os, o.forward) == coneKey(s, f.forward)
-        }
-        is Torus -> openedFaces.any { o ->
-            val os = o.surface
-            os is Torus && o.forward == f.forward && torusKey(os, o.forward) == torusKey(s, f.forward)
-        }
-        else -> false
     }
 
     private fun isClearFast(hollow: Body, f: Face, hollowBounds: Aabb): Boolean {
@@ -909,7 +918,12 @@ private class Session(
         return when {
             allInward -> null
             pl is ProfileLoop.Round && !hasOpenedAdj && pl.radius <= thickness + fit.linear -> null
-            pl is ProfileLoop.Round && !hasOpenedAdj -> pl.copy(radius = pl.radius - min(back, pl.radius * quarter))
+            pl is ProfileLoop.Round && !hasOpenedAdj -> {
+                val wall = adjFaces.singleOrNull()?.takeIf { it.forward }?.surface as? Cylinder
+                val follows = wall != null && (wall.frame.z cross plane.frame.z).length <= fit.angular &&
+                    abs(wall.radius - pl.radius) <= fit.linear && rawLoop.coedges.singleOrNull()?.edge?.isClosed == true
+                pl.copy(radius = pl.radius - if (follows) thickness else min(back, pl.radius * quarter))
+            }
             else -> pl
         }
     }
@@ -917,6 +931,47 @@ private class Session(
     private fun fallbackCurvedWall(f: Face): Body? = outcomeOf { slabs.of(f, "$name.wall.${f.name.value}") }.orNull()
         ?: CurvedOffsetSlab.slabOf(body, f, -thickness, fit)
 }
+
+/** Whether one of [openedFaces] lies on the same round surface as [f], turned the same way. */
+private fun hasOpenedCoaxial(openedFaces: List<Face>, f: Face): Boolean = when (val s = f.surface) {
+    is Cylinder -> openedFaces.any { o ->
+        val os = o.surface
+        os is Cylinder && o.forward == f.forward && cylKey(os, o.forward) == cylKey(s, f.forward)
+    }
+    is Cone -> openedFaces.any { o ->
+        val os = o.surface
+        os is Cone && o.forward == f.forward && coneKey(os, o.forward) == coneKey(s, f.forward)
+    }
+    is Torus -> openedFaces.any { o ->
+        val os = o.surface
+        os is Torus && o.forward == f.forward && torusKey(os, o.forward) == torusKey(s, f.forward)
+    }
+    else -> false
+}
+
+private fun curvedSlab(body: Body, face: Face, thickness: Double, fit: Tolerance): Body? {
+    val surface = face.surface
+    if (surface is BSplineSurface) {
+        if (surface.foldsOffset(if (face.forward) -thickness else thickness)) return null
+        val quarter = 0.25
+        val slab = buildSeamedClosedBsplineSlab(face, thickness * quarter, -thickness, fit)
+            ?: buildSeamedClosedBsplineSlab(face, 0.0, -thickness, fit)
+            ?: singletonBsplineSlab(face, thickness, fit)
+        if (slab != null) return slab
+    }
+    return CurvedOffsetSlab.backShiftOf(face, -thickness, fit)
+        ?.let { CurvedOffsetSlab.slabBetween(body, face, it, -thickness, fit) }
+}
+
+internal fun cutCavity(body: Body, cavity: Body, fit: Tolerance): Body? {
+    // The margin for locating a loose imported edge can span two distinct crossings of the cavity.
+    if (fit.linear > LOOSEST_FIT) {
+        safeSubtract(body, cavity, fit.forCavity())?.takeUnless { it.isEmpty }?.let { return it }
+    }
+    return safeSubtract(body, cavity, fit)
+}
+
+private fun Tolerance.forCavity(): Tolerance = if (linear > LOOSEST_FIT) copy(linear = LOOSEST_FIT) else this
 
 private class CavityFinisher(
     private val body: Body,
@@ -997,13 +1052,13 @@ private class CavityFinisher(
         return direct ?: safeUnion(cInner, trimmedCap, fit)?.let(::finishCavity)
     }
 
-    fun finishCavity(cavity: Body): Body? {
+    fun finishCavity(cavity: Body, flush: Face? = null): Body? {
         if (open.isEmpty()) {
             finishClosedCavity(cavity)?.let { return it }
-        } else if (body.faces.any { it.surface is BSplineSurface }) {
+        } else if (flush?.surface !is Cylinder && body.faces.any { it.surface is BSplineSurface }) {
             finishWithMouthSplit(cavity)?.let { return it }
         }
-        return safeSubtract(body, renameAll(cavity, "$name.c"), fit)
+        return cutCavity(body, renameAll(cavity, "$name.c"), fit)
             ?: finishCavityPerShell(body, cavity, openedFaces, name, fit)
     }
 
@@ -1095,7 +1150,7 @@ private class CavityFinisher(
         val core = safeSubtract(cavity, wIn, fit)?.takeIf { !it.isEmpty && isCoreStrictlyInsideBody(it, body, fit) } ?: return null
         val mouth = safeIntersect(cavity, wMouth, fit)?.takeIf { !it.isEmpty && it.faces.size < cavity.faces.size } ?: return null
         val closed = carriedBody(body, emptyMap(), reversedVoidFaces(core, "$name.c"))
-        return safeSubtract(closed, renameAll(mouth, "$name.cm"), fit)
+        return cutCavity(closed, renameAll(mouth, "$name.cm"), fit)
             ?.takeIf { !it.isEmpty && BodyCheck.soundSince(it, listOf(body), fit) }
     }
 
@@ -1116,6 +1171,13 @@ private fun canUseCoaxialOutwardCap(face: Face, frame: Frame, fit: Tolerance): B
     val allZs = edgeSamples(listOf(face)).map { (it - frame.origin) dot frame.z }
     val circleZs = circles.map { (it.frame.origin - frame.origin) dot frame.z }
     return circleZs.min() <= allZs.min() + fit.linear && circleZs.max() >= allZs.max() - fit.linear
+}
+
+internal fun cutSmoothRegion(region: List<Face>, fit: Tolerance, back: Double, holds: (Face) -> Boolean, cut: (Double) -> Body?): Body? {
+    if (back <= 0.0) return cut(0.0)
+    // A surviving spline gives the wall an exact outer face even on a loose import.
+    val flush = fit.linear > LOOSEST_FIT && region.any { it.surface is BSplineSurface && holds(it) }
+    return if (flush) cut(0.0) ?: cut(back) else cut(back) ?: cut(0.0)
 }
 
 private class SmoothRegionTrimmer(
@@ -1148,8 +1210,31 @@ private class SmoothRegionTrimmer(
     fun trimRegions(start: Body, regions: List<List<Face>>, handled: MutableSet<Face>): Body {
         val active = regions.filter { reg -> reg.none { it in handled } }.sortedByDescending { it.size }
         if (active.isEmpty()) return start
+        val joined = if (opening == null && active.size > 1) sharedWalls(active) else emptyList()
+        val cut = mutableSetOf<Int>()
+        val trimmed = joined.fold(start) { hollow, wall ->
+            subtractSharedWall(hollow, wall)?.also {
+                handled += wall.faces
+                cut += wall.regions
+            } ?: hollow
+        }
+        val remaining = if (cut.isEmpty()) active else active.filterIndexed { i, _ -> i !in cut }
+        val result = trimSeparate(trimmed, remaining, handled)
+        if (opening != null) extended += active.flatten().filter { it in byWall && it in handled }
+        return result
+    }
+
+    private fun subtractSharedWall(hollow: Body, wall: SharedWall): Body? {
+        whileWanted(::wantedStill)
+        val slab = wall.slab(thickness, fit)?.takeIf { BodyCheck.findings(it, fit).isEmpty() } ?: return null
+        val cut = safeSubtract(hollow, slab, fit)?.takeUnless { it.isEmpty } ?: return null
+        onSlabBuilt(wall.faces, slab)
+        return compact(cut)
+    }
+
+    private fun trimSeparate(start: Body, active: List<List<Face>>, handled: MutableSet<Face>): Body {
         val batchThreshold = 4
-        val result = if (active.size >= batchThreshold) {
+        return if (active.size >= batchThreshold) {
             subtractBatchedRegions(start, active, handled)
         } else {
             active.fold(start) { acc, region ->
@@ -1160,8 +1245,6 @@ private class SmoothRegionTrimmer(
                 } ?: acc
             }
         }
-        if (opening != null) extended += active.flatten().filter { it in byWall && it in handled }
-        return result
     }
 
     private fun collectRegions(seeds: List<Face>, allowed: MutableSet<Face>, handled: Set<Face>): List<List<Face>> {
@@ -1197,8 +1280,7 @@ private class SmoothRegionTrimmer(
             return buildPreferredSlab(region)?.let { safeSubtract(hollow, it, fit) }?.takeUnless { it.isEmpty }
         }
         val back = safeRegionBack(region, thickness, fit)
-        val shifts = if (back > 0.0) listOf(back, 0.0) else listOf(0.0)
-        return shifts.firstNotNullOfOrNull { outDist ->
+        return cutSmoothRegion(region, fit, back, hollow::holds) { outDist ->
             whileWanted(::wantedStill)
             // Move the shared trim with the region before projecting each rim onto its fitted face.
             subtractSlab(hollow, region, buildSmoothRegionSlab(region, outDist, -thickness, fit))
@@ -1700,8 +1782,8 @@ private fun subtractTouchingShells(body: Body, shells: List<Body>, openedFaces: 
 
 /** Builds clean analytic wall solids and outward caps for Cylinder, Cone, Torus, and Sphere faces. */
 private class AnalyticWalls(private val thickness: Double, private val fit: Tolerance, private val tapers: TaperedRims? = null) {
-    fun wallSolid(face: Face): Body? = when (val s = face.surface) {
-        is Cylinder -> cylinderWallSolid(face, s)
+    fun wallSolid(face: Face, sector: CylinderSides.Sector? = null): Body? = when (val s = face.surface) {
+        is Cylinder -> cylinderWallSolid(face, s, sector)
         is Cone -> coneWallSolid(listOf(face), s, face.forward)
         is Torus -> torusWallSolid(listOf(face), s, face.forward)
         is Sphere -> sphereWallSolid(face, s)
@@ -1804,13 +1886,18 @@ private class AnalyticWalls(private val thickness: Double, private val fit: Tole
         return fullCylinderWall(cyl, forward, axial, back, "shell.m")
     }
 
-    private fun cylinderWallSolid(face: Face, cyl: Cylinder): Body? {
+    private fun cylinderWallSolid(face: Face, cyl: Cylinder, bounds: CylinderSides.Sector? = null): Body? {
         val samples = edgeSamples(listOf(face))
         val axial = samples.takeIf { it.size >= 2 }?.let { axialExtentOf(it, cyl.frame, fit) } ?: return null
-        val lon = resolveLongitude(face.edges, samples, cyl.frame)?.takeIf { it.sweep > fit.angular } ?: return null
+        val raw = resolveLongitude(face.edges, samples, cyl.frame)?.takeIf { it.sweep > fit.angular } ?: return null
+        val lon = bounds?.span(raw.start, raw.sweep, thickness)?.let { AngleSpan(it.first, it.second) } ?: raw
         val quarter = 0.25
         val back = min(thickness * quarter, cyl.radius * quarter)
-        return if (lon.sweep >= TWO_PI - fit.angular) {
+        val cut = bounds?.opening(lon.start, lon.sweep, thickness, back)
+        return if (cut != null) {
+            val base = cyl.frame.copy(origin = cyl.frame.origin + cyl.frame.z * axial.zMin)
+            Solids.extrude(cut, base, axial.zMax - axial.zMin, "shell.csec", fit).orNull()
+        } else if (lon.sweep >= TWO_PI - fit.angular) {
             fullCylinderWall(cyl, face.forward, axial, back, "shell.")
         } else {
             sectorCylinderWall(cyl, face.forward, axial, lon, back)
@@ -1906,7 +1993,16 @@ private class AnalyticWalls(private val thickness: Double, private val fit: Tole
         val valid = max(r0, r1) > fit.linear && lon.sweep > fit.angular
         val closed = faces.size < 2 || lon.sweep >= TWO_PI - fit.angular
         val poly = if (valid && closed) coneWallPolygon(cone.slope, forward, axial, r0 to r1) else null
-        return poly?.let { revolveWall(Profile.polygon(it), cone.frame, lon, "shell.cone") }
+        val outline = if (allowAxExt && poly != null) coneProfile(faces, cone, forward, rawAxial, poly) else poly?.let(Profile::polygon)
+        return outline?.let { revolveWall(it, cone.frame, lon, "shell.cone") }
+    }
+
+    /** The outline of the wall under [faces]: as their tapered rims shape it, or [poly] where they have none. */
+    private fun coneProfile(faces: List<Face>, cone: Cone, forward: Boolean, axial: AxialSpan, poly: List<Vec2>): Profile {
+        val single = faces.singleOrNull()
+        val joined = single?.takeIf { it.forward == forward }?.let { tapers?.joined(it, axial.zMin..axial.zMax, poly, thickness) }
+        val interrupted = if (single == null && forward) tapers?.interrupted(faces, cone, thickness) else null
+        return interrupted ?: Profile.polygon(joined ?: poly)
     }
 
     private fun coneAxialSpan(samples: List<Vec3>, cone: Cone): AxialSpan? {
@@ -2662,6 +2758,7 @@ private class SmoothSlabBuilder(
     private val exact: Boolean = false,
     private val openings: Map<Edge, Face> = emptyMap(),
 ) {
+    private val curveFit = if (inDist < 0.0 && fit.linear > LOOSEST_FIT) LOOSEST_FIT / FIT_MARGIN else fit.linear
     private val outer = region.associateWith { f -> offsetFaceSurface(f, outDist, fit) }
     private val seams = region.associateWith { f -> offsetFaceSurface(f, inDist, fit) }.let { inner ->
         if (exact && region.size > 1) {
@@ -2771,7 +2868,7 @@ private class SmoothSlabBuilder(
         val target = inner.getValue(f)
         val projected = projectedTrim(f, e, target, botVerts)
         val pB = projected ?: clampedOffsetCurveFn(f, e, inDist, botVerts, if (exact) target else null)
-        val precision = if (projected == null) fit.linear else min(fit.linear, Tolerance.DEFAULT.linear)
+        val precision = if (projected == null) curveFit else min(fit.linear, Tolerance.DEFAULT.linear)
         val stepScale = 1e-4
         val h = (hi - lo) * stepScale
         val dT = finiteDiff(pT, lo, hi, h)
@@ -2821,7 +2918,7 @@ private class SmoothSlabBuilder(
             val pFn = clampedOffsetCurveFn(f, e, dist, verts, if (exact && isRim) targetSurface else null)
             val stepScale = 1e-4
             val dFn = finiteDiff(pFn, lo, hi, (hi - lo) * stepScale)
-            outcomeOf { hermiteThrough(pFn, dFn, lo, hi, fit.linear) }.orNull()?.let { return it }
+            outcomeOf { hermiteThrough(pFn, dFn, lo, hi, curveFit) }.orNull()?.let { return it }
         }
         return if (targetSurface !is OffsetSurface) ContactCurve(e.curve, targetSurface) else null
     }
@@ -2867,6 +2964,8 @@ private class SmoothSlabBuilder(
     }
 }
 
+internal fun SharedWall.slab(thickness: Double, fit: Tolerance): Body? = buildSmoothRegionSlab(faces, 0.0, -thickness, fit)
+
 private fun buildSmoothRegionSlab(region: List<Face>, outDist: Double, inDist: Double, fit: Tolerance, exact: Boolean = false): Body? =
     outcomeOf { SmoothSlabBuilder(region, outDist, inDist, fit, exact).build() }.orNull()
 
@@ -2896,11 +2995,16 @@ private class GlobalClipState(
     val appliedCyls: MutableList<Cylinder> = applied.second
 }
 
-private fun clipGlobalFeatures(start: Body, kept: List<Face>, st: GlobalClipState): Pair<Body, List<Face>>? {
+private fun clipGlobalFeatures(start: Body, kept: List<Face>, st: GlobalClipState, openings: List<Face>): Pair<Body, List<Face>>? {
     val (planes, curved) = kept.partition { it.surface is Plane }
     val (globalPlanes, localPlanes) = planes.partition { isGlobalBoundingPlane(st.body, it, st.fit) }
     val (afterPlanes, missedPlanes) = clipGlobalPlaneList(start, globalPlanes, st) ?: return null
-    val (globalCyls, localCurved) = curved.partition { isGlobalBoundingCylinder(st.body, it, st.thickness, st.fit) }
+    val opened = openings.mapNotNull { it.surface as? Cylinder }
+    val (globalCyls, localCurved) = curved.partition { face ->
+        face.surface is Cylinder && opened.none { cylinder ->
+            cylinder.coincidesWith(face.surface, st.fit, cylinder.frame.origin + cylinder.frame.x * cylinder.radius)
+        } && isGlobalBoundingCylinder(st.body, face, st.thickness, st.fit)
+    }
     val (afterCyls, missedCyls) = clipGlobalCylList(afterPlanes, globalCyls, st) ?: return null
     return afterCyls to (missedPlanes + localPlanes + missedCyls + localCurved)
 }

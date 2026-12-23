@@ -43,19 +43,23 @@ internal class ShiftMove(
     private val shifted: Set<FaceName>,
     private val by: Vec3,
     private val tolerance: Tolerance,
-    reach: Double,
+    private val reach: Double,
     override val onItsWay: Boolean = false,
     private val anew: List<RoundAnew> = emptyList(),
-    sections: RoundSections? = null,
+    private val sections: RoundSections? = null,
+    private val crossing: RoundSections.Index? = null,
+    private val known: Map<FaceName, RoundAnew.Made> = emptyMap(),
 ) : SurfaceMove {
     private val shift = Transform.translation(by)
-    private val shared = sections?.let { lazy { RoundSections.Index(it.placed(::surfaceOf)) } }
+    private val shared = lazy {
+        listOfNotNull(sections?.let { RoundSections.Index(it.placed(::surfaceOf)) }, crossing).reduceOrNull(RoundSections.Index::plus)
+    }
 
     val resizing: Boolean get() = shifted.isEmpty() && by == Vec3.ZERO && anew.isNotEmpty()
 
-    fun sectionOn(edge: Edge): Curve? = shared?.value?.curves?.get(edge)
+    fun sectionOn(edge: Edge): Curve? = shared.value?.curves?.get(edge)
 
-    fun sectionAt(vertex: Vertex): Vec3? = shared?.value?.feet?.get(vertex)
+    fun sectionAt(vertex: Vertex): Vec3? = shared.value?.feet?.get(vertex)
 
     // The shift's way as long as the body is wide: a face runs on along it or not however short the move. A move that
     // carries no face, only rounds made anew in place ([ResizedInPlace]), has none.
@@ -65,8 +69,18 @@ internal class ShiftMove(
 
     // Each in turn, a round that runs between rounds made anew being made after them.
     private val made: Map<FaceName, RoundAnew.Made> by lazy {
-        anew.fold(emptyMap()) { done, round -> done + (round.face to round.made(Placed(done))) }
+        anew.fold(known) { done, round -> if (round.face in done) done else done + (round.face to round.made(Placed(done))) }
     }
+
+    /** [face] as it is made anew, where it is. */
+    fun madeOf(face: Face): RoundAnew.Made? = made[face.name]
+
+    /** [round], none of those this move makes anew, made beside them where they then lie. */
+    fun madeBeside(round: RoundAnew): RoundAnew.Made = round.made(Placed(made))
+
+    /** This move with [more] made anew after its own, the rounds that cross others ending as [ends] says. */
+    fun with(more: List<RoundAnew>, ends: RoundSections.Index): ShiftMove =
+        ShiftMove(shifted, by, tolerance, reach, onItsWay, anew + more, sections, ends, made)
 
     /** Where the faces lie with the rounds [done] made anew: a face carried goes whole, and one that stays goes no way. */
     private inner class Placed(private val done: Map<FaceName, RoundAnew.Made>) : PatchPlacing {
@@ -114,6 +128,9 @@ internal class ShiftMove(
             faces.firstOrNull { it !== round && rounds.getValue(round.name).touches(it) }?.let { round to it }
         }
     }
+
+    /** The radius [face] is made anew at, where it is resized. */
+    fun resizedTo(face: Face): Double? = (rounds[face.name] as? RolledRound)?.wanted
 
     override val flips: Boolean get() = true
 

@@ -491,7 +491,7 @@ internal class Resurfacing(
         return Change(UNMET, chosen.map { it.position }, faces, ways.drop(1), ways.firstOrNull() ?: refused)
     }
 
-    /** The change that takes in the steps a flat face has moved past ([StepsPassed]): their walls and floors go. */
+    /** The change the steps a face has moved past bring ([StepsPassed]): their walls go, or turn over where the step stands. */
     private fun stepsPassed(): Change? {
         val passed = if (move.flips &&
             depth < LEVELS
@@ -502,7 +502,7 @@ internal class Resurfacing(
         }
         return passed.takeIf { it.isNotEmpty() }?.let {
             Change(CLOSES, passed.map { it.floor.bounds.center }, passed.flatMap { it.walls + it.floor }.map { it.name }) {
-                StepsPassed(body, passed).let { it.result() to it.made }
+                StepsPassed(body, passed, CLOSES).let { it.result() to it.made }
             }
         }
     }
@@ -812,8 +812,10 @@ internal class Resurfacing(
      */
     private fun alongKept(vertex: Vertex): Vec3? {
         val faces = facesAt.getValue(vertex)
-        if (faces.size != CORNER || carried(faces, vertex.position, reachAt(vertex)) != null) return null
-        val (kept, third) = keptCrossingAt(keptEdges, anew, vertex, vertex in rejoinedAt) ?: return null
+        // Carried with its face it stays where that puts it only on the edge itself: two that stay and touch lie within
+        // the tolerance of each other well beside the edge, and a corner carried there is on every face and off the edge.
+        val (kept, third) = (if (faces.size == CORNER) keptCrossingAt(keptEdges, anew, vertex, vertex in rejoinedAt) else null)
+            ?.takeUnless { onCurves(it.first, carried(faces, vertex.position, reachAt(vertex)), reachAt(vertex)) } ?: return null
         val smooth = kept.firstOrNull { edge -> facesOf.getValue(edge).let { pair -> smoothAlong(edge, pair[0], pair[1], tolerance) } }
         val moving = surfaces.getValue(third)
         val on = keptEdges.holding(faces, kept, surfaces::getValue)
@@ -2618,3 +2620,7 @@ private fun onAnalyticMeeting(
         pick(hits)
     }
 }
+
+/** Whether [at] is a point that lies on the curve of each of [edges], as near as [reach]. */
+private fun onCurves(edges: List<Edge>, at: Vec3?, reach: Double): Boolean =
+    at != null && edges.all { it.curve.point(it.curve.parameter(at)).distanceTo(at) <= reach }

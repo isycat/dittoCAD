@@ -7,6 +7,7 @@ import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
@@ -122,6 +123,30 @@ class PlacingTest {
         val measured = MassProperties.of(Body(listOf(face))).area
         assertTrue(kotlin.math.abs(measured - area) <= area * 1e-9, "the band measures $measured, $area")
         assertTrue(Tessellator(0.02).mesh(Body(listOf(face))) is dittocad.kernel.diagnostics.Outcome.Done, "the band meshes")
+    }
+
+    /**
+     * A band round a sphere's equator split by a slot along its axis, one loop bounding it, framed with its poles off it:
+     * the frame is kept. Turned, the band laps over itself across the parameters, and other systems find its loop crossing.
+     */
+    @Test
+    fun aBandSplitByASlotKeepsTheFrameItsPolesAreOffIn() {
+        val (radius, level, slot) = Triple(3.5, 0.47, 0.6)
+        val sphere = Sphere(Frame.WORLD, radius)
+        val corner = { u: Double, v: Double -> Vertex(sphere.point(Vec2(u, v))) }
+        val (a, b) = corner(slot, -level) to corner(TWO_PI - slot, -level)
+        val (c, d) = corner(TWO_PI - slot, level) to corner(slot, level)
+        val rim = { v: Double -> Circle(Frame(Vec3(0.0, 0.0, radius * sin(v)), Vec3.X, Vec3.Y), radius * cos(v)) }
+        val side = { u: Double -> Circle(Frame(Vec3.ZERO, Vec3(cos(u), sin(u), 0.0), Vec3.Z), radius) }
+        val loop = Loop(
+            listOf(
+                Coedge(Edge(rim(-level), slot, TWO_PI - slot, a, b), true),
+                Coedge(Edge(side(TWO_PI - slot), -level, level, b, c), true),
+                Coedge(Edge(rim(level), slot, TWO_PI - slot, d, c), false),
+                Coedge(Edge(side(slot), -level, level, a, d), false),
+            ),
+        )
+        assertEquals(sphere, poled(sphere, listOf(loop), forward = true))
     }
 
     /**

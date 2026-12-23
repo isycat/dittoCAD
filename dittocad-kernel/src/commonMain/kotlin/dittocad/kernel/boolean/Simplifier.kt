@@ -52,7 +52,15 @@ internal class Simplifier(
 
     fun mergeFaces(faces: List<Face>): List<Face> = mergeFaces(faces, null)
 
-    private fun mergeFaces(faces: List<Face>, changes: BoundaryChanges?): List<Face> {
+    /**
+     * [mergeFaces], each face or faces made told with the place among [faces] of the first face they were made of: the
+     * place they take in the faces' order, so faces merged apart from others that stay as they are are put back among them.
+     */
+    fun mergeFacesPlaced(faces: List<Face>): List<Pair<Int, List<Face>>> = mergedByPlace(faces, null)
+
+    private fun mergeFaces(faces: List<Face>, changes: BoundaryChanges?): List<Face> = mergedByPlace(faces, changes).flatMap { it.second }
+
+    private fun mergedByPlace(faces: List<Face>, changes: BoundaryChanges?): List<Pair<Int, List<Face>>> {
         fun kept(face: Face) = changes?.kept(face) ?: (face in untouched)
         val groups = UnionFind(faces.size)
         val index = faces.withIndex().associate { (i, face) -> face to i }
@@ -67,8 +75,8 @@ internal class Simplifier(
                 from[groups.find(first)] = (from[first] + from[second]).toCollection(LinkedHashSet())
             }
         }
-        return faces.indices.groupBy(groups::find).values.flatMap { members ->
-            merged(members.map(faces::get)).also { made -> changes?.record(made) }
+        return faces.indices.groupBy(groups::find).values.map { members ->
+            members.first() to merged(members.map(faces::get)).also { made -> changes?.record(made) }
         }
     }
 
@@ -168,12 +176,31 @@ internal class Simplifier(
      */
     internal fun joinEdges(faces: List<Face>, at: (Vertex) -> Boolean = { true }): List<Face> = joinEdges(faces, at, null)
 
-    private fun joinEdges(faces: List<Face>, at: (Vertex) -> Boolean, changes: BoundaryChanges?): List<Face> {
+    /**
+     * [joinEdges] of [faces], some of a solid's, at the vertices [touched] and at the ends of the edges joined on the
+     * way: the faces hold every face at each vertex touched, so what meets there is all told, and an edge joined lies
+     * between two of them, so what meets at its ends is told where they are the two faces of the edge beside it. No
+     * other vertex is asked: the faces not given may meet at it.
+     */
+    internal fun joinEdgesFrom(faces: List<Face>, touched: Set<Vertex>): List<Face> {
+        val reached = LinkedHashSet(touched)
+        return joinEdges(faces, reached::contains, null) { made -> made.forEach { reached += listOf(it.startVertex, it.endVertex) } }
+    }
+
+    /** Whether no vertex of [faces], a whole solid's, joins two edges of one curve: [joinEdges] leaves them as they are. */
+    internal fun joinsNone(faces: List<Face>): Boolean = joinPass(faces, { true }, null).second == 0
+
+    private fun joinEdges(
+        faces: List<Face>,
+        at: (Vertex) -> Boolean,
+        changes: BoundaryChanges?,
+        made: (Collection<Edge>) -> Unit = {},
+    ): List<Face> {
         val uses = faces.sumOf { face -> face.loops.sumOf { it.coedges.size } }
         var current = faces
         repeat(uses + 1) {
             SimplifierWork.count()
-            val (next, joined) = joinPass(current, at, changes)
+            val (next, joined) = joinPass(current, at, changes, made)
             if (joined == 0) return next
             current = next
         }
@@ -185,7 +212,12 @@ internal class Simplifier(
      * many. The joins are found first and each face is rebuilt once with all of its own: rebuilt a join at a time, the
      * faces along a long edge in many pieces were looked over once for each piece, each pass.
      */
-    private fun joinPass(faces: List<Face>, at: (Vertex) -> Boolean, changes: BoundaryChanges?): Pair<List<Face>, Int> {
+    private fun joinPass(
+        faces: List<Face>,
+        at: (Vertex) -> Boolean,
+        changes: BoundaryChanges?,
+        made: (Collection<Edge>) -> Unit = {},
+    ): Pair<List<Face>, Int> {
         val uses = usesOf(faces)
         val edgesAt = uses.keys
             .flatMap { edge -> listOf(edge.startVertex to edge, edge.endVertex to edge) }
@@ -213,6 +245,7 @@ internal class Simplifier(
         }
         if (joins.isEmpty()) return faces to 0
         changes?.joined(replaced, joins.values)
+        made(joins.values)
         val rebuilt = faces.map { face ->
             val loops = face.loops.map { rejoined(it, joins) }
             if (loops.indices.all {

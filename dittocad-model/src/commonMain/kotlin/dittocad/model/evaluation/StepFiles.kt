@@ -123,10 +123,12 @@ internal class StepFiles(private val tolerance: Tolerance, private val tasks: Ta
 }
 
 /** The solids of every file [document]'s parts hold that this has read already ([Evaluator.readAhead]), each once. Reads nothing. */
-fun Evaluator.solidsRead(document: Document): List<Body> = document.parts.flatMap { part ->
+fun Evaluator.solidsRead(document: Document): List<Body> = document.parts.flatMap(::solidsRead).distinct()
+
+/** The solids of every file [part] holds that this has read already, each once. Reads nothing. */
+fun Evaluator.solidsRead(part: Part): List<Body> =
     part.features.mapNotNull { (it.definition as? ImportedFeature)?.takeIf { it.fromFile }?.step }.distinct()
-        .flatMap { files.kept(part, it).orEmpty() }
-}.map { it.body }.distinct()
+        .flatMap { files.kept(part, it).orEmpty() }.map { it.body }.distinct()
 
 /**
  * Whether this placing moves no point of [solid] further than the file it was read from is accurate to ([ImportedSolid.accuracy]):

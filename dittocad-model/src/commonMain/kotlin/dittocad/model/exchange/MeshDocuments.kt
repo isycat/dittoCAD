@@ -14,6 +14,7 @@ import dittocad.exchange.step.StepException
 import dittocad.kernel.Tasks
 import dittocad.kernel.math.Transform
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.letGoOfReads
 import dittocad.model.document.Document
 import dittocad.model.document.PartId
 import dittocad.model.evaluation.Evaluation
@@ -197,18 +198,30 @@ object MeshDocuments {
 
     /**
      * The meshes of [solids] as fine as [fineness]: those [kept] has at that fineness taken from it, the rest meshed side
-     * by side through [tasks]; only these solids' are kept, so what an edit made again is let go.
+     * by side through [tasks]; only these solids' are kept, so what an edit made again is let go. What meshing a solid
+     * read of its shapes is let go as soon as it is meshed where [resting] says nothing else reads it, not held till
+     * every solid is meshed: at most one solid's reads a task are held at once, however many solids there are.
      */
-    fun meshed(solids: List<MeshSolid>, fineness: MeshFineness, kept: PrintMeshes, tasks: Tasks = Tasks.ONE_BY_ONE): PrintMeshes {
+    fun meshed(
+        solids: List<MeshSolid>,
+        fineness: MeshFineness,
+        kept: PrintMeshes,
+        tasks: Tasks = Tasks.ONE_BY_ONE,
+        resting: (Body) -> Boolean = { false },
+    ): PrintMeshes {
         val have = kept.byBody.takeIf { kept.fineness == fineness }.orEmpty()
         val wanted = solids.distinctBy { it.body }
         val missing = wanted.filter { it.body !in have }
-        val made = missing.zip(tasks.all(missing.map { solid -> { SolidMesh.of(solid, fineness) } }))
+        val made = missing.zip(tasks.all(missing.map { solid -> { meshedOnce(solid, fineness, resting) } }))
         val byBody = LinkedHashMap<Body, SolidMesh>(wanted.size * 2)
         wanted.forEach { solid -> have[solid.body]?.let { byBody[solid.body] = it } }
         made.forEach { (solid, mesh) -> byBody[solid.body] = mesh }
         return PrintMeshes(fineness, byBody, made.size)
     }
+
+    /** [solid] meshed as fine as [fineness], and what that read of it let go where [resting] says nothing else reads it. */
+    private fun meshedOnce(solid: MeshSolid, fineness: MeshFineness, resting: (Body) -> Boolean): SolidMesh =
+        SolidMesh.of(solid, fineness).also { if (resting(solid.body)) solid.body.letGoOfReads() }
 
     private data class Volume(val solid: MeshSolid, val placement: Transform)
 }

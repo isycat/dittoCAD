@@ -1,11 +1,16 @@
 package dittocad.model
 
+import dittocad.exchange.mesh.MeshFineness
+import dittocad.exchange.mesh.MeshSolid
 import dittocad.exchange.mesh.MeshUnit
 import dittocad.exchange.mesh.SolidMesh
 import dittocad.exchange.step.Colour
 import dittocad.exchange.step.StepException
+import dittocad.kernel.construct.Solids
+import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.holdsReads
 import dittocad.model.document.Document
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Material
@@ -19,6 +24,7 @@ import dittocad.model.exchange.MeshDocuments
 import dittocad.model.exchange.MeshFiles
 import dittocad.model.exchange.MeshForm
 import dittocad.model.exchange.MeshSettings
+import dittocad.model.exchange.PrintMeshes
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -149,5 +155,39 @@ class MeshDocumentsTest {
 
     private companion object {
         const val INSTANCES = 3
+    }
+
+    private fun pins(count: Int) = (0 until count).map { i ->
+        MeshSolid("pin$i", Solids.cylinder(5.0, 12.0, "pin$i", Frame(Vec3(20.0 * i, 0.0, 0.0), Vec3.X, Vec3.Y)).orThrow())
+    }
+
+    /** The most solids found holding what meshing read of them at once, as [count] are meshed and each is let go where resting. */
+    private fun mostHeldAtOnce(count: Int): Int {
+        val solids = pins(count)
+        var most = 0
+        MeshDocuments.meshed(solids, MeshFineness(0.01), PrintMeshes()) { _ ->
+            most = maxOf(most, solids.count { it.body.holdsReads })
+            true
+        }
+        assertTrue(solids.none { it.body.holdsReads }, "every solid's let go once meshed")
+        return most
+    }
+
+    @Test
+    fun whatMeshingReadOfASolidIsLetGoAsItIsMeshedWhereItRests() {
+        assertEquals(1, mostHeldAtOnce(4), "the one being meshed alone")
+        assertEquals(1, mostHeldAtOnce(64), "the same however many solids there are")
+    }
+
+    @Test
+    fun whatMeshingReadOfASolidStaysWhereItDoesNotRest() {
+        val solids = pins(4)
+        val kept = solids.first().body
+        val made = MeshDocuments.meshed(solids, MeshFineness(0.01), PrintMeshes()) { it !== kept }
+        assertEquals(4, made.madeNow)
+        assertTrue(kept.holdsReads, "as the open part's, which a drag reads")
+        assertTrue(solids.drop(1).none { it.body.holdsReads }, "the others' let go")
+        val same = MeshDocuments.meshed(pins(4), MeshFineness(0.01), PrintMeshes())
+        assertEquals(made.byBody.values.map { it.points }, same.byBody.values.map { it.points }, "the same meshes as with nothing let go")
     }
 }

@@ -2,6 +2,7 @@ package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.blend.FluteBevel
+import dittocad.kernel.blend.Section
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
@@ -10,6 +11,8 @@ import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Pipe
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
@@ -25,6 +28,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 class FluteBevelTest {
     private val radius = 2.5
@@ -85,16 +89,45 @@ class FluteBevelTest {
     }
 
     @Test
+    fun aBallCrossesTheLandsAndMeetsTheCone() {
+        val ball = setback
+        val rolled = Blends.filletMade(blank, listOf(selected), ball, "round").orThrow()
+        val fillet = rolled.faces.single { it.surface is Pipe }
+        val cone = fillet.edges.single { edge -> rolled.facesOn(edge).any { it.surface is Cone } }
+        val flute = fillet.edges.single { edge -> rolled.facesOn(edge).any { it.name == groove.name } }
+        val expected = radius - tool - ball + ball / sqrt(2.0)
+        assertNear(expected, Frame.WORLD.offAxis(cone.midpoint), fit.linear)
+        assertNear(ball * (sqrt(2.0) - 1), selected.midpoint.distanceTo(flute.midpoint), fit.linear)
+        assertTrue(fillet.edges.count { edge -> rolled.facesOn(edge).any { it.surface is Cylinder } } > 1)
+        assertEquals(emptyList(), BodyCheck.findings(rolled))
+    }
+
+    @Test
+    fun theEndPlaneClipsTheFilletBetweenTwoConeContacts() {
+        val ball = 1.5
+        val rolled = Blends.filletMade(blank, listOf(selected), ball, "round").orThrow()
+        val fillet = rolled.faces.single { it.surface is Pipe }
+        val cross = fillet.edges.single { edge -> rolled.facesOn(edge).any { it.surface is Plane } }
+        val centre = radius - tool - ball
+        val gap = centre + ball * sqrt(2.0) - (radius - setback)
+        assertNear(centre + sqrt(ball * ball - gap * gap), Frame.WORLD.offAxis(cross.midpoint), fit.linear)
+        assertEquals(2, fillet.edges.count { edge -> rolled.facesOn(edge).any { it.surface is Cone } })
+        assertEquals(emptyList(), BodyCheck.findings(rolled))
+    }
+
+    @Test
     fun theWalkOnlyFollowsTheCut() {
-        fun visits(count: Int): Int {
+        fun visits(count: Int, section: Section): Int {
             val others = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (radius * it * 2), "extra$it").faces }
             val group = Body(blank.faces + others)
             var seen = 0
             val cut = FluteBevel(group, fit) { edge -> group.facesOn(edge).also { seen++ } }
-            val moved = assertNotNull(cut.cut(selected, setback, "bevel"))
+            val moved = assertNotNull(cut.cut(selected, section, "bevel"))
             assertSame(others.last(), moved.faceCalled(others.last().name))
             return seen
         }
-        assertEquals(visits(10), visits(1000))
+        listOf(Section.Flat(setback), Section.Round(setback), Section.Round(1.5)).forEach { section ->
+            assertEquals(visits(10, section), visits(1000, section))
+        }
     }
 }

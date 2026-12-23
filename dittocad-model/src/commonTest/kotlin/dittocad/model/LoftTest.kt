@@ -158,6 +158,12 @@ class LoftTest {
         assertTrue(evaluate(missed).changesNothing(missed.feature(cut)), "it is over the block")
         val (grown, added) = onBlock(Operation.Add())
         assertTrue(!evaluate(grown).changesNothing(grown.feature(added)), "it grows the block")
+        val centred = ExtrudeFeature(ProfileDefinition.Rectangle("20 mm", "20 mm"), "10 mm", origin = listOf("-10 mm", "-10 mm", "0 mm"))
+        val (within, inside) = Part().adding("block", centred).first
+            .drawing(square(2.0, 8.0), square(6.0, 4.0)).let { (part, sketches) ->
+                part.adding("loft", LoftFeature(sketches.map { ProfileDefinition.Sketched(it) }, Operation.Add()))
+            }
+        assertTrue(evaluate(within).changesNothing(within.feature(inside)), "it lies wholly inside the block")
     }
 
     @Test

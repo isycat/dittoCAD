@@ -1,5 +1,7 @@
 package dittocad.kernel.geometry
 
+import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.fail
 import kotlin.math.abs
 import kotlin.math.cbrt
 import kotlin.math.cos
@@ -61,7 +63,11 @@ internal data class Harmonic(val c0: Double, val c1: Double = 0.0, val s1: Doubl
      * fraction as wide as it is far from the zero, not the square of that. A span the harmonic stays within rounding
      * of zero over is a double zero whole, however wide.
      */
-    fun zeros(): List<Zero> = if (bend == 0.0) emptyList() else isolated()
+    fun zeros(): List<Zero> = when {
+        !noise.isFinite() || !twist.isFinite() -> fail(FailureKind.INVALID_RESULT, "a surface coefficient is not finite")
+        bend == 0.0 -> emptyList()
+        else -> isolated()
+    }
 
     /** A bound on the third derivative's size. */
     private val twist: Double get() = abs(c1) + abs(s1) + THIRD_BEND * (abs(c2) + abs(s2))

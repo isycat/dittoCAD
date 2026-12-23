@@ -104,36 +104,42 @@ internal fun separateShellVertices(body: Body): Body {
  * NIST test part cut by itself moved, report 405). A fan is told by the ends of the edges at the vertex, so the two
  * ends of an edge that closes there may lie in different fans.
  */
-internal fun separatePinchedVertices(body: Body): Body {
-    val corners = body.faces.flatMap { face ->
+internal fun separatePinchedVertices(body: Body): Body =
+    separatePinchedVertices(body.faces) { true }.let { faces -> if (faces === body.faces) body else Body(faces) }
+
+/**
+ * [separatePinchedVertices] of [faces], some of a solid's, at the vertices [at] allows alone: those where they hold
+ * every face that meets there. These very faces where no such vertex is pinched.
+ */
+internal fun separatePinchedVertices(faces: List<Face>, at: (Vertex) -> Boolean): List<Face> {
+    val corners = faces.flatMap { face ->
         face.loops.flatMap { loop -> loop.coedges.indices.map { loop.coedges[it] to loop.coedges[(it + 1) % loop.coedges.size] } }
     }
     val renamed = LinkedHashMap<EdgeEnd, Vertex>()
     corners.groupBy { (into, _) -> into.endVertex }.forEach { (vertex, here) ->
+        if (!at(vertex)) return@forEach
         fans(here).drop(1).forEach { fan ->
             val own = Vertex(vertex.position)
             fan.forEach { renamed[it] = own }
         }
     }
-    if (renamed.isEmpty()) return body
-    val moved = body.edges.associateWith { edge ->
+    if (renamed.isEmpty()) return faces
+    val moved = faces.flatMap(Face::edges).distinct().associateWith { edge ->
         val (start, end) = renamed[EdgeEnd(edge, true)] to renamed[EdgeEnd(edge, false)]
         if (start == null && end == null) edge else Edge(edge.curve, edge.start, edge.end, start ?: edge.startVertex, end ?: edge.endVertex)
     }
-    return Body(
-        body.faces.map { face ->
-            if (face.edges.none { moved.getValue(it) !== it }) return@map face
-            Face(
-                face.surface,
-                face.forward,
-                face.loops.map { loop ->
-                    Loop(loop.coedges.map { Coedge(moved.getValue(it.edge), it.forward) })
-                },
-                face.name,
-                face.origins,
-            )
-        },
-    )
+    return faces.map { face ->
+        if (face.edges.none { moved.getValue(it) !== it }) return@map face
+        Face(
+            face.surface,
+            face.forward,
+            face.loops.map { loop ->
+                Loop(loop.coedges.map { Coedge(moved.getValue(it.edge), it.forward) })
+            },
+            face.name,
+            face.origins,
+        )
+    }
 }
 
 /**
@@ -143,9 +149,13 @@ internal fun separatePinchedVertices(body: Body): Body {
  * curve's end. Amid the ends it lies half as far from each, as a file's tolerant vertex does, and the solid a cut makes
  * is no looser than it need be. A vertex that lies no nearer its edges' ends so is left where it is.
  */
-internal fun settled(body: Body, loosened: Map<Vertex, Double>): Pair<Body, Map<Vertex, Double>> {
-    if (loosened.isEmpty()) return body to loosened
-    val ends = body.edges
+internal fun settled(body: Body, loosened: Map<Vertex, Double>): Pair<Body, Map<Vertex, Double>> =
+    settled(body.faces, body.edges, loosened).let { (faces, loose) -> (if (faces === body.faces) body else Body(faces)) to loose }
+
+/** [settled] of [faces], some of a solid's that hold every face at each of the [loosened] vertices, and their [edges]. */
+internal fun settled(faces: List<Face>, edges: List<Edge>, loosened: Map<Vertex, Double>): Pair<List<Face>, Map<Vertex, Double>> {
+    if (loosened.isEmpty()) return faces to loosened
+    val ends = edges
         .flatMap { listOf(it.startVertex to it.curve.point(it.start), it.endVertex to it.curve.point(it.end)) }
         .filter { it.first in loosened }
         .groupBy({ it.first }, { it.second })
@@ -154,8 +164,8 @@ internal fun settled(body: Body, loosened: Map<Vertex, Double>): Pair<Body, Map<
         val (was, now) = points.maxOf(vertex.position::distanceTo) to points.maxOf(amid::distanceTo)
         (vertex to (Vertex(amid) to now)).takeIf { now < was }
     }.toMap()
-    if (moved.isEmpty()) return body to loosened
-    return Body(rebuilt(body.faces, moved.mapValues { it.value.first })) to (loosened - moved.keys + moved.values)
+    if (moved.isEmpty()) return faces to loosened
+    return rebuilt(faces, moved.mapValues { it.value.first }) to (loosened - moved.keys + moved.values)
 }
 
 /** The middle of the smallest ball that holds [points], as nearly as [BALL_STEPS] steps towards the farthest of them bring it. */
@@ -187,6 +197,7 @@ private fun rebuilt(shell: List<Face>, renamed: Map<Vertex, Vertex>): List<Face>
         if (start === edge.startVertex && end === edge.endVertex) edge else Edge(edge.curve, edge.start, edge.end, start, end)
     }
     return shell.map { face ->
+        if (face.edges.none { moved.getValue(it) !== it }) return@map face
         val loops = face.loops.map { loop -> Loop(loop.coedges.map { Coedge(moved.getValue(it.edge), it.forward) }) }
         face.withLoops(loops)
     }

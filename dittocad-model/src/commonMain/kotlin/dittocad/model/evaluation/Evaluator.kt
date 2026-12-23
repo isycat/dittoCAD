@@ -1809,9 +1809,11 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 }
             }.filterValues { it.isNotEmpty() }
             madeWithAnother(blending)?.let { return it }
-            val held = on.filterKeys { it !in blending }.filterValues { body -> heldIn.of(body).isNotEmpty() }
+            // A resize can use up the face between two of the row's fillets, whose own faces then stand beside each other.
+            val heldOn = on.mapValues { (id, body) -> heldIn.of(body).ifEmpty { heldIn.stillOn(body, touched.getValue(id)) } }
+            val held = heldStill(definition, on, touched, blending.keys) { heldOn.getValue(it).isNotEmpty() }
             // The file's own blends the row holds at the file's size: their faces are the row's to size.
-            val heldFaces = on.values.flatMap { body -> heldIn.of(body).flatMap { blend -> blend.besides(body) } }.toMap()
+            val heldFaces = on.flatMap { (id, body) -> heldOn.getValue(id).flatMap { blend -> blend.besides(body) } }.toMap()
             if (blending.isEmpty()) {
                 return unblended(
                     definition,
@@ -2028,7 +2030,9 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             is Checked.Accepted -> {
                 val reach = targetOf(definition.extent)?.let { reachTo(extrusionFrame(definition), it, footprintOf(definition), tolerance) }
                 // Built at its own origin, then placed where its scope stands, before what it reaches is cut away.
-                val swept = build("", reaching(definition, read.value, reach), null) { parameters[it] }.placedAt(place)
+                val drawn = reaching(definition, read.value, reach)
+                val made = { solid: Solid -> build("", solid, null) { parameters[it] }.placedAt(place) }
+                val swept = made(drawn).let { tool -> begunBehind(definition, read.value, reach, tool)?.let(made) ?: tool }
                 cutBeyond(swept, reach, named, tolerance)
             }
             is Checked.Rejected -> throw FeatureFailure(Problem(read.diagnostics.first().message))
@@ -2053,6 +2057,19 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             val swept = extrusion.copy(distance = millimetres(distance))
             val moved = frame.z * offset.toDouble()
             return if (offset == 0L) swept else Solid.Moved(swept, Point(millimetres(moved.x), millimetres(moved.y), millimetres(moved.z)))
+        }
+
+        /** [extrusion], which swept [tool] from the plane it is drawn in, begun as far behind it as it opens; null where it does there. */
+        private fun begunBehind(definition: ExtrudeFeature, extrusion: Solid.Extrusion, reach: ExtrusionReach?, tool: Body): Solid? {
+            val distance = reach?.distance ?: length(definition.distance, "distance")
+            val frame = extrusionFrame(definition)
+            val behind = bodies.openedBehind(definition, tool, frame, distance, tolerance).takeIf { it > 0.0 } ?: return null
+            val from = if (distance < 0.0) behind else -behind
+            val moved = frameOn(definition.plane, Vec3.ZERO).z * from
+            return Solid.Moved(
+                extrusion.copy(distance = exactly(distance - from)),
+                Point(exactly(moved.x), exactly(moved.y), exactly(moved.z)),
+            )
         }
 
         /** Where an imported solid goes: where its file's assemblies put it, then by its origin and the elements it is in. */
@@ -2145,8 +2162,11 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 is Extent.ThroughAll -> reachOf(frame, extent.direction).let { (from, along) -> from to along.toDouble() }
                 is Extent.UpTo, is Extent.UpToFace, is Extent.UpToFixed -> 0L to checkNotNull(reach).distance
             }
+            val drawn = swept(named, regions, frame.copy(origin = frame.origin + frame.z * offset.toDouble()), distance)
+            val behind = bodies.openedBehind(definition, drawn, frame, distance, tolerance)
+            val from = if (distance < 0.0) behind else -behind
             return cutBeyond(
-                swept(named, regions, frame.copy(origin = frame.origin + frame.z * offset.toDouble()), distance),
+                if (behind == 0.0) drawn else swept(named, regions, frame.copy(origin = frame.origin + frame.z * from), distance - from),
                 reach,
                 named,
                 tolerance,
@@ -2958,6 +2978,30 @@ private fun notALine(part: Part, sketch: FeatureId) = FeatureFailure(
     Problem(
         "the line it turns about is not a line of ${Names.quoted(part, "the sketch", sketch)}",
         remedy = "turn it about one of the sketch's lines, or its x or y axis",
+    ),
+)
+
+/**
+ * Those of [on] that still hold the file's blends as they are ([holds]) and have none of [blending] made on them. Blends
+ * taken off one of [touched] to be made at another size, with no edge left there to make them on, are refused.
+ */
+private fun heldStill(
+    definition: BlendFeature,
+    on: Map<BodyId, Body>,
+    touched: Map<BodyId, Body>,
+    blending: Set<BodyId>,
+    holds: (BodyId) -> Boolean,
+): Map<BodyId, Body> {
+    val (held, others) = on.filterKeys { it !in blending }.entries.partition { holds(it.key) }
+    if (others.any { (id, body) -> body !== touched[id] }) throw notResized(definition)
+    return held.associate { it.key to it.value }
+}
+
+/** Why the file's blends [definition] holds are not made at its size: with them taken off, the faces beside them share no edge. */
+private fun notResized(definition: BlendFeature) = FeatureFailure(
+    Problem(
+        "the ${definition.shape.word} cannot be made at this size: without it, the faces beside it do not meet",
+        remedy = "keep the size it had, or move the faces beside it",
     ),
 )
 

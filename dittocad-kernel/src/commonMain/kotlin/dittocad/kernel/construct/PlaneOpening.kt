@@ -1,5 +1,6 @@
 package dittocad.kernel.construct
 
+import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
@@ -24,6 +25,19 @@ internal object PlaneOpening {
         return face.loops.single().coedges.all { use ->
             val other = neighbours(use.edge).singleOrNull { it !== face }
             other != null && transverse(plane.frame.z, other, fit) && convex(use, face, other, fit)
+        }
+    }
+
+    fun barrel(face: Face, fit: Tolerance, neighbours: (Edge) -> List<Face>): Boolean {
+        val cylinder = face.surface as? Cylinder ?: return false
+        if (!face.forward || face.loops.size != 2) return false
+        return face.loops.all { loop ->
+            val use = loop.coedges.singleOrNull() ?: return@all false
+            val rim = use.edge
+            val other = neighbours(rim).singleOrNull { it !== face } ?: return@all false
+            val end = other.surface as? Plane ?: return@all false
+            rim.isClosed && rim.curve is Circle && (end.frame.z cross cylinder.frame.z).length <= fit.angular &&
+                convex(use, face, other, fit)
         }
     }
 

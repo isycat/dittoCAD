@@ -26,9 +26,12 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.crossedFrom
 import dittocad.kernel.topology.cutTilesIn
+import dittocad.kernel.topology.descendedBody
 import dittocad.kernel.topology.facesAnsweringAny
+import dittocad.kernel.topology.holds
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.meeting
@@ -150,6 +153,49 @@ object Booleans {
         outcomeOf { BooleanOperation(kind, target, tool, tolerance.meeting(target, tool), tolerance, spreading = false).run() }
 }
 
+/**
+ * The faces a Boolean [kept] of which the [far] ones stand as they did: those no vertex of which a near face of their
+ * solid has, of [solids] as their whole and the part of them arranged. The rest are [changed].
+ */
+private class Standing(private val kept: List<Face>, private val far: Set<Face>, solids: List<Pair<Body, Body>>) {
+    private val around: Set<Face> = solids.flatMapTo(LinkedHashSet()) { (whole, part) ->
+        part.faces.flatMap { face -> verticesOf(face).flatMap { whole.facesAt[it].orEmpty() } }.filter(far::contains)
+    }
+    private val places = kept.indices.filter { !stands(kept[it]) }
+
+    /** Whether a face stands at all. */
+    val any: Boolean get() = places.size < kept.size
+
+    val changed: List<Face> = places.map(kept::get)
+
+    /** The edges where a face gone over meets one that stands: two faces share each, one of them unseen. */
+    val rim: Set<Edge> = solids.flatMapTo(LinkedHashSet()) { (whole, _) ->
+        around.filter { whole.holds(it) }.flatMap { face -> face.edges.filter { edge -> whole.facesOn(edge).any(::stands) } }
+    }
+
+    /** The vertices of the faces changed that the arrangement made or kept of near faces. */
+    val touched: Set<Vertex> = changed.filterNot(far::contains).flatMapTo(LinkedHashSet(), ::verticesOf)
+
+    private fun stands(face: Face) = face in far && face !in around
+
+    private fun verticesOf(face: Face): List<Vertex> = face.edges.flatMap { listOf(it.startVertex, it.endVertex) }
+
+    /** [faces], made of [changed] as [merged] says by the place of the first face each came from, among the faces that stand. */
+    fun among(merged: List<Pair<Int, List<Face>>>, faces: List<Face>): List<Face> {
+        val at = merged.flatMap { (first, made) -> made.map { places[first] } }
+        var next = 0
+        return ArrayList<Face>(kept.size).also { all ->
+            kept.forEachIndexed { index, face ->
+                if (stands(face)) all += face else while (next < at.size && at[next] == index) all += faces[next++]
+            }
+        }
+    }
+}
+
+/** The Boolean with every face of its result gone over after the arrangement, to check that going over those changed alone changes nothing. */
+internal fun settlingEveryFace(kind: BooleanKind, target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
+    outcomeOf { BooleanOperation(kind, target, tool, tolerance.meeting(target, tool), tolerance, settlingNearChange = false).run() }
+
 internal fun unionLocally(target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> = outcomeOf {
     BooleanOperation(BooleanKind.UNION, target, tool, tolerance.meeting(target, tool), tolerance, localTolerance = true).run()
 }
@@ -226,6 +272,31 @@ internal object BooleanWork {
         faces += count
     }
 
+    /**
+     * The faces gone over after the arrangement to part the edges more than two share, merge faces of one surface,
+     * join edges of one curve and part pinched vertices: those a Boolean changed and the far faces round them, or every
+     * face of the result where it keeps no far face standing. Counted, never timed.
+     */
+    @Volatile
+    var settled = 0L
+        private set
+
+    fun settled(count: Int) {
+        settled += count
+    }
+
+    /**
+     * The edges asked for their nearest point to where an edge crosses a face, to tell whether the crossing lies on them:
+     * those whose box the crossing lies by. Counted, never timed.
+     */
+    @Volatile
+    var neared = 0L
+        private set
+
+    fun neared() {
+        neared++
+    }
+
     /** The turns of nearest points taken to tell whether a curve comes by an edge a crossing slides along: counted, never timed. */
     @Volatile
     var slideTurns = 0L
@@ -244,6 +315,9 @@ internal class CompoundTool(private val parts: List<Body>) {
         BooleanOperation(BooleanKind.SUBTRACTION, target, body, tolerance.meeting(target, body), tolerance).run(parts)
     }
 }
+
+/** A Boolean's result, and how it was made from an operand where it keeps that one's faces ([descendedBody]). */
+private typealias Made = Pair<Body, Body.Descent?>
 
 /** Where a split face of one operand lies relative to the other operand. */
 private enum class Side { INSIDE, OUTSIDE, SHARED_SAME, SHARED_OPPOSITE }
@@ -264,6 +338,8 @@ private class BooleanOperation(
     near: FacesNear? = null,
     private val localTolerance: Boolean = false,
     private val localFit: Double = maxOf(target.fit, tool.fit),
+    /** Whether the passes after the arrangement go over the faces changed alone where far faces stand ([settledNearChange]). */
+    private val settlingNearChange: Boolean = true,
 ) {
     private val near = near?.takeIf { it.within >= farReach(tolerance, target, tool) }
 
@@ -344,9 +420,14 @@ private class BooleanOperation(
             toolFace(piece, toolSides.getValue(piece))?.takeIf { piece !in thin }?.let { it to parent }
         }
         val fromTool = carried(nearTool, tool, keptTool, far, kind == BooleanKind.UNION)
+        // Every piece of the target kept and none of the tool's: the target as it stands, not its like made anew.
+        val whole = keptNear.size == targetPieces.size && (nearTarget === target || keepsTargetFace(Side.OUTSIDE))
         val kept = withParentNames(fromTarget + fromTool)
-        if (kept.isEmpty()) return Body.EMPTY
-        return settledResult(kept, arrangement)
+        return when {
+            whole && fromTool.isEmpty() -> target
+            kept.isEmpty() -> Body.EMPTY
+            else -> settledResult(kept, arrangement, far, listOf(nearTarget, nearTool))
+        }
     }
 
     /** Whether the arrangement parted an edge [near], the faces of [whole] not [far], shares with a far one. */
@@ -363,17 +444,11 @@ private class BooleanOperation(
     ): List<Pair<Face, FaceName>> = if (near === whole || !keeps) kept else inOrder(whole, kept, far)
 
     /** The result of the faces [kept], made manifold, simplified and settled, and checked for what its operands did not have. */
-    private fun settledResult(kept: List<Face>, arrangement: Arrangement): Body {
-        val manifold = separateAtSharedEdges(kept)
-        requireManifold(manifold)
-        val (body, loosened) = settled(
-            separatePinchedVertices(
-                separateShellVertices(Body(Simplifier(tolerance, apart, LinkedHashSet(target.faces + tool.faces)).run(manifold))),
-            ),
-            arrangement.loosened,
-        )
+    private fun settledResult(kept: List<Face>, arrangement: Arrangement, far: Set<Face>, near: List<Body>): Body {
+        val (made, loosened) = settledNearChange(kept, arrangement, far, near) ?: settledWhole(kept, arrangement, far)
+        val (body, since) = made
         val carried = flatOnPlaneCarried(body, arrangement)
-        val findings = BodyCheck.newFindings(body, listOf(target, tool), tolerance, loosened = loosened, carried = carried)
+        val findings = BodyCheck.newFindings(body, listOf(target, tool), tolerance, loosened = loosened, carried = carried, since = since)
         if (findings.isNotEmpty()) {
             fail(
                 FailureKind.INVALID_RESULT,
@@ -384,6 +459,81 @@ private class BooleanOperation(
         }
         return body
     }
+
+    private fun simplifier() = Simplifier(tolerance, apart, HeldBy(listOf(target, tool)))
+
+    /** The faces [kept] with every pass made over all of them, and the vertices left loose. */
+    private fun settledWhole(kept: List<Face>, arrangement: Arrangement, far: Set<Face>): Pair<Made, Map<Vertex, Double>> {
+        BooleanWork.settled(kept.size)
+        val manifold = separateAtSharedEdges(kept)
+        requireManifold(manifold)
+        val joined = Body(simplifier().run(manifold))
+        val parted = separatePinchedVertices(separateShellVertices(joined))
+        val (settled, loosened) = settled(parted, arrangement.loosened)
+        if (settled === joined) settled.settledAt = tolerance
+        return descended(settled, far).also { it.first.settledAt = settled.settledAt } to loosened
+    }
+
+    /**
+     * [settledWhole] where [far] faces are kept, its passes made over the faces changed and the far faces round them
+     * alone: the same faces, in the same order. A far face no vertex of which a [near] face of its solid has stands as
+     * it did: every face at a vertex of a face changed is a face changed or a far face that shares that vertex, so what
+     * the passes ask at such a vertex, they are told whole; they join or part nothing where only faces that stand
+     * meet, since the solid they come from was left as it is by them ([Body.settledAt]). Null where no far face stands
+     * so, where a solid was not left so, and where the result is of more shells than one, which are put one after
+     * another whole.
+     */
+    private fun settledNearChange(
+        kept: List<Face>,
+        arrangement: Arrangement,
+        far: Set<Face>,
+        near: List<Body>,
+    ): Pair<Made, Map<Vertex, Double>>? {
+        val solids = listOf(target, tool).zip(near).filter { (whole, part) -> settlingNearChange && whole !== part }
+        val standing = Standing(kept, far, solids)
+        if (solids.isEmpty() || !standing.any || !solids.all { (whole, _) -> leftAsItIs(whole) }) return null
+        BooleanWork.settled(standing.changed.size)
+        val manifold = separateAtSharedEdges(standing.changed)
+        requireManifold(manifold, standing.rim)
+        val merged = simplifier().mergeFacesPlaced(manifold)
+        val joined = simplifier().joinEdgesFrom(merged.flatMap { it.second }, standing.touched)
+        val source = solids.first().first
+        val made = { faces: List<Face> -> standing.among(merged, faces).let { descendedBody(source, it) ?: (Body(it) to null) } }
+        val whole = made(joined)
+        if (whole.first.shelledHeld.value.count > 1) return null
+        val parted = separatePinchedVertices(joined, standing.touched::contains)
+        val (settled, loosened) = settled(parted, parted.flatMap(Face::edges).distinct(), arrangement.loosened)
+        return (if (settled === joined) whole.also { it.first.settledAt = tolerance } else made(settled)) to loosened
+    }
+
+    /** Whether the passes over a Boolean's result leave [solid], whole, as it is at this tolerance: found once for it. */
+    private fun leftAsItIs(solid: Body): Boolean {
+        if (solid.settledAt == tolerance) return true
+        // A face that uses an edge twice, as one closed round a seam, is traced anew alone: it is not left as it is.
+        val left = solid.faces.all { face -> face.loops.sumOf { it.coedges.size } == face.edges.size } &&
+            usesOf(solid.faces).values.all { it.size == 2 } && Simplifier(tolerance).joinsNone(solid.faces) &&
+            separatePinchedVertices(solid) === solid
+        if (left) solid.settledAt = tolerance
+        return left
+    }
+
+    /** The faces the [solids] hold, told by each solid's own lookup: no set of them all is made. */
+    private class HeldBy(private val solids: List<Body>) : AbstractSet<Face>() {
+        override val size: Int get() = solids.sumOf { it.faces.size }
+
+        override fun contains(element: Face): Boolean = solids.any { it.holds(element) }
+
+        override fun iterator(): Iterator<Face> = solids.asSequence().flatMap { it.faces }.iterator()
+    }
+
+    /**
+     * [made] as a body made from the operand whose [far] faces it keeps as they were, in their order ([descendedBody]),
+     * with how it was made: what that solid had worked out of its faces is carried to it, and its check asks the faces
+     * made and those beside them alone. [made] itself where it keeps no far face so.
+     */
+    private fun descended(made: Body, far: Set<Face>): Made = listOf(target, tool)
+        .filter { solid -> solid.faces.any(far::contains) }
+        .firstNotNullOfOrNull { descendedBody(it, made.faces) } ?: (made to null)
 
     /**
      * The faces of [solid] that lie wholly further from [other] than anything the arrangement finds can reach: each
@@ -790,8 +940,9 @@ private class BooleanOperation(
         return carried
     }
 
-    private fun requireManifold(faces: List<Face>) {
-        val crowded = usesOf(faces).filterValues { it.size != 2 }
+    /** [faces] may be some of a solid's: an edge of [rim] lies between one of them and a face not given. */
+    private fun requireManifold(faces: List<Face>, rim: Set<Edge> = emptySet()) {
+        val crowded = usesOf(faces).filter { (edge, uses) -> uses.size != 2 && edge !in rim }
         if (crowded.isEmpty()) return
         fail(
             FailureKind.NON_MANIFOLD_RESULT,

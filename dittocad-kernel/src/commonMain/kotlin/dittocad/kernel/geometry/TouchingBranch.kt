@@ -318,25 +318,13 @@ class TouchingBranch internal constructor(
     val first: Surface,
     val second: Surface,
     internal val start: Cap,
-    private val tail: IntersectionCurve,
+    internal val tail: IntersectionCurve,
     internal val end: Cap?,
 ) : Curve {
     private val tailLength = tail.trace.lengths.last()
     private val total = start.length + tailLength + (end?.length ?: 0.0)
 
     override val period: Double? get() = null
-
-    /**
-     * The branch without its end cap, where that cap comes back to the very point the branch leaves and one of [ends]
-     * is that point: the point lies at both ends of the branch, and an edge ending there could be given either. Null
-     * where the end cap comes back elsewhere or no end lies at the point.
-     */
-    internal fun openedAtItsTouch(ends: List<Vec3>, tolerance: Tolerance): TouchingBranch? {
-        val touch = start.touch.point
-        val back = end?.touch?.point ?: return null
-        if (back.distanceTo(touch) > tolerance.linear || ends.none { it.distanceTo(touch) <= tolerance.linear }) return null
-        return TouchingBranch(first, second, start, tail, null)
-    }
 
     /** A radius no larger than the traced part's least radius of curvature, for dividing it into chords. */
     val leastRadius: Double get() = tail.leastRadius
@@ -660,3 +648,17 @@ internal fun branchToward(meeting: Meeting, touch: Touch, toward: Vec3, region: 
 internal fun slotFor(hash: Int, bits: Int): Int = (hash * GOLDEN) ushr (Int.SIZE_BITS - bits)
 
 private const val GOLDEN = -0x61c88647
+
+/**
+ * The branch without its end cap, where that cap comes back to the very point the branch leaves and one of [ends]
+ * is that point: the point lies at both ends of the branch, and an edge ending there could be given either. Null
+ * where the end cap comes back elsewhere or no end lies at the point.
+ */
+internal fun TouchingBranch.openedAtItsTouch(ends: List<Vec3>, tolerance: Tolerance): TouchingBranch? =
+    eitherWay(tolerance).first().takeIf { it !== this && ends.any { end -> end.distanceTo(start.touch.point) <= tolerance.linear } }
+
+/** The branch as it leaves its touching point either way, where it comes back to the very point it leaves; alone where it does not. */
+internal fun TouchingBranch.eitherWay(tolerance: Tolerance): List<TouchingBranch> {
+    val back = end?.takeIf { it.touch.point.distanceTo(start.touch.point) <= tolerance.linear } ?: return listOf(this)
+    return listOf(TouchingBranch(first, second, start, tail, null), TouchingBranch(first, second, back, tail.reversed(), null))
+}

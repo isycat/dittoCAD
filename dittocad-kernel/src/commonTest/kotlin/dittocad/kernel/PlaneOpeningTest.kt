@@ -5,6 +5,7 @@ import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.DeMorganShell
 import dittocad.kernel.construct.PlaneOpening
 import dittocad.kernel.construct.Shells
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
@@ -53,6 +54,37 @@ class PlaneOpeningTest {
     fun aSealedMouthDoesNotCountAsOpen() {
         val top = assertNotNull(post.faceNamed(cap))
         assertFalse(PlaneOpening.opens(post, top, post, fit))
+    }
+
+    @Test
+    fun openingOneFlangeKeepsTheOtherFlangeClosed() {
+        val shaft = cylinder(6.0, 12.0)
+        val lower = cylinder(10.0, 4.0, name = "lower")
+        val upper = cylinder(10.0, 4.0, Frame(Vec3.Z * 8.0, Vec3.X, Vec3.Y), "upper")
+        val spool = Booleans.union(Booleans.union(shaft, lower).orThrow(), upper).orThrow()
+        val picked = spool.faces.single { (it.surface as? Cylinder)?.radius == 10.0 && it.bounds.center.z < 4.0 }
+        val made = assertNotNull(DeMorganShell.hollow(spool, wall, setOf(picked.name), "shell", fit))
+        assertTrue(BodyCheck.findings(made, fit).isEmpty())
+        assertEquals(Containment.OUTSIDE, made.locate(Vec3(10.0, 0.0, 2.0), fit))
+        assertEquals(Containment.OUTSIDE, made.locate(Vec3(9.75, 0.0, 2.0), fit))
+        assertEquals(Containment.INSIDE, made.locate(Vec3(9.75, 0.0, 10.0), fit))
+    }
+
+    @Test
+    fun onlyTheTwoCirclesAreReadToFindTheEndsOfTheOpening() {
+        val barrel = cylinder(10.0, 4.0)
+        val side = barrel.faces.single { it.surface is Cylinder }
+        for (size in listOf(10, 1000)) {
+            val others = (1..size).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (20.0 + it * 2.0), "box$it").faces }
+            val model = Body(barrel.faces + others)
+            var visits = 0
+            val flush = PlaneOpening.barrel(side, fit) { edge ->
+                visits++
+                model.facesOn(edge)
+            }
+            assertTrue(flush)
+            assertEquals(2, visits)
+        }
     }
 
     @Test

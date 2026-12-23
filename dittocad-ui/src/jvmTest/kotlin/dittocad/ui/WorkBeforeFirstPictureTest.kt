@@ -14,6 +14,7 @@ import kotlinx.coroutines.yield
 import org.jetbrains.skia.Canvas
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** What an opening does before the model's first picture: its evaluation alone, whatever else is asked for (counted, never timed). */
@@ -61,6 +62,18 @@ class WorkBeforeFirstPictureTest {
         settle()
         assertEquals(1, done)
         handing.cancel()
+    }
+
+    @Test
+    fun aSurfaceThatCannotDrawIsNotWaitedFor() {
+        val counted = CountedEvaluations()
+        val workspace = Workspace(evaluations = counted, modelDrawing = CannotDraw)
+        workspace.open(Session(blocks(1), "blocks", evaluations = workspace.evaluations))
+        counted.evaluate()
+        assertFalse(workspace.drawsFirstPicture, "no Drawing card stands over what says why there is no model")
+        var done = 0
+        workspace.oncePictured { done++ }
+        assertEquals(1, done)
     }
 
     @Test
@@ -117,6 +130,11 @@ class WorkBeforeFirstPictureTest {
             behind++
             done(work())
         }
+    }
+
+    /** A surface with no graphics to draw with, as in a browser that has none. */
+    private object CannotDraw : ModelSurface by NothingDrawn {
+        override val draws get() = false
     }
 
     /** A surface whose first picture comes when the test says so. */

@@ -719,6 +719,7 @@ nothing-picked-no-made = 何も選択されていないため、{ $kind } は作
 nothing-starts-slicers-here = ここではスライサーは起動しません
 nothing-that-sizes-the-face-moves = 面のサイズを決めるものは、この距離だけ面を動かしません
 nothing-to-change-no-made = 変更する箇所がないため、{ $kind } は作成されませんでした
+changes-nothing-right-now = { $kind } は現在何も変更していません
 nothing-trimmed-drag-across-the-curves = トリムされませんでした。曲線の上をドラッグしてトリムしてください
 now-too = { $it } も { $verb } するようになりました
 number = 数値

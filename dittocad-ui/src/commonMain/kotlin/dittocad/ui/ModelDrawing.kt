@@ -33,6 +33,9 @@ interface ModelSurface : ModelDrawing {
 
     /** How fast the surface presents frames, where it counts them: what Show FPS shows at the viewport's top left. */
     val frameRate: FrameRate? get() = null
+
+    /** Whether it can draw the model: where not, its [Host] says why, and nothing waits for a picture of the model. */
+    val draws: Boolean get() = true
 }
 
 /** The GPU's drawing of the model, or null where the viewport paints it. */

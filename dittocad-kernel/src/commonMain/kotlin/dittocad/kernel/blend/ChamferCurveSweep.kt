@@ -107,7 +107,9 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
             ?: cleanOf(tryRun(firstTry?.pastLow ?: true, firstTry?.pastHigh ?: true, false))
             ?: cleanOf(tryRun(true, true, false))
             ?: if (!ctx.convex) cleanOf(tryRun(false, false, true)) else null
-        return chosen ?: applyTightGeneralCurve(on, curve, sp)
+        val farOn = { outcomeOf { runGeneralMode(on, job, false to false, carryFreeConcave = false, cornersFarOn = true) }.orNull() }
+        // A bend swept soundly round is nearer its chamfer than the flat bevel left to try, though a sharp corner lies far on.
+        return chosen ?: applyTightGeneralCurve(on, curve, sp) ?: cleanOf(if (curve is Line) null else farOn())
     }
 
     private fun applyClosedCurve(on: Body, curve: Curve): Body? {
@@ -168,9 +170,19 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
         return ring.takeIf { BodyCheck.findings(it, fit).isEmpty() }
     }
 
-    private fun cleanOf(attempt: RunAttempt?): Body? = attempt?.takeIf { !it.pastLow && !it.pastHigh }?.made
+    private fun cleanOf(attempt: RunAttempt?): Body? = attempt?.takeIf { !it.pastLow && !it.pastHigh }?.made?.takeIf(ctx::leavesNoWall)
 
-    private fun runGeneralMode(on: Body, job: SweepJob, stops: Pair<Boolean, Boolean>, carryFreeConcave: Boolean): RunAttempt? {
+    /**
+     * The wedge of [job] taken off [on]; past an end where a corner of what goes lies further on than its size. With
+     * [cornersFarOn] a corner past the end of a curve that stops is read at that end, so a sharp one does not count.
+     */
+    private fun runGeneralMode(
+        on: Body,
+        job: SweepJob,
+        stops: Pair<Boolean, Boolean>,
+        carryFreeConcave: Boolean,
+        cornersFarOn: Boolean = false,
+    ): RunAttempt? {
         val sp = job.sp
         val low = sp.from - generalCarryStep(CarryEnd(job.freeLow, stops.first, sp.startV, sp.speedStart, sp.span), carryFreeConcave)
         val high = sp.to + generalCarryStep(CarryEnd(job.freeHigh, stops.second, sp.endV, sp.speedEnd, sp.span), carryFreeConcave)
@@ -178,7 +190,7 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
         val (made, lumps) = ctx.cut(on, tool)
         val mine = lumps.filter(ctx::holdsEdge)
         if (mine.isEmpty() && lumps.isNotEmpty()) return null
-        val ps = sampleParams(job.curve, sp, mine)
+        val ps = sampleParams(job.curve, sp, mine, pastEnds = !cornersFarOn)
         val slack = size + max(fit.linear, ctx.body.fit)
         val pastLow = job.freeLow && !stops.first && ps.any { it < sp.from - slack / sp.speedStart }
         val pastHigh = job.freeHigh && !stops.second && ps.any { it > sp.to + slack / sp.speedEnd }
@@ -191,11 +203,12 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
             ?.let { RunAttempt(it, pastLow, pastHigh) }
     }
 
-    private fun sampleParams(curve: Curve, sp: CurveSpan, lumps: List<Body>): List<Double> {
+    /** Where along [curve] each corner of [lumps] lies: with [pastEnds], past the end of a curve that stops, as far on along its tangent there. */
+    private fun sampleParams(curve: Curve, sp: CurveSpan, lumps: List<Body>, pastEnds: Boolean): List<Double> {
         val midT = (sp.from + sp.to) * half
         val period = curve.period
         return lumps.flatMap { it.vertices }.map { v ->
-            val a = curve.parameter(v.position)
+            val a = if (pastEnds) curve.parameterRunOn(v.position) else curve.parameter(v.position)
             if (period != null) a + period * round((midT - a) / period) else a
         }
     }
@@ -310,7 +323,7 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
             mine.isEmpty() -> null
             mine.size == lumps.size -> made
             else -> ctx.isolatedCut(on, clipped, mine, lumps)
-        }
+        }?.takeIf(ctx::leavesNoWall)
     }
 
     /**
@@ -564,8 +577,15 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
         }
         val pts = listOf(a - dir * ext, b + dir * ext, m + nOut * (abs(cross) + ext))
         val area2 = (pts[1].x - pts[0].x) * (pts[2].y - pts[0].y) - (pts[1].y - pts[0].y) * (pts[2].x - pts[0].x)
-        return if (area2 > 0.0) pts else pts.asReversed()
+        return if (area2 > 0.0) pts else listOf(pts[1], pts[0], pts[2])
     }
+}
+
+/** Where along this curve [point] lies: past the end of a curve that stops, as far on along its tangent there. */
+internal fun Curve.parameterRunOn(point: Vec3): Double {
+    val foot = parameter(point)
+    val along = derivative(foot)
+    return foot + ((point - this.point(foot)) dot along) / (along dot along)
 }
 
 /**

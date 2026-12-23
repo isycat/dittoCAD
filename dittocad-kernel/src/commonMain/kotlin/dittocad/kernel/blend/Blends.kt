@@ -10,6 +10,7 @@ import dittocad.kernel.construct.NotchedRim
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.chainedLoops
 import dittocad.kernel.construct.pairs
+import dittocad.kernel.construct.resizedApart
 import dittocad.kernel.construct.smoothAlong
 import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.FailureException
@@ -88,7 +89,8 @@ object Blends {
         val picked = sharp(body, chained, tolerance)
         if (picked.isEmpty() && chained.isNotEmpty()) return@outcomeOf body
         val section = Section.Flat(distance, second, along)
-        singleChamfer(body, picked, section, name, tolerance)?.let { return@outcomeOf it }
+        singleChamfer(body, picked, section, name, tolerance)?.takeUnless { leftSharp(body, picked, it, tolerance).isNotEmpty() }
+            ?.let { return@outcomeOf it }
         val built = outcomeOf { blended(body, picked, section, name, tolerance) }
         if (built is Outcome.Failed) {
             acrossLand(body, picked, section, name, tolerance)?.let { return@outcomeOf it }
@@ -132,6 +134,7 @@ object Blends {
         val fit = tolerance.over(body)
         return CarriedChamfer.of(body, picked, section, name, fit)
             ?.takeIf { staysInside(body, it, fit) && pastItsFaces(body, picked, section, it, Beyond.ANY_FACE_STAYING) == null }
+            ?.takeIf { leftSharp(body, picked, it, tolerance).isEmpty() }
     }
 
     private fun acrossStrips(body: Body, picked: List<Edge>, radius: Double, name: String, tolerance: Tolerance): Body? {
@@ -182,7 +185,7 @@ object Blends {
     ): Outcome<Body> = outcomeOf {
         val picked = filletEdges(body, edges, radius, chain, tolerance)
         acrossSteps(body, picked.associateWith { radius }, name, tolerance)?.let { met ->
-            return@outcomeOf rolled(met.body, met.radii.keys.toList(), radius, name, tolerance).orFail()
+            return@outcomeOf met.named(rolled(met.body, met.radii.keys.toList(), radius, name, tolerance).orFail())
         }
         rolled(body, picked, radius, name, tolerance).orFail()
     }
@@ -259,10 +262,12 @@ object Blends {
         val picked = chained - smoothAlongNoRound(body, chained, radius, tolerance)
         if (picked.isEmpty()) return@outcomeOf body
         acrossSteps(body, picked.associateWith { radius }, name, tolerance)?.let { met ->
-            return@outcomeOf filletMade(met.body, met.radii.keys.toList(), radius, name, tolerance).orFail()
+            return@outcomeOf met.named(filletMade(met.body, met.radii.keys.toList(), radius, name, tolerance).orFail())
         }
-        val edge = picked.singleOrNull()?.takeIf { it.curve is BSplineCurve && !it.isClosed }
-        edge?.let { CurvedRoot(body, it, radius, tolerance).made(name) }?.let { return@outcomeOf it }
+        val edge = picked.singleOrNull()?.takeUnless { it.isClosed }
+        edge?.let { FluteBevel(body, tolerance).cut(it, Section.Round(radius), name) }?.let { return@outcomeOf it }
+        val spline = edge?.takeIf { it.curve is BSplineCurve }
+        spline?.let { CurvedRoot(body, it, radius, tolerance).made(name) }?.let { return@outcomeOf it }
         // Over a wall shallower than the radius the ball rolls on the wall's foot, where a sweep would take the whole wall.
         curvedRim(body, picked, radius, name, tolerance)?.subtract(body, tolerance)?.let { return@outcomeOf it }
         val made = rolled(body, picked, radius, name, tolerance)
@@ -271,8 +276,22 @@ object Blends {
         if (pastItsFaces(body, picked, section, beyond = Beyond.WIDE_FACE) != null) return@outcomeOf made.orFail()
         outcomeOf { CarriedCut.of(body, picked, section, name, fit) }.orNull()
             ?.takeIf { staysInside(body, it, fit) && pastItsFaces(body, picked, section, it) == null }
+            ?.takeIf { rounded -> leftSharp(body, picked, rounded, tolerance).isEmpty() && rounded.hasRoundOf(body, picked, name) }
             ?.let { return@outcomeOf it }
         made.orFail()
+    }
+
+    /**
+     * Whether this, a fillet of [edges] of [body] cut away or filled in whole, shows any of the round, or took a face beside
+     * every edge away whole, as a ledge lower than the round, with no wall of the cut left: without, it made nothing.
+     */
+    private fun Body.hasRoundOf(body: Body, edges: List<Edge>, name: String): Boolean {
+        val shown = edges.any { edge ->
+            val round = body.facesOn(edge).map { it.name.value }.sorted().joinToString("|", "$name[", "]")
+            faces.any { it.name.value.startsWith(round) }
+        }
+        if (shown || faces.any { it.name.value.startsWith("$name.") }) return shown
+        return edges.all { edge -> body.facesOn(edge).any { facesAnswering(it.name).isEmpty() } }
     }
 
     private fun closedRing(body: Body, picked: List<Edge>, radius: Double, name: String, tolerance: Tolerance): Body? {
@@ -354,6 +373,8 @@ object Blends {
             }
         }.toSet().ifEmpty { return null }
         val sides = picked.map { edge -> body.facesOn(edge).map(Face::name) }.filter { (a, b) -> a !in tight && b !in tight }
+            // Every edge asked runs along a round that comes off: nothing would be left of them to fillet.
+            .ifEmpty { return null }
         val rounds = Rounds.withSwept(body, tolerance).filter { it.face in tight }
         return Rounds.around(body, tight, tolerance, Rounds.sharpAround(body, tight, tolerance, Rounds.Taken.THESE)) { bare ->
             outcomeOf {
@@ -390,7 +411,7 @@ object Blends {
             }
             acrossSteps(body, radii, name, tolerance)?.let { met ->
                 val sectionOf = { edge: Edge -> Section.Round(met.radii.getValue(edge)) }
-                return@outcomeOf BlendBuild(met.body, met.radii.keys.toList(), sectionOf, name, tolerance).result()
+                return@outcomeOf met.named(BlendBuild(met.body, met.radii.keys.toList(), sectionOf, name, tolerance).result())
             }
             BlendBuild(body, radii.keys.toList(), { Section.Round(radii.getValue(it)) }, name, tolerance).result()
         }
@@ -441,7 +462,8 @@ object Blends {
     /**
      * [body] with the round each of [smooth] runs along made anew at [radius], with the whole chain it runs on into
      * ([Rounds.resize]): a fillet picked on the line where an inside corner's round meets a wall rounds that corner by
-     * [radius]. One that runs along no round has no corner to round, and is refused saying so.
+     * [radius], alone where its chain cannot be. One that runs along no round has no corner to round, and is refused
+     * saying so.
      */
     private fun rounder(body: Body, smooth: List<Pair<Edge, List<Face>>>, radius: Double, tolerance: Tolerance): Body {
         val rounds = Rounds.withSwept(body, tolerance)
@@ -451,7 +473,10 @@ object Blends {
         }
         return along.distinctBy {
             it.chain
-        }.fold(body) { made, round -> Rounds.resize(made, setOf(round.face), radius, tolerance).orFail() }
+        }.fold(body) { made, round ->
+            val whole = Rounds.resize(made, setOf(round.face), radius, tolerance)
+            whole.orNull() ?: Rounds.resizedApart(made, setOf(round.face), radius, tolerance) ?: whole.orFail()
+        }
     }
 
     /**
@@ -540,6 +565,15 @@ object Blends {
      */
     private fun inside(body: Body, edges: List<Edge>, section: Section, tolerance: Tolerance, made: (Section) -> Body): Body {
         val result = made(section)
+        leftSharp(body, edges, result, tolerance).takeIf { it.isNotEmpty() }?.let { left ->
+            fail(
+                FailureKind.UNSUPPORTED_GEOMETRY,
+                "the ${section.noun} does not fit along this edge: it would leave the edge as it is",
+                left.map { it.midpoint },
+                left.flatMap { body.facesOn(it) }.map { it.name }.distinct(),
+                remedy = "use a smaller ${section.noun}, or pick the edges beside this one with it",
+            )
+        }
         pastItsFaces(body, edges, section, result)?.let { throw FailureException(it) }
         // A file's edges may stray from their faces, and the faces' box then holds those edges only as far as they stray.
         val was = body.extent
@@ -564,6 +598,25 @@ object Blends {
             fix = Message.of("use a smaller ${section.noun}"),
         )
     }
+
+    /**
+     * Those of [edges] of [body] that [made], a blend of them, still has as they were, between the same two faces: no blend
+     * was made along them.
+     */
+    private fun leftSharp(body: Body, edges: List<Edge>, made: Body, tolerance: Tolerance): List<Edge> {
+        val between = edges.filter { body.facesOn(it).size == 2 }.groupBy { edge -> body.facesOn(edge).map { it.name }.toSet() }
+        return between.flatMap { (faces, asked) ->
+            val beside = made.facesAnswering(faces.last()).flatMapTo(LinkedHashSet()) { it.edges }
+            val standing = made.facesAnswering(faces.first()).flatMap { it.edges }.filter { it in beside }
+            asked.filter { edge -> standing.any { it === edge || it.liesOn(edge, tolerance) } }
+        }
+    }
+
+    /** Whether this edge runs from the same corner to the same corner as [other], through its middle. */
+    private fun Edge.liesOn(other: Edge, tolerance: Tolerance): Boolean = midpoint.distanceTo(other.midpoint) <= tolerance.linear &&
+        listOf(startVertex, endVertex).all { end ->
+            listOf(other.startVertex, other.endVertex).any { it.position.distanceTo(end.position) <= tolerance.linear }
+        }
 
     private fun staysInside(body: Body, result: Body, tolerance: Tolerance): Boolean {
         if (result.isEmpty) return false
@@ -1236,6 +1289,9 @@ private class BlendBuild(
      * there, which is said, of that place, wherever [requireRoom] has not said it of the whole blend already.
      */
     private fun edgeOf(stretch: Stretch): Edge {
+        // Blends meeting across an edge take the whole of it: its ends come together, and may pass by a rounding's worth.
+        val met = stretch.length < 0.0 && -stretch.length * stretch.curve.derivative(stretch.start).length <= tolerance.linear
+        if (met) return Edge(stretch.curve, stretch.start, stretch.start, stretch.from, stretch.to)
         if (stretch.curve.period == null && stretch.length < 0.0) {
             fail(
                 FailureKind.INVALID_INPUT,

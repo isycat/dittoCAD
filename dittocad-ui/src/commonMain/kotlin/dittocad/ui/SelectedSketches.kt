@@ -32,9 +32,13 @@ fun selectedSketches(session: Session): List<FeatureId> {
         }
         else -> emptyList()
     }.filter { session.part.featureOrNull(it)?.definition is SketchFeature }
-    // The sketches lying inside those selected, however deep, found by lookup.
-    val inside = session.rowsInside().withInside(selected.toSet())
-    return session.part.features.filter { it.id in inside && it.definition is SketchFeature }.map { it.id }
+    if (selected.isEmpty()) return emptyList()
+    // The sketches lying inside those selected, however deep, found by lookup, in the part's order.
+    val part = session.part
+    return session.rowsInside().withInside(selected.toSet())
+        .mapNotNull { id -> part.featurePlaces[id]?.takeIf { part.features[it].definition is SketchFeature } }
+        .sorted()
+        .map { part.features[it].id }
 }
 
 /** A sketch curve drawn on the model: the points it runs through in the model's space, and whether it is a construction curve. */

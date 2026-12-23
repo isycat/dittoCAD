@@ -16,6 +16,16 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemDoesNotCrossWhichIt(a[0], a[1]) },
     "#{} is past the highest number an instance has" to
         { s, a -> s.problemIsPastTheHighestNumber(a[0]) },
+    "rounds that run into each other across {}, whose width changes along it, are not built yet" to
+        { s, a -> s.problemRoundsThatRunIntoEachOther(a[0]) },
+    "the faces beside {} are too short for rounds that run into each other across it" to
+        { s, a -> s.problemTheFacesBesideAreTooShort(a[0]) },
+    "draft it by a smaller angle or about another neutral plane" to
+        { s, a -> s.problemDraftItByASmaller() },
+    "this draft ends the face at a wall the part does not have, which is not built yet" to
+        { s, a -> s.problemThisDraftEndsTheFace() },
+    "this draft leaves the part in pieces or closes a hollow in, which is not built yet" to
+        { s, a -> s.problemThisDraftLeavesThePart() },
     "{} '{}' is {}, not {}" to
         { s, a -> s.problemIsNot(a[0], a[1], a[2], a[3]) },
     "'{}' is not a number" to
@@ -325,6 +335,8 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
     "a round over a rib, in pieces, closes up with no face across the rib's top to put back " +
         "there" to
         { s, a -> s.problemARoundOverARib() },
+    "a round that crosses others is not resized beside them yet" to
+        { s, a -> s.problemARoundThatCrosses() },
     "a round wall of a cut into it runs out of it" to
         { s, a -> s.problemARoundWallOfA() },
     "a round's end is found only on a cylinder or a torus" to
@@ -364,6 +376,8 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemAStringRunsToThe() },
     "a subtype closed that was never opened" to
         { s, a -> s.problemASubtypeClosedThatWas() },
+    "a surface coefficient is not finite" to
+        { s, a -> s.problemASurfaceCoefficientIsNot() },
     "a sweep round a bend that lies within the circle of an arc of its profile is not built " +
         "yet: " to
         { s, a -> s.problemASweepRoundABend() },
@@ -577,12 +591,16 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemDraftRoundFacesThatCross() },
     "draft round faces whose axis is the pull's" to
         { s, a -> s.problemDraftRoundFacesWhoseAxis() },
+    "draft the faces the fillet joins, which it follows" to
+        { s, a -> s.problemDraftTheFacesTheFillet() },
     "drafting a cone leaning to the pull is not built yet" to
         { s, a -> s.problemDraftingAConeLeaningTo() },
     "drafting a cylinder leaning to the pull is not built yet" to
         { s, a -> s.problemDraftingACylinderLeaningTo() },
     "drafting a {} face is not built yet" to
         { s, a -> s.problemDraftingAFaceIsNot(a[0]) },
+    "drafting a fillet's own face is not built yet" to
+        { s, a -> s.problemDraftingAFilletsOwnFace() },
     "drafting a torus leaning to the pull is not built yet" to
         { s, a -> s.problemDraftingATorusLeaningTo() },
     "drafting faces that meet smoothly along a {} is not built yet" to
@@ -754,6 +772,8 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemItsThreePointsLieOn() },
     "keep the profile on one side of the axis" to
         { s, a -> s.problemKeepTheProfileOnOne() },
+    "keep the size it had, or move the faces beside it" to
+        { s, a -> s.problemKeepTheSizeItHad() },
     "keep the two faces apart, or wait for general surface intersection" to
         { s, a -> s.problemKeepTheTwoFacesApart() },
     "leave each corner another way" to
@@ -997,8 +1017,12 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemTakingOffThisFilletIs(a[0]) },
     "the {} {} '{}' is not {}" to
         { s, a -> s.problemTheIsNot(a[0], a[1], a[2], a[3]) },
+    "the {} cannot be made at this size: without it, the faces beside it do not meet" to
+        { s, a -> s.problemTheCannotBeMadeAt(a[0]) },
     "the {} cannot be carried round the arc between {} and {}" to
         { s, a -> s.problemTheCannotBeCarriedRound(a[0], a[1], a[2]) },
+    "the {} does not fit along this edge: it would leave the edge as it is" to
+        { s, a -> s.problemTheDoesNotFitAlong(a[0]) },
     "the {} does not fit on {}: the blend's edge there runs into another part of the face's " +
         "boundary" to
         { s, a -> s.problemTheDoesNotFitOn(a[0], a[1]) },
@@ -1339,6 +1363,8 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemUseAPositiveRadius() },
     "use a smaller {}" to
         { s, a -> s.problemUseASmaller(a[0]) },
+    "use a smaller {}, or pick the edges beside this one with it" to
+        { s, a -> s.problemUseASmallerOrPick(a[0]) },
     "use a smaller distance" to
         { s, a -> s.problemUseASmallerDistance() },
     "use a smaller radius" to

@@ -43,6 +43,25 @@ class NothingToChangeTest {
 
     private fun corner(body: Body): Edge = body.edges.first { upright(it) && it.midpoint.x < 1e-9 }
 
+    /** Each fillet's own face of [body], drafted by 3 degrees: how it went, and whether the body kept its volume. */
+    private fun draftsOfFilletFaces(body: Body): List<Pair<Outcome<Body>, Boolean>> {
+        val before = checkedProperties(body).volume
+        return body.faces.filter { it.name.value.startsWith("f[") }.map { face ->
+            val made = Shells.draft(body, setOf(face.name), PI / 60, Frame.WORLD)
+            made to (made is Outcome.Failed || abs(checkedProperties(made.orThrow()).volume - before) > 1e-3)
+        }
+    }
+
+    @Test
+    fun aDraftOfAFilletsOwnFaceIsMadeOrRefusedNeverHandedBackUnchanged() {
+        val ends = block.faces.filter { it.name == FaceName("box.top") || it.name == FaceName("box.bottom") }.flatMap { it.edges }
+        val upright = corner(block)
+        listOf(listOf(upright), ends, listOf(upright) + ends).forEach { edges ->
+            val drafts = draftsOfFilletFaces(Blends.filletMade(block, edges, 3.0, "f").orThrow())
+            assertTrue(drafts.isNotEmpty() && drafts.all { it.second }, "every draft changed the body or was refused: $drafts")
+        }
+    }
+
     @Test
     fun aBlendOfSize0IsTheBodyAsItIs() {
         val edges = listOf(corner(block))
@@ -97,6 +116,38 @@ class NothingToChangeTest {
         assertSame(once, Blends.filletMade(once, listOf(rail), 4.0, "g").orThrow())
         val larger = checkedProperties(Blends.filletMade(once, listOf(rail), 6.0, "g").orThrow()).volume
         assertEquals(24000.0 - (1 - PI / 4) * 36.0 * 20.0, larger, 1e-6, "another radius sizes the round anew")
+    }
+
+    @Test
+    fun aBlendTooLargeForTheRoundItsEdgeRunsAlongIsNeverHandedBackUnchanged() {
+        val cut = box(20.0, 15.0, 20.0, Vec3(10.0, 7.0, 10.0), "cut")
+        val pocket = Booleans.subtract(block, cut).orThrow()
+        val inner = pocket.edges.first { upright(it) && it.midpoint.x > 1.0 && it.midpoint.x < 39.0 }
+        val softened = Blends.filletMade(pocket, listOf(inner), 0.2, "r").orThrow()
+        val round = softened.faces.single { it.name.value.startsWith("r[") }
+        val rims = round.edges.filterNot(::upright)
+        assertEquals(2, rims.size, "one at the pocket's floor, one at its mouth")
+        rims.forEach { rim ->
+            listOf(0.1, 0.5, 2.0).forEach { size ->
+                val fillet = Blends.filletMade(softened, listOf(rim), size, "f")
+                val chamfer = Blends.chamfer(softened, listOf(rim), size, "f")
+                listOf(fillet, chamfer).forEach { made ->
+                    val body = (made as? Outcome.Done)?.value ?: return@forEach
+                    assertTrue(body.edges.none { it.midpoint.distanceTo(rim.midpoint) < 1e-6 }, "$size at ${rim.midpoint}: left sharp")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aFilletWiderThanTheWholeLedgeItsEdgeEndsTakesTheLedgeAway() {
+        // A ledge of four corners, 0.1 mm high, whose longest side is 0.466 mm.
+        val outline = Profile.polygon(listOf(Vec2(0.0, 0.0), Vec2(0.23163, -0.08148), Vec2(0.52638, 0.2143), Vec2(0.38419, 0.26432)))
+        val ledge = Solids.extrude(outline, Frame(Vec3(10.0, 10.0, 20.0), Vec3.X, Vec3.Y), 0.1, "ledge").orThrow()
+        val ledged = Booleans.union(block, ledge).orThrow()
+        val edge = ledged.edges.first { it.midpoint.distanceTo(Vec3(10.192095, 10.13216, 20.1)) < 1e-6 }
+        val made = Blends.filletMade(ledged, listOf(edge), 0.5, "f").orThrow()
+        assertNear(checkedProperties(block).volume, checkedProperties(made).volume, 1e-6, "the ledge is gone:")
     }
 
     @Test

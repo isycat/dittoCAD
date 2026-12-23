@@ -136,7 +136,10 @@ class DraftTest {
         )
     }
 
-    /** A fillet drafted about the side it runs smoothly into crosses that side's plane on one line, and goes flat through it. */
+    /**
+     * A fillet drafted about the side it runs smoothly into crosses that side's plane on one line, and goes flat through
+     * it. The other side it ran into stays as it was, a wall standing where the fillet ended.
+     */
     @Test
     fun aRoundLyingAlongTheNeutralPlaneGoesFlat() {
         val (r, steep) = 5.0 to PI / 3
@@ -146,7 +149,8 @@ class DraftTest {
         val on = side.interiorPoints().first()
         val round = rounded.faces.single { it.surface is Cylinder }
         val drafted = Shells.draft(rounded, setOf(round.name), steep, Frame.fromZ(on, side.normalAt(on))).orThrow()
-        assertNear(40.0 * 30.0 * 20.0 - 20.0 * r * r / (2 * tan(steep)), checkedProperties(drafted).volume, what = "the corner cut flat")
+        val left = 40.0 * 30.0 * 20.0 - 20.0 * (r * r - r * r * tan(steep) / 2)
+        assertNear(left, checkedProperties(drafted).volume, what = "the corner cut flat")
         assertIs<Plane>(checkNotNull(drafted.faceNamed(round.name)).surface)
     }
 

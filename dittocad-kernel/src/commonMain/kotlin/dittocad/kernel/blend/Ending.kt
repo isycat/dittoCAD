@@ -26,6 +26,7 @@ import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.geometry.curveSurfaceNearest
 import dittocad.kernel.geometry.gradient
 import dittocad.kernel.geometry.meetingThrough
+import dittocad.kernel.geometry.openedAtItsTouch
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3

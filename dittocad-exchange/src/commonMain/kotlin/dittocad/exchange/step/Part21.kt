@@ -784,6 +784,11 @@ class StepWriter {
     /** Adds a complex instance of the partial [records], each written in full, in the alphabetical order the standard asks for. */
     fun complex(vararg records: String): String = record("(${records.sorted().joinToString(" ")})")
 
+    /** Writes the instance [reference] names anew, as [type] with [attributes], which may name instances added after it. */
+    fun replace(reference: String, type: String, vararg attributes: String) {
+        lines[reference.drop(1).toInt() - 1] = "$reference=$type(${attributes.joinToString(",")});"
+    }
+
     private fun record(text: String): String {
         lines += "#${lines.size + 1}=$text;"
         return "#${lines.size}"

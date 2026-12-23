@@ -27,6 +27,7 @@ import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.foldsOffset
 import dittocad.kernel.geometry.hermitesThrough
 import dittocad.kernel.geometry.projection
+import dittocad.kernel.geometry.runOnPastBorders
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
@@ -225,15 +226,15 @@ internal object CurvedOffsetSlab {
         val aligner = WallAligner(body, fit)
         val back = backShiftOf(piece, distance, fit)
         val shifted = back?.let { b -> safe { slabber.bsplineSlabBetween(piece, base, baseOffset, b to distance) } }
-        fun tryLaid() = shifted?.let { (slab, landing) ->
-            aligner.layBSplineSlabOntoWalls(piece, slab).firstNotNullOfOrNull { tryApplied(current, it to landing, distance, fit) }
+        // Its fitted sides are carried on past where they were fitted, and their misses add up where they meet the walls.
+        val finer = SurfaceSlabBuilder(body, fit.copy(linear = fit.linear / 4))
+        val laid = back?.let { b ->
+            aligner.bsplineSlabsOntoWalls(piece, distance) { run ->
+                safe { finer.bsplineSlabBetween(piece, base.runOnPastBorders(run, fit), baseOffset, b to distance) }
+            }
         }
-        val primary = if (distance > 0.0) {
-            tryLaid() ?: tryApplied(current, shifted, distance, fit)
-        } else {
-            tryApplied(current, shifted, distance, fit) ?: tryLaid()
-        }
-        return primary
+        return laid.orEmpty().firstNotNullOfOrNull { tryApplied(current, it, distance, fit) }
+            ?: tryApplied(current, shifted, distance, fit)
             ?: tryApplied(current, safe { slabber.buildSlab(piece, distance) }, distance, fit)
             ?: tryApplied(current, safe { slabber.bsplineSlabBetween(piece, base, baseOffset, 0.0 to distance) }, distance, fit)
     }
@@ -2052,44 +2053,66 @@ private class WallAligner(private val body: Body, private val fit: Tolerance) {
         }
     }
 
-    /** Lays non-smooth analytic side walls of a [BSplineSurface] slab onto the body's adjacent walls via [OntoWalls]. */
-    fun layBSplineSlabOntoWalls(face: Face, slab: Body): Sequence<Body> = sequence {
-        val allOnto = LinkedHashMap<FaceName, Pair<Surface, Boolean>>()
-        val gentleOnto = LinkedHashMap<FaceName, Pair<Surface, Boolean>>()
-        val maxLean = 0.5
-        val allLimit = WallLimit(1.0 - fit.angular, includeTorus = true)
-        val gentleLimit = WallLimit(maxLean, includeTorus = false)
-        for ((index, use) in face.loops.flatMap { it.coedges }.withIndex()) {
-            bsplineWallMatch(face, use.edge, index, slab, allLimit)?.let { allOnto[it.first] = it.second }
-            bsplineWallMatch(face, use.edge, index, slab, gentleLimit)?.let { gentleOnto[it.first] = it.second }
+    /**
+     * The slabs of a [BSplineSurface] [face] moved by [distance], their sides on the analytic walls beside it that they
+     * can be laid onto ([OntoWalls]), each with the surface it lands on. [slabOf] makes the slab on the face's surface
+     * run on past its borders as far as asked: laid onto a wall that leans, it reaches past where the face ended.
+     */
+    fun bsplineSlabsOntoWalls(face: Face, distance: Double, slabOf: (Double) -> Pair<Body, Surface>?): Sequence<Pair<Body, Surface>> =
+        sequence {
+            val all = WallLimit(1.0 - fit.angular, includeTorus = true)
+            val gentle = WallLimit(maxLean = 0.5, includeTorus = false)
+            val (allSlab, allOnto) = bsplineSlabAndWalls(face, distance, all, slabOf)
+            val full = allSlab?.let { (slab, landing) -> applyOntoWalls(slab, allOnto)?.to(landing) }
+            if (full != null) yield(full)
+            val (gentleSlab, gentleOnto) = bsplineSlabAndWalls(face, distance, gentle, slabOf)
+            if (gentleOnto.size < allOnto.size || allSlab == null) {
+                gentleSlab?.let { (slab, landing) -> applyOntoWalls(slab, gentleOnto)?.to(landing) }?.let { yield(it) }
+            }
+            if (full == null) allSlab?.let { (slab, landing) -> layGreedyOntoWalls(slab, allOnto)?.to(landing) }?.let { yield(it) }
         }
-        val full = applyOntoWalls(slab, allOnto)
-        if (full != null) yield(full)
-        if (gentleOnto.size < allOnto.size) applyOntoWalls(slab, gentleOnto)?.let { yield(it) }
-        if (full == null) layGreedyOntoWalls(slab, allOnto)?.let { yield(it) }
+
+    private fun bsplineSlabAndWalls(
+        face: Face,
+        distance: Double,
+        limit: WallLimit,
+        slabOf: (Double) -> Pair<Body, Surface>?,
+    ): Pair<Pair<Body, Surface>?, Map<FaceName, Pair<Surface, Boolean>>> {
+        val edges = face.loops.flatMap { loop -> loop.coedges.map { it.edge } }
+        val walls = edges.map { edge -> laidWall(face, edge, limit) }
+        val lean = edges.zip(walls).maxOf { (edge, wall) -> wall?.let { leanAt(face, edge, it) } ?: 0.0 }
+        val slab = if (walls.any { it != null }) slabOf(abs(distance) * (1.0 + lean)) else null
+        val onto = LinkedHashMap<FaceName, Pair<Surface, Boolean>>()
+        edges.forEachIndexed { index, edge ->
+            walls[index]?.let { wall -> slab?.let { bsplineWallMatch(face, edge, index, it.first, wall) } }?.let {
+                onto[it.first] =
+                    it.second
+            }
+        }
+        return slab to onto
     }
 
-    private fun bsplineWallMatch(
-        face: Face,
-        edge: Edge,
-        index: Int,
-        slab: Body,
-        limit: WallLimit,
-    ): Pair<FaceName, Pair<Surface, Boolean>>? {
+    /** How far [wall] beside [face] at [edge] leans along it for each length along its normal. */
+    private fun leanAt(face: Face, edge: Edge, wall: Face): Double {
+        val (own, other) = face.normalAtMiddleOf(edge) to wall.normalAtMiddleOf(edge)
+        return abs(own dot other) / (own cross other).length
+    }
+
+    /** The analytic wall beside [face] at [edge] that a slab's side there is laid onto within [limit]. */
+    private fun laidWall(face: Face, edge: Edge, limit: WallLimit): Face? {
         val wall = (if (edge.isClosed) null else body.facesOn(edge).firstOrNull { it !== face }) ?: return null
         val analytic = wall.surface is Plane || wall.surface is Cone || wall.surface is Cylinder || wall.surface is Sphere ||
             (limit.includeTorus && wall.surface is Torus)
-        val wn = wall.normalAtMiddleOf(edge)
-        val panel = if (analytic && !smoothAlong(edge, face, wall, fit) && abs(face.normalAtMiddleOf(edge) dot wn) < limit.maxLean) {
-            slab.faceNamed(FaceName("${face.name.value}~bsw$index"))
-        } else {
-            null
-        }
-        return panel?.let {
-            val sn = it.normalAt(it.edges.first().midpoint)
-            it.name to (wall.surface to (wall.forward == ((wn dot sn) > 0.0)))
+        return wall.takeIf {
+            analytic && !smoothAlong(edge, face, it, fit) && abs(face.normalAtMiddleOf(edge) dot it.normalAtMiddleOf(edge)) < limit.maxLean
         }
     }
+
+    private fun bsplineWallMatch(face: Face, edge: Edge, index: Int, slab: Body, wall: Face): Pair<FaceName, Pair<Surface, Boolean>>? =
+        slab.faceNamed(FaceName("${face.name.value}~bsw$index"))?.let {
+            val sn = it.normalAt(it.edges.first().midpoint)
+            it.name to (wall.surface to (wall.forward == ((wall.normalAtMiddleOf(edge) dot sn) > 0.0)))
+        }
 
     /** Lays leaning coaxial [Cone] ends and leaning [Plane] walls of a curved slab onto adjacent walls via [OntoWalls]. */
     fun layCurvedSlabOntoWalls(face: Face, slab: Body): Body? {

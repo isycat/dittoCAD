@@ -33,12 +33,13 @@ class SweptVolumesTest {
     }
 
     @Test
-    fun aTopPushedPastACounterboresFloorLeavesTheBoreAlone() {
+    fun aTopPushedPastACounterboresFloorLeavesTheFloorStanding() {
         val bored = Booleans.subtract(plate(), cylinder(BORE, THICK, centre(0.0), "bore")).orThrow()
         val counterbored = Booleans.subtract(bored, cylinder(COUNTERBORE, SINK, centre(THICK - SINK), "sink")).orThrow()
         val pushed = moved(counterbored, "plate.top", -(SINK + PUSH))
-        val left = THICK - SINK - PUSH
-        assertNear((SIZE * SIZE - PI * BORE * BORE) * left, volume(pushed), 1e-9, "the counterbore pushed past:")
+        val round = SIZE * SIZE - PI * COUNTERBORE * COUNTERBORE
+        val floor = PI * (COUNTERBORE * COUNTERBORE - BORE * BORE)
+        assertNear(round * (THICK - SINK - PUSH) + floor * (THICK - SINK), volume(pushed), 1e-9, "the counterbore pushed past:")
         assertEquals(1, pushed.facesCalled(FaceName("plate.top")).size, "the top is one face")
     }
 
@@ -49,7 +50,8 @@ class SweptVolumesTest {
         assertNear(SIZE * SIZE * (THICK - PUSH) + pin * (PIN_HIGH + PUSH), volume(moved(pinned, "plate.top", -PUSH)), 1e-9, "pushed in:")
         assertNear(SIZE * SIZE * (THICK + PUSH) + pin * (PIN_HIGH - PUSH), volume(moved(pinned, "plate.top", PUSH)), 1e-9, "pulled out:")
         val past = PIN_HIGH + PUSH
-        assertNear(SIZE * SIZE * (THICK + past), volume(moved(pinned, "plate.top", past)), 1e-9, "pulled out past its top:")
+        val sunk = SIZE * SIZE * (THICK + past) - pin * PUSH
+        assertNear(sunk, volume(moved(pinned, "plate.top", past)), 1e-9, "pulled out past its top, left sunk:")
     }
 
     @Test

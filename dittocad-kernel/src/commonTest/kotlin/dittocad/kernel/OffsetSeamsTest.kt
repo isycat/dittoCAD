@@ -2,8 +2,11 @@ package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.construct.Profile
+import dittocad.kernel.construct.SharedWall
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.construct.cutSmoothRegion
 import dittocad.kernel.construct.offsetSeams
+import dittocad.kernel.construct.slab
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.OffsetSurface
 import dittocad.kernel.geometry.Plane
@@ -12,11 +15,15 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.FIT_MARGIN
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.LOOSEST_FIT
+import dittocad.kernel.topology.holds
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -53,6 +60,26 @@ class OffsetSeamsTest {
             }
         }
         return base.copy(net = net)
+    }
+
+    @Test
+    fun twoSurvivingSplinesNeedOnlyOneFlushCut() {
+        val faces = listOf(wall(left, 0.0), wall(right, 0.0))
+        val tool = SharedWall(listOf(0, 1), faces)
+        val loose = Tolerance(linear = LOOSEST_FIT * FIT_MARGIN)
+        for (size in listOf(10, 1000)) {
+            val others = (1..size).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (3.0 * it), "other$it").faces }
+            val group = Body(stock.faces.filterNot { it.name == left || it.name == right } + faces + others)
+            var visited = 0
+            val cuts = mutableListOf<Double>()
+            val slab = cutSmoothRegion(faces, loose, -distance, { group.holds(it).also { visited++ } }) { shift ->
+                cuts += shift
+                tool.slab(-distance, loose)
+            }
+            assertEquals(1, visited)
+            assertEquals(listOf(0.0), cuts)
+            assertNear(-2.0 * distance, checkedProperties(assertNotNull(slab)).volume)
+        }
     }
 
     @Test

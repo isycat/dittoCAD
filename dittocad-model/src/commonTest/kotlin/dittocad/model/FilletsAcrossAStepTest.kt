@@ -18,10 +18,12 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 private const val STEP = 20.0
+private const val BOSS = 10.0
 
 /**
  * Fillets on the two edges of a shaft's shoulder, larger together than the shoulder is wide, run into each other across
- * it whether one fillet holds both edges or each edge has a fillet of its own, in either order: the same solid.
+ * it whether one fillet holds both edges or each edge has a fillet of its own, in either order: the same solid. So do
+ * fillets on the two chains of edges round a boss set in on its base.
  */
 class FilletsAcrossAStepTest {
     private val thin = ExtrudeFeature(
@@ -67,5 +69,38 @@ class FilletsAcrossAStepTest {
                 assertEquals(MassProperties.of(one).volume, volumes[0], 1e-9, "$round: as one fillet of both edges")
             }
         }
+    }
+
+    private val boss = ExtrudeFeature(
+        ProfileDefinition.Rectangle("27.1 mm", "17.1 mm"),
+        "10 mm",
+        origin = listOf("1.45 mm", "1.45 mm", "10 mm"),
+        operation = Operation.Add(),
+    )
+    private val block = Part().adding("base", ExtrudeFeature(ProfileDefinition.Rectangle("30 mm", "20 mm"), "10 mm")).first
+        .adding("boss", boss).first
+
+    /** The edges round a boss's shoulder: the base's four, then the boss's four. */
+    private val round: List<List<EdgeReference>> = solid(block).let { body ->
+        body.edges.filter { edge -> listOf(edge.startVertex.position, edge.endVertex.position).all { abs(it.z - BOSS) < 1e-9 } }
+            .partition { edge -> body.facesOn(edge).any { it.bounds.minZ < BOSS / 2 } }.toList()
+            .map { chain ->
+                chain.map { edge -> body.facesOn(edge).map { FaceReference(it.name.value) }.let { (a, b) -> EdgeReference(a, b) } }
+            }
+    }
+
+    @Test
+    fun filletsOfTheirOwnOnEitherChainRoundABossAreMadeAsOne() {
+        assertEquals(listOf(4, 4), round.map { it.size }, "the shoulder's two chains")
+        val volumes = listOf(listOf(0, 1), listOf(1, 0)).map { order ->
+            val part = order.fold(block) { part, index -> part.adding("fillet $index", BlendFeature(round[index], "2 mm")).first }
+            val body = solid(part)
+            assertEquals(emptyList(), BodyCheck.findings(body), "$order: a sound solid")
+            assertEquals(18, body.faces.size, "$order: eight walls, two ends and eight rounds")
+            MassProperties.of(body).volume
+        }
+        assertEquals(volumes[0], volumes[1], 1e-9, "the same solid in either order")
+        val one = solid(block.adding("fillet", BlendFeature(round.flatten(), "2 mm")).first)
+        assertEquals(MassProperties.of(one).volume, volumes[0], 1e-9, "as one fillet of all eight edges")
     }
 }

@@ -77,13 +77,14 @@ internal class ChamferAnalytic(private val ctx: CarriedChamferContext) {
     fun applyLine(on: Body, line: Line): Body? {
         val setup = buildLineSetup(line) ?: return null
         val firstTry = outcomeOf { runLineMode(on, setup, stopLow = false, stopHigh = false) }.orNull()
-        val cleanFirst = firstTry?.takeIf { !it.pastLow && !it.pastHigh }?.made
+        val cleanFirst = cleanOf(firstTry)
         if (cleanFirst != null) return cleanFirst
         val stopLow = firstTry?.pastLow ?: true
         val stopHigh = firstTry?.pastHigh ?: true
-        return outcomeOf { runLineMode(on, setup, stopLow, stopHigh) }.orNull()
-            ?.takeIf { !it.pastLow && !it.pastHigh }?.made
+        return cleanOf(outcomeOf { runLineMode(on, setup, stopLow, stopHigh) }.orNull())
     }
+
+    private fun cleanOf(attempt: Attempt?): Body? = attempt?.takeIf { !it.pastLow && !it.pastHigh }?.made?.takeIf(ctx::leavesNoWall)
 
     private fun buildLineSetup(line: Line): LineSetup? {
         val mid = ctx.edge.midpoint
@@ -161,15 +162,13 @@ internal class ChamferAnalytic(private val ctx: CarriedChamferContext) {
         if (ctx.edge.isClosed) return applyClosedCircle(on, meridianFrame, poly, revAxis)
         val setup = buildCircleSetup(circle, poly, revAxis)
         val firstTry = outcomeOf { runCircleMode(on, setup, false to false, carryConcave = false) }.orNull()
-        val cleanFirst = firstTry?.takeIf { !it.pastLow && !it.pastHigh }?.made
+        val cleanFirst = cleanOf(firstTry)
         return cleanFirst ?: run {
-            val second = outcomeOf {
-                runCircleMode(on, setup, (firstTry?.pastLow ?: true) to (firstTry?.pastHigh ?: true), carryConcave = false)
-            }.orNull()?.takeIf { !it.pastLow && !it.pastHigh }?.made
+            val stops = (firstTry?.pastLow ?: true) to (firstTry?.pastHigh ?: true)
+            val second = cleanOf(outcomeOf { runCircleMode(on, setup, stops, carryConcave = false) }.orNull())
             when {
                 second != null || ctx.convex -> second
-                else -> outcomeOf { runCircleMode(on, setup, false to false, carryConcave = true) }.orNull()
-                    ?.takeIf { !it.pastLow && !it.pastHigh }?.made
+                else -> cleanOf(outcomeOf { runCircleMode(on, setup, false to false, carryConcave = true) }.orNull())
             }
         }
     }
@@ -177,7 +176,7 @@ internal class ChamferAnalytic(private val ctx: CarriedChamferContext) {
     private fun applyClosedCircle(on: Body, meridianFrame: Frame, poly: List<Vec2>, revAxis: Axis2): Body? =
         Solids.revolve(Profile.polygon(poly), meridianFrame, revAxis, TWO_PI, "${ctx.name}.chamfer", fit).orNull()?.let { tool ->
             val (made, lumps) = ctx.cut(on, ctx.ended(tool))
-            made.takeIf { lumps.any(ctx::holdsEdge) && lumps.all(ctx::holdsEdge) }
+            made.takeIf { lumps.any(ctx::holdsEdge) && lumps.all(ctx::holdsEdge) && ctx.leavesNoWall(it) }
         }
 
     private fun buildCircleSetup(circle: Circle, poly: List<Vec2>, revAxis: Axis2): CircleSetup {
@@ -302,6 +301,6 @@ internal class ChamferAnalytic(private val ctx: CarriedChamferContext) {
         val pts = listOf(a - dir * extA, b + dir * extB, m + nOut * apexExt)
         val valid = pts.all { it.x > fit.linear }
         val area2 = (pts[1].x - pts[0].x) * (pts[2].y - pts[0].y) - (pts[1].y - pts[0].y) * (pts[2].x - pts[0].x)
-        return pts.takeIf { valid }?.let { if (area2 > 0.0) it else it.asReversed() }
+        return pts.takeIf { valid }?.let { if (area2 > 0.0) it else listOf(it[1], it[0], it[2]) }
     }
 }

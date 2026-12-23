@@ -7,6 +7,8 @@ import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Pipe
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.topology.Body
@@ -23,34 +25,37 @@ import kotlin.math.abs
 internal class FluteBevel(private val body: Body, asked: Tolerance, private val adjacent: (Edge) -> List<Face> = body::facesOn) {
     private val fit = asked.over(body)
 
-    fun cut(edge: Edge, by: Double, name: String): Body? {
+    fun cut(edge: Edge, by: Double, name: String) = cut(edge, Section.Flat(by), name)
+
+    fun cut(edge: Edge, section: Section, name: String): Body? {
         val owners = adjacent(edge)
         val wall = owners.singleOrNull { it.surface is Cylinder && !it.forward } ?: return null
         val top = owners.singleOrNull { it.surface is Cone && it.forward } ?: return null
         val label = owners.map { it.name.value }.sorted().joinToString("|", "$name[", "]")
-        return outcomeOf { cut(edge, wall, top, by, label) }.orNull()
+        return outcomeOf { cut(edge, wall, top, section, label) }.orNull()
     }
 
-    private fun cut(edge: Edge, wall: Face, top: Face, by: Double, name: String): Body? {
+    private fun cut(edge: Edge, wall: Face, top: Face, section: Section, name: String): Body? {
         val cone = top.surface as Cone
         val bore = wall.surface as Cylinder
         val span = cone.frame.offAxis(bore.frame.origin)
         val parallel = (cone.frame.z cross bore.frame.z).length <= fit.angular
         val coaxial = span <= fit.linear
         val fluted = parallel && !coaxial && abs(cone.slope) > fit.angular
-        if (!fluted || by <= bore.radius * 2) return null
-        val contacts = FluteContacts(cone, bore, by, fit.linear)
-        val inner = innerCircle(top) ?: return null
-        val clear = inner.radius + fit.linear < contacts.inside && cone.frame.offAxis(inner.frame.origin) <= fit.linear
-        val simple = top.loops.size == 2 && contacts.regular && clear
-        return if (simple) Cut(top, contacts).join(edge, name) else null
+        if (!fluted || section.size <= bore.radius * 2) return null
+        val accuracy = if (section is Section.Round) minOf(fit.linear, Tolerance.DEFAULT.linear) else fit.linear
+        val contacts = FluteContacts(cone, bore, section, accuracy)
+        val edgeOnCap = top.loops.singleOrNull { it.coedges.size == 1 }?.coedges?.single()?.edge
+        val inner = edgeOnCap?.curve as? Circle ?: return null
+        val centred = cone.frame.offAxis(inner.frame.origin) <= fit.linear
+        val simple = top.loops.size == 2 && contacts.regular && centred
+        return if (simple) Cut(top, contacts, edgeOnCap).join(edge, name) else null
     }
-
-    private fun innerCircle(top: Face) = top.loops.singleOrNull { it.coedges.size == 1 }?.coedges?.single()?.edge?.curve as? Circle
 
     private class Rail(val old: Edge, val raised: Edge, val tip: Vertex)
 
-    private inner class Cut(val top: Face, val contacts: FluteContacts) {
+    private inner class Cut(val top: Face, val contacts: FluteContacts, val edgeOnCap: Edge) {
+        private val inner = edgeOnCap.curve as Circle
         private val walls = mutableMapOf<Face, List<Face>>()
         private val removed = mutableSetOf<Edge>()
         private val band = mutableListOf<Edge>()
@@ -72,15 +77,35 @@ internal class FluteBevel(private val body: Body, asked: Tolerance, private val 
             val label = FaceName(name)
             val ordered = b.station > a.station && a.station >= -PI / 2 && b.station <= PI / 2
             if (!ordered || body.facesCalled(label).isNotEmpty()) return null
-            val lip = contacts.last(a, b)
-            val cap = update(top, removed, listOf(a.kept, b.kept, lip)) ?: return null
+            val lip = contacts.lip(a, b, inner, fit.linear) ?: return null
+            val cap = if (lip.size == 1) update(top, removed, listOf(a.kept, b.kept) + lip) else capped(a, b, lip)
+            return cap?.let { assemble(it, label, lip) }
+        }
+
+        private fun assemble(cap: Face, label: FaceName, lip: List<Edge>): Body? {
+            walls[top] = listOf(cap)
             val sheet = contacts.surface()
-            val out = (sheet.normal(Vec2(0.0, 0.5)) dot contacts.radial) > 0.0
+            val out = sheet is Pipe || (sheet.normal(Vec2(0.0, 0.5)) dot contacts.radial) > 0.0
             val loop = closedLoop(band + lip, sheet, out)
             val face = Face(sheet, out, listOf(loop), label)
-            walls[top] = listOf(cap)
             val made = carriedBody(body, walls, listOf(face))
             return made.takeIf { BodyCheck.soundSince(it, listOf(body), fit) }
+        }
+
+        private fun capped(a: FluteContacts.End, b: FluteContacts.End, lip: List<Edge>): Face? {
+            val cap = adjacent(edgeOnCap).singleOrNull { it !== top && it.surface is Plane } ?: return null
+            val cross = lip[1]
+            val far = inner.frame.origin - contacts.radial * inner.radius
+            val circle = along(inner, cross.startVertex, cross.endVertex, far)
+            val outside = along(inner, cross.startVertex, cross.endVertex, inner.frame.origin + contacts.radial * inner.radius)
+            val cut = cross.bounds.union(outside.bounds)
+            if (cap.edgeTree.overlapping(cut, fit.linear).any { cap.edges[it] !== edgeOnCap }) return null
+            val outer = cap.loops.single { it.coedges.singleOrNull()?.edge === edgeOnCap }
+            val newLoop = closedLoop(listOf(circle, cross), cap.surface, cap.forward)
+            walls[cap] = listOf(cap.withLoops(cap.loops.map { if (it === outer) newLoop else it }))
+            val keep = top.loops.flatMap { it.coedges }.filterNot { it.edge === edgeOnCap || it.edge in removed }
+            val loops = chainedLoops(keep, listOf(a.kept, b.kept, lip.first(), lip.last(), circle)) ?: return null
+            return top.withLoops(loops)
         }
 
         private fun rail(v: Vertex): Rail? {
@@ -97,23 +122,22 @@ internal class FluteBevel(private val body: Body, asked: Tolerance, private val 
             return Rail(post, moved, tip)
         }
 
-        private inner class Panel(private val rim: Edge, private val queue: ArrayDeque<Edge>) {
+        private inner class Panel(private val rim: Edge, private val queue: ArrayDeque<Edge>, private val surface: Cylinder) {
             val gone = mutableSetOf(rim)
             val added = mutableListOf<Edge>()
 
-            fun trace(surface: Cylinder): Edge? {
+            fun trace(): Edge? {
                 val a = tip(rim.startVertex, rim.endVertex) ?: return null
                 val b = tip(rim.endVertex, rim.startVertex) ?: return null
                 return contacts.trace(surface, a, b)
             }
 
-            private fun tip(v: Vertex, from: Vertex): Vertex? = if (contacts.outside(v.position) > 0) {
-                val end = contacts.end(rim, from)
+            private fun tip(v: Vertex, from: Vertex): Vertex? {
+                if (contacts.outside(v.position) <= 0) return beside(v)
+                val end = contacts.end(rim, from, surface) ?: return null
                 ends += end
                 added += end.kept
-                end.tip
-            } else {
-                beside(v)
+                return end.tip
             }
 
             private fun beside(v: Vertex): Vertex? {
@@ -131,9 +155,9 @@ internal class FluteBevel(private val body: Body, asked: Tolerance, private val 
             val face = adjacent(rim).singleOrNull { it !== top } ?: return false
             val surface = face.surface as? Cylinder ?: return false
             val reaches = contacts.outside(rim.startVertex.position) < 0 || contacts.outside(rim.endVertex.position) < 0
-            if (!reaches || face in walls || !along(face, surface)) return false
-            val panel = Panel(rim, queue)
-            return panel.trace(surface)?.let { changed(face, panel, it) } ?: false
+            if (!reaches || face in walls || !parallelTo(face, surface)) return false
+            val panel = Panel(rim, queue, surface)
+            return panel.trace()?.let { changed(face, panel, it) } ?: false
         }
 
         private fun changed(face: Face, panel: Panel, trace: Edge): Boolean {
@@ -143,7 +167,7 @@ internal class FluteBevel(private val body: Body, asked: Tolerance, private val 
             return true
         }
 
-        private fun along(face: Face, surface: Cylinder): Boolean {
+        private fun parallelTo(face: Face, surface: Cylinder): Boolean {
             val regular = face.loops.size == 1 && face.edges.count { it.curve is Line } == 2
             val parallel = (surface.frame.z cross contacts.axis).length <= fit.angular
             val offset = contacts.cone.frame.offAxis(surface.frame.origin)

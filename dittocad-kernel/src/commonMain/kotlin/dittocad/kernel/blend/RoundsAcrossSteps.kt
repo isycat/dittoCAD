@@ -1,6 +1,8 @@
 package dittocad.kernel.blend
 
+import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
@@ -13,7 +15,11 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.renamed
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -24,20 +30,50 @@ import kotlin.math.tan
 /**
  * Fillets on both edges of a step, the convex one and the concave one along either side of the face between them, too
  * large to lie side by side on that face: the two rounds run into each other instead, each still touching the face
- * beyond its own edge, and touch each other along a line on the face between, which they leave nothing of. In section
- * the round of the convex edge, the line they share and the round of the concave edge are an S.
+ * beyond its own edge, and touch each other along a line, leaving nothing of the face between. In section the round of
+ * the convex edge and the round of the concave edge are an S. They are laid as one after the other is ([StepSection]):
+ * the concave edge's round rests on the step's face, or on the convex edge where the face is narrower than it reaches,
+ * and the convex edge's round touches it.
  *
- * Both rounds touch, where they meet, the one plane or cone through that line that leans from the face between towards
- * both faces beyond. With the step's face leant so ([tilted]), each round is the ordinary fillet of its edge, and their
- * contacts on the leant face are that one line. The section is solved once, so the step is one whose section is the
- * same all along it: straight parallel edges between planes, or circles about one axis between faces turned about it.
+ * Both rounds touch, where they meet, the one plane or cone through that line: their common tangent. With the step's
+ * face leant to it ([tilted]), each round is the ordinary fillet of its edge, and their contacts on the leant face are
+ * that one line. The section is solved once, so the step is one whose section is the same all along it: straight
+ * parallel edges between planes, or circles about one axis between faces turned about it, along one edge or a chain of
+ * them. Across a step whose width or angles change along it the rounds are not built yet, and are refused: each made
+ * on its own, the concave one was left hanging over a groove the convex one cut under the step's face.
  */
 internal class RoundsAcrossSteps(private val body: Body, private val tolerance: Tolerance) {
     /** [body] with each such step's face leant, and the radius of each edge of it that takes the place of one asked. */
-    class Tilted(val body: Body, val radii: Map<Edge, Double>)
+    class Tilted(val body: Body, val radii: Map<Edge, Double>, private val names: Map<String, String>) {
+        /**
+         * [made], the body's blend, with each round along a piece of a step's face named after the step's face itself, as
+         * the round of the edge asked for is: the pieces a step that turns corners leans in have names of their own.
+         */
+        fun named(made: Body): Body = if (names.isEmpty()) {
+            made
+        } else {
+            made.renamed { name ->
+                names.entries.firstOrNull { name.value.startsWith(it.key) }?.let { FaceName(it.value + name.value.removePrefix(it.key)) }
+                    ?: name
+            }
+        }
+    }
 
-    /** The step between [outer] and [inner] across [between], with its [convex] and [concave] edges, and the [lean] of its face. */
-    private class Step(val convex: Edge, val concave: Edge, val outer: FaceName, val between: FaceName, val inner: FaceName, val lean: Lean)
+    /** A [body] with steps' faces leant, and the edges that took the place of edges asked for where their faces' names do not tell. */
+    private class Leant(val body: Body, val moved: Map<Edge, Edge>, val names: Map<String, String> = emptyMap())
+
+    /**
+     * The step between [outer] and [inner] across [between], with its [convex] and [concave] edges, and the [lean] of its
+     * face: none where its section changes along it.
+     */
+    private class Step(
+        val convex: Edge,
+        val concave: Edge,
+        val outer: FaceName,
+        val between: FaceName,
+        val inner: FaceName,
+        val lean: Lean?,
+    )
 
     /** How far a step's leant face runs back from its edges. */
     private class Lean(
@@ -47,22 +83,51 @@ internal class RoundsAcrossSteps(private val body: Body, private val tolerance: 
         /** Back along the face beyond the convex edge, and the one beyond the concave edge. */
         val alongOuter: Double,
         val alongInner: Double,
-    )
+    ) {
+        /** Whether [other] is this lean, to within [tolerance]. */
+        fun near(other: Lean?, tolerance: Double): Boolean = other != null &&
+            listOf(
+                fromConvex - other.fromConvex,
+                fromConcave - other.fromConcave,
+                alongOuter - other.alongOuter,
+                alongInner - other.alongInner,
+            )
+                .all { abs(it) <= tolerance }
+    }
 
     /**
      * The body to fillet in place of [body] where rounds of [radii] pass each other on a step's face, made with cuts
      * called [name]; null where none do, or where a step's face cannot lean so.
      */
     fun tilted(radii: Map<Edge, Double>, name: String): Tilted? {
-        val steps = steps(radii)
+        // The steps across one face are the pieces of one step that runs on round its corners.
+        val steps = steps(radii).groupBy { it.between }.values.toList()
         // A face between two steps leans for one of them only.
-        val faces = steps.flatMap { listOf(it.outer, it.between, it.inner) }
+        val faces = steps.flatMap { pieces -> pieces.flatMap { listOf(it.outer, it.inner) }.distinct() + pieces.first().between }
         if (steps.isEmpty() || faces.distinct().size != faces.size) return null
-        val leant = steps.fold(body) { on, step -> lean(on, step, name) ?: return null }
+        val leant = steps.fold(Leant(body, emptyMap())) { so, pieces ->
+            val on = so.body
+            val lean =
+                pieces.map { it.lean }.takeIf { leans -> leans.all { it != null && it.near(leans.first(), tolerance.linear) } }?.first()
+                    ?: refused(
+                        pieces,
+                        FailureKind.UNSUPPORTED_GEOMETRY,
+                        "rounds that run into each other across ${pieces.first().between}, whose width changes along it, are not built yet",
+                    )
+            val made = lean(on, pieces, lean, name) ?: refused(
+                pieces,
+                FailureKind.INVALID_INPUT,
+                "the faces beside ${pieces.first().between} are too short for rounds that run into each other across it",
+            )
+            Leant(made.body, so.moved + made.moved, so.names + made.names)
+        }
         val now = radii.flatMap { (edge, radius) ->
-            body.facesOn(edge).map(Face::name).let { (a, b) -> Blends.edgesBetween(leant, a, b) }.map { it to radius }
+            val took =
+                leant.moved[edge]?.let(::listOf)
+                    ?: body.facesOn(edge).map(Face::name).let { (a, b) -> Blends.edgesBetween(leant.body, a, b) }
+            took.map { it to radius }
         }.toMap()
-        return Tilted(leant, now)
+        return Tilted(leant.body, now, leant.names)
     }
 
     /** The convex and the concave edge of each step where rounds of [radii] pass each other on its face. */
@@ -71,68 +136,199 @@ internal class RoundsAcrossSteps(private val body: Body, private val tolerance: 
     // Only a face with an edge asked for along either side of it can be a step's.
     private fun steps(radii: Map<Edge, Double>): List<Step> = radii.keys.flatMap { edge -> body.facesOn(edge).map { it to edge } }
         .groupBy({ it.first }, { it.second })
-        .mapNotNull { (face, along) ->
-            along.takeIf { it.size == 2 }?.let { (a, b) -> step(face, a, b, radii) ?: step(face, b, a, radii) }
+        .flatMap { (face, along) ->
+            if (along.size == 2) {
+                listOfNotNull(along.let { (a, b) -> step(face, a, b, radii) ?: step(face, b, a, radii) })
+            } else {
+                pieces(face, along, radii)
+            }
         }
+
+    /**
+     * The pieces of a step that runs on round corners, across [between]: each convex edge of [along] with the concave one
+     * across from it, where every edge has its own and rounds pass each other on each piece; none otherwise.
+     */
+    private fun pieces(between: Face, along: List<Edge>, radii: Map<Edge, Double>): List<Step> {
+        val (convex, concave) = along.partition { edge ->
+            body.facesOn(edge).singleOrNull { it !== between }?.let { isConvex(edge, between, it) } ==
+                true
+        }
+        val paired = convex.mapNotNull { edge -> concave.minByOrNull { it.distanceTo(edge.midpoint) }?.let { edge to it } }
+        val each = paired.size == concave.size && paired.map { it.second }.distinct().size == concave.size
+        val steps = if (each) paired.mapNotNull { (a, b) -> step(between, a, b, radii) } else emptyList()
+        return steps.takeIf { it.size == convex.size && it.isNotEmpty() }.orEmpty()
+    }
 
     /** The step whose convex edge is [convex] and concave edge [concave], either side of [between]; null where they are no such step. */
     private fun step(between: Face, convex: Edge, concave: Edge, radii: Map<Edge, Double>): Step? {
         val outer = body.facesOn(convex).singleOrNull { it !== between } ?: return null
         val inner = body.facesOn(concave).singleOrNull { it !== between } ?: return null
-        val shaped = isConvex(convex, between, outer) && !isConvex(concave, between, inner) &&
-            sameAllAlong(convex, concave, listOf(outer, between, inner))
-        if (!shaped) return null
-        val from = convex.midpoint
-        val to = concave.curve.let { it.point(it.parameter(from)) }
-        // The angle inside the solid at the convex edge, and outside it at the concave one.
-        val solid = PI - angle(outer.normalAt(from), between.normalAt(from))
-        val open = PI - angle(inner.normalAt(to), between.normalAt(to))
-        return lean(from.distanceTo(to), solid, open, radii.getValue(convex), radii.getValue(concave))
-            ?.let { Step(convex, concave, outer.name, between.name, inner.name, it) }
+        if (!isConvex(convex, between, outer) || isConvex(concave, between, inner)) return null
+        val (round, fill) = radii.getValue(convex) to radii.getValue(concave)
+        // The width from a point of the convex edge to the concave one, with the angle inside the solid at the convex
+        // edge and outside it at the concave one; none where the way to the concave edge runs more along either edge
+        // than across it, as from an upright edge to the foot edge it stands on.
+        val across = { from: Vec3 ->
+            val at = concave.parameterOf(from)
+            val to = concave.curve.point(at)
+            val solid = PI - angle(outer.normalAt(from), between.normalAt(from))
+            val open = PI - angle(inner.normalAt(to), between.normalAt(to))
+            val ways = listOf(convex.curve.derivative(convex.parameterOf(from)), concave.curve.derivative(at)).map { it.normalized() }
+            StepSection(from.distanceTo(to), solid, open).takeIf { ways.all { way -> isAcross(to - from, way) } }
+        }
+        val lean = if (sameAllAlong(convex, concave, listOf(outer, between, inner))) {
+            across(convex.midpoint)?.let { lean(it, round, fill) } ?: return null
+        } else {
+            null
+        }
+        // Edges that meet at a corner are no step's two sides: their rounds are the corner's to join.
+        val apart = setOf(convex.startVertex, convex.endVertex).none { it === concave.startVertex || it === concave.endVertex }
+        val passes = lean != null || (apart && narrowest(convex, concave).mapNotNull(across).any { pass(it, round, fill) })
+        return if (passes) Step(convex, concave, outer.name, between.name, inner.name, lean) else null
     }
+
+    /** Whether [way], from one edge of a face to the other, runs more across an edge heading along [along] than along it. */
+    private fun isAcross(way: Vec3, along: Vec3): Boolean = (way dot along).let { it * it * 2 } < (way dot way)
 
     /**
-     * How a step's face [width] wide leans for rounds of [round] and [fill] on its convex and concave edges, the angle
-     * inside the solid [solid] at the one and outside it [open] at the other; null where the rounds lie side by side on
-     * the face as it is, or no lean brings them together.
+     * Points of [convex] where a step whose width changes may be narrowest: its ends and middle, its points nearest
+     * [concave]'s ends and middle, and across from the centre of a circle [concave] runs on, where two circles in one
+     * plane lie nearest and furthest.
      */
-    private fun lean(width: Double, solid: Double, open: Double, round: Double, fill: Double): Lean? {
-        if (round / tan(solid / 2) + fill / tan(open / 2) <= width + tolerance.linear) return null
-        // The contacts of the two rounds on a face leant by an angle meet where
-        // width = round (1 + cos(solid + lean)) / sin solid + fill (1 + cos(open + lean)) / sin open.
-        val constant = round / sin(solid) + fill / sin(open)
-        val cosine = round / tan(solid) + fill / tan(open)
-        val sine = round + fill
-        val reach = (width - constant) / hypot(cosine, sine)
-        val lean = reach.takeIf { it >= -1.0 && it <= 1.0 }?.let { acos(it) - atan2(sine, cosine) }
-            ?.takeIf { it > tolerance.angular && it < PI - maxOf(solid, open) - tolerance.angular }
-            ?: return null
-        val fromConvex = round * (1 + cos(solid + lean)) / sin(solid)
-        val fromConcave = width - fromConvex
-        return Lean(
-            fromConvex,
-            fromConcave,
-            alongOuter = fromConvex * sin(lean) / sin(solid + lean),
-            alongInner = fromConcave * sin(lean) / sin(open + lean),
-        )
+    private fun narrowest(convex: Edge, concave: Edge): List<Vec3> {
+        val own = listOf(convex.start, (convex.start + convex.end) / 2, convex.end)
+        val theirs = listOf(concave.start, (concave.start + concave.end) / 2, concave.end).map(concave.curve::point)
+        val centres = listOfNotNull((concave.curve as? Circle)?.frame?.origin).flatMap { centre ->
+            convex.curve.parameter(centre).let { listOf(it, it + PI) }.map(convex.curve::point)
+        }
+        return (own + theirs.map(convex::parameterOf)).map(convex.curve::point) + centres
     }
 
-    /** [on] with [step]'s face leant: cut back from the convex edge and filled in from the concave one, to one face under its name. */
-    private fun lean(on: Body, step: Step, name: String): Body? {
+    private fun refused(pieces: List<Step>, kind: FailureKind, said: String): Nothing = fail(
+        kind,
+        said,
+        pieces.flatMap { listOf(it.convex.midpoint, it.concave.midpoint) },
+        pieces.flatMap { listOf(it.outer, it.between, it.inner) }.distinct(),
+        remedy = "use a smaller radius",
+    )
+
+    /** Whether rounds of [round] and [fill] on the edges of a step of [section] have no room side by side on its face. */
+    private fun pass(section: StepSection, round: Double, fill: Double): Boolean = section.pass(round, fill, tolerance.linear)
+
+    /**
+     * How the face of a step of [section] leans for rounds of [round] and [fill] on its convex and concave edges: to
+     * the tangent they share where they touch ([StepSection]). Null where the rounds lie side by side on the face as it
+     * is, or do not come together.
+     */
+    private fun lean(section: StepSection, round: Double, fill: Double): Lean? =
+        section.takeIf { pass(it, round, fill) }?.tangent(round, fill)?.takeIf { it.least > tolerance.linear }
+            ?.let { Lean(it.fromConvex, it.fromConcave, it.alongOuter, it.alongInner) }
+
+    private fun lean(on: Body, pieces: List<Step>, lean: Lean, name: String): Leant? {
+        val step = pieces.first()
+        return when {
+            pieces.size > 1 -> ring(on, pieces, lean, name)
+            step.convex.isClosed && step.convex.curve is Circle -> turned(on, step, lean)?.let { Leant(it, emptyMap()) }
+            else -> cut(on, step, lean, name)?.let { Leant(it, emptyMap()) }
+        }
+    }
+
+    /** [on] with the ring of [pieces], a step that runs on round corners, leant piece by piece ([LeantRing]). */
+    private fun ring(on: Body, pieces: List<Step>, lean: Lean, name: String): Leant? {
+        val parts = pieces.mapNotNull { piece ->
+            val faces = listOfNotNull(on.faceCalled(piece.outer), on.faceCalled(piece.inner))
+            val edges = listOf(piece.outer to piece.between, piece.between to piece.inner).mapNotNull { (a, b) ->
+                Blends.edgesBetween(on, a, b).singleOrNull()
+            }
+            if (faces.size == 2 && edges.size == 2) LeantRing.Piece(faces[0], edges[0], faces[1], edges[1]) else null
+        }
+        val made = on.faceCalled(pieces.first().between)?.takeIf { parts.size == pieces.size }
+            ?.let { LeantRing(on, tolerance).leant(it, parts, lean.alongOuter, lean.alongInner) }
+        // A round is named after the two faces of its edge, in order.
+        val called = { a: FaceName, b: FaceName -> listOf(a.value, b.value).sorted().joinToString("|", "$name[", "]") }
+        val names = pieces.flatMap { piece ->
+            val part = LeantRing.Made.named(piece.between, piece.outer)
+            listOf(
+                called(piece.outer, part) to called(piece.outer, piece.between),
+                called(part, piece.inner) to called(piece.between, piece.inner),
+            )
+        }.toMap()
+        return made?.let { ring ->
+            val moved = pieces.zip(ring.rims).flatMap { (piece, rims) -> listOf(piece.convex to rims.first, piece.concave to rims.second) }
+            Leant(ring.body, moved.toMap(), names)
+        }
+    }
+
+    /** [on] with a straight [step]'s face leant: cut back from the convex edge and filled in from the concave one, to one face under its name. */
+    private fun cut(on: Body, step: Step, lean: Lean, name: String): Body? {
         val along = setOf(step.between)
-        val lean = step.lean
         val convex = Blends.edgesBetween(on, step.outer, step.between)
         val cut = Blends.chamfer(on, convex, lean.fromConvex, name, tolerance, second = lean.alongOuter, along = along)
         val filled = (cut as? Outcome.Done)?.value?.let { made ->
-            val concave = Blends.edgesBetween(made, step.between, step.inner)
-            Blends.chamfer(made, concave, lean.fromConcave, name, tolerance, second = lean.alongInner, along = along)
+            Blends.chamfer(
+                made,
+                Blends.edgesBetween(made, step.between, step.inner),
+                lean.fromConcave,
+                name,
+                tolerance,
+                second = lean.alongInner,
+                along = along,
+            )
         }
         val made = (filled as? Outcome.Done)?.value?.takeIf { it.facesCalled(step.between).isEmpty() }
+        // The two cuts come out as one face, which stands for the face between.
         val leant = made?.faces?.singleOrNull { on.facesCalled(it.name).isEmpty() } ?: return null
         return Body(
             made.faces.map { if (it === leant) Face(it.surface, it.forward, it.loops, step.between, it.origins) else it },
             made.motion,
         )
+    }
+
+    /**
+     * [on] with [step]'s face, turned about its edges' axis, leant: the cone, plane or cylinder through the circle on the
+     * face beyond each edge that the leant face reaches back to, in place of the face between, and the faces beyond ending
+     * on those circles. Made as the surfaces themselves: a cut along a rim that is not square is drawn as a spline.
+     */
+    private fun turned(on: Body, step: Step, lean: Lean): Body? {
+        val sides = listOf(step.outer to step.between, step.between to step.inner).mapNotNull { (a, b) ->
+            Blends.edgesBetween(on, a, b).singleOrNull()
+        }
+        val faces = listOf(step.outer, step.between, step.inner).mapNotNull(on::faceCalled)
+        // A ring between its two edges and nothing else: any other loop of it would lie on the face no longer.
+        val ring = faces.size > sides.size && faces[1].loops.map { it.coedges.singleOrNull()?.edge }.toSet() == sides.toSet()
+        if (sides.size != 2 || !ring) return null
+        val rims = listOfNotNull(rimBack(on, sides[0], faces[0], lean.alongOuter), rimBack(on, sides[1], faces[2], lean.alongInner))
+        return rims.takeIf { it.size == sides.size }?.let { leant(on, faces, sides.zip(it).toMap()) }
+    }
+
+    /** [on] with the step's three [faces] ending on the [moved] rims, the middle one the surface straight between them. */
+    private fun leant(on: Body, faces: List<Face>, moved: Map<Edge, Edge>): Body {
+        val (outer, between, inner) = faces
+        val (low, high) = moved.values.toList()
+        val leant = straightBetween(low.curve as Circle, high.curve as Circle, tolerance)
+        val middle = (low.midpoint + high.midpoint) / 2.0
+        val forward = (leant.normal(leant.parameters(middle)) dot between.normalAt(moved.keys.first().midpoint)) > 0.0
+        val ending = { face: Face ->
+            face.loops.map { loop -> Loop(loop.coedges.map { use -> use.copy(edge = moved[use.edge] ?: use.edge) }) }
+        }
+        val made = mapOf(
+            outer to Face(outer.surface, outer.forward, ending(outer), outer.name, outer.origins),
+            inner to Face(inner.surface, inner.forward, ending(inner), inner.name, inner.origins),
+            between to Face(leant, forward, ending(between), between.name, between.origins),
+        )
+        return Body(on.faces.map { made[it] ?: it }, on.motion)
+    }
+
+    /** The circle about [edge]'s axis on [face] [far] back from it across the face, as a closed edge running as [edge] does. */
+    private fun rimBack(on: Body, edge: Edge, face: Face, far: Double): Edge? {
+        val circle = edge.curve as? Circle ?: return null
+        val use = on.usesOf[edge].orEmpty().singleOrNull { it.first === face }?.second ?: return null
+        val at = edge.midpoint
+        val along = edge.curve.derivative((edge.start + edge.end) / 2).normalized().let { if (use.forward) it else -it }
+        val back = at + (face.normalAt(at) cross along) * far - circle.frame.origin
+        val height = back dot circle.frame.z
+        val rim = Circle(circle.frame.copy(origin = circle.frame.origin + circle.frame.z * height), (back - circle.frame.z * height).length)
+        return Vertex(rim.point(edge.start)).let { Edge(rim, edge.start, edge.end, it, it) }
     }
 
     private fun isConvex(edge: Edge, face: Face, other: Face): Boolean {

@@ -719,6 +719,7 @@ nothing-picked-no-made = 未選取任何內容：未建立 { $kind }
 nothing-starts-slicers-here = 此處不會啟動任何切片軟體
 nothing-that-sizes-the-face-moves = 沒有任何決定該面大小的對象會讓它移動這段距離
 nothing-to-change-no-made = 沒有可變更的內容：未建立 { $kind }
+changes-nothing-right-now = { $kind } 目前沒有變更任何內容
 nothing-trimmed-drag-across-the-curves = 未修剪任何內容：拖過曲線即可修剪
 now-too = 現在也{ $verb } { $it }
 number = 數值

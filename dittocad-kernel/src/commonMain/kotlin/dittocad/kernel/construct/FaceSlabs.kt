@@ -6,6 +6,7 @@ import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.ContactCurve
@@ -375,18 +376,25 @@ internal class FaceSlabs(private val thickness: Double, private val tolerance: T
         // An opened round so narrow goes with them: the hollow ends on the sharp edge, and opens there no more.
         val narrow = body.faces.filter(::narrower).map { it.name }.toSet()
         val sharp = if (narrow.isEmpty()) body else Heals.deleteFaces(body, narrow, tolerance).orFail()
-        return Booleans.intersect(body, walls(sharp, open - narrow), tolerance).orFail()
+        val made = Booleans.intersect(body, walls(sharp, open - narrow), tolerance).orFail()
+        val slot = open.singleOrNull()?.let { body.facesCalled(it).singleOrNull() }
+        return if (slot == null) made else PocketRim(tolerance).attached(slot, made)
     }
 
     /**
-     * Whether the walls of a shell of [body] leave nothing of it to take away: the slabs its hollow lies clear of cover
-     * it. A slab that cannot be built or taken away is left out, which can only leave more of the body, so a body said to
-     * be filled is. One all of narrow rounds that meet smoothly, as a sealing ring, holds no ball larger than they are,
-     * so the walls fill it.
+     * Whether the walls of a shell of [body] leave nothing of it to take away: every point of it lies within them
+     * ([WallCover]), or, where they only just meet, the slabs its hollow lies clear of cover it. A slab that cannot be
+     * built or taken away is left out, which can only leave more of the body, so a body said to be filled is. Slabs are
+     * asked only of a body with no B-spline face: taking them from any other is long work for no answer. One all of
+     * narrow rounds that meet smoothly, as a sealing ring, holds no ball larger than they are, so the walls fill it.
      */
     fun fill(body: Body, open: Set<FaceName>): Boolean {
         if (open.isEmpty() && body.faces.all(::narrower) && body.edges.all { meetsSmoothly(body, it) }) return true
-        if (hasRoom(body, open)) return false
+        return outcomeOf { WallCover(body, thickness, open, tolerance).fills }.orNull()
+            ?: (body.faces.none { it.surface is BSplineSurface } && !hasRoom(body, open) && filledBySlabs(body, open))
+    }
+
+    private fun filledBySlabs(body: Body, open: Set<FaceName>): Boolean {
         val narrow = body.faces.filter(::narrower).map { it.name }.toSet()
         val healed = if (narrow.isEmpty()) null else outcomeOf { Heals.deleteFaces(body, narrow, tolerance).orFail() }.orNull()
         val (sharp, opened) = healed?.let { it to open - narrow } ?: (body to open)
@@ -575,6 +583,32 @@ internal class FaceSlabs(private val thickness: Double, private val tolerance: T
                 Solids.revolve(profile, frame!!, Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0)), angle, name, tolerance).orFail()
             }
         }
+    }
+
+    fun cylinderJoins(wall: Face, across: (Edge) -> Face?): List<Body> {
+        val surface = wall.surface as? Cylinder ?: return emptyList()
+        if (!wall.forward || surface.radius <= thickness + tolerance.linear) return emptyList()
+        return wall.loops.flatMap { loop ->
+            loop.coedges.mapNotNull { use ->
+                val edge = use.edge
+                val line = edge.curve as? Line ?: return@mapNotNull null
+                if ((line.direction cross surface.frame.z).length > tolerance.angular) return@mapNotNull null
+                val plane = across(edge)?.takeIf { it.surface is Plane } ?: return@mapNotNull null
+                val along = if (use.forward) -line.direction else line.direction
+                val at = edge.midpoint
+                if (insideCorner(wall.normalAt(at), plane.normalAt(at), along)) {
+                    sectionFill(edge, wall, plane, "join.${wall.name.value}.${plane.name.value}")
+                } else {
+                    null
+                }
+            }
+        }
+    }
+
+    private fun insideCorner(normal: Vec3, side: Vec3, along: Vec3): Boolean {
+        if ((normal dot (side cross along)) <= tolerance.angular * along.length) return false
+        val reach = thickness * sqrt(2.0 / (1.0 + (normal dot side))) - thickness
+        return reach > tolerance.linear
     }
 
     /**

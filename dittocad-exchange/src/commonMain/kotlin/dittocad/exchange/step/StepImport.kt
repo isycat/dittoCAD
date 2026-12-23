@@ -473,8 +473,13 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
             "PLANE" -> Plane(frame())
             "CYLINDRICAL_SURFACE" -> Cylinder(frame(), length(attributes[SIZE]))
             "SPHERICAL_SURFACE" -> Sphere(frame(), length(attributes[SIZE]))
-            // A torus whose tube crosses its axis, as a fillet round a narrow hole is, is the same torus to the kernel.
-            "TOROIDAL_SURFACE", "DEGENERATE_TOROIDAL_SURFACE" -> Torus(frame(), length(attributes[SIZE]), length(attributes[SECOND_SIZE]))
+            "TOROIDAL_SURFACE" -> Torus(frame(), length(attributes[SIZE]), length(attributes[SECOND_SIZE]))
+            // A torus whose tube crosses its axis, as a fillet round a narrow hole is, is the same torus to the kernel; its
+            // inner part, as a round larger than the shaft it runs round is, is the kernel's torus of a negative major radius.
+            "DEGENERATE_TOROIDAL_SURFACE" -> {
+                val outer = attributes.getOrNull(SECOND_SIZE + 1)?.flag() ?: true
+                Torus(frame(), length(attributes[SIZE]) * (if (outer) 1.0 else -1.0), length(attributes[SECOND_SIZE]))
+            }
             "CONICAL_SURFACE" -> Cone(frame(), length(attributes[SIZE]), tan(attributes[SECOND_SIZE].number() * angle))
             else -> throw StepException("#${entity.id}: a face on a ${entity.type.lowercase()} is not read yet")
         }

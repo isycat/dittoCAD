@@ -137,7 +137,12 @@ val hostedStartCheck by tasks.registering(Exec::class) {
         languageVersion.set(JavaLanguageVersion.of(project.the<VersionCatalogsExtension>().named("libs").findVersion("jdk").get().requiredVersion.toInt()))
     }
     executable = java.get().executablePath.asFile.absolutePath
-    args(file("tools/cdp/StartCheck.java"), layout.buildDirectory.dir("hosted").get().asFile, layout.buildDirectory.dir("start-check").get().asFile)
+    args(
+        file("tools/cdp/StartCheck.java"),
+        layout.buildDirectory.dir("hosted").get().asFile,
+        layout.buildDirectory.dir("start-check").get().asFile,
+        file("samples/sample-model.dittocad"),
+    )
 }
 
 /** How the site is served: the page and modules asked about on every load, each content-named .wasm kept for good. */

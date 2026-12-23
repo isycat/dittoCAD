@@ -5,6 +5,7 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Coedge
+import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
 import dittocad.numbers.Message
@@ -25,8 +26,14 @@ internal class SplineSurface(val net: List<List<Vec3>>, val sKnots: DoubleArray,
     }
 }
 
-/** A face's surface as a B-spline, and whether its natural normal runs against the surface's own. */
-internal class FaceFit(val surface: SplineSurface, val turned: Boolean)
+/**
+ * A face's surface as a B-spline, and whether its natural normal runs against the surface's own; and each edge that comes
+ * [toPoints] the surface closes to, as its way over the unit square.
+ */
+internal class FaceFit(val surface: SplineSurface, val turned: Boolean, val toPoints: Map<Edge, List<OnSquare>>)
+
+/** Where an edge at its own parameter [at] lies on the unit square, straight on to the next. */
+internal class OnSquare(val at: Double, val place: Vec2)
 
 /**
  * [face]'s surface as a cubic B-spline within [tolerance] of it over the whole face. The unit square is mapped onto the
@@ -45,7 +52,7 @@ internal fun fitFace(face: Face, tolerance: Double, what: String): FaceFit {
         val fit = Interpolation(domain, s, t)
         val (alongS, alongT) = fit.strays()
         val (splitS, splitT) = s.spans.filter { alongS[it] > tolerance }.toSet() to t.spans.filter { alongT[it] > tolerance }.toSet()
-        if (splitS.isEmpty() && splitT.isEmpty()) return FaceFit(fit.surface, domain.turned(fit.surface))
+        if (splitS.isEmpty() && splitT.isEmpty()) return FaceFit(fit.surface, domain.turned(fit.surface), domain.toPoints())
         knots = s.split(splitS, what) to t.split(splitT, what)
         if (knots.first.count.toLong() * knots.second.count > MAX_POINTS) {
             throw StepException(
@@ -69,6 +76,9 @@ private abstract class Domain(val surface: Surface) {
 
     /** Where in the surface's parameters the square's ([s], [t]) maps to. */
     abstract fun uv(s: Double, t: Double): Vec2
+
+    /** Each edge that comes to a point the surface closes to, as its way over the square: there its end's place cannot be read back from the point. */
+    open fun toPoints(): Map<Edge, List<OnSquare>> = emptyMap()
 
     private val points = LinkedHashMap<Pair<Double, Double>, Vec3>()
 
@@ -110,7 +120,7 @@ private fun pieces(loop: Loop, surface: Surface, period: Double?): List<Piece> {
 }
 
 /** The square mapped onto a face's [outline], its outer loop, as four sides by a Coons map. */
-private class Outline(surface: Surface, outline: List<Piece>) : Domain(surface) {
+private class Outline(surface: Surface, private val outline: List<Piece>) : Domain(surface) {
     override val closed = false
 
     private val sides: List<Side> = run {
@@ -144,6 +154,31 @@ private class Outline(surface: Surface, outline: List<Piece>) : Domain(surface) 
     private fun left(t: Double) = side(LEFT, 1.0 - t)
 
     private val corners = listOf(bottom(0.0), bottom(1.0), top(0.0), top(1.0))
+
+    /** An edge alone on its sides runs along them evenly. One sharing a side is eased into it, so no straight way follows it. */
+    override fun toPoints(): Map<Edge, List<OnSquare>> = if (outline.none { it is PointPiece }) {
+        emptyMap()
+    } else {
+        outline.filterIsInstance<EdgePiece>().filter { it.closes(0.0) || it.closes(1.0) }
+            .associate { piece -> piece.edge to way(piece) }.filterValues { it.isNotEmpty() }
+    }
+
+    private fun way(piece: EdgePiece): List<OnSquare> {
+        val on = sides.withIndex().filter { (_, side) -> side.segments.any { it.piece === piece } }
+        if (on.any { (_, side) -> side.segments.size > 1 }) return emptyList()
+        return on.flatMap { (k, side) ->
+            val segment = side.segments.single()
+            listOf(OnSquare(piece.parameter(segment.from), square(k, 0.0)), OnSquare(piece.parameter(segment.to), square(k, 1.0)))
+        }.distinctBy { it.at }.sortedBy { it.at }
+    }
+
+    /** The place on the square [x] along its side [k], going round it. */
+    private fun square(k: Int, x: Double): Vec2 = when (k) {
+        BOTTOM -> Vec2(x, 0.0)
+        RIGHT -> Vec2(1.0, x)
+        TOP -> Vec2(1.0 - x, 1.0)
+        else -> Vec2(0.0, 1.0 - x)
+    }
 
     /** The Coons map at ([s], [t]): the boundary ruled across both ways, less the corners' bilinear blend. */
     override fun uv(s: Double, t: Double): Vec2 {
@@ -213,12 +248,12 @@ private class PointPiece(private val from: Vec2, private val to: Vec2) : Piece {
 
 /** A coedge in its surface's parameters, sampled, the angle round a periodic surface carried on from [after]. */
 private class EdgePiece(val coedge: Coedge, val surface: Surface, val period: Double?, after: Vec2?) : Piece {
-    private val edge = coedge.edge
+    val edge = coedge.edge
 
-    private fun read(x: Double): Vec2 {
-        val share = if (coedge.forward) x else 1.0 - x
-        return polished(surface, edge.curve.point(edge.start + (edge.end - edge.start) * share))
-    }
+    /** The edge's own parameter [x] along this piece. */
+    fun parameter(x: Double): Double = edge.start + (edge.end - edge.start) * (if (coedge.forward) x else 1.0 - x)
+
+    private fun read(x: Double): Vec2 = polished(surface, edge.curve.point(parameter(x)))
 
     private val closing = listOf(0.0, 1.0).filter { surface.derivatives(read(it)).second.length <= Tolerance.DEFAULT.linear }
 

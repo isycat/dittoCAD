@@ -38,13 +38,16 @@ internal class BehindPicture(private val on: Evaluations, private val awaits: ()
     }
 }
 
+/** Whether the model is shown on a surface of its own that can draw it: one that cannot never has a picture to wait for. */
+private val Workspace.drawnOnSurface: Boolean get() = (modelDrawing as? ModelSurface)?.draws == true
+
 /** Whether the part in front is meshed and its picture still to come, where a surface of its own draws it. */
 internal val Workspace.drawsFirstPicture: Boolean
-    get() = modelDrawing is ModelSurface && front?.view?.let { !it.presented && it.shown.bodies.isNotEmpty() } == true
+    get() = drawnOnSurface && front?.view?.let { !it.presented && it.shown.bodies.isNotEmpty() } == true
 
 /** Whether the window has yet to show what was opened in front: its file being read, its model made, or drawn. */
 internal val Workspace.awaitsPicture: Boolean
-    get() = modelDrawing is ModelSurface &&
+    get() = drawnOnSurface &&
         (shown is Tab.Reading || drawsFirstPicture || front?.let { it.loading != null && !it.view.presented } == true)
 
 /** Does [work], which nobody waits for, once the window shows what is in front: at once where it does. */

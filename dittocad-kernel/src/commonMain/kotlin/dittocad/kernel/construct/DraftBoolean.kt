@@ -60,7 +60,28 @@ internal object DraftBoolean {
             val relativeFloor = 1e-9
             val volScale = max(fit.linear * fit.linear * fit.linear, abs(vb) * relativeFloor)
             result.takeIf { dv > volScale }
+                ?.let { made -> through(body, face, fit) { it.further(made, target, targetForward) } ?: made }
+                ?.calledAsBefore(body, face, target, fit)
         }.orNull()
+    } catch (dropped: DroppedException) {
+        throw dropped
+    } catch (_: RuntimeException) {
+        null
+    }
+
+    /**
+     * The draft [move] makes of the round face [name] with its cone run on past a face [made], the same draft, stopped
+     * it at; null where [made] already takes all the cone cuts away.
+     */
+    fun ranOn(body: Body, name: FaceName, made: Body, move: DraftMove, fit: Tolerance): Body? {
+        val face = body.faceCalled(name)?.takeIf { it.edges.isNotEmpty() } ?: return null
+        val (target, targetForward) = outcomeOf { move.surfaceOf(face) to move.forwardOf(face) }.orNull() ?: return null
+        return through(body, face, fit) { it.deeper(made, target, targetForward) }?.calledAsBefore(body, face, target, fit)
+    }
+
+    /** What [draft] makes of the face's whole plane; null too where it stops on a fault, for the draft it betters is made. */
+    private fun through(body: Body, face: Face, fit: Tolerance, draft: (DraftThrough) -> Body?): Body? = try {
+        outcomeOf { draft(DraftThrough(body, face, fit)) }.orNull()
     } catch (dropped: DroppedException) {
         throw dropped
     } catch (_: RuntimeException) {
@@ -539,6 +560,10 @@ private class CoaxialDraft(
     private val hole = !targetForward
     private val revAxis = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
 
+    // Where the face ends along the axis, and where a cut there goes on to.
+    private var ends = 0.0 to 0.0
+    private var past = 0.0 to 0.0
+
     fun draft(): Body? {
         val samples = faceEdgeSamples(face)
         val zs = samples.map { (it - origin) dot axis }
@@ -547,6 +572,8 @@ private class CoaxialDraft(
         val spanOk = zMax - zMin > fit.linear &&
             max(rOldAt(zMin), rOldAt(zMax)) > fit.linear &&
             max(rNewAt(zMin), rNewAt(zMax)) > fit.linear
+        ends = zMin to zMax
+        past = outrun(zMin, zMax)
         val (baseStart, baseSweep) = if (spanOk) sectorSpan() ?: return null else return null
         val direct = runCoaxial(zMin, zMax, baseStart, baseSweep)
         val padDivisor = 256.0
@@ -556,6 +583,41 @@ private class CoaxialDraft(
             baseSweep + 2.0 * angPad < 2.0 * PI - fit.angular -> runCoaxial(zMin, zMax, baseStart - angPad, baseSweep + 2.0 * angPad)
             else -> null
         }
+    }
+
+    /**
+     * The heights a cut goes on to past the face's ends. Where the face ends at an outer edge on a leaning face, as a
+     * bore at the chamfer round its mouth, the drafted cone reaches that face further out than the old one did: a cut
+     * stopped level with the old edge would leave a shelf there.
+     */
+    private fun outrun(zMin: Double, zMax: Double): Pair<Double, Double> {
+        val half = 0.5
+        val middle = (zMin + zMax) * half
+        var (low, high) = zMin to zMax
+        for (edge in face.edges) {
+            val other = body.facesOn(edge).firstOrNull { it !== face } ?: continue
+            val top = ((edge.midpoint - origin) dot axis) > middle
+            val outward = other.normalAt(edge.midpoint) dot axis
+            if ((if (top) outward else -outward) <= fit.angular) continue
+            for (at in listOf(edge.startVertex.position, edge.midpoint, edge.endVertex.position)) {
+                val z = metAt(other.surface, at) ?: continue
+                val past = fit.linear * 4.0
+                if (z > high + fit.linear) high = z + past
+                if (z < low - fit.linear) low = z - past
+            }
+        }
+        return low to high
+    }
+
+    /** The height nearest [at] where the drafted cone's ruling beside it meets [surface], or null where it meets it nowhere near. */
+    private fun metAt(surface: Surface, at: Vec3): Double? {
+        val height = (at - origin) dot axis
+        val out = (at - origin - axis * height).takeIf { it.length > fit.linear }?.normalized() ?: return null
+        val along = axis + out * target.slope
+        val ruling = Line(origin + axis * height + out * rNewAt(height), along.normalized())
+        val reach = face.bounds.size.length
+        return crossings(ruling, -reach, reach, surface).map { (it - origin) dot axis }.filter { rNewAt(it) > fit.linear }
+            .minByOrNull { abs(it - height) }
     }
 
     private fun rOldAt(z: Double): Double = when (val s = face.surface) {
@@ -683,6 +745,8 @@ private class CoaxialDraft(
         val (z0, z1) = zs
         val (da, db, epsOut) = deltaInfo
         val maxD = max(abs(da), abs(db))
+        val run = (if (z0 == ends.first) past.first else z0) to (if (z1 == ends.second) past.second else z1)
+        if (run != zs) makeSubtract(on, frame, sweepAngle, run, epsOut)?.let { return it }
         makeSubtract(on, frame, sweepAngle, z0 to z1, epsOut)?.let { return it }
         val spanShare = 0.05
         val pads = listOf(
@@ -1851,7 +1915,7 @@ private fun angularSpan(points: List<Vec3>, frame: Frame, fit: Tolerance): Pair<
     return gapEnd to (fullSweep - maxGap)
 }
 
-private fun grown(box: Aabb, by: Double) =
+internal fun grown(box: Aabb, by: Double) =
     Aabb(Vec3(box.min.x - by, box.min.y - by, box.min.z - by), Vec3(box.max.x + by, box.max.y + by, box.max.z + by))
 
 private fun boxCorners(box: Aabb): List<Vec3> = listOf(
@@ -1866,7 +1930,7 @@ private fun boxCorners(box: Aabb): List<Vec3> = listOf(
 )
 
 /** A box covering the positive side of ([plane], [positive]) over [bounds] (box and margin). */
-private fun halfSpaceBox(plane: Plane, positive: Boolean, bounds: Pair<Aabb, Double>, name: String, fit: Tolerance): Body? {
+internal fun halfSpaceBox(plane: Plane, positive: Boolean, bounds: Pair<Aabb, Double>, name: String, fit: Tolerance): Body? {
     val (box, margin) = bounds
     val normal = if (positive) plane.frame.z else -plane.frame.z
     val frame = Frame.fromZ(plane.frame.origin, normal, plane.frame.x)
@@ -1878,7 +1942,7 @@ private fun halfSpaceBox(plane: Plane, positive: Boolean, bounds: Pair<Aabb, Dou
 }
 
 /** Solid frustum/cone covering [cone]'s interior over [box] expanded by [margin]. */
-private fun coneSolid(cone: Cone, box: Aabb, margin: Double, name: String, fit: Tolerance): Body? {
+internal fun coneSolid(cone: Cone, box: Aabb, margin: Double, name: String, fit: Tolerance): Body? {
     val zs = boxCorners(box).map { (it - cone.frame.origin) dot cone.frame.z }
     var z0 = zs.min() - margin
     var z1 = zs.max() + margin

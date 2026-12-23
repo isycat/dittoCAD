@@ -719,6 +719,7 @@ nothing-picked-no-made = Inget valt: ingen { $kind } skapades
 nothing-starts-slicers-here = inget startar slicers här
 nothing-that-sizes-the-face-moves = ingenting som bestämmer ytans storlek flyttar den längs det här avståndet
 nothing-to-change-no-made = Inget att ändra: ingen { $kind } skapades
+changes-nothing-right-now = { $kind } ändrar inget just nu
 nothing-trimmed-drag-across-the-curves = Inget trimmat: dra över kurvorna för att trimma
 now-too = { $verb } nu också { $it }
 number = Tal

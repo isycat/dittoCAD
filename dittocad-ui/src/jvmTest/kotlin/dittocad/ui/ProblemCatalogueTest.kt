@@ -36,6 +36,17 @@ class ProblemCatalogueTest {
     }
 
     @Test
+    fun `a blend that cannot be made is explained in the language spoken`() {
+        Language.speak(Language.Swedish)
+        val said = "the radius does not fit along this edge: it would leave the edge as it is"
+        assertEquals("Får inte plats längs den här kanten (radius): kanten skulle förbli som den är", FailureWords.said(said))
+        assertEquals(
+            "Behåll storleken den hade, eller flytta ytorna bredvid",
+            FailureWords.said("keep the size it had, or move the faces beside it"),
+        )
+    }
+
+    @Test
     fun `a sentence made of pieces is said piece by piece and one it does not have stays as it was said`() {
         Language.speak(Language.Swedish)
         assertEquals("nothing like it was ever said", FailureWords.said("nothing like it was ever said"))

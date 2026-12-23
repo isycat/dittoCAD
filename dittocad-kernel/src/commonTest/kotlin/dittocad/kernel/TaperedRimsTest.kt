@@ -6,13 +6,16 @@ import dittocad.kernel.construct.DeMorganShell
 import dittocad.kernel.construct.OpeningCorners
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
+import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.construct.TaperedRims
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -23,13 +26,16 @@ import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.withLoops
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.acosh
 import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class TaperedRimsTest {
     private val t = 0.5
@@ -70,6 +76,74 @@ class TaperedRimsTest {
             (r * r * r * acos(t / r) - 2 * t * r * sqrt(r * r - t * t) + t * t * t * acosh(r / t)) / 3
         }
         return (7.5 - depth) * area(a) + (integral(a) - integral(b)) / slope - 7.5 * area(6.0 + t)
+    }
+
+    @Test
+    fun aRecessMeetsItsFloorWhereBothOffsetsMeet() {
+        val section = listOf(Vec2(4.0, -5.0), Vec2(39.0, -5.0), Vec2(39.0, 4.0), Vec2(36.0, 4.0), Vec2(12.0, 0.0), Vec2(4.0, 0.0))
+        val side = Frame(Vec3.ZERO, Vec3.X, Vec3.Z)
+        val axis = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
+        val part = Solids.revolve(Profile.polygon(section), side, axis, 2 * PI, "dish").orThrow()
+        val taper = part.faces.single { it.surface is Cone }
+        val cone = taper.surface as Cone
+        val floor = part.faces.single { it.surface is Plane && abs(it.bounds.min.z) <= fit.linear }
+        val base = part.faces.single { it.surface is Plane && it.bounds.min.z < -t }
+        val shell = assertNotNull(DeMorganShell.hollow(part, t, setOf(base.name), "shell", fit))
+        val slope = abs(cone.slope)
+        val expected = 12.0 + t / (sqrt(1.0 + slope * slope) + slope)
+        val circles = shell.edges.mapNotNull { it.curve as? Circle }
+        val join = circles.single { abs(it.radius - expected) < fit.linear }
+        assertNear(-t, join.frame.origin.z)
+        val neck = (Vec3.ZERO - cone.frame.origin) dot cone.frame.z
+        val lip = (Vec3.Z * 4.0 - cone.frame.origin) dot cone.frame.z
+        val span = minOf(neck, lip)..maxOf(neck, lip)
+        fun end(y: Double): List<Vec2> {
+            val r = cone.radius + cone.slope * y
+            return listOf(Vec2(r, y), Vec2(r + t * sqrt(1.0 + slope * slope), y))
+        }
+        val outline = end(span.start) + end(span.endInclusive).asReversed()
+        val counts = listOf(10, 1000).map { count ->
+            val boxes = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (100.0 * it), "box$it").faces }
+            val body = Body(part.faces + boxes)
+            var seen = 0
+            val rims = TaperedRims(emptySet(), fit) { edge ->
+                seen++
+                body.facesOn(edge)
+            }
+            val result = rims.joined(taper, span, outline, t)
+            val moved = result.single { abs(it.x - expected) < fit.linear }
+            assertNear(-t, cone.frame.origin.z + moved.y * cone.frame.z.z)
+            val opened = TaperedRims(setOf(floor.name), fit, body::facesOn)
+            assertEquals(outline, opened.joined(taper, span, outline, t))
+            seen
+        }
+        assertEquals(listOf(2, 2), counts)
+    }
+
+    @Test
+    fun twoConesShareOneOffsetCircle() {
+        val section = listOf(Vec2(4.0, 0.0), Vec2(12.0, 0.0), Vec2(13.0, 1.0), Vec2(19.0, 2.0), Vec2(4.0, 2.0))
+        val side = Frame(Vec3.ZERO, Vec3.X, Vec3.Z)
+        val axis = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
+        val part = Solids.revolve(Profile.polygon(section), side, axis, 2 * PI, "rim").orThrow()
+        val tapers = TaperedRims(emptySet(), fit, part::facesOn)
+        val cones = part.faces.filter { it.surface is Cone }
+        assertEquals(2, cones.size)
+        val height = 1.0 + t * (sqrt(37.0) - sqrt(2.0)) / 5.0
+        val radius = 12.0 + height - t * sqrt(2.0)
+        for (face in cones) {
+            val cone = face.surface as Cone
+            val ends = face.edges.map { ((it.curve as Circle).frame.origin - cone.frame.origin) dot cone.frame.z }
+            val span = ends.min()..ends.max()
+            fun end(y: Double): List<Vec2> {
+                val r = cone.radius + cone.slope * y
+                return listOf(Vec2(r - t * sqrt(1.0 + cone.slope * cone.slope), y), Vec2(r, y))
+            }
+            val outline = end(span.start) + end(span.endInclusive).asReversed()
+            val result = tapers.joined(face, span, outline, t)
+            val join = result.single { abs(it.x - radius) < fit.linear }
+            assertNear(height, cone.frame.origin.z + join.y * cone.frame.z.z)
+        }
     }
 
     @Test
@@ -134,6 +208,82 @@ class TaperedRimsTest {
             seen
         }
         assertEquals(listOf(3, 3), counts)
+    }
+
+    @Test
+    fun coneAndRoundShareTheDisplacedTangentCircle() {
+        val foot = Vec2(10.0, 0.0)
+        val path = ProfileLoop.Path(
+            foot,
+            listOf(
+                Segment.LineTo(Vec2(13.0, 4.0)),
+                Segment.ArcTo(Vec2(13.5, 5.5), Vec2(11.0, 5.5), true),
+                Segment.LineTo(Vec2(6.0, 5.5)),
+                Segment.LineTo(Vec2(6.0, 0.0)),
+                Segment.LineTo(foot),
+            ),
+        )
+        val side = Frame(Vec3.ZERO, Vec3.X, Vec3.Z)
+        val axis = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
+        for (sweep in listOf(PI, 2 * PI)) {
+            val part = Solids.revolve(Profile(path), side, axis, sweep, "rim").orThrow()
+            val taper = part.faces.single { it.surface is Cone }
+            val round = part.faces.single { it.surface is Torus }
+            val cone = taper.surface as Cone
+            val ends = taper.edges.mapNotNull { it.curve as? Circle }.map { (it.frame.origin - cone.frame.origin) dot cone.frame.z }
+            val span = ends.min()..ends.max()
+            fun end(y: Double): List<Vec2> {
+                val r = cone.radius + cone.slope * y
+                return listOf(Vec2(r - t * 5 / 4, y), Vec2(r, y))
+            }
+            val outline = end(span.start) + end(span.endInclusive).asReversed()
+            val counts = listOf(10, 1000).map { count ->
+                val boxes = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (100.0 * it), "box$it").faces }
+                val body = Body(part.faces + boxes)
+                var seen = 0
+                val rims = TaperedRims(emptySet(), fit) { edge -> body.facesOn(edge).also { seen++ } }
+                val points = rims.joined(taper, span, outline, t)
+                val join = points.single { abs(it.x - (13.0 - t * 4 / 5)) < fit.linear }
+                assertNear(4.0 + t * 3 / 5, cone.frame.origin.z + join.y * cone.frame.z.z)
+                val opened = TaperedRims(setOf(round.name), fit, body::facesOn)
+                assertEquals(outline, opened.joined(taper, span, outline, t))
+                seen
+            }
+            assertEquals(listOf(2, 2), counts)
+        }
+    }
+
+    @Test
+    fun windowOffsetKeepsItsAngleOnlyBetweenTangentSides() {
+        val start = Vec2(6.0, 0.0)
+        val origin = Vec2(0.0, 0.0)
+        val window = ProfileLoop.Path(
+            start,
+            listOf(
+                Segment.ArcTo(Vec2(0.0, 6.0), origin, true),
+                Segment.ArcTo(Vec2(0.0, 2.0), Vec2(0.0, 4.0), true),
+                Segment.ArcTo(Vec2(2.0, 0.0), origin, false),
+                Segment.ArcTo(start, Vec2(4.0, 0.0), true),
+            ),
+        )
+        val profile = Profile(ProfileLoop.Round(origin, 10.0, true), listOf(window.reversed()))
+        val part = Solids.extrude(profile, Frame(Vec3.ZERO, Vec3.X, Vec3.Y), 5.0, "window").orThrow()
+        val sector = part.faces.single { (it.surface as? Cylinder)?.radius == 6.0 }
+        val sides = part.facesBeside(sector).filter { it.surface is Cylinder }
+        assertEquals(2, sides.size)
+        val counts = listOf(10, 1000).map { count ->
+            val boxes = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (100.0 * it), "box$it").faces }
+            val body = Body(part.faces + boxes)
+            var seen = 0
+            val rims = TaperedRims(emptySet(), fit) { edge -> body.facesOn(edge).also { seen++ } }
+            assertTrue(rims.followsCylinderSides(sector))
+            for (side in sides) {
+                val opened = TaperedRims(setOf(side.name), fit, body::facesOn)
+                assertFalse(opened.followsCylinderSides(sector))
+            }
+            seen
+        }
+        assertEquals(listOf(2, 2), counts)
     }
 
     @Test

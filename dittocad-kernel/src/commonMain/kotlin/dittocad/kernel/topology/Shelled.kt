@@ -138,11 +138,12 @@ internal class Shelled(
             goneFaces.forEach { add(shellOf(it), it.loops.size - 2) }
             madeFaces.forEach { add(shellNow(it), 2 - it.loops.size) }
             val edges = (goneFaces.asSequence() + madeFaces.asSequence()).flatMap { it.edges }.toSet()
-            edges.forEach { edge ->
-                before.facesOf[edge]?.firstOrNull()?.let { add(shellOf(it), 1) }
-                after.facesOf[edge]?.firstOrNull()?.let { add(shellNow(it), -1) }
-            }
+            // A shell gone or made whole is counted from its own faces: an edge the faces gone had may bound one made whole.
             val counts = { shell: Int -> shell !in wholeGone && shell < next }
+            edges.forEach { edge ->
+                before.facesOf[edge]?.firstOrNull()?.let(::shellOf)?.takeIf(counts)?.let { add(it, 1) }
+                after.facesOf[edge]?.firstOrNull()?.let(::shellNow)?.takeIf(counts)?.let { add(it, -1) }
+            }
             edges.flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) }.forEach { vertex ->
                 before.facesAt[vertex].orEmpty().mapTo(LinkedHashSet(), ::shellOf).filter(counts).forEach { add(it, -1) }
                 after.facesAt[vertex].orEmpty().mapTo(LinkedHashSet(), ::shellNow).filter(counts).forEach { add(it, 1) }

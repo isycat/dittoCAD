@@ -418,8 +418,9 @@ faces meet anew as soon as the face moves at all, as at a corner of four whose s
 a split corner's three faces stay, its new corner lies on their own edge, found where the moved surface crosses it
 along the edge's span: a round's foot running out tangent to a wall runs level with a flat face pulled past that corner,
 and steps towards it stall (`ShoulderPulledPastARoundsFootTest`). A flat face moved past a step,
-the floor of a counterbore in it or the top of a boss on it, takes the step in: its walls and floor go, and the
-openings in the floor open in the face (`StepsPassed`). A flat face that goes no other way goes by the volume it
+the floor of a counterbore in it or the top of a boss on it, leaves the step standing: only the face moves, and the
+step's walls, which now run to it the other way, are turned over under their own names (`StepsPassed`,
+`StepPassedMoveTest`). A flat face that goes no other way goes by the volume it
 sweeps, its sides laid on the walls beside it, added where it goes out and cut where it goes in (`SweptVolumes`,
 `SlabMoveTest`, `SweptVolumesTest`); where a wall's slant closes the outline up on the way (a skeleton event), the
 volume is swept to there, the closed edge taken out, and swept on from there: a wall pushed into a hole opens it to a notch and stands in two pieces that both answer to

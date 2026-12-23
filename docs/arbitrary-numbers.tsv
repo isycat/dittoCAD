@@ -296,7 +296,6 @@ iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/ChordS
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/ConicalSpiral.kt	NEAREST_STEPS	6
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/CurveContact.kt	EXTREME_STEPS	60
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/CurveContact.kt	ROOT_STEPS	80
-iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/Curves.kt	NEAREST_POINT_STEPS	6
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/Displacing.kt	HALVINGS	9
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/Displacing.kt	PASSES	40
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/EasedSpine.kt	NEAREST_STEPS	8

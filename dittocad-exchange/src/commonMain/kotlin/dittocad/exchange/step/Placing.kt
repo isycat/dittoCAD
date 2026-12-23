@@ -20,6 +20,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.locate
+import dittocad.kernel.topology.poledClear
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
@@ -50,8 +51,8 @@ internal fun withoutSeams(loops: List<Loop>): List<Loop> = loops.flatMap { loop 
 /**
  * [sphere] with its poles off a face bounded by [loops], where that face is a cap within a hemisphere: its poles square to
  * the cap's middle, and the cap's middle half a turn from the seam. A face of a hemisphere or more keeps them off
- * through a hole in it, where it has one ([holed]), and otherwise keeps the frame it was given: it then holds a pole,
- * as a dome does, which the kernel's faces may.
+ * through a hole in it, where it has one ([throughHoles]), and otherwise keeps the frame it was given: it then holds a
+ * pole, as a dome does, which the kernel's faces may.
  */
 internal fun poled(sphere: Sphere, loops: List<Loop>, forward: Boolean): Sphere {
     val centre = sphere.frame.origin
@@ -65,7 +66,7 @@ internal fun poled(sphere: Sphere, loops: List<Loop>, forward: Boolean): Sphere 
     val mean = boundary.fold(Vec3.ZERO) { sum, direction -> sum + direction }
     // A band even about the centre, as one round the equator of its own circles, may hold the frame's poles: one is
     // moved into a hole, where there is one.
-    if (mean.length < EVEN) return betweenHoles(sphere, loops) ?: holed(sphere, loops, forward) ?: sphere
+    if (mean.length < EVEN) return throughHoles(sphere, loops, forward)
     // Which side of its boundary the face lies: a step in from the boundary, to the left of its loop seen from outside.
     val coedge = loops.first().coedges.first()
     val t = (coedge.edge.start + coedge.edge.end) / 2
@@ -75,8 +76,30 @@ internal fun poled(sphere: Sphere, loops: List<Loop>, forward: Boolean): Sphere 
     val inside = ((at - centre).normalized() + (outward cross along) * INWARD).normalized()
     val rim = boundary.minOf { it dot mean.normalized() }
     val middle = if ((inside dot mean.normalized()) > rim) mean.normalized() else -mean.normalized()
-    if (boundary.any { (it dot middle) <= HEMISPHERE }) return betweenHoles(sphere, loops) ?: holed(sphere, loops, forward) ?: sphere
+    if (boundary.any { (it dot middle) <= HEMISPHERE }) return throughHoles(sphere, loops, forward)
     return Sphere(Frame.fromZ(centre, middle.anyPerpendicular(), -middle), sphere.radius)
+}
+
+/**
+ * [sphere] as it is framed where its poles stand off the face already, as a band split by a slot is written: turned, the
+ * band would run aslant round the new axis and lap over itself. Else with its poles in the face's holes, where it has any.
+ */
+private fun throughHoles(sphere: Sphere, loops: List<Loop>, forward: Boolean): Sphere =
+    sphere.takeIf { polesOff(it, loops, forward) } ?: betweenHoles(sphere, loops) ?: holed(sphere, loops, forward) ?: sphere
+
+/**
+ * Whether the face [loops] bound on [sphere] holds neither pole, and no edge of it runs by one: its loops turn round the
+ * axis by none in all, and the area they bound over the parameters is the face's, not that less the whole sphere's, as it
+ * is where the face holds both.
+ */
+private fun polesOff(sphere: Sphere, loops: List<Loop>, forward: Boolean): Boolean {
+    if (poledClear(sphere, loops) != sphere) return false
+    val axis = sphere.frame.z
+    val runs = runsOf(loops, sphere.frame.origin)
+    val bounded = runs.sumOf { run ->
+        (run + run.first()).zipWithNext().zip(turns(run, axis)) { (a, b), turn -> -((a + b) dot axis) / 2 * turn }.sum()
+    }
+    return abs(runs.sumOf { winding(it, axis) }) < HALF_TURN && (bounded > 0) == forward
 }
 
 /**
@@ -146,11 +169,14 @@ private fun inward(coedge: Coedge, centre: Vec3, forward: Boolean): Vec3 {
 }
 
 /** How far, in radians, the closed run of [directions] turns about [axis]. */
-private fun winding(directions: List<Vec3>, axis: Vec3): Double {
+private fun winding(directions: List<Vec3>, axis: Vec3): Double = turns(directions, axis).sum()
+
+/** How far, in radians, each step of the closed run of [directions] turns about [axis]. */
+private fun turns(directions: List<Vec3>, axis: Vec3): List<Double> {
     val x = axis.anyPerpendicular()
     val y = axis cross x
     val angles = directions.map { atan2(it dot y, it dot x) }
-    return (angles + angles.first()).zipWithNext { a, b -> (b - a + PI).mod(2 * PI) - PI }.sum()
+    return (angles + angles.first()).zipWithNext { a, b -> (b - a + PI).mod(2 * PI) - PI }
 }
 
 private const val WINDING_SAMPLES = 64

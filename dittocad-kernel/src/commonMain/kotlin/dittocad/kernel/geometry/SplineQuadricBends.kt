@@ -396,6 +396,12 @@ internal class CrossingPiece(val patch: SpanPatch, val f: Array<DoubleArray>, va
     /** Whether none of F's coefficients is told below nought, or none above: F keeps one sign, or none is told. */
     val oneSided: Boolean get() = f.all { row -> row.all { it >= -rounding } } || f.all { row -> row.all { it <= rounding } }
 
+    /** Whether F is told above nought at one corner and below nought at another: the curve crosses the piece. */
+    val toldAcross: Boolean
+        get() = listOf(f.first(), f.last()).flatMap { listOf(it.first(), it.last()) }.let { corners ->
+            corners.any { it > rounding } && corners.any { it < -rounding }
+        }
+
     /**
      * The piece with F divided by the [order]-th power of how far across it lies from its side across u ([acrossU]) or
      * v, at the [high] end or the low, where F vanishes along that side to that order: its coefficients on the side and

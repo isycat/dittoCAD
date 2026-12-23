@@ -944,6 +944,14 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     }
 
     /**
+     * The tolerance at which the passes a Boolean makes over its result (edges more than two faces share parted, edges
+     * of one curve joined, pinched vertices parted) were last found to leave this whole solid as it is: a Boolean that
+     * keeps most of its faces then makes those passes over the faces it changed alone.
+     */
+    @Volatile
+    internal var settledAt: Tolerance? = null
+
+    /**
      * The body with the fillets beside some of its faces taken off ([Rounds.sharpAround]), kept with those faces and the
      * tolerance: each step of a drag of a face moves it from the body as it was.
      */

@@ -121,7 +121,20 @@ internal class TrieMap<K : Any, V : Any>(val trie: Trie<K, V>, keysInOrder: () -
  * after the rest, every other face kept as it was, its faces the tree of [from]'s changed there ([RunFaces]): the lookups [from] has made are carried to it, changed
  * where those faces are, at the cost of the faces changed, and it knows what it kept ([Body.Descent]).
  */
-internal fun carriedBody(from: Body, replaced: Map<Face, List<Face>>, appended: List<Face>, passing: Boolean = false): Body {
+internal fun carriedBody(from: Body, replaced: Map<Face, List<Face>>, appended: List<Face>, passing: Boolean = false): Body =
+    carriedWith(from, replaced, appended, passing).also { (body, descent) -> body.descent = descent }.first
+
+/**
+ * [carriedBody] with how it was made from [from], which the body itself is not told: what is kept with [from] of its
+ * faces is not read of a body that knows no descent, so a body whose faces made stand for others in more than place,
+ * as a Boolean's pieces do, carries the lookups alone.
+ */
+internal fun carriedWith(
+    from: Body,
+    replaced: Map<Face, List<Face>>,
+    appended: List<Face>,
+    passing: Boolean = false,
+): Pair<Body, Body.Descent> {
     // What the check of the body made asks of it, carried: made for [from] where it has not been, once for a chain of bodies.
     val shelled = from.shelledHeld.value
     val faceLevels = from.faceLevelsHeld.value
@@ -135,7 +148,7 @@ internal fun carriedBody(from: Body, replaced: Map<Face, List<Face>>, appended: 
     // one, is told as no step: the body made is told as made from what that one was made from.
     val through = from.descent?.takeIf { passing && it.added != null }
     val madeBefore = through?.added.orEmpty()
-    body.descent = if (through == null) {
+    val descent = if (through == null) {
         Body.Descent(from, replaced.keys, added.toSet())
     } else {
         Body.Descent(through.from, through.gone + replaced.keys.filterNot { it in madeBefore }, madeBefore - replaced.keys + added)
@@ -151,7 +164,35 @@ internal fun carriedBody(from: Body, replaced: Map<Face, List<Face>>, appended: 
     body.faceLevelsHeld.seed(faceLevels.carried(added, { it.box }) { body.holds(it) })
     val edgesAdded = added.flatMap { it.edges }.distinct().filterNot { from.holds(it) }
     body.edgeLevelsHeld.seed(edgeLevels.carried(edgesAdded, { it.box }) { body.holds(it) })
-    return body
+    return body to descent
+}
+
+/**
+ * The body of [faces], made from [from] where they are its faces but for a few, the kept ones in its order
+ * ([carriedWith]), with how it was made, which it is not told: each run of faces made stands in place of the faces of [from] gone there, and those after its last
+ * face are added after the rest. Null where none of its faces is kept, or where faces made stand between two kept
+ * faces that had none between them: such a body is made of its faces alone.
+ */
+internal fun descendedBody(from: Body, faces: List<Face>): Pair<Body, Body.Descent>? {
+    val ranked = from.ranksHeld.value
+    val kept = faces.filter { from.holds(it) }
+    if (kept.isEmpty() || kept.zipWithNext().any { (one, next) -> ranked.rankOf(one) >= ranked.rankOf(next) }) return null
+    val before = from.faces.iterator()
+    val replaced = LinkedHashMap<Face, List<Face>>()
+    var made = ArrayList<Face>()
+    for (face in faces) {
+        if (!from.holds(face)) {
+            made += face
+            continue
+        }
+        val gone = generateSequence { before.next() }.takeWhile { it !== face }.toList()
+        if (gone.isEmpty() && made.isNotEmpty()) return null
+        gone.forEachIndexed { index, old -> replaced[old] = if (index == 0) made else emptyList() }
+        made = ArrayList()
+    }
+    val last = before.asSequence().toList()
+    last.forEachIndexed { index, old -> replaced[old] = if (index == 0) made else emptyList() }
+    return carriedWith(from, replaced, if (last.isEmpty()) made else emptyList())
 }
 
 /** The faces [gone] from a body and those [added] to it, the new body's [faces], and where each stands ([rankOf]). */

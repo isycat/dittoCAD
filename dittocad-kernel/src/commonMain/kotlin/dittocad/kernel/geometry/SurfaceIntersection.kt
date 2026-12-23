@@ -302,7 +302,7 @@ private fun worked(asked: Meet, going: () -> Boolean, wanted: Wanted?, onRestric
     when {
         b is Plane && a !is Plane -> worked(copy(a = b, b = a), going, wanted, onRestricted)
         a is Plane -> sweepAcross(a, b, tolerance) ?: withPlane(a, b, tolerance, region, going, past, wanted, onRestricted)
-        a is Cylinder && b is Cylinder -> cylinderCylinder(a, b, tolerance)
+        a is Cylinder && b is Cylinder -> cylinderCylinder(a, b, tolerance, region)
         a is Sphere && b is Sphere -> sphereSphere(a, b, tolerance)
         a is Sphere && b is Cylinder -> cylinderSphere(b, a, tolerance)
         a is Cylinder && b is Sphere -> cylinderSphere(a, b, tolerance)
@@ -666,7 +666,13 @@ private fun withPlane(
     is Plane -> planePlane(plane, other, tolerance)
     is Cylinder -> planeCylinder(plane, other, tolerance)
     is Sphere -> planeSphere(plane, other, tolerance)
-    is Torus -> withTorus(plane, other, tolerance, region)
+    // The inner lobe of a torus whose tube passes its axis ([Torus.major] negative) is half of what the tube's circles
+    // sweep: a plane across it is followed along the lobe, not worked out along circles that run on into the other half.
+    is Torus -> if (other.major < 0.0 && !square(plane, other.frame.z, tolerance) && !holdsAxis(plane, other.frame, tolerance)) {
+        traced(plane, other, tolerance, region, going, past, wanted, onRestricted = onRestricted)
+    } else {
+        withTorus(plane, other, tolerance, region)
+    }
     is Cone -> when {
         square(plane, other.frame.z, tolerance) -> planeCone(plane, other, tolerance)
         throughApex(plane, other, tolerance) -> apexLines(plane, other, tolerance)
@@ -901,9 +907,12 @@ private fun parallelPlaneCylinder(plane: Plane, cylinder: Cylinder, tolerance: T
     return SurfaceIntersection.Curves(listOf(Line(foot + sideways * half, axis), Line(foot - sideways * half, axis)))
 }
 
-private fun cylinderCylinder(a: Cylinder, b: Cylinder, tolerance: Tolerance): SurfaceIntersection {
+private fun cylinderCylinder(a: Cylinder, b: Cylinder, tolerance: Tolerance, region: Aabb?): SurfaceIntersection {
     val axis = a.frame.z
-    if ((axis cross b.frame.z).length > tolerance.angular) return crossedCylinders(a, b, tolerance)
+    if ((axis cross b.frame.z).length > tolerance.angular) {
+        if (region != null && nestedOver(a, b, region, tolerance)) return NO_CURVES
+        return crossedCylinders(a, b, tolerance)
+    }
     val offset = b.frame.origin - a.frame.origin
     val across = offset - axis * (offset dot axis)
     val apart = across.length
@@ -944,6 +953,17 @@ private fun axesMeeting(a: Cylinder, b: Cylinder): Vec3 {
     val normal = a.frame.z cross b.frame.z
     val along = (((b.frame.origin - a.frame.origin) cross b.frame.z) dot normal) / (normal dot normal)
     return a.frame.origin + a.frame.z * along
+}
+
+private fun nestedOver(a: Cylinder, b: Cylinder, region: Aabb, tolerance: Tolerance): Boolean {
+    val (inner, outer) = if (a.radius < b.radius) a to b else b to a
+    val space = outer.radius - inner.radius - 2 * tolerance.linear
+    if (space <= 0.0) return false
+    val axis = inner.frame.z
+    val middle = inner.frame.origin + axis * ((region.center - inner.frame.origin) dot axis)
+    val distance = ((middle - outer.frame.origin) cross outer.frame.z).length
+    // Along the inner axis, distance to the outer axis grows at most by the sine of the angle per unit length.
+    return distance + (axis cross outer.frame.z).length * (region.size.length / 2) < space
 }
 
 private fun parallelCylinderLines(a: Cylinder, b: Cylinder, across: Vec3, tolerance: Tolerance): List<Line> {

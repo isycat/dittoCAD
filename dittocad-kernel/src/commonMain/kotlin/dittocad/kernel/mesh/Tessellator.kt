@@ -240,7 +240,7 @@ internal const val MESH_FAULT = "it could not be meshed, the kernel having stopp
  * display mesh is, neither is asked.
  */
 class Tessellator(
-    private val chordTolerance: Double = 0.01,
+    internal val chordTolerance: Double = 0.01,
     private val maxTurn: Double = PI / DEFAULT_TURN_DIVISOR,
     private val tasks: Tasks = Tasks.ONE_BY_ONE,
     private val longestSide: Double = Double.POSITIVE_INFINITY,
@@ -1747,9 +1747,11 @@ internal class Chart(
                 // Round its axis a torus bends least where it is widest, and round its tube as the tube: the chart is drawn
                 // shortened along the way a chord may be longer, so its triangles are as long each way as the tolerance allows.
                 is Torus -> {
-                    val (round, across) = surface.major * reach(1.0 / (surface.major + surface.minor)) / (surface.major + surface.minor) to
+                    // A tube that reaches its axis or passes it has no middle circle to measure the way round by: its widest is.
+                    val girth = if (surface.major > surface.minor) surface.major else surface.major + surface.minor
+                    val (round, across) = girth * reach(1.0 / (surface.major + surface.minor)) / (surface.major + surface.minor) to
                         reach(1.0 / surface.minor)
-                    val (scaleU, scaleV) = surface.major * shortening(round, across) to surface.minor * shortening(across, round)
+                    val (scaleU, scaleV) = girth * shortening(round, across) to surface.minor * shortening(across, round)
                     Chart(face, scaleU, scaleU * surface.periodU, scaleV)
                 }
                 // Measured at its own radius, or, where that is its apex, at the face's widest.

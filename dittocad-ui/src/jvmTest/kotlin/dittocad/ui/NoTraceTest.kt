@@ -119,6 +119,14 @@ class NoTraceTest {
         cutter.openMadeAsTool()
         cutter.applyTool()
         assertEquals("made", cutter.part.features.last().name, "a cutter that meets nothing where it stands")
+        assertTrue("right now" in cutter.view.announced?.name.orEmpty(), "and the heads-up says so")
+
+        val inside = session()
+        inside.add("made", beside.copy(origin = listOf("0 mm", "0 mm", "5 mm"), operation = Operation.Add(TargetScope())))
+        inside.openMadeAsTool()
+        inside.applyTool()
+        assertEquals("made", inside.part.features.last().name, "a shape added wholly inside the block")
+        assertTrue("right now" in inside.view.announced?.name.orEmpty(), "and the heads-up says so")
 
         val driven = session()
         driven.change(driven.part.copy(parameters = listOf(Parameter("none", "0 mm"))))

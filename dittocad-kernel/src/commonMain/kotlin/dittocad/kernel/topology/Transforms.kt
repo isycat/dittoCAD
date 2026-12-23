@@ -235,6 +235,14 @@ fun Body.letGoOfReads() {
 }
 
 /**
+ * Whether anything let go at rest is held worked out of this body now: a face's rim, what is kept with an edge, or a
+ * lookup of its faces. What a test of letting go asks.
+ */
+val Body.holdsReads: Boolean
+    get() = faces.any { it.workHeld?.rimKnown == true } || edges.any { it.readsHeld != null } ||
+        lookupsHeld.any { (it as? Lazy<*>)?.isInitialized() == true }
+
+/**
  * The body with every face renamed by [rename], as when a feature takes ownership of a body another made: each face on
  * its surface as it is held, so a moved body's surfaces are still worked out only as they are read ([transformed]).
  */

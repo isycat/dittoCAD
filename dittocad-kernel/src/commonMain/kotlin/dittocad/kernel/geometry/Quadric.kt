@@ -13,6 +13,24 @@ import kotlin.math.sqrt
 /** A quadric `pᵀMp + 2 bᵀp + c = 0` in coordinates about some origin, M symmetric and given by its action. */
 internal class Quadric(val m: (Vec3) -> Vec3, val b: Vec3, val c: Double)
 
+private fun cylinderBranches(a: Cylinder, b: Cylinder, normal: Vec3, tolerance: Tolerance): SurfaceIntersection.Curves {
+    val sine = normal.length
+    val across = normal / sine
+    val along = b.frame.z cross across
+    val delta = a.frame.origin - b.frame.origin
+    fun projected(axis: Vec3) = Harmonic(delta dot axis, a.radius * (a.frame.x dot axis), a.radius * (a.frame.y dot axis))
+    val gap = projected(across)
+    val start = projected(along)
+    // In the plane across b the squared distance to its axis is gap² + (start + height * sine)².
+    val discriminant = Harmonic(b.radius * b.radius) - (gap product gap)
+    val deepest = { t: Double -> a.point(Vec2(t, -start(t) / sine)) }
+    val at = { t: Double, side: Double ->
+        a.point(Vec2(t, (side * sqrt(max(0.0, discriminant(t))) - start(t)) / sine))
+    }
+    val turns = Turns(discriminant, a.radius, tolerance) { abs(abs(gap(it)) - b.radius) <= tolerance.linear }
+    return turningBranches(Meeting(a, b), Turned(discriminant, turns.touches, turns.crossings, a.radius), at, deepest)
+}
+
 /** The cylinder as a quadric about [origin]: the squared distance from its axis less its squared radius. */
 internal fun Cylinder.quadric(origin: Vec3): Quadric {
     val axis = frame.z
@@ -62,10 +80,15 @@ internal fun rulingBranches(
     val q1 = cylinder.frame.x * cylinder.radius
     val q2 = cylinder.frame.y * cylinder.radius
     val w = cylinder.frame.z
-    val level = about(cylinder.frame.origin).let { -(it.b dot w) / (w dot it.m(w)) }
-    val quadric = about(cylinder.frame.origin + w * level)
-    val mw = quadric.m(w)
+    val base = about(cylinder.frame.origin)
+    val mw = base.m(w)
     val a = w dot mw
+    // A nonzero crossing angle can still have a cosine that rounds to one.
+    if (other is Cylinder && (a <= 0.0 || abs(w dot other.frame.z) >= 1.0)) {
+        return cylinderBranches(cylinder, other, w cross other.frame.z, tolerance)
+    }
+    val level = -(base.b dot w) / a
+    val quadric = about(cylinder.frame.origin + w * level)
     val beta = Harmonic(quadric.b dot w, mw dot q1, mw dot q2)
     val (m1, m2) = quadric.m(q1) to quadric.m(q2)
     val gamma = Harmonic(

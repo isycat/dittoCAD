@@ -719,6 +719,7 @@ nothing-picked-no-made = Nichts gewählt: Es wurde kein(e) { $kind } erstellt
 nothing-starts-slicers-here = Hier startet nichts Slicer
 nothing-that-sizes-the-face-moves = nichts, was die Fläche bemaßt, verschiebt sie um diese Strecke
 nothing-to-change-no-made = Nichts zu ändern: Es wurde kein(e) { $kind } erstellt
+changes-nothing-right-now = { $kind } ändert derzeit nichts
 nothing-trimmed-drag-across-the-curves = Nichts gekürzt: Über die Kurven ziehen, um zu kürzen
 now-too = { $verb } jetzt auch { $it }
 number = Zahl

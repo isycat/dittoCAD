@@ -36,7 +36,13 @@ internal class OthersKept private constructor(
      * What other parts are drawn from: the document's [parts], the part [seenAs], the evaluation that [evaluated] them,
      * and the joints' [placements]. Not where the view stands: they stand where the assembly places them.
      */
-    class Source(val parts: List<Part>, val seenAs: PartId, val evaluated: Evaluated, val placements: Map<PartId, Transform>) {
+    class Source(
+        val parts: List<Part>,
+        val seenAs: PartId,
+        val evaluated: Evaluated,
+        val placements: Map<PartId, Transform>,
+        private val byId: Map<PartId, Part> = emptyMap(),
+    ) {
         /**
          * The parts that may be drawn otherwise from this than from [was]; null where that is not known. The part seen as
          * is set aside, drawn as the scene's own: drawn again among the others once another part is seen as, so each
@@ -57,10 +63,20 @@ internal class OthersKept private constructor(
          */
         private fun editedSince(was: Source): Set<PartId>? {
             if (parts === was.parts) return emptySet()
-            val places = (parts as? EditedList<Part>)?.changedSince(was.parts) ?: return null
+            val places = (parts as? EditedList<Part>)?.changedSince(was.parts) ?: return editedApart(was)
             return places.mapTo(HashSet(places.size)) { at ->
                 parts[at].id.takeIf { at < was.parts.size && was.parts[at].id == it } ?: return null
             }
+        }
+
+        // Many edits apart, as an undo's document is: the parts by id tell which differ, where none came or went.
+        private fun editedApart(was: Source): Set<PartId>? {
+            if (parts.size != was.parts.size) return null
+            // Which differ is the same asked either way: an undo goes back to the map the shown one was edited from.
+            val changed = (byId as? EditedMap<PartId, Part>)?.changedFrom(was.byId)
+                ?: (was.byId as? EditedMap<PartId, Part>)?.changedFrom(byId)
+                ?: return null
+            return changed.takeIf { ids -> ids.all { it in byId && it in was.byId } }
         }
     }
 

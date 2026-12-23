@@ -22,6 +22,7 @@ import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.mesh.movedTo
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.letGoOfReads
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.DrawingId
@@ -93,14 +94,21 @@ internal class PartsMaking(private val session: Session) {
     /**
      * The meshes of every solid the files of [document] hold, made side by side: each part that holds one stands for it
      * moved, so meshes it as its source. Made part by part, each part's one volume was meshed on one processor while
-     * the rest waited; a solid a part changes is meshed again as it is made.
+     * the rest waited; a solid a part changes is meshed again as it is made. What meshing read of a solid's shapes is let
+     * go as soon as it is meshed, not held till the document first rests: held, the RC buggy's opening peaked 140 MB
+     * higher (2026-12-23). The open part's solids keep theirs, as dragging its faces reads it.
      */
     private fun meshAhead(document: Document): Map<Body, BodyMesh> {
         val solids = session.evaluator.solidsRead(document).filter { it.motion == null }
+        val open = document.partFound(session.active)?.let { session.evaluator.solidsRead(it).toHashSet() }.orEmpty()
         val counted = session.countsMeshing(solids.size)
         val meshed = inParallel(solids) { solid ->
-            (solid to Tessellator(Session.CHORD_TOLERANCE, tasks = SideBySide).mesh(solid)).also { counted() }
+            (solid to Tessellator(Session.CHORD_TOLERANCE, tasks = SideBySide).mesh(solid)).also {
+                counted()
+                if (solid !in open) solid.letGoOfReads()
+            }
         }
+        session.solidsLetGoAhead += solids.count { it !in open }
         session.bodiesMeshed += solids.size
         session.bodiesMeshedAhead += solids.size
         return meshed.mapNotNull { (solid, mesh) -> (mesh as? Outcome.Done)?.let { solid to it.value } }.toMap()
@@ -412,7 +420,7 @@ private fun movedMeshOf(body: Body, kept: (Body) -> BodyMesh?, sources: MutableM
  * Where [evaluated] shares its first volumes with [previous]'s evaluation ([leadSharedWith]), as an edit of a later
  * step leaves them: what [previous] found of those, carried on, and the volumes after them, which alone are meshed
  * and painted anew. So an edit of the last of many volumes costs what that one does. Null where they share none, or
- * where what is found of a volume is not its own alone, as the material one is given, the palette or a mirror image.
+ * where what is found of a volume is not its own alone: a material given otherwise than before, the palette or a mirror image.
  */
 private fun carriedOn(
     evaluated: Evaluation,
@@ -422,7 +430,8 @@ private fun carriedOn(
     reflected: Boolean,
 ): VolumesCarried? {
     if (previous == null || reflected || previous.reflected) return null
-    if (previous.colours != colours || evaluated.materials.isNotEmpty() || previous.evaluation.materials.isNotEmpty()) return null
+    // What was found of a volume holds while it is given the material it was: where any volume's is another, all are found anew.
+    if (previous.colours != colours || evaluated.materials != previous.evaluation.materials) return null
     val shared = evaluated.bodies.leadSharedWith(previous.evaluation.bodies)?.takeIf { it.count > 0 }
     return shared?.let { previous.leadOf(it.count) }?.takeIf { dragging || !it.passing }?.let { lead ->
         val replaced = checkNotNull(shared).replaced.associateWithTo(LinkedHashMap()) { evaluated.bodies.getValue(it) }

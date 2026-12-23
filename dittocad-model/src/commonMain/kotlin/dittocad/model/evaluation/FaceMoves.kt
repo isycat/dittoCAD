@@ -14,6 +14,7 @@ import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
+import dittocad.model.document.featuresMoving
 import kotlin.math.abs
 
 /**
@@ -48,23 +49,79 @@ fun Evaluation.bodyBeforeFaceMove(
     on: BodyId,
     moving: FeatureId?,
     level: ElementId? = part.featureOrNull(makerOf(face))?.element,
-): Body? {
-    val before: Set<FeatureId> = if (moving != null) {
-        order.takeWhile { it != moving }.toSet()
-    } else {
-        val (with, id) = part.pressingOrPulling(face, "0 mm", level, on.takeIf { it in derived })
-        val steps = with.orderOf(level, this).steps
-        steps.takeWhile { it != OrderStep.Apply(id) }.flatMap { step ->
-            when (step) {
-                is OrderStep.Apply -> listOf(step.feature)
-                is OrderStep.Include -> part.within(step.element).let { inside ->
-                    part.features.filter { it.element in inside }.map { it.id }
-                }
+): Body? = beforeFaceMove(part, face, on, moving, level).body
+
+/**
+ * What [bodyBeforeFaceMove] finds, with what it found it by: the features [before] the move and the [last] of them to
+ * leave the body. Kept, it answers the same question of a later evaluation of the part in the same order without
+ * going through the part again ([beforeFaceMove]): [carried] says it did.
+ */
+class BeforeFaceMove internal constructor(
+    internal val evaluation: Evaluation,
+    internal val derived: Boolean,
+    internal val before: Set<FeatureId>,
+    internal val last: FeatureId?,
+    val body: Body?,
+    val carried: Boolean,
+) {
+    /** Whether this is what [evaluation] itself was asked. */
+    fun isOf(evaluation: Evaluation): Boolean = this.evaluation === evaluation
+}
+
+/**
+ * [bodyBeforeFaceMove], the same question asked of an earlier evaluation of the part [kept]: where every scope went
+ * in the very order it did then ([Evaluation.orders]) and no feature since came to leave [on] or ceased to, the same
+ * features come before the move and the same one of them left the body last, so only that feature's body is read
+ * anew. The features changed since are gone through, never the part: each step of a size's drag costs what it changes.
+ */
+fun Evaluation.beforeFaceMove(
+    part: Part,
+    face: FaceName,
+    on: BodyId,
+    moving: FeatureId?,
+    level: ElementId?,
+    kept: BeforeFaceMove? = null,
+): BeforeFaceMove {
+    val carried = kept?.takeIf { it.standsFor(this, on) }
+    val before = carried?.before ?: beforeMove(part, face, on, moving, level)
+    val last = if (carried != null) carried.last else order.asReversed().firstOrNull { leaves(it, on) && it in before }
+    val body = last?.let { joinedBefore(part, on, it, before) ?: featureBodies[it]?.get(on)?.solid }
+    return BeforeFaceMove(this, on in derived, before, last, body, carried != null)
+}
+
+private fun Evaluation.leaves(feature: FeatureId, on: BodyId): Boolean = featureBodies[feature]?.containsKey(on) == true
+
+// The features ordered before [moving], or before where a new move of [face] made at [level] would go.
+private fun Evaluation.beforeMove(part: Part, face: FaceName, on: BodyId, moving: FeatureId?, level: ElementId?): Set<FeatureId> {
+    if (moving != null) return order.takeWhile { it != moving }.toSet()
+    val (with, id) = part.pressingOrPulling(face, "0 mm", level, on.takeIf { it in derived })
+    val steps = with.orderOf(level, this).steps
+    return steps.takeWhile { it != OrderStep.Apply(id) }.flatMap { step ->
+        when (step) {
+            is OrderStep.Apply -> listOf(step.feature)
+            is OrderStep.Include -> part.within(step.element).let { inside ->
+                part.features.filter { it.element in inside }.map { it.id }
             }
-        }.toSet()
+        }
+    }.toSet()
+}
+
+// Whether what this found stands for [now]: every scope in the very order it went in, each step in its place both
+// times, [on] derived or not as it was, and the same features leaving [on].
+private fun BeforeFaceMove.standsFor(now: Evaluation, on: BodyId): Boolean =
+    evaluation === now || (inOrderOf(now, on) && sameLeave(now, on))
+
+private fun BeforeFaceMove.inOrderOf(now: Evaluation, on: BodyId): Boolean =
+    evaluation.inOrder && now.inOrder && (on in now.derived) == derived &&
+        now.orders.isNotEmpty() && now.orders.size == evaluation.orders.size &&
+        now.orders.all { (scope, order) -> evaluation.orders[scope] === order }
+
+private fun BeforeFaceMove.sameLeave(now: Evaluation, on: BodyId): Boolean {
+    var otherwise = 0
+    now.featureBodies.eachChangedSince(evaluation.featureBodies) { before, after ->
+        if ((before?.containsKey(on) == true) != (after?.containsKey(on) == true)) otherwise++
     }
-    val last = order.asReversed().firstOrNull { id -> id in before && featureBodies[id]?.containsKey(on) == true } ?: return null
-    return joinedBefore(part, on, last, before) ?: featureBodies[last]?.get(on)?.solid
+    return otherwise == 0
 }
 
 /**
@@ -132,9 +189,12 @@ private fun closesAtEnd(written: String): Boolean {
  * The face move that moves [face], on [body] where it names one: the face keeps its name as it moves, so dragging it
  * again changes that face move's distance rather than adding another; null for a face none moves.
  */
-fun Part.faceMoving(face: FaceName, body: BodyId? = null): FeatureId? = features.lastOrNull { feature ->
-    (feature.definition as? FaceMoveFeature)?.let { it.face.value == face.value && it.body == body } == true
-}?.id
+fun Part.faceMoving(face: FaceName, body: BodyId? = null): FeatureId? {
+    val moving = featuresMoving(FaceReference(face.value))
+    return moving.lastOrNull { feature ->
+        (feature.definition as? FaceMoveFeature)?.let { it.face.value == face.value && it.body == body } == true
+    }?.id
+}
 
 private const val EXTENSION = "extension"
 private const val CUT = "cut"

@@ -4,6 +4,17 @@ Decisions taken on open questions while the owner was away, each a plain rule wi
 any of them; each is built so that it can be undone. A decision here is not approval of a new element kind or stored
 feature type: those are listed last as recommendations and wait for the owner.
 
+## 2026-12-23
+
+### Coordinator's default; the owner's to reverse
+
+- **A flat face pushed or pulled past a step inside it leaves the step standing.** A plate's top pushed below the floor
+  of a counterbore leaves that floor at its height, round its hole, above the top; a top pulled above a boss leaves the
+  boss's top sunk in it. Before, the face took the step in: its walls and floor went. Reason: only the face picked
+  moves, and another app leave the step too. The move is made at every distance, never refused for the step. A
+  countersink the face is pushed past is as before. Model rule it complies with: a face move adds no element. Undone by
+  reverting the one commit that brings it.
+
 ## 2026-12-21
 
 ### Decided by design review while the owner was away; hers to reverse

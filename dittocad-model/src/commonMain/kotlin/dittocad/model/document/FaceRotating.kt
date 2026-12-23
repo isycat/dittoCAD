@@ -13,7 +13,7 @@ import dittocad.model.evaluation.word
 fun Part.rotationHolderOf(face: FaceReference, about: RotationAxis?, body: BodyId? = null): Feature? {
     val maker = makerHolding(face, about, body)
     // What moves the face after what made it: its rotation goes after them, so where it lies now is what turns.
-    val after = features.filter { it.id != maker?.id && face in it.definition.facesMoved }
+    val after = featuresMoving(face).filter { it.id != maker?.id }
     return when {
         maker != null && after.isEmpty() -> maker
         else -> after.lastOrNull()?.takeIf { it.rotatesAlone(face, body) }

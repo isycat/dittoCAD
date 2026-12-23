@@ -333,8 +333,8 @@ class PartView(internal val session: Session) {
         // An instance opened is drawn as the part edited, where it stands; its source among the others, where it stands.
         // Listed straight into lists of their size: a list of every part made on the way to each was made again.
         val seenAs = session.seenAs
-        val parts = session.document.parts
-        val others = othersNow(OthersKept.Source(parts, seenAs, session.evaluated, placements))
+        val document = session.document
+        val others = othersNow(OthersKept.Source(document.parts, seenAs, session.evaluated, placements, document.partsById))
         val after = others.bodies
         val aside = others.asideOf(seenAs)
         // With the document looked at whole, a tool stands where its part does, and where parts collide is drawn see-through

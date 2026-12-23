@@ -41,6 +41,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.facesCalledAny
+import dittocad.kernel.topology.meeting
 import dittocad.kernel.topology.over
 import kotlin.concurrent.Volatile
 import kotlin.math.abs
@@ -242,8 +243,10 @@ object Rounds {
      */
     private fun inPlace(body: Body, faces: Set<FaceName>, radius: Double, tolerance: Tolerance, reach: Reach): Body? {
         if (reach != Reach.OWN) return null
-        val made = ResizedInPlace.of(body, faces, radius, tolerance)
-        val sound = (made as? Outcome.Done)?.value?.takeIf { BodyCheck.newFindings(it, listOf(body), tolerance.over(body)).isEmpty() }
+        val sound = listOf(false, true).firstNotNullOfOrNull { crossed ->
+            val made = ResizedInPlace.of(body, faces, radius, tolerance, crossed)
+            made.orNull()?.takeIf { BodyCheck.newFindings(it, listOf(body), tolerance.over(body)).isEmpty() }
+        }
         if (sound == null) RoundWork.notInPlace++ else RoundWork.inPlace++
         return sound
     }
@@ -314,22 +317,6 @@ object Rounds {
             over += next.key to next.value
             under += next.value.map { it.name.value }
         }
-    }
-
-    /**
-     * [chain] and every other chain of [body] that is a piece of the same fillet: one of its faces lies on the surface of
-     * one of [chain]'s, between the same two surfaces, as either side of a slot cut through a fillet. They are one fillet
-     * and are resized as one, whichever piece is asked for.
-     */
-    private fun piecesOf(body: Body, chain: List<Round>, all: List<Round>, tolerance: Tolerance): List<List<Round>> {
-        val byName = body.faces.associateBy { it.name }
-        val worked = tolerance.over(body)
-        val same = { a: Round, b: Round -> abs(a.radius - b.radius) <= worked.linear }
-        val others = all.filter { it.face !in chain.first().chain }
-        val pieces = others.filter { other ->
-            chain.any { round -> same(round, other) && coincident(byName.getValue(round.face), byName.getValue(other.face), worked) }
-        }.map { it.chain }.distinct().map { names -> others.filter { it.face in names } }
-        return listOf(chain) + pieces
     }
 
     /**
@@ -634,17 +621,19 @@ private object RoundRemoval {
         }
     }
 
-    fun removed(body: Body, rounds: List<Round>, tolerance: Tolerance, mode: Mode = Mode.NORMAL): Body {
+    /** [body] without [rounds], its other fillets as [found] reads them: those met at an end come off with their chains there. */
+    fun removed(body: Body, rounds: List<Round>, tolerance: Tolerance, mode: Mode = Mode.NORMAL, found: List<Round>? = null): Body {
         val rails = rounds.flatMap { it.rails }.toSet()
         val closing = rounds.flatMap { it.chain }.toSet()
         earlyRemoval(body, rounds, closing to rails, tolerance, mode)?.let { return it }
+        val all = found ?: Rounds.withSwept(body, tolerance)
         val wider = widenedBeside(body, rounds, closing)
         // The pieces of a chain's end that are no fillet are its own, and close with it.
-        val ends = endPieces(body, rounds, ChainsOf(Rounds.withSwept(body, tolerance))).mapTo(LinkedHashSet()) { it.name } +
+        val ends = endPieces(body, rounds, ChainsOf(all)).mapTo(LinkedHashSet()) { it.name } +
             PinchedPieces.of(body, rounds, tolerance)
         val closed = outcomeOf { Resurfacing(wider, Unrounding(closing + ends, rails), tolerance).result() }
         // Fillets the faces round them cannot be carried across come off where their sides' surfaces meet again.
-        return closed.orNull() ?: fallbackRemoval(body, rounds, closing, tolerance, mode) ?: closed.orFail()
+        return closed.orNull() ?: fallbackRemoval(body, rounds, tolerance, mode, all) ?: closed.orFail()
     }
 
     /** [chains] ordered so that each comes after every chain one of its fillets rounds an edge of: as they were put on. */
@@ -781,13 +770,14 @@ private object RoundRemoval {
         return if (opened) outcomeOf { Wedges.removed(body, rounds, tolerance) }.orNull() else null
     }
 
-    private fun fallbackRemoval(body: Body, rounds: List<Round>, closing: Set<FaceName>, tolerance: Tolerance, mode: Mode): Body? {
+    private fun fallbackRemoval(body: Body, rounds: List<Round>, tolerance: Tolerance, mode: Mode, all: List<Round>): Body? {
+        val closing = rounds.flatMap { it.chain }.toSet()
         // A ball a file wrote as a patch, where fillets that come off meet one that stays, is no fillet's to take: a
         // wedge filled beside it would leave it standing, and is not cut to find that out.
         val wedged = { if (endsOnBall(body, closing)) null else outcomeOf { Wedges.removed(body, rounds, tolerance) }.orNull() }
         return RingRounds.removed(body, closing, rounds, tolerance)
             ?: wedged()
-            ?: Junctions(Rounds.withSwept(body, tolerance), tolerance).laidBack(body, rounds, closing, mode.nested) { taking, back ->
+            ?: Junctions(all, tolerance).laidBack(body, rounds, closing, mode.nested) { taking, back ->
                 val sharp = removed(body, taking, tolerance, Mode.NESTED_NO_CURVED_WEDGE)
                 RoundPutting.rounded(sharp, body, underFirst(together(sharp, back, tolerance)), null, tolerance, meetingOnly = true)
             }
@@ -1353,3 +1343,31 @@ private fun inPlaceChain(body: Body, faces: Set<FaceName>, radius: Double, toler
         }
     }
 }
+
+/**
+ * [chain] and every other chain of [body] that is a piece of the same fillet: one of its faces lies on the surface of
+ * one of [chain]'s, between the same two surfaces, as either side of a slot cut through a fillet. They are one fillet
+ * and are resized as one, whichever piece is asked for.
+ */
+private fun piecesOf(body: Body, chain: List<Round>, all: List<Round>, tolerance: Tolerance): List<List<Round>> {
+    val byName = body.faces.associateBy { it.name }
+    val worked = tolerance.over(body)
+    val same = { a: Round, b: Round -> abs(a.radius - b.radius) <= worked.linear }
+    val others = all.filter { it.face !in chain.first().chain }
+    val pieces = others.filter { other ->
+        chain.any { round -> same(round, other) && coincident(byName.getValue(round.face), byName.getValue(other.face), worked) }
+    }.map { it.chain }.distinct().map { names -> others.filter { it.face in names } }
+    return listOf(chain) + pieces
+}
+
+/**
+ * [body] with its fillets [faces] at [radius], those of their chain left where they lie: each taken off and put back
+ * as one of no chain, with the other pieces of the same fillet ([piecesOf]), so none it runs on into has to come
+ * off for it. Null where that makes no sound body.
+ */
+internal fun Rounds.resizedApart(body: Body, faces: Set<FaceName>, radius: Double, tolerance: Tolerance): Body? = outcomeOf {
+    val lone = withSwept(body, tolerance).map { Round(it.face, it.sides, it.arc, it.rails, setOf(it.face)) }
+    val own = lone.filter { it.face in faces }.flatMap { piecesOf(body, listOf(it), lone, tolerance) }.distinct()
+    val bare = RoundRemoval.removed(body, own.flatten(), tolerance, RoundRemoval.Mode.NO_CURVED_WEDGE, lone)
+    RoundPutting.rounded(bare.withSplitEdgesJoined(tolerance.over(body)), body, own, radius, tolerance)
+}.orNull()?.takeIf { BodyCheck.soundSince(it, listOf(body), tolerance.meeting(body)) }

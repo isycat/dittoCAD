@@ -31,10 +31,14 @@ import kotlin.math.abs
  * anew: the work follows the faces the resize changes, however many other rounds the body has.
  */
 internal object ResizedInPlace {
-    fun of(body: Body, faces: Set<FaceName>, radius: Double, tolerance: Tolerance): Outcome<Body> = outcomeOf {
+    /**
+     * [faces] at [radius] in place. With [crossed], a round that crosses two others is rolled along them and ends where
+     * its ball leaves each ([CrossedRounds]), every round beside it at its exact radius.
+     */
+    fun of(body: Body, faces: Set<FaceName>, radius: Double, tolerance: Tolerance, crossed: Boolean = false): Outcome<Body> = outcomeOf {
         val worked = tolerance.over(body)
         val facesOf = facesOfEdges(body)
-        val roundOf = { face: Face -> if (face.surface is Plane) null else Rounds.roundOf(body, face.name, tolerance) }
+        val roundOf = reading(body, tolerance, crossed)
         // A ball where three of the fillets meet at a corner is made anew at the new radius after them ([BallAnew]).
         val named = faces.mapNotNull { body.facesCalled(it).lastOrNull() }
         val balls = named.filter { it.surface !is Plane && roundOf(it) == null && BallAnew.sphereOf(it) != null }
@@ -45,19 +49,44 @@ internal object ResizedInPlace {
             body.facesCalled(name).lastOrNull()?.let(roundOf) ?: notBuilt(name, "a face resized that is no fillet")
         }
         val continued = if (asked.size > 1) RoundSections(body, asked.associateBy { it.face }, radius, worked).continued() else body
-        roll(continued, faces, radius, tolerance, Selection(asked, balls, patches))
+        val corners = if (crossed) PartedBalls.of(continued, asked, radius, roundOf, worked) else null
+        val whole = balls.filter { corners?.roundOf(it) == null }
+        roll(corners?.body ?: continued, faces, radius, tolerance, Selection(asked, whole, patches, crossed, corners?.rolled.orEmpty()))
     }
 
-    private data class Selection(val rounds: List<Round>, val balls: List<Face>, val patches: List<Face>)
+    /** The fillets of [body] as read; [parted] where one is crossed by others, which are rolled along it and are no sides of it. */
+    private fun reading(body: Body, tolerance: Tolerance, parted: Boolean): (Face) -> Round? {
+        val worked = tolerance.over(body)
+        val read = { face: Face -> if (face.surface is Plane) null else Rounds.roundOf(body, face.name, tolerance) }
+        if (!parted) return read
+        return { face ->
+            read(face)?.let { round ->
+                val rolledOn = { side: Face -> read(side)?.let { round.face in it.sides.first || round.face in it.sides.second } == true }
+                val beside = (round.sides.first + round.sides.second).map(body::roundFace)
+                val sides = bySurface(beside.filterNot(rolledOn), worked).map { side -> side.mapTo(LinkedHashSet()) { it.name } }
+                if (sides.size == 2) Round(round.face, sides.first() to sides.last(), round.arc, round.rails, round.chain) else round
+            }
+        }
+    }
+
+    private data class Selection(
+        val rounds: List<Round>,
+        val balls: List<Face>,
+        val patches: List<Face>,
+        val crossed: Boolean,
+        val corners: List<PartedBalls.Rolled>,
+    )
 
     private fun roll(body: Body, faces: Set<FaceName>, radius: Double, tolerance: Tolerance, selection: Selection): Body {
         val (asked, balls, patches) = selection
         val worked = tolerance.over(body)
         val facesOf = facesOfEdges(body)
         val beside = { face: Face -> face.edges.flatMap { edge -> facesOf.getValue(edge) }.filter { it !== face }.distinct() }
-        val roundOf = { face: Face -> if (face.surface is Plane) null else Rounds.roundOf(body, face.name, tolerance) }
-        // The rounds rolled along a face made anew, each between it and another: made anew too, after it, and so on.
-        val remade = remadeRounds(asked, body, beside, roundOf)
+        val corners = selection.corners.associateBy { it.round.face }
+        val read = reading(body, tolerance, selection.crossed)
+        val roundOf = { face: Face -> corners[face.name]?.round ?: read(face) }
+        val crosses = { round: Round -> selection.crossed && CrossedRounds.crosses(body.roundFace(round.face), body, roundOf, worked) }
+        val remade = remadeWith(body, asked + corners.values.map { it.round }, beside, roundOf, crosses)
         // A ball the resized fillets alone meet at, at their radius, is resized with them, named or not.
         val atCorners = atCornerBalls(asked, faces, body, facesOf, worked).filter { roundOf(it) == null }
         val around by lazy { facesAtVertices(body) }
@@ -89,22 +118,52 @@ internal object ResizedInPlace {
             checkNoSeam(face, facesOf)
             val between = round.sides.first.map(support) to round.sides.second.map(support)
             when {
+                round.face in corners -> corners.getValue(round.face).let { RolledRound(face, between, worked, it.size, passing = it.near) }
                 round in asked -> pinned[round.face] ?: RolledRound(face, between, worked, radius)
                 // A file's patch where three rounds meet at a corner, running smoothly into each along one edge, as an
                 // upright round's foot turns into the foot rounds either side of it: made anew between them as they lie.
-                cornerPatch(face, facesOf, roundOf, worked) -> patchAnew(face)
-                else -> RoundAnew.of(face, between, worked)
+                !crosses(round) && cornerPatch(face, facesOf, roundOf, worked) -> patchAnew(face)
+                else -> RoundAnew.of(face, between, worked, exact = selection.crossed)
             }
         } + patches.map(patchAnew) + (balls + atCorners).map { ball ->
             ballAnew(ball, facesOf, remadeNames, worked, radius)
         } + keptBalls.map { it.second }
-        val move = rolling(body, requested, radius, worked, anew)
-        val joined = if (pinned.isEmpty()) body else EdgeCollapses(body, pinned.values.map { it.rail }).result()
+        val (whole, move) = parted(body, rolling(body, requested, radius, worked, anew), remade.filter(crosses), roundOf, worked)
+        val joined = if (pinned.isEmpty()) whole else EdgeCollapses(whole, pinned.values.map { it.rail }).result()
         val result = Resurfacing(joined, move, tolerance).result()
         val neighbours = (remadeFaces + patches + balls + atCorners + keptBalls.map { it.first })
             .flatMapTo(LinkedHashSet()) { beside(it).map { face -> face.name } }
         checkPlanarHoles(result, body, neighbours, worked)
         return result
+    }
+
+    /**
+     * The rounds made anew with [asked]: those rolled along a face made anew, each between it and another, after it, and so
+     * on; and a file's rounds that one that [crosses] others runs on from.
+     */
+    private fun remadeWith(
+        body: Body,
+        asked: List<Round>,
+        beside: (Face) -> List<Face>,
+        roundOf: (Face) -> Round?,
+        crosses: (Round) -> Boolean,
+    ): List<Round> {
+        val following = { rounds: List<Round> -> remadeRounds(rounds, body, beside, roundOf) }
+        val written = { round: Round -> beside(body.roundFace(round.face)).filter { it.surface is BSplineSurface }.mapNotNull(roundOf) }
+        return CrossedRounds.runOn(following(asked), crosses, written, following)
+    }
+
+    /** [body] and its [rolling] with the faces a ball rolls between made beside the [crossed] rounds. */
+    private fun parted(
+        body: Body,
+        rolling: ShiftMove,
+        crossed: List<Round>,
+        roundOf: (Face) -> Round?,
+        worked: Tolerance,
+    ): Pair<Body, ShiftMove> {
+        if (crossed.isEmpty()) return body to rolling
+        val parted = CrossedRounds(body, rolling, roundOf, worked).parted(crossed.map { body.roundFace(it.face) })
+        return parted.body to rolling.with(parted.anew, parted.sections)
     }
 
     private fun rolling(body: Body, asked: Map<FaceName, Round>, radius: Double, worked: Tolerance, anew: List<RoundAnew>): ShiftMove {
@@ -128,12 +187,13 @@ internal object ResizedInPlace {
             if (more.isEmpty()) null else (known + more) to more
         }.last().first
 
-    /** [rounds] in the order they are made anew: those resized first, then each after the rounds it runs between. */
+    /** [rounds] in the order they are made anew: each after the rounds it runs between, those resized first where two run between each other. */
     private fun ordered(rounds: List<Round>, asked: List<Round>): List<Round> =
         generateSequence(emptyList<Round>() to rounds) { (placed, left) ->
             if (left.isEmpty()) return@generateSequence null
             val waiting = left.filterNot { it in asked }.mapTo(LinkedHashSet()) { it.face }
-            val next = left.filter { round -> round in asked || (round.sides.first + round.sides.second).none(waiting::contains) }
+            val next = left.filter { round -> (round.sides.first + round.sides.second).none(waiting::contains) }
+                .ifEmpty { left.filter { it in asked } }
             if (next.isEmpty()) notBuilt(left.first().face, "a round that runs between rounds made anew in turn")
             (placed + next) to (left - next.toSet())
         }.last().first

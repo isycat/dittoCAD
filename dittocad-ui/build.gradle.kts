@@ -47,9 +47,7 @@ kotlin {
             optIn("dittocad.viewport.InPart")
             optIn("dittocad.viewport.MeshPlacing")
         }
-        commonTest.dependencies {
-            implementation(kotlin("test"))
-        }
+        // The interface's tests all run on the JVM: V8 on its own cannot load the browser's Skia, which this module imports.
         jvmTest.dependencies {
             implementation(kotlin("test"))
             // The GPU's drawing of the model, as the desktop app gives the viewport.

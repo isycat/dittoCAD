@@ -565,8 +565,9 @@ internal object RoundReading {
 
     /**
      * The faces of the fillet [face] runs on into, itself among them: fillets of its radius it meets, smoothly or in a
-     * mitre, and the balls of that radius where three meet, each fillet a round of the faces outside them and each ball wholly among them. [face]
-     * alone where they are not one fillet.
+     * mitre, and the balls of that radius where three meet, each fillet a round of the faces outside them and each ball
+     * wholly among them. One met that is neither is left out, with what is met past it alone; [face] alone where it is
+     * neither itself.
      */
     private fun chainOf(seen: Seen, face: Face): Set<Face> {
         val radiusOf = { other: Face -> seen.sweptOf(other)?.radius ?: radiusOf(other.surface) }
@@ -575,17 +576,23 @@ internal object RoundReading {
             (radiusOf(other) ?: seen.ballOf(other)?.radius)?.let { seen.alike(face, radius, other, it) } ==
                 true
         }
-        val chain = grown(seen, face, sameRadius)
-        val whole = chain.all { member ->
-            if (seen.ballOf(member) !=
-                null
-            ) {
-                ballAmong(seen, member, chain)
-            } else {
-                roundIn(seen, member, chain) != null || cutIn(seen, member, chain)
-            }
+        val left = LinkedHashSet<Face>()
+        while (true) {
+            val chain = grown(seen, face) { it !in left && sameRadius(it) }
+            val strangers = chain.filterNot { heldBy(seen, it, chain) }
+            if (strangers.isEmpty()) return chain
+            if (face in strangers) return setOf(face)
+            left += strangers
         }
-        return if (whole) chain else setOf(face)
+    }
+
+    /** Whether [member] of [chain] is a part of its fillet: a ball among the fillets it turns, or a round of the faces outside. */
+    private fun heldBy(seen: Seen, member: Face, chain: Set<Face>): Boolean = if (seen.ballOf(member) !=
+        null
+    ) {
+        ballAmong(seen, member, chain)
+    } else {
+        roundIn(seen, member, chain) != null || cutIn(seen, member, chain)
     }
 
     /**

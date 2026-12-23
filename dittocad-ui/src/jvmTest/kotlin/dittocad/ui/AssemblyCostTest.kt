@@ -10,6 +10,7 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.evaluation.Joining
 import dittocad.model.evaluation.addingAssembly
+import dittocad.model.evaluation.solidsRead
 import dittocad.model.exchange.assemblyOf
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -48,6 +49,15 @@ class AssemblyCostTest {
         assertEquals(products, session.bodiesMeshed, "and meshed once")
         assertEquals(products, session.bodiesMeshedAhead, "all side by side as it opened, none part by part")
         assertEquals(2 * products, session.view.drawing.scene.bodies.count { !colliding(it.id) }, "every use drawn")
+    }
+
+    /** What meshing read of each product's solid is let go as it is meshed, never held till the document rests; the open part's stays. */
+    @Test
+    fun eachProductsSolidIsLetGoOfAsItIsMeshedButTheOpenParts() {
+        val session = opened()
+        val open = session.evaluator.solidsRead(session.part)
+        assertEquals(1, open.size, "the open part holds one product")
+        assertEquals(products - 1, session.solidsLetGoAhead, "every other product's, as it opened")
     }
 
     @Test

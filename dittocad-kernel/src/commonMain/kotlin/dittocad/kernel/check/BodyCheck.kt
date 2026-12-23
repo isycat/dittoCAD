@@ -32,6 +32,7 @@ import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.box
 import dittocad.kernel.topology.facesMeeting
 import dittocad.kernel.topology.facesOutwardAt
+import dittocad.kernel.topology.hasRingAlone
 import dittocad.kernel.topology.holds
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
@@ -177,7 +178,8 @@ object BodyCheck {
      * lies a fraction of a micron off its curve, or that strays from its face as the writer left it, is the operand's,
      * and a cut elsewhere in the solid carries it over as it is. A finding is the operand's where one of them finds the
      * same at the same place, no larger. The operands are checked only where the result has findings, so a result that
-     * is clean costs nothing more. [onItsWay] checks a step on the way of a move ([findingsOnItsWay]).
+     * is clean costs nothing more. [onItsWay] checks a step on the way of a move ([findingsOnItsWay]). [since] tells how
+     * the result was made from one of the operands where the result itself is not told ([carriedWith]).
      */
     internal fun newFindings(
         result: Body,
@@ -186,8 +188,9 @@ object BodyCheck {
         onItsWay: Boolean = false,
         loosened: Map<Vertex, Double> = emptyMap(),
         carried: Map<Edge, Double> = emptyMap(),
+        since: Body.Descent? = null,
     ): List<Finding> {
-        val found = findings(result, Tasks.ONE_BY_ONE, crossings = !onItsWay, before = operands) { tolerance }
+        val found = findings(result, Tasks.ONE_BY_ONE, crossings = !onItsWay, before = operands, since = since) { tolerance }
         return unexcused(found, result, operands, tolerance, onItsWay, loosened, carried)
     }
 
@@ -422,10 +425,11 @@ object BodyCheck {
         crossings: Boolean,
         before: List<Body> = emptyList(),
         gaugedFirst: Boolean = false,
+        since: Body.Descent? = null,
         worked: (Body) -> Tolerance,
     ): List<Finding> {
         if (body.isEmpty) return emptyList()
-        val kept = Kept.of(body, before)
+        val kept = Kept.of(body, before, since)
         // A resolution worked out of the fit gauges every face's edges: handed out with the rest of each face's own check.
         val alone = lazy { handedOut(body, tasks, kept) }
         if (gaugedFirst) alone.value
@@ -487,9 +491,9 @@ object BodyCheck {
         }
 
         companion object {
-            fun of(result: Body, operands: List<Body>): Kept {
+            fun of(result: Body, operands: List<Body>, since: Body.Descent? = null): Kept {
                 if (operands.isEmpty()) return Kept(operands, emptySet(), facesTheSameWay = false)
-                return carried(result, operands) ?: found(result, operands)
+                return carried(result, operands, since ?: result.descent) ?: found(result, operands)
             }
 
             // What [result] kept, found by looking for each of its faces among those of [operands].
@@ -529,15 +533,16 @@ object BodyCheck {
              * faces ([Body.Descent]): every face but those made, and of those, each made again just as a face it
              * replaced was, found among the faces of its first edge. The rest of the solid is not gone over.
              */
-            private fun carried(result: Body, operands: List<Body>): Kept? {
-                val operand = operands.singleOrNull() ?: return null
-                val descent = result.descent?.takeIf { it.from === operand.answers } ?: return null
+            private fun carried(result: Body, operands: List<Body>, descent: Body.Descent?): Kept? {
+                if (descent == null) return null
+                val operand = operands.firstOrNull { descent.from === it.answers } ?: return null
                 val added = descent.added ?: return null
-                val across = operand.facesOf
                 val fresh = added.filterTo(LinkedHashSet()) { face ->
                     val first = face.loops.firstOrNull()?.coedges?.firstOrNull()?.edge
-                    first == null || across[first].orEmpty().none { old ->
-                        old === face || (old.surface === face.surface && old.forward == face.forward && old.loops == face.loops)
+                    first == null || operands.none { before ->
+                        before.facesOf[first].orEmpty().any { old ->
+                            old === face || (old.surface === face.surface && old.forward == face.forward && old.loops == face.loops)
+                        }
                     }
                 }
                 val faces = AllBut(result.faces, fresh)
@@ -888,7 +893,7 @@ object BodyCheck {
             face.boundedArea().also { CheckWork.areas++ }
         }
         face.surface.closings().isNotEmpty() -> null
-        else -> outcomeOf { face.parameterArea() }.orNull()
+        else -> outcomeOf { if (face.hasRingAlone()) Double.NEGATIVE_INFINITY else face.parameterArea() }.orNull()
     }
 
     /** A flat or rolled face's area may come out a little less than nothing where the face is a sliver; one read in parameters may not. */

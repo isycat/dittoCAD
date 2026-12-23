@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import dittocad.exchange.mesh.MeshFineness
 import dittocad.exchange.mesh.MeshShelf
 import dittocad.exchange.mesh.MeshSolid
 import dittocad.model.document.Document
@@ -18,27 +19,43 @@ internal fun Session.evaluationsAtRest(): ((PartId) -> Evaluation?)? =
 /**
  * Meshes, behind everything else, every volume of [shown] as Print and Export mesh would, as it comes to rest: Print
  * then finds them made and only writes the file. Only what no earlier mesh holds is meshed, so an edit meshes only the
- * volumes it made again. Only where there is a thread beside the window's.
+ * volumes it made again. Which volumes there are is listed behind too: the window's thread hands over the parts as they
+ * stand and reads none of them. Only where there is a thread beside the window's.
  */
 internal fun Session.meshForPrintAhead(shown: Document) {
     if (!evaluations.hasBesides) return
     val fineness = printSettings()?.let { runCatching { it.fineness }.getOrNull() } ?: return
-    val solids = evaluated.parts.values.flatMap { result ->
-        // Each solid where it stands, as a print meshes it: one mesh however many parts place it.
-        result.evaluation.bodies.values.map { MeshSolid(result.part.name, it.solid) }
-    }
+    val parts = evaluated.parts
     val kept = printMeshes
-    val wanted = solids.mapTo(HashSet()) { it.body }
-    if (kept.fineness == fineness && kept.byBody.keys == wanted) return
     val shelf = PrintShelf.installed
+    // The open part's solids keep what is read of them, as dragging its faces reads it; each other's is let go as it is meshed.
+    val open = resultOf(active)
     // Kept on the shelf as they are made, behind the window: they wait there for a print, out of the app's memory.
-    evaluations.runBehind({ MeshDocuments.meshed(solids, fineness, kept).let { shelf?.let(it::shelvedOn) ?: it } }) { made ->
+    evaluations.runBehind({ meshedAhead(parts.values, open, fineness, kept)?.let { shelf?.let(it::shelvedOn) ?: it } ?: kept }) { made ->
+        if (made === kept) return@runBehind
         if (document === shown) printMeshes = made
         // Meshing read every part's shapes behind the rest before it: the document comes to rest again once it is done,
         // what it read let go but the open part's, unless other work behind has begun since.
         val searching = collisionSearch != null || collisionMeasuring != null
         if (!evaluating && !gesturing && !searching) comeToRest()
     }
+}
+
+/**
+ * The meshes of every volume of [parts] at [fineness], those [kept] holds taken from it, what meshing read let go but of
+ * the [open] part's; null where it holds them all and no other.
+ */
+private fun meshedAhead(
+    parts: Collection<Session.PartResult>,
+    open: Session.PartResult,
+    fineness: MeshFineness,
+    kept: PrintMeshes,
+): PrintMeshes? {
+    // Each solid where it stands, as a print meshes it: one mesh however many parts place it.
+    val solids = parts.flatMap { result -> result.evaluation.bodies.values.map { MeshSolid(result.part.name, it.solid) } }
+    if (kept.fineness == fineness && kept.byBody.keys == solids.mapTo(HashSet()) { it.body }) return null
+    val reads = open.evaluation.bodies.values.mapTo(HashSet()) { it.solid }
+    return MeshDocuments.meshed(solids, fineness, kept, resting = { it !in reads })
 }
 
 /**

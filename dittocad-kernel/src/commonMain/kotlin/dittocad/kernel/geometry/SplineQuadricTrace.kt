@@ -321,9 +321,18 @@ private class InParameters(
     }
 
     private fun divide(piece: CrossingPiece): Boolean {
+        if (lost(piece)) return false
         val strip = if (resolvable(piece)) null else narrowStrip(piece)
         return strip?.let(::settled) ?: (piece.halves()?.all(::settled) == true)
     }
+
+    /**
+     * Whether the curve crosses [piece], past the spline's border, and neither half tells where: F is told above nought at one
+     * corner and below at another, and of one sign only in each half. Rounding hides the curve there however small the halves.
+     */
+    private fun lost(piece: CrossingPiece): Boolean =
+        piece.toldAcross && !spline.spanHolds(piece.patch.span.let { Vec2(it.middleU, it.middleV) }) &&
+            piece.halves()?.all { it.oneSided } == true
 
     // Near tangency, discard a whole empty strip before splitting a long run of the same root.
     private fun narrowStrip(piece: CrossingPiece): CrossingPiece? {

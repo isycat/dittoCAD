@@ -330,13 +330,18 @@ internal object Wedges {
             along.max() + if (ends.any { abs(it - along.max()) <= ON * round.radius }) round.radius else runOn(along.max(), axis.z, high)
         val span = Span(axis.origin + axis.z * from, axis.z, to - from)
         val whole = trims.fold(prism(span, n1 to n2, r, round.face, far)) { piece, trim ->
-            val ended = listOfNotNull(
-                (axis.origin + axis.z * along.min() to -axis.z).takeIf { trim in low },
-                (axis.origin + axis.z * along.max() to axis.z).takeIf { trim in high },
-            ).fold(piece) { ending, (at, way) -> endedAt(ending, trim, at, way) }
-            notched(ended, trim, axis)
+            // A trim may take the whole of it: the round then filled nothing.
+            if (piece.isEmpty) {
+                piece
+            } else {
+                val ended = listOfNotNull(
+                    (axis.origin + axis.z * along.min() to -axis.z).takeIf { trim in low },
+                    (axis.origin + axis.z * along.max() to axis.z).takeIf { trim in high },
+                ).fold(piece) { ending, (at, way) -> endedAt(ending, trim, at, way) }
+                notched(ended, trim, axis)
+            }
         }
-        if (!round.arc.convex) return whole
+        if (!round.arc.convex || whole.isEmpty) return whole
         // Round an outside edge only what lies past the round is filled: a hole that runs under it, inside the solid, stays.
         val inside = Frame(span.from - span.direction * round.radius, n1, span.direction cross n1)
         val cylinder = Solids.cylinder(round.radius, span.length + 2 * round.radius, "$ROUND${round.face.value}", inside).orFail()

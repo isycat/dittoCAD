@@ -186,6 +186,12 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
     private val vertices = LinkedHashMap<Vertex, String>()
     private val edges = LinkedHashMap<Edge, String>()
 
+    /** Each edge's curve in space. */
+    private val curves = LinkedHashMap<Edge, String>()
+
+    /** The curves on their faces' surfaces of the edges that come to a point one closes to. */
+    private val curvesOn = LinkedHashMap<Edge, List<String>>()
+
     /** The solids and faces written with a colour, each by its instance. */
     val styled = ArrayList<Pair<String, Colour>>()
 
@@ -314,9 +320,12 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
             solid.colour?.let { styled += brep to it }
             brep
         }.also {
+            curvesOn.forEach { (edge, on) -> onSurfaces(edge, on) }
             // No other solid shares its edges or corners: they go with it, so the body can.
             vertices.clear()
             edges.clear()
+            curves.clear()
+            curvesOn.clear()
         }
     }
 
@@ -417,7 +426,32 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
 
     private fun edge(edge: Edge): String = edges.getOrPut(edge) {
         // An edge running against its curve's parameter runs from its first vertex to its last the curve's other way.
-        w.add("EDGE_CURVE", "''", vertex(edge.startVertex), vertex(edge.endVertex), curve(edge), flag(edge.start <= edge.end))
+        val (from, to) = vertex(edge.startVertex) to vertex(edge.endVertex)
+        w.add("EDGE_CURVE", "''", from, to, curve(edge).also { curves[edge] = it }, flag(edge.start <= edge.end))
+    }
+
+    /**
+     * [edge], written already, on its curve in space and its curves [on] the surfaces that close to a point it comes to: a
+     * reader that works those out from the point alone takes any place across the surface there, and the face's edges cross.
+     */
+    private fun onSurfaces(edge: Edge, on: List<String>) {
+        val curve = w.add("SURFACE_CURVE", "''", curves.getValue(edge), list(on), ".CURVE_3D.")
+        val (from, to) = vertex(edge.startVertex) to vertex(edge.endVertex)
+        w.replace(edges.getValue(edge), "EDGE_CURVE", "''", from, to, curve, flag(edge.start <= edge.end))
+    }
+
+    /** The parameters of a surface, as the space its curves are written in. */
+    private val parameterSpace by lazy {
+        w.complex("GEOMETRIC_REPRESENTATION_CONTEXT(2)", "PARAMETRIC_REPRESENTATION_CONTEXT()", "REPRESENTATION_CONTEXT('','')")
+    }
+
+    private fun onSurface(surface: String, way: List<OnSquare>): String {
+        val points = way.map { w.add("CARTESIAN_POINT", "''", list(listOf(real(it.place.x), real(it.place.y)))) }
+        val times = way.indices.map { if (it == 0 || it == way.lastIndex) "2" else "1" }
+        val knots = way.map { real(it.at) }
+        val form = ".UNSPECIFIED."
+        val curve = w.add("B_SPLINE_CURVE_WITH_KNOTS", "''", "1", list(points), form, ".F.", ".F.", list(times), list(knots), form)
+        return w.add("PCURVE", "''", surface, w.add("DEFINITIONAL_REPRESENTATION", "''", list(listOf(curve)), parameterSpace))
     }
 
     private fun vertex(vertex: Vertex): String = vertices.getOrPut(vertex) { w.add("VERTEX_POINT", "''", point(vertex.position)) }
@@ -459,7 +493,9 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
         is OffsetSurface -> w.add("OFFSET_SURFACE", "''", exact(surface.base), real(surface.distance), ".F.") to false
         else -> fitFace(face, StepExport.APPROXIMATION / 2, "${face.name} of $solid").let {
             approximated = true
-            bSpline(it.surface) to it.turned
+            val written = bSpline(it.surface)
+            it.toPoints.forEach { (edge, way) -> curvesOn[edge] = curvesOn[edge].orEmpty() + onSurface(written, way) }
+            written to it.turned
         }
     }
 
@@ -543,11 +579,15 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
         return runs.map { it.first } to runs.map { it.second }
     }
 
-    /** A torus, or where its tube crosses its axis, STEP's degenerate torus, its outer part where faces lie. */
-    private fun torus(torus: Torus): String = if (torus.major > torus.minor) {
-        w.add("TOROIDAL_SURFACE", "''", placement(torus.frame), real(torus.major), real(torus.minor))
-    } else {
-        w.add("DEGENERATE_TOROIDAL_SURFACE", "''", placement(torus.frame), real(torus.major), real(torus.minor), ".T.")
+    /**
+     * A torus, or where its tube crosses its axis, STEP's degenerate torus: its outer part where faces lie, or its inner
+     * part where the tube's centre lies across the axis from them, the kernel's torus of a negative major radius.
+     */
+    private fun torus(torus: Torus): String = when {
+        torus.major > torus.minor -> w.add("TOROIDAL_SURFACE", "''", placement(torus.frame), real(torus.major), real(torus.minor))
+        torus.major < 0.0 ->
+            w.add("DEGENERATE_TOROIDAL_SURFACE", "''", placement(torus.frame), real(-torus.major), real(torus.minor), ".F.")
+        else -> w.add("DEGENERATE_TOROIDAL_SURFACE", "''", placement(torus.frame), real(torus.major), real(torus.minor), ".T.")
     }
 
     /** STEP's cone widens along its axis by a positive semi-angle: a narrowing cone is written with its axis turned round. */

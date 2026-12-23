@@ -345,9 +345,16 @@ private fun Body.chainEndWalls(chain: List<Wedge>, tolerance: Tolerance): List<F
         }
 }
 
-/** How far a curved [piece] carries past [end]: its size where it [runsOut] or ends at a planar wall in [wallClips], else none. */
-private fun Body.curvedPastEnd(piece: Wedge, end: Vertex, wallClips: Set<Face>, tolerance: Tolerance): Double =
-    if (runsOut(this, piece, end, tolerance) || endWalls(this, piece, end, tolerance).any { it in wallClips }) piece.size else 0.0
+/**
+ * How far a curved [piece] carries past [end]: its size where it [runsOut] or ends at a planar wall in [wallClips], else
+ * none; halfway to where its circle comes to the body again ([metAgain]) where that is nearer, as a straight edge's cut
+ * runs halfway to the next part of the body along its line.
+ */
+private fun Body.curvedPastEnd(piece: Wedge, end: Vertex, wallClips: Set<Face>, tolerance: Tolerance): Double {
+    if (endWalls(this, piece, end, tolerance).any { it in wallClips }) return piece.size
+    if (!runsOut(this, piece, end, tolerance)) return 0.0
+    return metAgain(this, piece.edge, end, piece.size, tolerance)?.let { it / 2 } ?: piece.size
+}
 
 /**
  * Blends on convex edges, made by cutting away what each blend removes: its section, the corner between the two
@@ -939,8 +946,9 @@ internal class SectionCut private constructor(
      * What a concave [wedge]'s blend adds: its section along a straight edge from one end to the other, or once round a
      * whole rim. Where an end's other faces face on along the edge but are not flat and square to it, as the round wall a
      * pocket opens through, the section runs on past that end and stops at those faces' surfaces: the blend fills the
-     * corner as far as the faces round the pocket go, as the pocket's own corner does, and no further. An end of the
-     * section left open in the pocket is the blend's end face.
+     * corner as far as the faces round the pocket go, as the pocket's own corner does, and no further: across a bore the
+     * edge ends on, the section comes out again, which is another edge's to fill. An end of the section left open in the
+     * pocket is the blend's end face.
      */
     private fun fill(wedge: Wedge): Body = (wedge.edge.curve as? Line)?.direction?.let { direction ->
         val (low, high) = listOf(wedge.edge.startVertex, wedge.edge.endVertex).sortedBy { (it.position - wedge.start) dot direction }
@@ -954,7 +962,7 @@ internal class SectionCut private constructor(
         val runs = listOf(Triple(low, -direction, from - past to from), Triple(high, direction, to to to + past))
             .filter { (vertex, out) -> facingOn(vertex, wedge, out).isEmpty() }
             .mapNotNull { (vertex, out, span) -> runOnRounds(vertex, wedge, out)?.let { it to span } }
-        runs.fold(faced) { filled, (rounds, span) ->
+        runs.fold(faced.holding(wedge.edge, tolerance)) { filled, (rounds, span) ->
             val beyond = prism(wedge, direction, span.first, span.second)
             val hollow = rounds.fold(beyond) { left, face -> made(Booleans.intersect(left, insideRound(face, left, wedge), tolerance)) }
             if (hollow.isEmpty) filled else made(Booleans.union(filled, hollow, tolerance))
@@ -1624,6 +1632,12 @@ private class EndOverhang(
         val quad = Solids.box(Vec3(axLen, awaySpan, outSpan), tag, Frame(boxOrigin, boxAxis, away), tolerance).orNull() ?: return null
         return Booleans.subtract(quad, cylSolid, tolerance).orNull()
     }
+}
+
+/** Those lumps of this body that the middle of [edge] lies on. */
+private fun Body.holding(edge: Edge, tolerance: Tolerance): Body {
+    if (shells.size == 1) return this
+    return Body(shells.map { Body(it) }.filter { it.locate(edge.midpoint, tolerance) != Containment.OUTSIDE }.flatMap { it.faces })
 }
 
 private fun spanAlong(body: Body, anchor: Wedge): Pair<(Vec3) -> Double, Pair<Double, Double>> {

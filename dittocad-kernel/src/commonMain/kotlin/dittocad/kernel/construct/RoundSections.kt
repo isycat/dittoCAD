@@ -4,6 +4,7 @@ import dittocad.kernel.blend.nearCrossing
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
@@ -28,9 +29,13 @@ internal class RoundSections(
 ) {
     class Section(val edge: Edge, val circle: Circle, val feet: Map<Vertex, Vec3>, val border: Pair<Edge, BSplineCurve>? = null)
 
-    class Index(sections: List<Section>) {
-        val curves = sections.associate { it.edge to it.circle } + sections.mapNotNull { it.border }
-        val feet = sections.flatMap { it.feet.entries }.associate { it.key to it.value }
+    class Index(val curves: Map<Edge, Curve>, val feet: Map<Vertex, Vec3>) {
+        constructor(sections: List<Section>) : this(
+            sections.associate { it.edge to it.circle } + sections.mapNotNull { it.border },
+            sections.flatMap { it.feet.entries }.associate { it.key to it.value },
+        )
+
+        operator fun plus(other: Index) = Index(curves + other.curves, feet + other.feet)
     }
 
     private class Joint(val edge: Edge, val pair: List<Face>, val wall: Plane, val other: List<Face>, val ends: Ends)

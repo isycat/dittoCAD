@@ -251,6 +251,10 @@ internal class HeldBlends(
      */
     fun of(body: Body): List<HeldBlend> = readOn(body.standing ?: body)
 
+    /** The blends the row held on [was] whose own faces still stand on [body], which a resize made from it. */
+    fun stillOn(body: Body, was: Body): List<HeldBlend> =
+        if (body === was) emptyList() else of(was).filter { blend -> blend.faces.any { body.facesAnswering(it).isNotEmpty() } }
+
     private fun readOn(body: Body): List<HeldBlend> = read.getOrPut(body) {
         // What a file states of the row's blends is followed, never measured again; only an edge it states no blend
         // on, or whose blend did not come through an edit whole, is measured on the body as it stands.
@@ -489,16 +493,17 @@ private fun takenOff(shape: BlendShape, body: Body, faces: Set<FaceName>, tolera
 
 /**
  * Whether resizing [definition] on [body] needs [Rounds.resize] directly rather than re-blending [off]: where taking
- * the blend off failed, or where a sharp edge it exposed runs smoothly into an unblended edge that a fresh fillet
- * cannot end on.
+ * the blend off failed or left no sharp edge between the faces it lay between, or where a sharp edge it exposed runs
+ * smoothly into an unblended edge that a fresh fillet cannot end on.
  */
 private fun needsDirectResize(definition: BlendFeature, body: Body, off: Outcome<Body>, tolerance: Tolerance): Boolean = when (off) {
     is Outcome.Failed -> true
-    is Outcome.Done -> endsSmoothlyOnUnblended(definition, body, off.value, tolerance)
+    is Outcome.Done ->
+        exposedEdges(definition, body, off.value, tolerance).isEmpty() || endsSmoothlyOnUnblended(definition, body, off.value, tolerance)
 }
 
-private fun endsSmoothlyOnUnblended(definition: BlendFeature, was: Body, sharp: Body, tolerance: Tolerance): Boolean {
-    val worked = tolerance.over(sharp)
+/** The edges [definition] names that [sharp], a body with its blends taken off, has and [was], the body with them, had not. */
+private fun exposedEdges(definition: BlendFeature, was: Body, sharp: Body, tolerance: Tolerance): Set<Edge> {
     val edgesOn = { solid: Body ->
         definition.edgesNamed.flatMapTo(LinkedHashSet()) { ref ->
             val byFirst = solid.facesCalled(FaceName(ref.first.value)).flatMapTo(LinkedHashSet()) { it.edges }
@@ -506,7 +511,12 @@ private fun endsSmoothlyOnUnblended(definition: BlendFeature, was: Body, sharp: 
         }
     }
     val prior = edgesOn(was).map { it.midpoint }
-    val blending = edgesOn(sharp).filterTo(LinkedHashSet()) { edge -> prior.none { it.distanceTo(edge.midpoint) <= tolerance.linear } }
+    return edgesOn(sharp).filterTo(LinkedHashSet()) { edge -> prior.none { it.distanceTo(edge.midpoint) <= tolerance.linear } }
+}
+
+private fun endsSmoothlyOnUnblended(definition: BlendFeature, was: Body, sharp: Body, tolerance: Tolerance): Boolean {
+    val worked = tolerance.over(sharp)
+    val blending = exposedEdges(definition, was, sharp, tolerance)
     return blending.any { edge ->
         val faces = sharp.facesOn(edge)
         listOf(edge.startVertex, edge.endVertex).any { vertex ->

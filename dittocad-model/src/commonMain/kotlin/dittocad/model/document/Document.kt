@@ -1031,6 +1031,18 @@ data class Part(
         }
     }
 
+    // The places in [features] of the features that move each face ([FeatureDefinition.facesMoved]), by the face, in
+    // their order: carried to the part an edit makes that leaves the edited feature moving the faces it did, so asking
+    // what moves a face goes through no feature at each step of a drag.
+    @Transient private var moversCarried: Map<FaceReference, List<Int>>? = null
+    internal val movers: Map<FaceReference, List<Int>> by lazy {
+        moversCarried ?: LinkedHashMap<FaceReference, MutableList<Int>>().also { places ->
+            features.forEachIndexed { place, feature ->
+                feature.definition.facesMoved.forEach { places.getOrPut(it) { ArrayList() } += place }
+            }
+        }
+    }
+
     // What stands for which element each feature is in: carried to the part an edit makes that leaves every feature in its
     // own, so whether an edit moved any is known without asking each.
     @Transient private var membersCarried: Any? = null
@@ -1093,6 +1105,7 @@ data class Part(
             next.placesCarried = featurePlaces
             if (feature.link == before.link) next.copiesCarried = linkedCopies
             if (feature.element == before.element) next.membersCarried = members
+            if (feature.definition.facesMoved == before.definition.facesMoved) next.moversCarried = movers
         }
         return next
     }

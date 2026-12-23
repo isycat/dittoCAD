@@ -3,6 +3,7 @@ package dittocad.kernel.blend
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
@@ -95,8 +96,11 @@ internal class RollingBall(
 
     private fun offsetOf(face: Face): Surface = face.surface.offset(offsetBy(face))
 
-    private val firstOffset = offsetOf(first)
-    private val secondOffset = offsetOf(second)
+    /** The ball where its centre lies on or past the axis its faces are turned about: their offsets have none of it. */
+    private val pastAxis: BallPastAxis? = BallPastAxis.of(edge, first to second, if (convex) -size else size, tolerance)
+
+    private val firstOffset by lazy { offsetOf(first) }
+    private val secondOffset by lazy { offsetOf(second) }
 
     /**
      * As far out as a ball's centre is sought: the two faces' box grown by as much again and the radius. A ball placed
@@ -111,7 +115,7 @@ internal class RollingBall(
      * it poorly: a hole that only just breaks through a face, its wall 25° off it, has its 0.4 mm ball touch both over a
      * millimetre from the lip. Where the steps do not settle, the planes' place stands.
      */
-    val nearCentre: Vec3 = settled(placedBeside(middle, travel))
+    val nearCentre: Vec3 = pastAxis?.centre ?: settled(placedBeside(middle, travel))
 
     /**
      * The ball's centre beside the point [at] of an edge heading along [along], as the faces' tangent planes there place
@@ -273,7 +277,7 @@ internal class RollingBall(
     }
 
     /** The ball's centre path: the branch of the offsets' meeting nearest the edge, ending where the fillet narrows to nothing. */
-    val path: Curve = run {
+    val path: Curve = pastAxis?.path ?: run {
         val reach = size * REGION_IN_RADII
         // The meeting is sought about every edge the two faces share, the ends where they touch on any of them, so that the
         // ball of each piece of a chain finds the one meeting the first worked out ([intersect] keeps it): an edge split
@@ -319,10 +323,15 @@ internal class RollingBall(
     }
 
     /** Where the ball touches [face]: the centre path moved back onto it ([footOf]). */
-    private fun contact(face: Face): Curve = footOf(path, face.surface, tolerance)
+    private fun contact(face: Face): Curve = roundAxis(face.surface) ?: footOf(path, face.surface, tolerance)
 
-    val firstContact: Curve = contact(first)
-    val secondContact: Curve = contact(second)
+    /** The contact on a cone [surface] round whose axis the ball rolls all the way: a circle about it ([aboutAxis]). */
+    private fun roundAxis(surface: Surface): Circle? = (path as? Circle)?.takeIf { edge.isClosed }?.let { centres ->
+        (surface as? Cone)?.let { aboutAxis(centres, it, tolerance) }
+    }
+
+    val firstContact: Curve = pastAxis?.firstContact ?: contact(first)
+    val secondContact: Curve = pastAxis?.secondContact ?: contact(second)
 
     /** The contact curve on [face], one of the blend's two. */
     fun contactOn(face: Face): Curve = if (face === first) firstContact else secondContact
@@ -330,7 +339,9 @@ internal class RollingBall(
     private fun nearMiddle(curve: Curve): Vec3 = curve.point(curve.parameter(middle))
 
     /** The ball's surface: a cylinder about a straight path, a torus about a circular one, a pipe otherwise, seamed away from the blend. */
-    val surface: Surface = when (val centre = path) {
+    val surface: Surface = pastAxis?.surface?.let { probe ->
+        probe.copy(seam = seamFor(probe.parameters(nearMiddle(firstContact)).y, probe.parameters(nearMiddle(secondContact)).y))
+    } ?: when (val centre = path) {
         is Line -> Cylinder(Frame.fromZ(centre.origin, centre.direction, nearCentre - middle), size)
         is Circle -> {
             val probe = Torus(centre.frame, centre.radius, size)
@@ -558,6 +569,23 @@ private fun aboutAxis(path: Ellipse, cylinder: Cylinder, tolerance: Tolerance): 
     val scale = cylinder.radius / wide.length
     val (x, y) = (wide * scale + axis * (major dot axis)) to (narrow * scale + axis * (minor dot axis))
     return Ellipse(Frame(path.frame.origin, x.normalized(), y.normalized()), x.length, y.length)
+}
+
+/**
+ * [path], a circle about [cone]'s axis, moved onto the cone: each centre's nearest point lies at its own turn about the
+ * axis, so the contact is a circle about it too, exact where a contact followed centre by centre is divided as finely as
+ * the path bends, however small a circle the centres run round. Null where the path is no circle about the axis, or its
+ * nearest points lie across the axis from it.
+ */
+private fun aboutAxis(path: Circle, cone: Cone, tolerance: Tolerance): Circle? {
+    val axis = cone.frame.z
+    val centred = (axis cross path.frame.z).length <= tolerance.angular &&
+        ((path.frame.origin - cone.frame.origin) cross axis).length <= tolerance.linear
+    if (!centred) return null
+    val foot = cone.point(cone.parameters(path.point(0.0)))
+    val height = (foot - path.frame.origin) dot path.frame.z
+    val radius = (foot - path.frame.origin) dot path.frame.x
+    return Circle(path.frame.copy(origin = path.frame.origin + path.frame.z * height), radius).takeIf { radius > tolerance.linear }
 }
 
 /** The point a centre path was followed from, as a value: a meeting asked from it is not the one asked of its whole region. */

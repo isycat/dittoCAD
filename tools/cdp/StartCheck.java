@@ -21,11 +21,13 @@ import java.util.stream.Stream;
 import javax.imageio.ImageIO;
 
 /**
- * Opens the browser app's folder in a headless browser and fails unless it starts: java StartCheck.java SITE WORK.
+ * Opens the browser app's folder in a headless browser and fails unless it starts: java StartCheck.java SITE WORK DOCUMENT.
  * The app has started once it has drawn on the page; an uncaught error before that, such as a Wasm module whose imports
- * are missing, fails it with the browser's own message; so does a touchpad's pinch left to the browser. It is opened as in a browser without WebGPU, so the outcome is
- * the same on a machine with no GPU. The browser is Chrome, Chromium or Edge, private, signed in to nothing, in a
- * throwaway profile in WORK; DITTOCAD_BROWSER names another. WORK keeps the last picture, started.png.
+ * are missing, fails it with the browser's own message; so does a touchpad's pinch left to the browser. It is opened
+ * as in a browser without WebGPU, so the outcome is the same on a machine with no GPU. It is then opened with DOCUMENT,
+ * a .dittocad file, as in a browser that has WebGPU and finds no graphics adapter for it: the viewport must say so, and
+ * nothing may fail uncaught. The browser is Chrome, Chromium or Edge, private, signed in to nothing, in a throwaway
+ * profile in WORK; DITTOCAD_BROWSER names another. WORK keeps the last pictures, started.png and no-adapter.png.
  */
 public class StartCheck {
     static final Map<String, String> TYPES = Map.of(
@@ -35,13 +37,13 @@ public class StartCheck {
         Path site = Path.of(args[0]).toRealPath();
         Path work = Files.createDirectories(Path.of(args[1]));
         Path profile = Files.createTempDirectory(work, "profile-");
-        HttpServer server = serve(site);
-        String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/index.html?no-webgpu";
+        HttpServer server = serve(site, Path.of(args[2]).toRealPath());
+        String url = "http://127.0.0.1:" + server.getAddress().getPort();
         Process browser = new ProcessBuilder(command(profile)).redirectErrorStream(true).redirectOutput(work.resolve("browser.log").toFile()).start();
         String failure;
         try {
             failure = CompletableFuture.supplyAsync(() -> open(url, browser, profile, work)).completeOnTimeout(
-                "the app drew nothing in " + LIMIT_SECONDS + " s", LIMIT_SECONDS, TimeUnit.SECONDS).get();
+                "the app did not draw, or did not say why it draws no model, in " + LIMIT_SECONDS + " s: see the pictures in " + work, LIMIT_SECONDS, TimeUnit.SECONDS).get();
         } finally {
             stop(browser);
             server.stop(0);
@@ -54,7 +56,7 @@ public class StartCheck {
     /** The bound on a browser that hangs; the check itself ends as soon as the app draws or fails. */
     static final long LIMIT_SECONDS = 180;
 
-    /** Opens [url] and waits for the app to draw: null once it has, or what stopped it. */
+    /** Opens the app at [url], both ways: null once it has done what it must each time, or what stopped it. */
     static String open(String url, Process browser, Path profile, Path work) {
         try {
             Path portFile = profile.resolve("DevToolsActivePort");
@@ -66,14 +68,29 @@ public class StartCheck {
             Drive.events = msg -> { if (msg.contains("\"Runtime.exceptionThrown\"")) error.complete(message(msg)); };
             Drive.connect(Integer.parseInt(Files.readAllLines(portFile).getFirst()));
             Drive.send("Runtime.enable", "{}");
-            Drive.send("Page.navigate", "{\"url\":\"" + url + "\"}");
-            while (!error.isDone()) {
+            Drive.send("Page.navigate", "{\"url\":\"" + url + "/index.html?no-webgpu\"}");
+            boolean started = false;
+            while (!started && !error.isDone()) {
+                Thread.sleep(200);
                 byte[] picture = picture();
                 if (picture != null) Files.write(work.resolve("started.png"), picture);
-                if (picture != null && drawn(ImageIO.read(new ByteArrayInputStream(picture)))) return pinched();
-                Thread.sleep(200);
+                started = picture != null && drawn(ImageIO.read(new ByteArrayInputStream(picture)));
             }
-            return error.join();
+            if (error.isDone()) return error.join();
+            String pinched = pinched();
+            if (pinched != null) return pinched;
+            // Through a blank page, so the app's page is loaded anew.
+            Drive.send("Page.navigate", "{\"url\":\"about:blank\"}");
+            Drive.send("Page.addScriptToEvaluateOnNewDocument", "{\"source\":\"" + NO_ADAPTER + "\"}");
+            Drive.send("Page.navigate", "{\"url\":\"" + url + "/index.html#load=" + url + DOCUMENT + "\"}");
+            boolean said = false;
+            while (!said && !error.isDone()) {
+                Thread.sleep(200);
+                said = Drive.send("Runtime.evaluate", "{\"expression\":\"" + SAYS_WHY + "\"}").contains("\"value\":true");
+                byte[] picture = picture();
+                if (picture != null) Files.write(work.resolve("no-adapter.png"), picture);
+            }
+            return error.isDone() ? "with no graphics adapter, " + error.join() : null;
         } catch (Exception e) {
             return "the check could not run: " + e;
         }
@@ -86,6 +103,22 @@ public class StartCheck {
             + " document.body.dispatchEvent(pinch); return pinch.defaultPrevented; })()\"}");
         return answer.contains("\"value\":true") ? null : "a touchpad's pinch zooms the page, not the view: " + answer;
     }
+
+    /** Where the document opened is served, beside the site. */
+    static final String DOCUMENT = "/start-check.dittocad";
+
+    /** Has the page find WebGPU in the browser, and no adapter for it. */
+    static final String NO_ADAPTER =
+        "Object.defineProperty(navigator, 'gpu', { value: { requestAdapter: () => Promise.resolve(null) } })";
+
+    /**
+     * Whether the page says why no model is drawn, with nothing over it still waiting for the model to be drawn: read
+     * from what the page gives screen readers, inside the app's shadow root.
+     */
+    static final String SAYS_WHY = "(() => { const texts = root => [...root.querySelectorAll('*')].flatMap(e => "
+        + "e.shadowRoot ? texts(e.shadowRoot) : e.childElementCount == 0 ? [(e.getAttribute('aria-label') || '') + e.textContent] : []); "
+        + "const all = texts(document); "
+        + "return all.some(t => t.includes('use the graphics of this computer')) && !all.includes('Drawing') })()";
 
     /** The page as it looks now; null while the browser is still going to it and has none to show. */
     static byte[] picture() throws Exception {
@@ -136,12 +169,13 @@ public class StartCheck {
             .orElseThrow(() -> new IllegalStateException("No Chrome, Chromium or Edge found: name one in DITTOCAD_BROWSER"));
     }
 
-    static HttpServer serve(Path site) throws IOException {
+    static HttpServer serve(Path site, Path document) throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
         server.createContext("/", exchange -> {
             try (exchange) {
-                Path file = site.resolve(exchange.getRequestURI().getPath().substring(1)).normalize();
-                if (!file.startsWith(site) || !Files.isRegularFile(file)) { exchange.sendResponseHeaders(404, -1); return; }
+                String path = exchange.getRequestURI().getPath();
+                Path file = path.equals(DOCUMENT) ? document : site.resolve(path.substring(1)).normalize();
+                if (!(file.equals(document) || file.startsWith(site)) || !Files.isRegularFile(file)) { exchange.sendResponseHeaders(404, -1); return; }
                 String name = file.getFileName().toString();
                 exchange.getResponseHeaders().set("Content-Type", TYPES.getOrDefault(name.substring(name.lastIndexOf('.') + 1), "application/octet-stream"));
                 exchange.sendResponseHeaders(200, Files.size(file));

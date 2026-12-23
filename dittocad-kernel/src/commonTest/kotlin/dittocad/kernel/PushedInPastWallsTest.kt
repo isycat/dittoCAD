@@ -22,8 +22,8 @@ private const val LEDGE = 17.0
 /**
  * Report 166 (the Wabeco round plate's top pushed in): a round plate on a narrower leg, slots through it counterbored
  * from the top. Its top pushed in past the counterbores' floors, and on past where the plate's rim ends into the leg,
- * is the body cut there: the counterbores' walls, and then the rim, end where the top now meets them, and nothing is
- * refused until the top goes right through, which is said so.
+ * is the body cut there but for the floors, which stand as they were on what lies under them. Nothing is refused until
+ * the top goes right through, which is said so.
  */
 class PushedInPastWallsTest {
     private val body: Body = run {
@@ -44,12 +44,15 @@ class PushedInPastWallsTest {
         face.surface is Plane && face.edges.all { abs(it.midpoint.z - TOP) < 1e-9 }
     }.name
 
-    /** [body] less everything above [high]. */
-    private fun cutAt(high: Double): Body = Booleans.subtract(
-        body,
-        Solids.box(Vec3(200.0, 200.0, 100.0), "cut", Frame.WORLD.copy(origin = Vec3(-100.0, -100.0, high))).orThrow(),
-    )
-        .orThrow()
+    /** [body] less everything above [high] but what lies under the counterbores. */
+    private fun cutAt(high: Double): Body {
+        val above = Solids.box(Vec3(200.0, 200.0, 100.0), "cut", Frame.WORLD.copy(origin = Vec3(-100.0, -100.0, high))).orThrow()
+        val cut = listOf(1.0, -1.0).fold(above) { made, side ->
+            val under = Solids.box(Vec3(16.0, 8.0, 200.0), "under$side", Frame.WORLD.copy(origin = Vec3(side * 24.0 - 8.0, -4.0, -50.0)))
+            Booleans.subtract(made, under.orThrow()).orThrow()
+        }
+        return Booleans.subtract(body, cut).orThrow()
+    }
 
     @Test
     fun theTopPushedInPastWhereItsWallsEndIsTheBodyCutThere() {

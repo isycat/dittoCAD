@@ -442,7 +442,13 @@ class FaceMoveFamilies(private val tolerance: Tolerance = Tolerance.DEFAULT) {
                     Answer.Made(bossedVolume + (area - boss) * BOSS_H / 2, true),
                 ),
                 far("plate top up onto the boss top", bossed, plateTop, BOSS_H, Answer.Made(area * (PLATE_T + BOSS_H), true)),
-                far("plate top up past the boss", bossed, plateTop, 2 * BOSS_H, Answer.Made(area * (PLATE_T + 2 * BOSS_H), true)),
+                far(
+                    "plate top up past the boss",
+                    bossed,
+                    plateTop,
+                    2 * BOSS_H,
+                    Answer.Made(area * (PLATE_T + 2 * BOSS_H) - boss * BOSS_H, true),
+                ),
                 far("boss top down half way", bossed, bossTop, -BOSS_H / 2, Answer.Made(bossedVolume - boss * BOSS_H / 2, true)),
                 far("boss top down onto the plate", bossed, bossTop, -BOSS_H, Answer.Made(area * PLATE_T, true)),
                 far("boss top down past the plate top", bossed, bossTop, -BOSS_H - POCKET, Answer.Sound),
@@ -454,7 +460,7 @@ class FaceMoveFamilies(private val tolerance: Tolerance = Tolerance.DEFAULT) {
                     twoBosses,
                     flat(twoBosses, PLATE_T),
                     BOSS_H * 3 / 4,
-                    Answer.Made(area * (PLATE_T + BOSS_H * 3 / 4) + boss * BOSS_H / 4, true),
+                    Answer.Made(area * (PLATE_T + BOSS_H * 3 / 4) + boss * BOSS_H / 4 - boss / 4 * BOSS_H / 4, true),
                 ),
             )
         }

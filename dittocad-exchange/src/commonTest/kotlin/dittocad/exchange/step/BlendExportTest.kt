@@ -131,6 +131,42 @@ class BlendExportTest {
     @Test
     fun aChamferRunningOutToAPointIsWrittenAsABSpline() = assertSettlesSoon(Blends.chamfer(rounded, arc, 0.5, "c").orThrow())
 
+    /**
+     * Where the surface closes to a point, that point does not say where across the surface an edge comes to it: each such
+     * edge is written with its curve on the surface, on the edge all along, and the two part where the surface closes.
+     */
+    private fun assertItsEdgesAreWrittenOnTheSurface(body: Body) {
+        val file = StepFile.parse(StepExport.write("blended", listOf(StepSolid("blended", body)), "2026-11-10T00:00:00"))
+        val written = file.ofType("SURFACE_CURVE").flatMap { entry ->
+            val inSpace = StepSplines.curve(file[entry.attributes()[1]], file, 1.0)
+            entry.attributes()[2].items().map { file[it].attributes() }.map { (_, surface, on) ->
+                val curve = StepSplines.curve(file[file[on].attributes()[1].items().single()], file, 1.0)
+                val spline = StepSplines.surface(file[surface], file, 1.0)
+                for (k in 0..GRID) {
+                    val at = inSpace.from + (inSpace.to - inSpace.from) * k / GRID
+                    val gap = curve.point(at).let { spline.point(Vec2(it.x, it.y)) }.distanceTo(inSpace.point(at))
+                    assertTrue(gap <= tolerance, "a curve on its surface is $gap mm off its edge")
+                }
+                surface to listOf(curve.points.first(), curve.points.last())
+            }
+        }
+        assertTrue(written.isNotEmpty())
+        for ((surface, curves) in written.groupBy({ file[it.first].id }, { it.second })) {
+            assertEquals(2, curves.size, "edges coming to the point of #$surface")
+            assertEquals(emptySet(), curves[0].toSet() intersect curves[1].toSet(), "the ends of #$surface's edges on it")
+        }
+    }
+
+    @Test
+    fun aFilletRunningOutToAPointHasItsEdgesOnItsSurface() =
+        assertItsEdgesAreWrittenOnTheSurface(Blends.fillet(rounded, arc, 0.5, "f").orThrow())
+
+    @Test
+    fun aFaceClosingToNoPointIsWrittenWithoutCurvesOnIt() {
+        val filleted = slanted().let { Blends.fillet(it, rim(it), 1.0, "f") }.orThrow()
+        assertTrue("PCURVE" !in StepExport.write("filleted", listOf(StepSolid("filleted", filleted)), "2026-11-10T00:00:00"))
+    }
+
     private companion object {
         const val GRID = 20
         const val REFINE = 40

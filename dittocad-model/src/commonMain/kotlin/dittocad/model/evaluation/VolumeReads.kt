@@ -4,6 +4,7 @@ import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
 
 /*
  * The safe reads of a volume ([Volume]): a point, direction, whole surface or curve, or plane read off its solid where
@@ -40,3 +41,7 @@ fun Volume.plane(frame: Frame): Frame = own?.let { frame.transformedKeepingZ(it)
  */
 @OptIn(RawPlacing::class)
 fun Volume.standingPlane(frame: Frame): Frame = own?.let { frame.transformedKeepingZ(it.inverse()) } ?: frame
+
+/** [tool], made in the part, where the volume's solid stands: carried whole, so a mirror image meets it mirrored. */
+@OptIn(RawPlacing::class)
+internal fun Volume.standingTool(tool: Body): Body = tool.carriedTo(own)

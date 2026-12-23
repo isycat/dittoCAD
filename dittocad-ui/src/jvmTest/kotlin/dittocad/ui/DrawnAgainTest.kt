@@ -65,6 +65,31 @@ class DrawnAgainTest {
         assertTrue(!drag.blocked, "the drag went")
     }
 
+    @Test
+    fun anUndoOfSeveralEditsOfOnePartDrawsTheOthersOnlyWhereTheyChanged() {
+        val parts = (1..COUNT).map { i ->
+            Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("20 mm", "20 mm"), "10 mm")).first
+                .copy(id = PartId("P$i"), name = "Part $i")
+        }
+        val places = parts.mapIndexed { i, part -> PartPlace(part.id, listOf(i * APART, 0.0, 0.0)) }
+        val session = Session(Document(parts = parts, nextPart = COUNT + 1, places = places), "undone")
+        val edited = PartId("P2")
+        session.view.enterPart(edited)
+        val block = session.part.features.first().id
+        session.beginGesture()
+        repeat(STEPS) { step ->
+            session.update(block) { it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = "${12 + step} mm")) }
+        }
+        session.endGesture()
+        session.view.shown
+        val carried = session.view.othersCarried
+        session.undo()
+        assertDrawnAlike(drawn(Session(session.document, "fresh").also { it.view.enterPart(edited) }), drawn(session))
+        session.redo()
+        assertDrawnAlike(drawn(Session(session.document, "fresh").also { it.view.enterPart(edited) }), drawn(session))
+        assertEquals(2, session.view.othersCarried - carried, "the undo and the redo drew the other parts only where they changed")
+    }
+
     private companion object {
         const val COUNT = 6
         const val APART = 40.0

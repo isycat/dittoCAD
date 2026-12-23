@@ -77,7 +77,7 @@ internal class Evaluated(
     fun partsChangedSince(earlier: Evaluated?): Set<PartId>? = when {
         earlier == null -> null
         earlier.parts === parts -> emptySet()
-        else -> (parts as? EditedMap)?.changedSince(earlier.parts)
+        else -> (parts as? EditedMap)?.changedFrom(earlier.parts)
     }
 
     // The parts [now] places otherwise than [earlier], where it is [earlier] with only theirs changed; null where not known.

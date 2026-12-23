@@ -41,8 +41,10 @@ import kotlin.math.sign
  * The face's outer loop bounds the volume, its sides laid on the walls round it. A bore under a face pushed in is part
  * of the volume: what the face sweeps over it is air down to where the bore ends and material past that, and the face
  * takes both. A pin or boss on a face pulled out is left out of it as far as its side goes, so a bore through it stays,
- * and filled past its top. A hole whose walls lie against the way the face goes, as a bore under a face pulled out or a
- * pin on a face pushed in, is left out of it, laid on its own walls, so those walls run on with the face.
+ * and filled past its top, unless that top is a flat step facing as the face does: a step the face goes past, a boss's
+ * top or a counterbore's floor, stands as it was. A hole whose walls lie against the way the face goes, as a bore under
+ * a face pulled out or a pin on a face pushed in, is left out of it, laid on its own walls, so those walls run on with
+ * the face.
  */
 internal object SweptVolumes {
     /**
@@ -197,7 +199,7 @@ internal object SweptVolumes {
         fun volume(): Swept {
             val outer = moved.loops.maxBy { loop -> loop.coedges.map { it.edge.bounds }.reduce(Aabb::union).size.length }
             // Pushed in, a hole whose walls lie the way the face goes is empty all along them, and filled where they end.
-            val kept = moved.loops.filter { it !== outer && (out || !it.coedges.all { use -> into(use.edge) }) }
+            val kept = moved.loops.filter { it !== outer && (out || it in standing || !it.coedges.all { use -> into(use.edge) }) }
             val walls = outer.coedges.associate { it.edge to wallOf.getValue(it.edge) }
             // A piece of its own plane meeting it at a corner is one face with it to whoever picks it.
             if (pieced) notOneFace(moved.name, FailureKind.UNSUPPORTED_GEOMETRY)
@@ -212,9 +214,20 @@ internal object SweptVolumes {
             }
         }
 
+        /**
+         * The holes in the face that run round a step it goes past, a counterbore's floor it is pushed below or a boss's
+         * top it is pulled above: the step stands as it was, its walls run on to the face.
+         */
+        private val standing: Set<Loop> by lazy {
+            val plane = moved.surface as Plane
+            val to = plane.copy(frame = plane.frame.copy(origin = plane.frame.origin + shift))
+            StepsPassed.of(body, users, { if (it === moved) to else it.surface }, { it !== moved }, tolerance)
+                .filter { it.stands }.mapTo(LinkedHashSet()) { it.rim }
+        }
+
         /** [volume] less the volume each of [holes] sweeps, laid on its own walls. */
         private fun withHoles(volume: Swept, holes: List<Loop>): Swept = holes.foldIndexed(volume) { index, made, hole ->
-            val by = if (hole.coedges.all { into(it.edge) }) reach(hole) else distance
+            val by = if (hole !in standing && hole.coedges.all { into(it.edge) }) reach(hole) else distance
             if (by == 0.0) return@foldIndexed made
             made.copy(body = Booleans.subtract(made.body, laid(hole.reversed(), "$HOLE$index", by).body, tolerance).orFail())
         }
@@ -291,7 +304,7 @@ internal object SweptVolumes {
 
         /**
          * The layer of the body the face passes through pushed in, where it is the body's whole [front]: a block across
-         * the body's box. Null where it is not.
+         * the body's box, less the steps in the face that stand. Null where it is not.
          */
         val layer: Swept? by lazy {
             if (!front()) return@lazy null
@@ -307,7 +320,7 @@ internal object SweptVolumes {
                 OUTER,
                 tolerance,
             )
-            Swept(block.orFail(), FaceName("$OUTER.bottom"))
+            withHoles(Swept(block.orFail(), FaceName("$OUTER.bottom")), moved.loops.filter { it in standing })
         }
 
         /** The prism [loop] of the face sweeps straight along the move, its sides named after [name]. */

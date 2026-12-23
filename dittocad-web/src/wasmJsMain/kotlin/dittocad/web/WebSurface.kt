@@ -2,6 +2,9 @@ package dittocad.web
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Rect
@@ -62,7 +65,7 @@ internal fun hasWebGpu(): Boolean = js("navigator.gpu != null")
  * The model shown on a canvas of its own under the page's interface: kool draws it there on WebGPU,
  * one frame for each change of what is shown, at the browser's next animation frame, and the browser presents it. The
  * interface's canvas is cleared where the viewport is, so the model shows through and what the viewport draws lies
- * over it.
+ * over it. Where the browser has WebGPU and no graphics to run it on, the viewport says so and what to do instead.
  */
 internal class WebSurface : ModelSurface {
     private val scope = MainScope()
@@ -79,6 +82,10 @@ internal class WebSurface : ModelSurface {
     }
     private var context: WasmContext? = null
     private var view: ModelView? = null
+
+    /** Whether the GPU could not be started: nothing is drawn from then on, until the page is loaded again. */
+    private var unusable by mutableStateOf(false)
+    override val draws: Boolean get() = !unusable
     override val frameRate = FrameRate(PATH)
 
     /** The frame asked for last, and what the frame presented last was drawn for. */
@@ -125,7 +132,7 @@ internal class WebSurface : ModelSurface {
         window.requestAnimationFrame { time ->
             scope.launch {
                 try {
-                    val made = context ?: start()
+                    val made = context ?: start() ?: return@launch
                     warmUpFrames().forEach { frame ->
                         checkNotNull(view).show(frame)
                         made.renderOnce(time)
@@ -148,7 +155,7 @@ internal class WebSurface : ModelSurface {
 
     /** Asks for an animation frame to present the latest frame at, unless one is asked for or a frame is being drawn. */
     private fun schedule() {
-        if (scheduled || drawing) return
+        if (scheduled || drawing || unusable) return
         scheduled = true
         window.requestAnimationFrame { time ->
             scheduled = false
@@ -168,7 +175,7 @@ internal class WebSurface : ModelSurface {
     private suspend fun present(time: Double) {
         val frame = latest ?: return
         val began = window.performance.now()
-        val made = context ?: start()
+        val made = context ?: start() ?: return
         if (frame.owner !== owner) {
             // Another view's model is on the canvas: it is cleared at once, before this one's is made ready (report 387).
             owner = frame.owner
@@ -223,7 +230,15 @@ internal class WebSurface : ModelSurface {
         }
     }
 
-    private suspend fun start(): WasmContext {
+    /** The GPU started on the canvas; null where it could not be, which the viewport then says ([unusable]). */
+    private suspend fun start(): WasmContext? = runCatching { startContext() }
+        .onFailure { failed ->
+            println("The model cannot be drawn: $failed")
+            unusable = true
+            canvas.remove()
+        }.getOrNull()
+
+    private suspend fun startContext(): WasmContext {
         attach()
         val made = createContext(
             KoolConfigWasm(
@@ -244,6 +259,7 @@ internal class WebSurface : ModelSurface {
 
     /** Puts the canvas where the viewport is: [bounds] in the interface's pixels, [density] of them to a CSS pixel. */
     private fun place(bounds: Rect, density: Float) {
+        if (unusable) return
         attach()
         val (width, height) = (bounds.width / density).roundToInt().coerceAtLeast(1) to
             (bounds.height / density).roundToInt().coerceAtLeast(1)
@@ -261,6 +277,7 @@ internal class WebSurface : ModelSurface {
 
     @Composable
     override fun Host(modifier: Modifier) {
+        if (unusable) return NotDrawn(NO_GRAPHICS_TITLE, NO_GRAPHICS_HELP, modifier)
         val density = LocalDensity.current.density
         Box(
             modifier

@@ -770,7 +770,10 @@ Already built, each held by its test:
   in the inspector: with it on, a click on an edge picks every edge it runs on into smoothly with it, and the pointer
   over the edge lights that whole run first. It acts only on
   that click: switching it changes nothing already picked, and it is no edit, so undo and redo pass it by
-  (TangentPickTest, owner 2026-11-20);
+  (TangentPickTest, owner 2026-11-20). An edge a file holds in pieces, as a nut's where its round top touches a flat, is
+  picked the same way in the fillet and the chamfer tool: with the switch on, a click on one piece lights and picks the
+  others too; with it off, that piece alone. The blend names the pieces picked, and those alone are blended
+  (SplitEdgePickTest, owner 2026-12-23);
   edges picked that make a whole chain are kept as that chain, found again on what the features before the blend
   leave, so moving a feature above or below the blend, editing it or putting one in makes what picking the chain then
   would: a corner round dragged above a fillet of a loop adds its edge to the loop (report 642, ChainReorderTest,
@@ -1189,6 +1192,9 @@ The cut follows it (CutToolTest); the move tool follows it, with its handles as 
 10. **No fault reaches the user bare** (regression case 593: a raw "Error" dialog after an ordinary drag). Whatever nothing
    else caught, on any thread, is logged whole, takes back what was under way (a drag, an open tool), and the tab's
    notice says what failed and where (`Workspace.caught`, FaultsTest).
+   A viewport that cannot draw the model says why in its middle and what to do about it, never blank and with no
+   progress shown over it: a browser without WebGPU, or with no graphics it can use (`ModelSurface.draws`,
+   WorkBeforeFirstPictureTest, StartCheck).
 11. **Nothing is a state a tool passes through** (owner, 2026-11-20). Every size a tool sets starts at 0 (an
    extrusion's distance, a plane's offset), and 0 is no failure: it makes and changes nothing until dragged or typed.
    So does any edit whose right answer is the part as it is: a fillet or chamfer of an edge with no corner, a shell whose
@@ -1199,7 +1205,8 @@ The cut follows it (CutToolTest); the move tool follows it, with its handles as 
    unsaved, no element. So for a value set to what it is, a drag or a live value that comes back, a tool applied with all
    as it was, and an operation applied as it is made that changes nothing, which is not made, the heads-up saying so
    ("Nothing to change: no fillet made"). One whose size a parameter or a link sets is made, as it acts once that changes.
-   So is a cutter with a size that meets nothing yet: it is a shape to see and move.
+   So is a shape with a size, added wholly inside a volume or cutting where nothing is: it is a shape to see and move,
+   and the heads-up says so ("The cut changes nothing right now").
    A tool cancelled gives back what there was to redo.
    Nothing picked is no failure either: a Ctrl or Shift
    click takes out a tool's last pick as any other (a fillet's or chamfer's last edge), and the tool stays open. Every tool that works on picked geometry shows how many are

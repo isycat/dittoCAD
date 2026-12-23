@@ -20,25 +20,38 @@ internal const val NO_WEBGPU_HELP =
     "Current versions of Chrome, Edge, Firefox and Safari have it. In an older Chrome or Edge it can be turned on at " +
         "chrome://flags/#enable-unsafe-webgpu, and in Firefox with dom.webgpu.enabled in about:config."
 
+/** What a browser that has WebGPU and gives it no graphics to run on is told, and what brings them back. */
+internal const val NO_GRAPHICS_TITLE = "This browser can't use the graphics of this computer, which dittoCAD draws the model with."
+internal const val NO_GRAPHICS_HELP =
+    "In Chrome or Edge, turn on \"Use graphics acceleration when available\" under System in Settings; in Firefox, " +
+        "hardware acceleration under Performance in Settings. Then restart the browser. If it is on already, update the " +
+        "graphics driver; in Chrome and Edge, chrome://gpu shows what the browser found."
+
 /**
  * The model's place in a browser without WebGPU: nothing is drawn, and the viewport says why and what to do, rather
  * than staying blank. The rest of the interface works as it does anywhere.
  */
 internal class NoWebGpu : ModelSurface {
+    override val draws: Boolean get() = false
+
     override fun draw(canvas: org.jetbrains.skia.Canvas, frame: ModelFrame, ready: () -> Unit) = Unit
 
     @Composable
-    override fun Host(modifier: Modifier) {
-        Box(modifier, contentAlignment = Alignment.Center) {
-            Column(Modifier.widthIn(max = 460.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
-                Text(NO_WEBGPU_TITLE, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
-                Text(
-                    NO_WEBGPU_HELP,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-            }
+    override fun Host(modifier: Modifier) = NotDrawn(NO_WEBGPU_TITLE, NO_WEBGPU_HELP, modifier)
+}
+
+/** Why no model is drawn, [title], and what to do about it, [help], in the middle of the viewport. */
+@Composable
+internal fun NotDrawn(title: String, help: String, modifier: Modifier) {
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Column(Modifier.widthIn(max = 460.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
+            Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+            Text(
+                help,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
         }
     }
 }
