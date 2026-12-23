@@ -1764,7 +1764,12 @@ internal class Chart(
                 is Ruled -> ruled(face, surface, rims)
                 // A pipe bends round its balls as they do, and along its spine as the spine does on the side it turns towards.
                 is Pipe -> {
-                    val speed = face.edges.maxOf { edge -> edge.curve.derivative((edge.start + edge.end) / 2).length }
+                    // How fast the spine runs where the face's edges lie: an edge across the pipe runs at its own
+                    // parameter's rate, a circle's as its radius, and a chart drawn by that was that many times too
+                    // long along a wide ball's pipe, its triangles as many times too narrow.
+                    val speed = face.edges.maxOf { edge ->
+                        surface.spine.derivative(surface.spine.parameter(edge.curve.point((edge.start + edge.end) / 2))).length
+                    }
                     val radii = if (!surface.varies) listOf(surface.radius) else widthsAlong(face, surface)
                     val spineBend = surface.spine.curvatureBound()
                     val along = if (spineBend * radii.max() < 1.0) spineBend / (1.0 - spineBend * radii.max()) else Double.POSITIVE_INFINITY

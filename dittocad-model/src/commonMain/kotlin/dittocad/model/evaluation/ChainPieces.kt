@@ -5,6 +5,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.over
 import dittocad.model.document.BlendFeature
@@ -16,7 +17,13 @@ internal class BlendPiece(val face: FaceName, val sides: Pair<Set<FaceName>, Set
     fun lies(a: FaceName, b: FaceName): Boolean = (a in sides.first && b in sides.second) || (b in sides.first && a in sides.second)
 
     fun lies(edge: EdgeReference): Boolean = lies(FaceName(edge.first.value), FaceName(edge.second.value))
+
+    /** A point inside this fillet's face on [body], as an edge says which of several it means ([EdgeReference.near]). */
+    fun pointOn(body: Body): List<Double>? = body.faceCalled(face)?.interiorPoints()?.firstOrNull()?.let { listOf(it.x, it.y, it.z) }
 }
+
+/** Every face on the one side of these with every face on the other. */
+internal fun Pair<Set<FaceName>, Set<FaceName>>.pairs(): List<Pair<FaceName, FaceName>> = first.flatMap { a -> second.map { b -> a to b } }
 
 /** A [blend] of [body] and the fillets it is a chain of, read where a row asks for some of them alone. */
 internal class ChainPieces(val blend: HeldBlend, private val body: Body, read: () -> List<BlendPiece>) {
@@ -51,7 +58,7 @@ internal class ChainPieces(val blend: HeldBlend, private val body: Body, read: (
             return blend
         }
         if (own.isEmpty()) return null
-        val balls = if (sharing.first() == row) blend.faces - pieces.mapTo(HashSet()) { it.face } else emptySet()
+        val balls = if (sharing.first() == row) blend.faces - pieces.mapTo(LinkedHashSet()) { it.face } else emptySet()
         val sides = own.flatMapTo(LinkedHashSet()) { it.sides.first } to own.flatMapTo(LinkedHashSet()) { it.sides.second }
         return HeldBlend(own.mapTo(LinkedHashSet()) { it.face } + balls, blend.size, blend.second, sides, apart = true)
     }

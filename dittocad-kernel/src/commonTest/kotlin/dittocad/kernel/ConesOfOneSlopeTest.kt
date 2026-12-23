@@ -60,6 +60,20 @@ class ConesOfOneSlopeTest {
         assertOnBoth(met, other, listOf(WIDE, 2 * WIDE))
     }
 
+    /**
+     * A cone about the opposite axis that opens towards the first, one line of each the same between their two
+     * apexes, as a rim's chamfer runs smoothly into a notch's: they touch along it.
+     */
+    @Test
+    fun conesOpeningTowardsEachOtherTouchBetweenTheirApexes() {
+        val other = Cone(Frame(Vec3(WIDE + NARROW, 0.0, 0.0), Vec3.X, -Vec3.Y), NARROW, SLOPE)
+        val met = met(other)
+        assertEquals(1, met.curves.size, "the line the cones touch along:")
+        assertEquals(met.curves, met.touching, "the cones touch there")
+        // From the first cone's apex, the second's lies further than WIDE along the line.
+        assertOnBoth(met, other, listOf(WIDE / 2, WIDE))
+    }
+
     private companion object {
         const val WIDE = 10.0
         const val NARROW = 3.0

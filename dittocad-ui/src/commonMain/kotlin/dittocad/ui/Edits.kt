@@ -56,6 +56,7 @@ import dittocad.model.evaluation.levelFor
 import dittocad.model.evaluation.made
 import dittocad.model.evaluation.pressingOrPulling
 import dittocad.model.evaluation.removing
+import dittocad.model.evaluation.withRunSized
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
 import dittocad.viewport.InPart
@@ -180,6 +181,7 @@ private fun Session.withChange(part: Part, feature: FeatureId?, target: Target, 
         current.copy(definition = code.copy(source = written ?: code.source))
     }
     is Target.Of -> withChange(part, target.feature, target.inner, expression)
+    is Target.Run -> part.withRunSized(target.run, expression).first
     else -> part.updating(checkNotNull(feature)) { current -> current.made(current.definition.withNumber(target, expression)) }
 }
 
@@ -245,7 +247,7 @@ internal fun FeatureDefinition.withNumber(target: Target, expression: String): F
             blend.copy(forks = blend.forks.map { if (it.at == target.at) it.copy(size = expression) else it })
         } ?: this
         is Target.Along, is Target.Spin, is Target.Location, is Target.Rotation, is Target.Grow, is Target.FaceSpin,
-        is Target.Parameter, is Target.Control, is Target.Of, is Target.FaceMove,
+        is Target.Parameter, is Target.Control, is Target.Of, is Target.FaceMove, is Target.Run,
         -> this
     }
 }

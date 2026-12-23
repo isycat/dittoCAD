@@ -9,6 +9,8 @@ import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Sphere
+import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
@@ -21,6 +23,8 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
+import kotlin.math.PI
+import kotlin.math.abs
 
 /**
  * A flat face drafted to a plane where the surfaces beside it, carried on whole, do not close the piece off between
@@ -29,12 +33,19 @@ import dittocad.kernel.topology.locate
  * itself ends the piece there. Those sides are put together as the outline itself is ([OutlineFormula]): both where it
  * turns outward, either where it turns inward, and a hole in the face the other way about.
  */
-internal class DraftOutline(private val body: Body, private val face: Face, private val tolerance: Tolerance) {
+internal class DraftOutline(
+    private val body: Body,
+    private val face: Face,
+    private val tolerance: Tolerance,
+    private val near: Boolean = false,
+) {
     private val own = face.surface as Plane
     private val out = face.normalAt(face.edges.first().midpoint)
     private val across = out cross own.frame.x
-    private val margin = face.bounds.size.length
-    private val about = grown(body.bounds, margin)
+
+    // How far the tool solids reach past the face, and the box they fill: set by the plane the face is drafted to.
+    private var margin = 0.0
+    private var about = face.bounds
     private val name = "${face.name.value}.draft"
 
     /** Where a piece may lie: anywhere, nowhere, or within a solid. */
@@ -51,11 +62,23 @@ internal class DraftOutline(private val body: Body, private val face: Face, priv
 
     private fun notMade(): Nothing = throw NotMade()
 
-    /** [body] cut and filled along [flat], the plane the face is drafted to, the body behind it where [forward]; null where it is not made. */
-    fun across(flat: Plane, forward: Boolean): Body? = try {
-        if (!face.loops.all { loop -> loop.coedges.all(::carriedOn) && roundsApart(loop) }) throw NotMade()
+    /**
+     * [body] cut and filled along [flat], the plane the face is drafted to, the body behind it where [forward]; null
+     * where it is not made. The tool solids reach about the whole body; where those do not close the piece, ones that
+     * stand no higher than the change itself are tried.
+     */
+    fun across(flat: Plane, forward: Boolean): Body? =
+        made(flat, forward) ?: if (near) null else DraftOutline(body, face, tolerance, near = true).made(flat, forward)
+
+    private fun made(flat: Plane, forward: Boolean): Body? = try {
+        if (!face.loops.all { loop -> loop.coedges.all(::carriedOn) }) throw NotMade()
         val way = if (forward) 1.0 else -1.0
         val marks = face.edges.flatMap { listOf(it.startVertex.position, it.midpoint) } + face.interiorPoints()
+        val reach = marks.maxOf { abs(flat.signedDistance(it)) }
+        // A piece stands no higher than the planes stand apart over the face, taken as far about the face as that height.
+        margin = if (near) grown(face.bounds, reach).corners().maxOf { abs(flat.signedDistance(it)) } else face.bounds.size.length
+        if (margin <= tolerance.linear) throw NotMade()
+        about = grown(if (near) face.bounds else body.bounds, margin)
         val before = marks.filter { flat.signedDistance(it) * way > tolerance.linear }
         val behind = marks.filter { flat.signedDistance(it) * way < -tolerance.linear }
         val cut = if (before.isEmpty()) body else cutAway(flat, forward, before)
@@ -68,7 +91,8 @@ internal class DraftOutline(private val body: Body, private val face: Face, priv
     private fun cutAway(flat: Plane, forward: Boolean, at: List<Vec3>): Body? {
         val beyond = body.within(flat, forward)?.within(own, !face.forward) ?: return null
         val piece = beyond.within(region) ?: return null
-        val lumps = lumpsAt(piece, at) ?: return null
+        // A piece that runs out to the edge of the tool solids was cut short by them.
+        val lumps = lumpsAt(piece, at)?.takeIf { lumps -> lumps.all { about.holds(it.bounds) } } ?: return null
         return lumps.fold(body as Body?) { left, lump -> left?.let { Booleans.subtract(it, lump, tolerance).orNull() } }
     }
 
@@ -90,7 +114,8 @@ internal class DraftOutline(private val body: Body, private val face: Face, priv
 
     /** Where a piece may lie: within every loop's region. */
     private val region: Region by lazy {
-        val all = paired(face.loops.map(::regionOf), ::both)
+        // Each loop's rounds are put on and taken off within that loop: a round of the outer edge covers no hole again.
+        val all = paired(face.loops.map { loop -> listOf(bulges, bites).forEach { it.clear() }.let { rounded(regionOf(loop)) } }, ::both)
         if (all is Region.Within && face.interiorPoints().any { all.solid.locate(it, tolerance) == Containment.OUTSIDE }) throw NotMade()
         all
     }
@@ -99,13 +124,10 @@ internal class DraftOutline(private val body: Body, private val face: Face, priv
         val points = ArrayList<Vec2>()
         val edgeOf = ArrayList<Int>()
         loop.coedges.forEachIndexed { index, use ->
-            val (from, to) = if (use.forward) use.edge.start to use.edge.end else use.edge.end to use.edge.start
-            // A straight edge is one stretch; a curved one is two, through its middle.
-            val at = if (use.edge.curve is Line) listOf(from) else listOf(from, (from + to) / 2)
-            at.forEach {
-                points += flat(use.edge.curve.point(it))
-                edgeOf += index
-            }
+            val from = if (use.forward) use.edge.start else use.edge.end
+            // Each edge is one stretch: an arc counts as its chord, what lies between the two put on or taken off after.
+            points += flat(use.edge.curve.point(from))
+            edgeOf += index
         }
         val sides = loop.coedges.map(::sideOf)
         // Walked with the face on its left, a hole runs the other way about: its formula is that of the hole, turned.
@@ -175,9 +197,17 @@ internal class DraftOutline(private val body: Body, private val face: Face, priv
         val forward = beside.forward == rises
         return when (val surface = beside.surface) {
             is Plane -> flatSides.getOrPut(surface to forward) { Region.Within(half(surface, forward)) }
-            // A round face is carried on only from an arc about its own axis: cut on a slant, its edge is no such arc.
-            is Cylinder -> if (edge.curve is Circle) round(Cone(surface.frame, surface.radius, 0.0), forward, use) else notMade()
-            is Cone -> if (edge.curve is Circle) round(surface, forward, use) else notMade()
+            // A round face is carried on from an arc about its own axis or from a line of its own: cut on a slant, its edge is neither.
+            is Cylinder -> round(Round(surface, edge.curve is Line) { surface.frame.z }, forward, use)
+            is Cone -> round(
+                Round(surface, edge.curve is Line) {
+                    surface.frame.origin - surface.frame.z * (surface.radius / surface.slope) -
+                        it
+                },
+                forward,
+                use,
+            )
+            is Sphere -> round(Round(surface, false) { out }, forward, use)
             else -> notMade()
         }
     }
@@ -190,47 +220,81 @@ internal class DraftOutline(private val body: Body, private val face: Face, priv
         return when {
             smooth -> edge.curve is Line
             beside.surface is Plane -> true
-            else -> (beside.surface is Cylinder || beside.surface is Cone) && edge.curve is Circle
-        }
-    }
-
-    /**
-     * Whether no two round faces beside [loop] run smoothly into each other. Carried on, two such touch along a line
-     * and cross nowhere, and solids that end on both are not yet joined there.
-     */
-    private fun roundsApart(loop: Loop): Boolean {
-        val round = { use: Coedge -> body.facesOn(use.edge).any { it !== face && it.surface !is Plane } }
-        val way = { use: Coedge, atEnd: Boolean ->
-            val edge = use.edge
-            edge.curve.derivative(if (atEnd == use.forward) edge.end else edge.start).normalized() * (if (use.forward) 1.0 else -1.0)
-        }
-        return loop.coedges.size == 1 || (loop.coedges + loop.coedges.first()).zipWithNext().none { (before, after) ->
-            round(before) && round(after) && (way(before, true) cross way(after, false)).length <= SMOOTH_NORMALS
+            beside.surface is Cylinder || beside.surface is Cone -> edge.curve is Circle || edge.curve is Line
+            else -> beside.surface is Sphere && edge.curve is Circle
         }
     }
 
     private val flatSides = LinkedHashMap<Pair<Plane, Boolean>, Region>()
 
-    private val roundSolids = LinkedHashMap<Cone, Body>()
+    private val roundSolids = LinkedHashMap<Surface, Body>()
 
     /**
-     * Outside [cone] where [forward], inside it where not, as far as the arc of it that is [use]'s edge bounds the
-     * face: an arc that bulges out of the face bounds it only beyond its chord, one that bites into it only before.
+     * A round face beside the face: its [surface], [whole] where the face meets it along one of its own lines, so that
+     * all of it bounds the piece, and [along], the way from a point of an arc's end that the chord's plane runs: along
+     * a cylinder's axis, towards a cone's apex, square to the face for a sphere.
      */
-    private fun round(cone: Cone, forward: Boolean, use: Coedge): Region {
-        val inside = roundSolids.getOrPut(cone) { coneSolid(cone, about, margin(), name, tolerance) ?: throw NotMade() }
+    private class Round(val surface: Surface, val whole: Boolean, val along: (Vec3) -> Vec3)
+
+    /**
+     * The side of the round face [beside], carried on from [use]'s edge, the piece keeps to: outside it where
+     * [forward], inside it where not. An arc with two ends counts as its chord, the plane through those ends that runs
+     * as the round's own lines do, and what of the round lies beyond the chord is put on ([bulges]), or what lies
+     * before it taken off ([bites]), once the chords have closed the piece: two rounds that run smoothly into each
+     * other then meet only along the line both chords end on.
+     */
+    private fun round(beside: Round, forward: Boolean, use: Coedge): Region {
+        val inside = roundSolids.getOrPut(beside.surface) { solidIn(beside.surface) ?: throw NotMade() }
         val (from, to) = use.edge.startVertex.position to use.edge.endVertex.position
-        val chord = (to - from).takeIf { it.length > tolerance.linear }?.let { it.normalized() * (if (use.forward) 1.0 else -1.0) }
-        // The chord's plane lies along the cone's own axis, as the arc's ends do carried on, where that is not along the chord.
-        val beforeChord = chord?.let { way ->
-            val across = (cone.frame.z cross way).takeIf { it.length > SMOOTH_NORMALS }?.normalized() ?: (out cross way)
-            val left = if ((across dot (out cross way)) < 0.0) -across else across
-            half(Plane(Frame.fromZ(from, left, way)), true)
+        val way = (to - from).takeIf { !beside.whole && it.length > tolerance.linear }?.let {
+            it.normalized() *
+                (if (use.forward) 1.0 else -1.0)
         }
-        if (!forward) return beforeChord?.let { solidOr(Booleans.union(inside, it, tolerance).orNull()) } ?: Region.Within(inside)
-        // All there is about the body, from a plane behind all of it.
-        val all = beforeChord ?: half(Plane(Frame.fromZ(own.frame.origin - out * (about.size.length + margin), out)), true)
-        return solidOr(Booleans.subtract(all, inside, tolerance).orNull())
+        if (way == null) {
+            // A whole round has no chord: all there is about the body, from a plane behind all of it, less the round.
+            val all = half(Plane(Frame.fromZ(own.frame.origin - out * (about.size.length + margin), out)), true)
+            return if (forward) solidOr(Booleans.subtract(all, inside, tolerance).orNull()) else Region.Within(inside)
+        }
+        val across = (beside.along(from) cross way).takeIf { it.length > SMOOTH_NORMALS }?.normalized() ?: (out cross way)
+        val chord = Plane(Frame.fromZ(from, if ((across dot (out cross way)) < 0.0) -across else across, way))
+        val between = Booleans.intersect(inside, half(chord, forward), tolerance).orNull()?.takeIf { it.faces.isNotEmpty() }
+        if (between != null) (if (forward) bites else bulges) += between
+        return Region.Within(half(chord, true))
+    }
+
+    /** The solid [surface] holds, as far as the body reaches. */
+    private fun solidIn(surface: Surface): Body? = when (surface) {
+        is Cylinder -> coneSolid(Cone(surface.frame, surface.radius, 0.0), about, margin(), name, tolerance)
+        is Cone -> coneSolid(surface, about, margin(), name, tolerance)
+        is Sphere -> {
+            val (low, high) = Vec2(0.0, -surface.radius) to Vec2(0.0, surface.radius)
+            val half = ProfileLoop.Path(low, listOf(Segment.ArcTo(high, Vec2(0.0, 0.0), true), Segment.LineTo(low)))
+            val frame = Frame(surface.frame.origin, surface.frame.x, surface.frame.z)
+            Solids.revolve(Profile(half), frame, Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0)), 2.0 * PI, name, tolerance).orNull()
+        }
+        else -> null
+    }
+
+    private val bulges = ArrayList<Body>()
+
+    private val bites = ArrayList<Body>()
+
+    /** [region] with the [bulges] put on and the [bites] taken off. */
+    private fun rounded(region: Region): Region {
+        val full = bulges.fold(region) { all, bulge ->
+            when (all) {
+                is Region.Anywhere -> all
+                is Region.Nowhere -> Region.Within(bulge)
+                is Region.Within -> solidOr(Booleans.union(all.solid, bulge, tolerance).orNull())
+            }
+        }
+        return bites.fold(full) { all, bite ->
+            when (all) {
+                is Region.Anywhere -> notMade()
+                is Region.Nowhere -> all
+                is Region.Within -> solidOr(Booleans.subtract(all.solid, bite, tolerance).orNull())
+            }
+        }
     }
 
     // No two tool solids end on the same far faces: each reaches a little further than the last.
@@ -242,6 +306,9 @@ internal class DraftOutline(private val body: Body, private val face: Face, priv
 
     private fun half(plane: Plane, forward: Boolean): Body =
         halfSpaceBox(plane, forward, about to margin(), name, tolerance) ?: throw NotMade()
+
+    private fun Aabb.corners(): List<Vec3> =
+        listOf(min.x, max.x).flatMap { x -> listOf(min.y, max.y).flatMap { y -> listOf(min.z, max.z).map { z -> Vec3(x, y, z) } } }
 
     private fun Aabb.holds(other: Aabb): Boolean = listOf(other.min - min, max - other.max).all { minOf(it.x, it.y, it.z) >= 0.0 }
 

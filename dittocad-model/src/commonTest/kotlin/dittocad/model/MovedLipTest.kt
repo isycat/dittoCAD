@@ -3,6 +3,7 @@ package dittocad.model
 import dittocad.exchange.step.StepExport
 import dittocad.exchange.step.StepSolid
 import dittocad.kernel.blend.Blends
+import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.construct.Profile
@@ -16,6 +17,7 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BlendFeature
@@ -164,5 +166,33 @@ class MovedLipTest {
         cylinders.forEach { assertEquals(resizedBall.radius, it.radius, fit) }
         val expected = Blends.fillet(stock, meeting, resizedBall.radius, "check").orThrow()
         assertEquals(MassProperties.of(expected).volume, MassProperties.of(made).volume, 1e-4)
+    }
+
+    /** A box with its upright edge rounded at [size], a slot cut through the round parting it in two. */
+    private fun slotted(size: Double): Body {
+        val stock = Solids.extrude(Profile.rectangle(20.0, 20.0), Frame.WORLD, 30.0, "box").orThrow()
+        val upright = stock.edges.single { it.midpoint.x > 1.0 && it.midpoint.y > 1.0 && abs(it.midpoint.z - 15.0) < fit }
+        val level = Frame(Vec3(0.0, 0.0, 12.0), Frame.WORLD.x, Frame.WORLD.y)
+        val slot = Solids.extrude(Profile.rectangle(20.0, 20.0, Vec2(12.0, 12.0)), level, 6.0, "slot").orThrow()
+        return Booleans.subtract(Blends.fillet(stock, listOf(upright), size, "round").orThrow(), slot).orThrow()
+    }
+
+    @Test
+    fun bothPiecesOfAPartedFilletFollowTheMoveOfOne() {
+        val step = StepExport.write("slotted", listOf(StepSolid("slotted", slotted(2.0))), "")
+        val opened = StepDocuments.read(step, "slotted.step", asDocument = false).document.parts.single()
+        assertEquals(2, opened.features.count { it.definition is BlendFeature })
+        val body = Evaluator().evaluate(opened).bodies.values.single().laidOut()
+        body.faces.filter { it.surface is Cylinder }.map { it.name }.also { assertEquals(2, it.size) }.forEach { pick ->
+            val moved = opened.pressingOrPulling(pick, "${(2.0 - 3.0) * (sqrt(2.0) - 1.0)} mm").first
+            val after = Evaluator().evaluate(moved)
+            assertTrue(after.problems.isEmpty(), "${after.problems}")
+            val made = after.bodies.values.single().laidOut()
+            assertTrue(BodyCheck.findings(made).isEmpty())
+            val rounds = made.faces.mapNotNull { it.surface as? Cylinder }
+            assertEquals(2, rounds.size)
+            rounds.forEach { assertEquals(3.0, it.radius, fit) }
+            assertEquals(MassProperties.of(slotted(3.0)).volume, MassProperties.of(made).volume, 1e-6)
+        }
     }
 }

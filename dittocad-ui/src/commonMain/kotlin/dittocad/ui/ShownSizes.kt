@@ -8,6 +8,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.Feature
+import dittocad.model.evaluation.heldBy
 import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.planeReadBy
 import dittocad.viewport.Annotation
@@ -86,6 +87,7 @@ private fun sizesListed(
                 session.evaluation.frameOf(made.element),
                 session.ownMotionOf(made.id)?.carry,
                 session.evaluation.planeReadBy(session.part, made.id),
+                session.evaluation.heldBy(made.id),
             )
         } ?: unturned(emptyList())
     }

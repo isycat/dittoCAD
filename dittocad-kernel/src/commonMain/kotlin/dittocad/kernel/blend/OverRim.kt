@@ -45,7 +45,15 @@ import kotlin.math.sqrt
  * floor and passes through the rim, its centre its radius from each, and the wall under it is gone. Its contact on the
  * wall's side is the rim itself; its surface runs from its contact on the floor to the rim, where it meets the face beyond at an angle.
  */
-internal class OverRoll(val edge: Edge, uses: List<Pair<Face, Coedge>>, over: Over, val size: Double, private val tolerance: Tolerance) {
+internal class OverRoll(
+    val edge: Edge,
+    uses: List<Pair<Face, Coedge>>,
+    over: Over,
+    val size: Double,
+    private val tolerance: Tolerance,
+    /** How far past the rim's ends, along it, a path fitted to it is worked out on the rim's curve run on, not carried on from its ends. */
+    private val past: Double = 0.0,
+) {
     val floor: Face = over.floor
     val wall: Face = over.wall
     val rim: Edge = over.rim
@@ -109,13 +117,21 @@ internal class OverRoll(val edge: Edge, uses: List<Pair<Face, Coedge>>, over: Ov
     }
 
     /**
+     * The rim's parameter as far past its [end], the [way] it runs on there, as a path fitted to it is worked out
+     * ([past]): as far as a ball still [rolls] there, halving the way while none does.
+     */
+    private fun pastEnd(end: Double, way: Double, rolls: (Double) -> Boolean): Double {
+        val speed = rim.curve.derivative(end).length
+        return generateSequence(way * past / speed) { it / 2 }.takeWhile { abs(it) * speed > tolerance.linear }
+            .firstOrNull { rolls(end + it) }?.let { end + it } ?: end
+    }
+
+    /**
      * The centre path along [rim] when surface intersection cannot trace it: at each rim parameter `t`, the ball centre
      * in the rim's normal plane at distance [size] from the rim and on [offset], found by Newton's steps from the tangent
      * plane guess ([centreThrough]), with its exact derivative along `v × n` where `v = c - q` and `n` is [offset]'s normal.
      */
     private fun fittedPath(): Curve? = outcomeOf {
-        val low = minOf(rim.start, rim.end)
-        val high = maxOf(rim.start, rim.end)
         val stateAt = { t: Double ->
             val q = rim.curve.point(t)
             val dc = rim.curve.derivative(t)
@@ -141,6 +157,8 @@ internal class OverRoll(val edge: Edge, uses: List<Pair<Face, Coedge>>, over: Ov
             val scale = speed * (1.0 - (v dot rim.curve.curvature(t))) / rate
             c to (dir * scale)
         }
+        val rolls = { t: Double -> outcomeOf { stateAt(t) }.orNull() != null }
+        val (low, high) = pastEnd(minOf(rim.start, rim.end), -1.0, rolls) to pastEnd(maxOf(rim.start, rim.end), 1.0, rolls)
         val spline = hermiteThrough({ stateAt(it).first }, { stateAt(it).second }, low, high, tolerance.linear)
         val (s0, v0) = stateAt(low)
         val (s1, v1) = stateAt(high)

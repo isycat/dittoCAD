@@ -150,8 +150,14 @@ internal fun separatePinchedVertices(faces: List<Face>, at: (Vertex) -> Boolean)
  * is no looser than it need be. A vertex that lies no nearer its edges' ends so is left where it is. The vertices
  * [looser] than the solids cut are set so too, though the tolerance, raised to a file's accuracy, holds them.
  */
-internal fun settled(body: Body, loosened: Map<Vertex, Double>, looser: Set<Vertex>): Pair<Body, Map<Vertex, Double>> =
-    settled(body.faces, body.edges, loosened, looser).let { (faces, loose) -> (if (faces === body.faces) body else Body(faces)) to loose }
+internal fun settled(
+    body: Body,
+    loosened: Map<Vertex, Double>,
+    looser: Set<Vertex>,
+    corners: CornerCuts? = null,
+): Pair<Body, Map<Vertex, Double>> = settled(body.faces, body.edges, loosened, looser, corners).let { (faces, loose) ->
+    (if (faces === body.faces) body else Body(faces)) to loose
+}
 
 /** [settled] of [faces], some of a solid's that hold every face at each of the vertices [loosened] or [looser], and their [edges]. */
 internal fun settled(
@@ -159,6 +165,7 @@ internal fun settled(
     edges: List<Edge>,
     loosened: Map<Vertex, Double>,
     looser: Set<Vertex>,
+    corners: CornerCuts? = null,
 ): Pair<List<Face>, Map<Vertex, Double>> {
     val asked = loosened.keys + looser
     if (asked.isEmpty()) return faces to loosened
@@ -173,7 +180,9 @@ internal fun settled(
     }.toMap()
     if (moved.isEmpty()) return faces to loosened
     val stillLoose = moved.filterKeys { it in loosened }.values
-    return rebuilt(faces, moved.mapValues { it.value.first }) to (loosened - moved.keys + stillLoose)
+    val renamed = moved.mapValues { it.value.first }
+    corners?.renamed(renamed)
+    return rebuilt(faces, renamed) to (loosened - moved.keys + stillLoose)
 }
 
 /** The middle of the smallest ball that holds [points], as nearly as [BALL_STEPS] steps towards the farthest of them bring it. */

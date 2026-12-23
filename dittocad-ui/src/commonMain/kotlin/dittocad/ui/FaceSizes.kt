@@ -20,6 +20,8 @@ import dittocad.kernel.topology.Face
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.evaluation.filletRunOf
+import dittocad.model.evaluation.heldBy
 import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.planeReadBy
 import dittocad.numbers.Notation
@@ -273,9 +275,10 @@ internal fun sameRadius(a: Annotation, b: Annotation.Radius): Boolean {
  * Sets the number [size] stands for, of extrusion [feature], or the literal of code volume [feature]'s script, to
  * [expression], as written: what the box holds is what the number is (owner, 2026-11-24). An expression that reads a
  * parameter follows it; a plain value typed over one that did is the feature's own, the parameter left as it is, and
- * the heads-up place says the number no longer follows it. Dragging the size's handle sets the parameter instead.
+ * the heads-up place says the number no longer follows it. Dragging the size's handle sets the parameter instead. Set
+ * [on] a picked fillet a file made, it is the size of that one's smooth run, not of the others its element holds.
  */
-internal fun Session.setDrivenSize(feature: FeatureId, size: DrivenSize, expression: String) {
+internal fun Session.setDrivenSize(feature: FeatureId, size: DrivenSize, expression: String, on: FaceKey? = null) {
     size.drive?.let { drive ->
         drivenSetting(drive, expression)?.let { setControl(feature, drive.control.id, it) }
         return
@@ -284,6 +287,8 @@ internal fun Session.setDrivenSize(feature: FeatureId, size: DrivenSize, express
     val followed = parseMaths(size.expression).valueOrNull()?.readNames().orEmpty().filter { it in parameters }
     val plain = parseMaths(expression).valueOrNull()?.readNames()?.isEmpty() == true
     if (followed.isNotEmpty() && plain) view.announce("${size.label} no longer follows ${followed.joinToString(" and ")}")
+    val run = on?.takeIf { size.half == null }?.let { evaluation.filletRunOf(it.face) }
+    if (run != null) return dragTo(feature, listOf(Change(Target.Run(run), expression)))
     update(feature) {
         val target = size.half?.let(Target::Half) ?: HandleName.ORIGIN.indexOf(size.label).takeIf { it >= 0 }?.let(Target::Origin)
             ?: Target.Size(SizeField.entries.first { field -> field.label == size.label })
@@ -313,6 +318,7 @@ fun Session.faceSizeFields(face: FaceKey): List<Pair<Annotation, DrivenSize?>> {
             scope = evaluation.frameOf(it.element),
             motion = ownMotionOf(it.id)?.carry,
             plane = evaluation.planeReadBy(part, it.id),
+            held = evaluation.heldBy(it.id),
         )
     }.orEmpty()
     // A curved face's sizes are those of its feature that lie on it: a cylinder's radius and height.

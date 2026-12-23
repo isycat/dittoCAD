@@ -23,12 +23,14 @@ import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.Wanted
 import dittocad.kernel.geometry.beyond
 import dittocad.kernel.geometry.branchNear
 import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.geometry.gradient
 import dittocad.kernel.geometry.intersect
+import dittocad.kernel.geometry.leg
 import dittocad.kernel.geometry.offset
 import dittocad.kernel.geometry.ranOn
 import dittocad.kernel.geometry.wrapped
@@ -179,8 +181,57 @@ internal class RollingBall(
     /** Whether the two faces touch at [end], running on into each other there. */
     private fun vanishes(end: Vertex): Boolean = touchingAt(first, second, end.position, size, tolerance)
 
-    /** The ball's centre where the faces touch at [end]: the radius in from it along their shared normal. */
-    private fun centreAt(end: Vertex): Vec3 = end.position + first.normalAt(end.position) * (if (convex) -size else size)
+    /** The ball's centre where the faces touch at [end]: the radius in from where they do ([touchAt]) along their shared normal. */
+    private fun centreAt(end: Vertex): Vec3 = touchAt(end).let { touch -> touch + first.normalAt(touch) * (if (convex) -size else size) }
+
+    private val touched = LinkedHashMap<Vertex, Vec3>()
+
+    /**
+     * Where the faces touch at [end], a vertex they touch at. A vertex found where two faces cross, at the end where they
+     * come to touch, lies off the point they touch at by as much as the square root of the resolution over how
+     * differently they bend: a micron for a round run into a round of near its size. Their offsets then touch only there,
+     * and the ball's path heading for the vertex would come to that point and find no step on.
+     */
+    private fun touchAt(end: Vertex): Vec3 = touched.getOrPut(end) { touchNear(end.position) }
+
+    /**
+     * The point near [at] where the faces touch, their normals parallel: by Newton's steps over one face, as well posed as
+     * the two bend apart, over the first face or else the second. Where they bend alike, as two faces touching all along
+     * a line do, where the steps do not settle, or where the point found does not lie on both, [at] stands.
+     */
+    private fun touchNear(at: Vec3): Vec3 =
+        touchOver(first.surface, second.surface, at) ?: touchOver(second.surface, first.surface, at) ?: at
+
+    /** The point near [at] where [a] and [b] touch, found by Newton's steps over [a]; null where they do not settle on both. */
+    private fun touchOver(a: Surface, b: Surface, at: Vec3): Vec3? {
+        val onA = { q: Vec3 -> a.point(a.parameters(q)) }
+        val parting = { q: Vec3 -> onA(q).let { on -> a.gradient(on) cross b.gradient(on) } }
+        // A step as far above the resolution surfaces are worked to as below the radius, not the file's fit: the rate is then
+        // read as finely as rounding allows.
+        val probe = sqrt(size * Tolerance.DEFAULT.linear)
+        var p = onA(at)
+        repeat(SETTLING_STEPS) {
+            val across = a.gradient(p).anyPerpendicular().normalized()
+            val (u, v) = across to (a.gradient(p) cross across).normalized()
+            val here = parting(p)
+            // Measured on whichever side moves: a face ending where they touch, as a round at a wall, holds still past its border.
+            val rate = { w: Vec3 ->
+                listOf(parting(p + w * probe) - here, here - parting(p - w * probe)).maxBy { it.length } / probe
+            }
+            val (du, dv) = rate(u) to rate(v)
+            val (uu, uv, vv) = Triple(du dot du, du dot dv, dv dot dv)
+            val det = uu * vv - uv * uv
+            // The rates are read only to within the step over the radius: two that part by no more are as one.
+            if (det <= (uu + vv) * (uu + vv) * probe / size) return null
+            val (x, y) = (-(here dot du) * vv + (here dot dv) * uv) / det to (-(here dot dv) * uu + (here dot du) * uv) / det
+            val step = u * x + v * y
+            p = onA(p + step)
+            if (step.length <= tolerance.linear * SETTLED) {
+                return p.takeIf { abs(b.signedDistance(it)) <= tolerance.linear && it.distanceTo(at) <= size }
+            }
+        }
+        return null
+    }
 
     /**
      * How far the contacts may end from each [vanishing] end: the faces touch there only as closely as their surfaces
@@ -190,7 +241,7 @@ internal class RollingBall(
     val vanishingGaps: Map<Vertex, Double> = vanishing.associateWith { end ->
         val at = end.position
         size * (first.normalAt(at) - second.normalAt(at)).length + abs(first.surface.signedDistance(at)) +
-            abs(second.surface.signedDistance(at))
+            abs(second.surface.signedDistance(at)) + at.distanceTo(touchAt(end))
     }
 
     /**
@@ -445,6 +496,7 @@ internal class RollingBall(
      * or loop back to it; the ball's path ends at the node.
      */
     private fun betweenEnds(branch: Curve): Curve {
+        if (branch is TouchingBranch) return backShort(branch)
         if (branch !is IntersectionCurve || branch.period != null || tangentEnds.isEmpty()) return branch
         val knots = branch.trace.knots
         val at = branch.parameter(nearCentre)
@@ -458,6 +510,26 @@ internal class RollingBall(
         val looped = from in nodes && to in nodes && vanishing.size == 1
         val (start, end) = if (looped) shortOfReturning(branch, at, from, to) else from to to
         return if (start <= knots.first() && end >= knots.last()) branch else branch.between(start, end)
+    }
+
+    /**
+     * The stretch of [branch], one that leaves the edge's one [vanishing] end and comes back round to it, as round an
+     * upright narrowing to nothing inside a round of near its size, that the ball rolls along: from the vanishing end
+     * the way that passes the ball beside the edge, as far as where the loop, past the edge's other end, turns back: a
+     * path that closed on itself would leave each point of the contacts two parameters, and the ball's ends the wrong way
+     * round between them.
+     */
+    private fun backShort(branch: TouchingBranch): Curve {
+        val home = branch.start.touch.point
+        if (vanishing.size != 1 || branch.end?.touch?.point?.let { it.distanceTo(home) <= tolerance.linear } != true) return branch
+        val other = listOf(edge.startVertex, edge.endVertex).single { it !in vanishing }.position
+        return branch.leg({ it.parameter(nearCentre) <= it.span / 2 }) { way ->
+            val at = way.parameter(nearCentre)
+            val steps = listOf(0.0) + way.joins + way.span
+            val far = steps.filter { it > at }.minByOrNull { way.point(it).distanceTo(other) } ?: way.span
+            val turn = steps.filter { it >= far }.maxByOrNull { way.point(it).distanceTo(home) } ?: far
+            turn
+        } ?: branch
     }
 
     /**

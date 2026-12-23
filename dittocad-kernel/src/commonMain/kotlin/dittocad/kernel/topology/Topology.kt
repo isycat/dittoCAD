@@ -432,7 +432,7 @@ internal class FaceWork(internal val face: Face, private val moved: Moved? = nul
     private var tilesKept: List<Face>? = null
 
     @Volatile
-    private var roundKept: Boolean? = null
+    private var roundKept: TubeSpan? = null
 
     @Volatile
     private var straysKept: Map<Edge, Double>? = null
@@ -463,7 +463,7 @@ internal class FaceWork(internal val face: Face, private val moved: Moved? = nul
         listed()
     }
 
-    val roundTheTube: Boolean get() = roundKept ?: goesRoundTheTube(face).also { roundKept = it }
+    val tube: TubeSpan get() = roundKept ?: tubeSpan(face).also { roundKept = it }
 
     val strays: Map<Edge, Double> get() = straysKept ?: (moved?.strays?.invoke() ?: straysOf(face)).also {
         straysKept = it
@@ -715,7 +715,9 @@ class Face internal constructor(
      * Whether the face is worked out of its tiles ([tilesOf]): it is whole ([isWhole]), or goes round its torus's tube
      * and so lies in no one span of the torus's parameters ([goesRoundTheTube]).
      */
-    val tiled: Boolean get() = isWhole || (!isTile && work.roundTheTube)
+    val tiled: Boolean get() = isWhole || (!isTile && work.tube === TubeSpan.Whole)
+
+    internal val tubeCut: TubeSpan.Cut? get() = if (isTile) null else work.tube as? TubeSpan.Cut
 
     /**
      * Whether this face is a tile of another ([tilesOf]): it lies in one span of its surface's parameters by how it was

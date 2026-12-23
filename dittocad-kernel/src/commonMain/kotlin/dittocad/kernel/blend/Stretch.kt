@@ -23,5 +23,12 @@ internal class Stretch(
     /** How far it runs along its curve's parameter; negative where its ends have passed each other. */
     val length: Double get() = end - start
 
+    /**
+     * How far it runs along its curve, as a length: its parameter's run times how fast the curve goes at its middle, so a
+     * file's spline edge whose parameter runs over a thousandth of its length is measured as long as it is. Negative
+     * where its ends have passed each other.
+     */
+    val reach: Double get() = length * curve.derivative((start + end) / 2).length
+
     fun edge(): Edge = made ?: Edge(curve, start, end, from, to)
 }

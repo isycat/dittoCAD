@@ -225,10 +225,14 @@ class TaperedRimsTest {
         )
         val side = Frame(Vec3.ZERO, Vec3.X, Vec3.Z)
         val axis = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
-        for (sweep in listOf(PI, 2 * PI)) {
-            val part = Solids.revolve(Profile(path), side, axis, sweep, "rim").orThrow()
+        val half = Solids.revolve(Profile(path), side, axis, PI, "half").orThrow()
+        val full = Solids.revolve(Profile(path), side, axis, 2 * PI, "rim").orThrow()
+        val slot = box(18.0, 30.0, 4.0, Vec3(-9.0, -15.0, 3.0), "slot")
+        val split = Booleans.subtract(full, slot).orThrow()
+        assertEquals(2, split.faces.count { it.surface is Torus })
+        for (part in listOf(half, full, split)) {
             val taper = part.faces.single { it.surface is Cone }
-            val round = part.faces.single { it.surface is Torus }
+            val rounds = part.faces.filter { it.surface is Torus }
             val cone = taper.surface as Cone
             val ends = taper.edges.mapNotNull { it.curve as? Circle }.map { (it.frame.origin - cone.frame.origin) dot cone.frame.z }
             val span = ends.min()..ends.max()
@@ -245,11 +249,13 @@ class TaperedRimsTest {
                 val points = rims.joined(taper, span, outline, t)
                 val join = points.single { abs(it.x - (13.0 - t * 4 / 5)) < fit.linear }
                 assertNear(4.0 + t * 3 / 5, cone.frame.origin.z + join.y * cone.frame.z.z)
-                val opened = TaperedRims(setOf(round.name), fit, body::facesOn)
-                assertEquals(outline, opened.joined(taper, span, outline, t))
+                for (round in rounds) {
+                    val opened = TaperedRims(setOf(round.name), fit, body::facesOn)
+                    assertEquals(outline, opened.joined(taper, span, outline, t))
+                }
                 seen
             }
-            assertEquals(listOf(2, 2), counts)
+            assertEquals(listOf(1 + rounds.size, 1 + rounds.size), counts)
         }
     }
 

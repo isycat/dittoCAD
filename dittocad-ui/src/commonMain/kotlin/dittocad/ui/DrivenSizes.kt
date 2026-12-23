@@ -153,7 +153,7 @@ enum class Over {
  * part: each on the edge whose size would be drawn over what is least in the way, as [over] says, then on a seen edge
  * of the outline, set off outwards; a circle's radius from its centre on the end the viewer sees. Where [onFace] is
  * given, only the sizes of that face's own edges, set off in its plane, away from it. A blend's size, a fillet's radius
- * or a chamfer's distance, on a face it made in [scene], as [blendSizes] places it. A draft's angle stands on its neutral
+ * or a chamfer's distance, on a face it made in [scene] or [held] there of a file's solid, as [blendSizes] places it. A draft's angle stands on its neutral
  * plane: [plane], where it follows a plane or a flat face. None where a number does not evaluate to a length: the
  * feature's failure says why.
  */
@@ -170,7 +170,8 @@ fun drivenSizes(
     scope: Transform = Transform.IDENTITY,
     motion: Transform? = null,
     plane: Frame? = null,
-): List<DrivenSize> = drivenSlots(feature, parameters, onFace, scene, sketches, tool, scope, motion, plane)
+    held: Set<FaceName> = emptySet(),
+): List<DrivenSize> = drivenSlots(feature, parameters, onFace, scene, sketches, tool, scope, motion, plane, held)
     .at(SizeView(camera, visible = visible, over = over))
 
 /**
@@ -187,6 +188,7 @@ internal fun drivenSlots(
     scope: Transform = Transform.IDENTITY,
     motion: Transform? = null,
     plane: Frame? = null,
+    held: Set<FaceName> = emptySet(),
 ): ByView<List<DrivenSize>> {
     val choosing = Choosing(onFace) { labelOf(it, parameters) }
     // What sizes stand on: the part's bodies the scene draws, and the prism the feature adds or takes away; never another
@@ -205,7 +207,7 @@ internal fun drivenSlots(
         is ImportedFeature -> definition.sphere?.let { ballRadius(definition, it, parameters, scope) }
             ?.map { listOf(it).carried(motion) } ?: unturned(emptyList())
         is FaceMoveFeature -> listOf(movedDistance(definition, parameters, bodies, choosing)).each()
-        is BlendFeature -> scene?.let { blendSizes(feature, parameters, it, onFace) } ?: unturned(emptyList())
+        is BlendFeature -> scene?.let { blendSizes(feature, parameters, it, onFace, held) } ?: unturned(emptyList())
         is RevolveFeature -> unturned(listOfNotNull(scene?.let { turnSize(feature, parameters, it, sketches) }))
         is PatternFeature -> scene?.let { repeatSizes(feature, parameters, it) } ?: unturned(emptyList())
         is ShellFeature -> listOfNotNull(scene?.let { wallSize(feature, parameters, it) }).each()

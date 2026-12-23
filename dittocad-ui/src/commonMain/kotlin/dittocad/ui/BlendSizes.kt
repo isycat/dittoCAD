@@ -15,6 +15,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.locate
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
@@ -22,6 +23,7 @@ import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.evaluation.evaluateExpression
+import dittocad.model.evaluation.makerOf
 import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
 import dittocad.viewport.FaceKey
@@ -34,7 +36,8 @@ import dittocad.viewport.drawnWith
 import kotlin.math.abs
 
 /**
- * The size [feature], a blend, drives, with [parameters]' values, drawn on one of the faces it made in [scene]: a
+ * The size [feature], a blend, drives, with [parameters]' values, drawn on one of the faces it made in [scene], or
+ * those of a file's solid it holds, [held]: a
  * fillet's radius, from the axis or path its ball rolls along out to the face; a chamfer's distance back along a face
  * it cuts, from the chamfer's edge on that face to where the edge it bevels was, set off out of that face. Of the
  * places it could go, it goes on a face [onFace] keeps, where a face is picked; for each view, at a place it sees, over
@@ -46,11 +49,12 @@ internal fun blendSizes(
     parameters: Map<String, Quantity>,
     scene: Scene,
     onFace: ((Vec3) -> Boolean)?,
+    held: Set<FaceName>,
 ): ByView<List<DrivenSize>> {
     val blend = feature.definition as? BlendFeature ?: return unturned(emptyList())
     // Where it could go, found once for the scene and the blend as they are; only which way a chamfer's arrows read is
     // the view's, so a turn of the view ranks the places again and finds none.
-    val places = placesOf(feature, blend, scene, parameters).filter { onFace?.invoke(it.place.at) != false }
+    val places = placesOf(feature, blend, scene, parameters, held).filter { onFace?.invoke(it.place.at) != false }
     if (places.isEmpty()) return unturned(emptyList())
     val field = if (blend.shape == BlendShape.FILLET) SizeField.RADIUS else SizeField.DISTANCE
     // The size drawn at each place, its arrows read either way: made once, however often the view turns back to it.
@@ -85,9 +89,17 @@ internal val blendPlacesFound = Work()
  * Where the size of [blend], [feature]'s, could go on what it made in [scene], each written as its size reads with
  * [parameters]: the blend's own, or on a half of it unlinked, that half's. None on a face whose size is not a length.
  */
-private fun placesOf(feature: Feature, blend: BlendFeature, scene: Scene, parameters: Map<String, Quantity>): List<BlendPlace> {
+private fun placesOf(
+    feature: Feature,
+    blend: BlendFeature,
+    scene: Scene,
+    parameters: Map<String, Quantity>,
+    held: Set<FaceName>,
+): List<BlendPlace> {
     blendPlacesFound.add()
-    val made = MadeFaces.of(scene).of(feature.id).map { Made(it.body.body, it.mesh.face, it.mesh.positions, it.key) }
+    val faces = MadeFaces.of(scene)
+    val filed = held.mapTo(LinkedHashSet(), ::makerOf).let(faces::of).filter { it.mesh.face.name in held }
+    val made = (faces.of(feature.id) + filed).map { Made(it.body.body, it.mesh.face, it.mesh.positions, it.key) }
     val sides = (blend.edgesNamed.flatMap { listOf(it.first.value, it.second.value) } + blend.chains.map { it.along.value }).toSet()
     return made.flatMap { face ->
         val half = halfOf(blend, face.body, face.face)

@@ -41,7 +41,7 @@ internal fun ScopeOrder.loopProblem(part: Part, id: FeatureId, alsoNeeds: (Featu
 // How [reader] builds on [read] where both are features of the part; null where either is an element taken in whole.
 private fun howBuilds(part: Part, reader: OrderStep, read: OrderStep, alsoNeeds: (Feature) -> List<FeatureId>): Builds? {
     val feature = (reader as? OrderStep.Apply)?.feature?.let(part::featureOrNull) ?: return null
-    return (read as? OrderStep.Apply)?.let { part.because(feature, it.feature, alsoNeeds) }
+    return (read as? OrderStep.Apply)?.let { HowBuilt(part, alsoNeeds).on(feature, it.feature) }
 }
 
 /**

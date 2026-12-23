@@ -119,30 +119,67 @@ internal class ChangingStep(
     /** The body with both rounds along the step; null where the step is neither once round the body nor from one face across it to another. */
     fun made(): Body? {
         val (rim, root) = (convex ?: return null) to (concave ?: return null)
-        val fill = fill(root, rim)
+        // The first round's path is worked out past the step's ends as far as the rounds may reach there, to find how
+        // far they do, and then only that far: a path much longer than the step is a spine much longer than its round.
+        val widest = fill(root, rim, pastEnds(rim))
+        val fill = if (sizes.rests || rim.isClosed) {
+            widest
+        } else {
+            val ends = along(widest, rim, root, Rolled(widest, rim)).orEmpty().filterIsInstance<Open>()
+            fill(root, rim, ends.maxOfOrNull { abs(it.at - it.near) * widest.path.derivative(it.near).length } ?: 0.0)
+        }
         val rolled = Rolled(fill, rim)
         val marks = (if (rim.isClosed) round(fill, rim, root, rolled) else along(fill, rim, root, rolled)) ?: return null
         val stretches = marks.zipWithNext(rolled::stretch)
         val made = Body(ChangingStepFaces(body, sides, fill, name, tolerance, refuse).of(rim, root, stretches), body.motion)
         if (BodyCheck.newFindings(made, listOf(body), tolerance.over(body)).isNotEmpty()) refuse()
+        if (listOf(sides.outer, sides.inner).any { leaves(made, it) }) refuse()
         return made
+    }
+
+    /**
+     * Whether a round's contact on [side]'s face of [made] runs out of that face: across an edge of it the contact does
+     * not end on, where it comes to the surface of the face beyond that edge. A ball too large for the face rolls on
+     * past its border there, on its surface run on, and nothing else of the solid made says so.
+     */
+    private fun leaves(made: Body, side: Face): Boolean {
+        val face = made.faceCalled(side.name) ?: return false
+        val before = body.faces.map { it.name }.toSet()
+        val within = tolerance.over(body).linear
+        val (contacts, others) = face.edges.partition { edge -> made.facesOn(edge).any { it.name !in before } }
+        return contacts.any { contact ->
+            others.any { other ->
+                val beyond = made.facesOn(other).singleOrNull { it !== face }
+                beyond != null && crossingsOf(contact) { outside(beyond, it) }.map(contact.curve::point).any { at ->
+                    listOf(contact.startVertex, contact.endVertex).none { it.position.distanceTo(at) <= within } &&
+                        other.curve.point(other.parameterOf(at)).distanceTo(at) <= within
+                }
+            }
+        }
     }
 
     /** The convex edge [rim]'s ball as it lies on the round of the concave edge [root]. */
     fun on(root: Edge, rim: Edge): Rolled = Rolled(fill(root, rim), rim)
 
-    private fun fill(root: Edge, rim: Edge): Fill {
+    private fun fill(root: Edge, rim: Edge, past: Double = 0.0): Fill {
         val uses = body.usesOf.getValue(root)
         return if (sizes.rests) {
             RollingBall(root, uses, Section.Round(sizes.fill), name, tolerance).let {
                 Fill(it.path, it.surface, it.contactOn(sides.inner), it.contactOn(sides.between))
             }
         } else {
-            OverRoll(root, uses, Over(sides.inner, sides.between, rim), sizes.fill, tolerance).let {
+            OverRoll(root, uses, Over(sides.inner, sides.between, rim), sizes.fill, tolerance, past).let {
                 Fill(it.path, Pipe(it.path, sizes.fill, sides.inner.surface, -PI), it.floorContact, null)
             }
         }
     }
+
+    /** The furthest the rounds may reach past an end of [rim], the step's convex edge: as far as they are wide and the step is there. */
+    private fun pastEnds(rim: Edge): Double = sides.between.edges.filter { it !== rim }.maxOfOrNull { across ->
+        val ends = across.startVertex === rim.startVertex || across.endVertex === rim.startVertex ||
+            across.startVertex === rim.endVertex || across.endVertex === rim.endVertex
+        if (ends && !rim.isClosed) far + across.startVertex.position.distanceTo(across.endVertex.position) else 0.0
+    } ?: 0.0
 
     /** The marks of a step once round the body, from one round again to it; null where it is no such step. */
     private fun round(fill: Fill, rim: Edge, root: Edge, rolled: Rolled): List<Mark>? {
@@ -159,13 +196,20 @@ internal class ChangingStep(
     private fun along(fill: Fill, rim: Edge, root: Edge, rolled: Rolled): List<Mark>? {
         val ends = listOf(rim.startVertex, rim.endVertex).map { open(fill, rim, root, it) ?: return null }.sortedBy { it.near }
         if (root.isClosed || sides.between.edges.toSet() != setOf(rim, root) + ends.map { it.edge }) return null
-        // The rounds reach the face across an end no further along than they are wide and the step is there.
-        val reach = { end: Open ->
-            (far + end.rim.vertex.position.distanceTo(end.root.vertex.position)) /
-                fill.path.derivative(end.near).length
+        // The rounds reach the face across an end as far along as the furthest place of their section lies short of it
+        // there, found a step at a time, and no further than they are wide and the step is there.
+        val reach = { end: Open, way: Double ->
+            val moves = fill.path.derivative(end.near)
+            val square = abs(moves.normalized() dot end.face.normalAt(end.rim.vertex.position)) * moves.length
+            val most = (far + end.rim.vertex.position.distanceTo(end.root.vertex.position)) / moves.length
+            val riding = fill.floor?.let { room(it.point(it.parameter(fill.path.point(end.near)))) <= 0.0 } ?: true
+            generateSequence(end.near) { s ->
+                val short = rolled.shortOf(end.face, s, riding)
+                (s + way * short / square).takeIf { short > tolerance.linear && square > 0.0 && abs(it - end.near) <= most }
+            }.last()
         }
-        val (low, high) = ends[0].let { Open(it.near - reach(it), it.near, it.face, it.edge, it.rim, it.root) } to
-            ends[1].let { Open(it.near + reach(it), it.near, it.face, it.edge, it.rim, it.root) }
+        val (low, high) = ends[0].let { Open(reach(it, -1.0), it.near, it.face, it.edge, it.rim, it.root) } to
+            ends[1].let { Open(reach(it, 1.0), it.near, it.face, it.edge, it.rim, it.root) }
         val floor = fill.floor?.let { curve ->
             val (from, to) = listOf(low.at, high.at).map { curve.parameter(fill.path.point(it)) }.sorted()
             Edge(curve, from, to, Vertex(curve.point(from)), Vertex(curve.point(to)))
@@ -250,7 +294,15 @@ internal class ChangingStep(
          * that edge, its radius inside it, as far from [first] as both radii.
          */
         private fun guess(first: Vec3): Vec3 {
-            val at = rim.curve.parameter(first)
+            // Past an end of the convex edge its curve runs on, and the nearest place of it lies out there too.
+            val at = rim.curve.parameter(first).let { near ->
+                newton(
+                    near,
+                    { t -> (rim.curve.point(t) - first) dot rim.curve.derivative(t).normalized() },
+                    { t -> rim.curve.derivative(t).length * (1.0 + ((rim.curve.point(t) - first) dot rim.curve.curvature(t))) },
+                    tolerance,
+                ) ?: near
+            }
             val edge = rim.curve.point(at)
             val out = sides.outer.normalAt(edge)
             val down = (rim.curve.derivative(at) cross out).normalized().let {
@@ -270,6 +322,26 @@ internal class ChangingStep(
         }
 
         private fun touch(s: Double): Vec3 = path.point(s).let { it + (centre(s).first - it) * share }
+
+        /**
+         * How far short of [face], an end of the step, the rounds' section lies where the first ball is at [s] of its
+         * path: the furthest inside it of the places their surfaces run between there, the ball's own where it is
+         * [riding] the first round.
+         */
+        fun shortOf(face: Face, s: Double, riding: Boolean): Double {
+            val first = path.point(s)
+            val between = { centre: Vec3, a: Vec3, b: Vec3, size: Double -> centre + ((a - centre) + (b - centre)).normalized() * size }
+            val heel = fill.contact.let { it.point(it.parameter(first)) }
+            val rest = fill.floor?.let { it.point(it.parameter(first)) }
+            val own = listOfNotNull(heel, rest, rest?.let { between(first, heel, it, sizes.fill) })
+            val ridden = if (riding) {
+                val (centre, top) = centre(s).first to touch(s)
+                foot(s).let { listOf(it, top, between(centre, it, top, sizes.round), between(first, heel, top, sizes.fill)) }
+            } else {
+                emptyList()
+            }
+            return (own + ridden).maxOf { -outside(face, it) }
+        }
 
         private fun touching(s: Double): Vec3 = path.derivative(s).let { it + (centre(s).second - it) * share }
 

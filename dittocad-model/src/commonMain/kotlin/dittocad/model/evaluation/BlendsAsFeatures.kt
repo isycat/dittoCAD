@@ -42,7 +42,7 @@ fun Part.withBlendsAsFeatures(feature: FeatureId, evaluator: Evaluator = Evaluat
     blendsRead(feature) { step -> evaluator.files.of(this, step, leave = true) }?.let { withRows(it) }
 
 /** What [blendsRead] reads of a solid read from a file: the feature that reads it, how near its file makes it, its blends, and why any could not be. */
-private class ReadBlends(val original: Feature, val near: Double, val blends: List<Blend>, val unread: List<String>)
+private class ReadBlends(val original: Feature, val body: Body, val near: Double, val blends: List<Blend>, val unread: List<String>)
 
 /**
  * The blends of [feature], a solid read from a file, as [solidsOf] gives the solids of its file; null where the feature
@@ -55,16 +55,17 @@ private fun Part.blendsRead(feature: FeatureId, solidsOf: (PackedText) -> List<I
     val read = (original.definition as? ImportedFeature)?.takeIf { it.fromFile && it.placing != null && !moved } ?: return null
     val solid = runCatching { solidsOf(read.step) }.getOrNull()?.singleOrNull() ?: return null
     val (blends, unread) = blendsOf(solid.body, Tolerance.DEFAULT.over(solid.body))
-    return ReadBlends(original, maxOf(TOUCHING, solid.body.fit), blends, unread)
+    return ReadBlends(original, solid.body, maxOf(TOUCHING, solid.body.fit), blends, unread)
 }
 
 /** This part with [read]'s blends rows after its feature; null where it has none, and none could not be read. */
 private fun Part.withRows(read: ReadBlends): BlendsAsFeatures? {
     val original = read.original
     val scope = "${original.id.value}/"
+    val naming = PiecesNaming(read.body, read.blends)
     val (part, rows) = rowsOf(underFirst(read.blends), read.near).fold(this to emptyList<FeatureId>()) { (at, rows), row ->
         val name = freeName(row.first().shape.title, at.features.map { it.name })
-        val (next, id) = at.adding(name, featureOf(row, scope, read.near), original.priority, original.element)
+        val (next, id) = at.adding(name, featureOf(row, scope, read.near, naming), original.priority, original.element)
         next.updating(id) { it.standingAs(original) } to rows + id
     }
     return if (rows.isEmpty() && read.unread.isEmpty()) null else BlendsAsFeatures(part, rows, read.unread)
@@ -184,12 +185,31 @@ private fun rowsOf(blends: List<Blend>, near: Double): List<List<Blend>> = blend
     rows
 }
 
+/**
+ * How the fillets among [blends] of [body] name the edges they round: by their two faces, and where another chain rounds
+ * an edge between the same two, by a point on the fillet too, so each chain's Fillet holds its own and no other.
+ */
+private class PiecesNaming(private val body: Body, blends: List<Blend>) {
+    private val chains: Map<Set<FaceName>, Int> = blends
+        .flatMap { blend -> blend.pieces.flatMap { piece -> piece.sides.pairs().map { (a, b) -> setOf(a, b) } }.distinct() }
+        .groupingBy { it }.eachCount()
+
+    fun edgesOf(blend: Blend, scope: String): List<EdgeReference> {
+        val reference = { face: FaceName -> FaceReference(scope + face.value) }
+        if (blend.pieces.isEmpty()) return blend.sides.flatMap { it.pairs() }.map { (a, b) -> EdgeReference(reference(a), reference(b)) }
+        return blend.pieces.flatMap { piece ->
+            piece.sides.pairs().map { (a, b) ->
+                val near = if ((chains[setOf(a, b)] ?: 0) > 1) piece.pointOn(body) else null
+                EdgeReference(reference(a), reference(b), near)
+            }
+        }
+    }
+}
+
 /** A Fillet or Chamfer of [row]'s shape and size on every edge between a face on one side of one of its pieces and one on the other, its faces under [scope]. */
-private fun featureOf(row: List<Blend>, scope: String, near: Double): BlendFeature {
+private fun featureOf(row: List<Blend>, scope: String, near: Double, naming: PiecesNaming): BlendFeature {
     val reference = { face: FaceName -> FaceReference(scope + face.value) }
-    val edges = row.flatMap { blend ->
-        blend.sides.flatMap { (first, second) -> first.flatMap { a -> second.map { b -> EdgeReference(reference(a), reference(b)) } } }
-    }.distinct()
+    val edges = row.flatMap { naming.edgesOf(it, scope) }.distinct()
     val blend = row.first()
     val size = "${plainNumber(sizeOf(blend.size, near))} mm"
     val uneven = blend.shape == BlendShape.CHAMFER && sizeOf(blend.second, near) != sizeOf(blend.size, near)

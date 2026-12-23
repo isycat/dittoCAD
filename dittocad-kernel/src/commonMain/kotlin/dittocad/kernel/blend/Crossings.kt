@@ -2,11 +2,15 @@ package dittocad.kernel.blend
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.geometry.ConicalSpiral
+import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
@@ -54,3 +58,20 @@ internal fun between(first: Surface, second: Surface, from: Vec3, to: Vec3, tole
 }
 
 private const val BETWEEN_MARGIN = 0.5
+
+/** The stretch of [curve] a crossing about [near] is looked for in ([crossings]). */
+internal fun crossingSpan(curve: Curve, near: Vec3, size: Double): Pair<Double, Double> {
+    val around = curve.parameter(near)
+    val reach = around - size * CROSSING_REACH to around + size * CROSSING_REACH
+    // A contact round a spiral or a traced path of centres runs only as far as the path does: so does one along a branch
+    // through a touching point, which cut short of coming back to that point has nothing past its cut.
+    val spine = (curve as? ContactCurve)?.spine
+    val span = (spine as? ConicalSpiral)?.span ?: (spine as? IntersectionCurve)?.let { 0.0..it.trace.lengths.last() }
+        ?: (spine as? TouchingBranch)?.let { 0.0..it.span }
+    return curve.period?.let { around - it / 2 to around + it / 2 }
+        ?: span?.let { maxOf(it.start, reach.first) to minOf(it.endInclusive, reach.second) }
+        ?: reach
+}
+
+/** How many of a blend's sizes either way of a point its contact is searched for a crossing. */
+private const val CROSSING_REACH = 1000.0

@@ -1272,7 +1272,7 @@ private fun FaceSizeRows(session: Session, maker: Feature, face: FaceKey, adjust
     numbers.forEach { row ->
         val size = checkNotNull(row.size)
         NumberField(row.label, row.text, expressionCheck(parametersInScope(session), size.dimension), {
-            session.setDrivenSize(maker.id, size, it)
+            session.setDrivenSize(maker.id, size, it, on = face)
         })
     }
     if (farEnd) DeclaredFields(session, maker.id, checkNotNull(extrusion).extentValues(session))

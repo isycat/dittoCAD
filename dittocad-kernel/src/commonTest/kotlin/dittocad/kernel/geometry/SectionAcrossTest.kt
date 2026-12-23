@@ -55,4 +55,14 @@ class SectionAcrossTest {
         val cut = SectionAcross(blend, Torus(Frame.WORLD, 8.0, 0.5), 3.0, 0.0, across.length)
         (0..8).map { cut.point(it / 8.0) }.forEach { p -> assertTrue(hypot(p.x, p.y) > 8.0, "outside the tube's middle at $p") }
     }
+
+    /** A cutter a section never reaches is sought there once, however often the cut is asked for its end. */
+    @Test
+    fun aMissedEndIsSoughtOnce() {
+        val blend = Plane(Frame.fromZ(Vec3.ZERO, Vec3.Z, Vec3.X))
+        val cut = SectionAcross(blend, Plane(Frame.fromZ(Vec3(0.0, 5.0, 0.0), Vec3.Y)), 0.0, 0.0, 1.0)
+        val before = SectionWork.searches
+        repeat(3) { assertTrue(outcomeOf { cut.point(0.0) } is Outcome.Failed) }
+        assertEquals(1L, SectionWork.searches - before)
+    }
 }

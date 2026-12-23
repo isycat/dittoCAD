@@ -155,7 +155,7 @@ internal fun Session.setShownSize(face: FaceKey?, feature: FeatureId?, size: Dri
         pickedSpan(size) -> setPickedSpan(size, expression)
         face != null && size.key.startsWith(FACE_SPAN) -> setFaceSpan(face, size, expression)
         face != null && faceRound(size) -> setFaceRadius(face, size, expression)
-        else -> feature?.let { setDrivenSize(it, size, expression) }
+        else -> feature?.let { setDrivenSize(it, size, expression, on = face) }
     }
 }
 

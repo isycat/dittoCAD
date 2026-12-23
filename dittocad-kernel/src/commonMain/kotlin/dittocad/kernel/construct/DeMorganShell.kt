@@ -1037,12 +1037,12 @@ private class CavityFinisher(
         val back = thickness * quarter
         val innerCut = back * half
         val cap = if (openFace.surface is BSplineSurface) {
-            buildSmoothRegionSlab(listOf(openFace), thickness, -back, fit) ?: openedCap(openFace)
+            openFace.openingSlab(thickness, -back, fit) ?: openedCap(openFace)
         } else {
             openedCap(openFace)
         }
         val wIn = if (openFace.surface is BSplineSurface) {
-            buildSmoothRegionSlab(listOf(openFace), back, -innerCut, fit)
+            openFace.openingSlab(back, -innerCut, fit)
         } else {
             CurvedOffsetSlab.slabBetween(body, openFace, -innerCut, back, fit)
         }
@@ -2944,7 +2944,9 @@ private class SmoothSlabBuilder(
         vertsAndRim: Pair<Pair<Vertex, Vertex>, Boolean>,
     ): Curve? {
         val (verts, isRim) = vertsAndRim
-        val local = if (dist == inDist && (e.startVertex in corrected || e.endVertex in corrected)) {
+        val seam = dist == inDist && (e.startVertex in corrected || e.endVertex in corrected)
+        val fittedRim = exact && isRim && f.surface is BSplineSurface
+        val local = if (seam || fittedRim) {
             fit.copy(linear = min(fit.linear, Tolerance.DEFAULT.linear))
         } else {
             fit
@@ -3002,6 +3004,10 @@ private class SmoothSlabBuilder(
         return openings.keys.all { counts[it] == 1 }
     }
 }
+
+// The rim and its vertices use the same parameters on the offset spline so the side meets the cap.
+internal fun Face.openingSlab(outDist: Double, inDist: Double, fit: Tolerance): Body? =
+    buildSmoothRegionSlab(listOf(this), outDist, inDist, fit, exact = true)
 
 internal fun SharedWall.slab(thickness: Double, fit: Tolerance): Body? = buildSmoothRegionSlab(faces, 0.0, -thickness, fit)
 
@@ -3368,7 +3374,12 @@ private fun clampedOffsetCurveFn(
 }
 
 private fun directOffsetCurve(face: Face, edge: Edge, dist: Double, verts: Pair<Vertex, Vertex>, fit: Tolerance): Curve? {
-    if (abs(dist) <= fit.linear) return edge.curve
+    if (abs(dist) <= fit.linear) {
+        return edge.curve.takeIf {
+            it.point(edge.start).distanceTo(verts.first.position) <= fit.linear &&
+                it.point(edge.end).distanceTo(verts.second.position) <= fit.linear
+        }
+    }
     val steps = 8
     val ts = List(steps + 1) { edge.start + (edge.end - edge.start) * it / steps }
     val raw: (Double) -> Vec3 = { t -> edge.curve.point(t).let { it + face.normalAt(it) * dist } }

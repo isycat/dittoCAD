@@ -7,8 +7,6 @@ import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.failShort
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.diagnostics.tried
-import dittocad.kernel.geometry.ConicalSpiral
-import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.IntersectionCurve
@@ -635,18 +633,6 @@ internal fun crossings(curve: Curve, surface: Surface, near: Vec3, size: Double,
     return curveSurfaceContact(curve, from, to, surface, tolerance).parameters.map(curve::point)
 }
 
-/** The stretch of [curve] a crossing about [near] is looked for in ([crossings]). */
-private fun crossingSpan(curve: Curve, near: Vec3, size: Double): Pair<Double, Double> {
-    val around = curve.parameter(near)
-    val reach = around - size * CROSSING_REACH to around + size * CROSSING_REACH
-    // A contact round a spiral or a traced path of centres runs only as far as the path does.
-    val spine = (curve as? ContactCurve)?.spine
-    val span = (spine as? ConicalSpiral)?.span ?: (spine as? IntersectionCurve)?.let { 0.0..it.trace.lengths.last() }
-    return curve.period?.let { around - it / 2 to around + it / 2 }
-        ?: span?.let { maxOf(it.start, reach.first) to minOf(it.endInclusive, reach.second) }
-        ?: reach
-}
-
 /**
  * The branch of the curve where [surface] meets [other], found within a few [size]s of [near], that passes nearest
  * every point of [through]: the ends an edge is about to be laid between. Where the surfaces touch, as two fillets of
@@ -726,5 +712,4 @@ private fun wayThrough(pipe: Pipe, cutter: Surface, at: Vec3, tolerance: Toleran
 
 internal const val CORNER_FACES = 3
 private const val MEETING_STEPS = 64
-private const val CROSSING_REACH = 1000.0
 private const val SECTION_REACH = 4.0

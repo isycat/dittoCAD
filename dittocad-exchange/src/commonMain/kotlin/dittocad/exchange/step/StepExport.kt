@@ -3,7 +3,6 @@ package dittocad.exchange.step
 import dittocad.exchange.step.StepWriter.Companion.list
 import dittocad.exchange.step.StepWriter.Companion.real
 import dittocad.exchange.step.StepWriter.Companion.text
-import dittocad.kernel.check.MassProperties
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
@@ -23,14 +22,12 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
-import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.isWhole
-import dittocad.kernel.topology.locate
 import kotlin.math.PI
 import kotlin.math.atan
 
@@ -295,23 +292,12 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
         val body = solid.body()
         fit = maxOf(fit, body.fit)
         held = maxOf(held, solid.accuracy)
-        // Each shell's faces in the body's own order, so a reader builds the same body, face for face.
-        val order = body.faces.withIndex().associate { (index, face) -> face to index }
-        val shells = body.shells.map { shell -> shell.sortedBy(order::getValue) }
-        // A solid of one shell is that shell; of more, each that bounds material is an outer one, told by its volume.
-        val (outer, voids) = if (shells.size == 1) shells to emptyList() else shells.partition { MassProperties.of(Body(it)).volume > 0.0 }
-        return outer.map { shell ->
-            val inside = voids.filter { void ->
-                // A void that is one whole face, as a ball's hollow, has no edge: any point of its surface is on it.
-                val at = void.first().let { face -> face.edges.firstOrNull()?.startVertex?.position ?: face.surface.point(Vec2(0.0, 0.0)) }
-                Body(shell).locate(at, tolerance) ==
-                    Containment.INSIDE
-            }
-            val closed = w.add("CLOSED_SHELL", "''", list(shell.map { face(it, solid, turned = false) }))
-            val brep = if (inside.isEmpty()) {
+        return SolidShells.of(body, solid.name, tolerance).map { shells ->
+            val closed = w.add("CLOSED_SHELL", "''", list(shells.outer.map { face(it, solid, turned = false) }))
+            val brep = if (shells.voids.isEmpty()) {
                 w.add("MANIFOLD_SOLID_BREP", text(solid.name), closed)
             } else {
-                val holes = inside.map { void ->
+                val holes = shells.voids.map { void ->
                     val around = w.add("CLOSED_SHELL", "''", list(void.map { face(it, solid, turned = true) }))
                     w.add("ORIENTED_CLOSED_SHELL", "''", "*", around, ".F.")
                 }

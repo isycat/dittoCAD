@@ -1,5 +1,6 @@
 package dittocad.kernel.blend
 
+import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.Heals
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.topology.Body
@@ -21,9 +22,13 @@ internal class MadeUpEnds(private val body: Body, private val name: String, priv
         if (made === body) return made
         val groups = groups(standing(made)).filter(::atOneEnd).ifEmpty { return made }
         val without = groups.fold(made) { left, group -> closed(left, group) ?: left }
-        if (keepsFillet(made, without)) return without
-        return groups.fold(made) { left, group -> closed(left, group)?.takeIf { keepsFillet(made, it) } ?: left }
+        if (keepsFillet(made, without) && isSound(made, without)) return without
+        return groups.fold(made) { left, group -> closed(left, group)?.takeIf { keepsFillet(made, it) && isSound(made, it) } ?: left }
     }
+
+    /** Whether the faces run on to close [closed] bound it without faults [made] did not have, as an edge drawn across another. */
+    private fun isSound(made: Body, closed: Body): Boolean =
+        closed === made || BodyCheck.findingsSince(closed, listOf(body), tolerance).isEmpty()
 
     private fun standing(made: Body): List<Face> {
         val was = body.faces.mapTo(LinkedHashSet()) { it.name }

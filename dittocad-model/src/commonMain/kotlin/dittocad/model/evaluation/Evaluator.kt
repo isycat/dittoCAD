@@ -333,7 +333,8 @@ class Evaluator(
         if (was === part) return true
         val change = soleChange(was, part)
         if (change == Change.More) return false
-        if (change is Change.One && !evaluatorOf(part.id).stepFiles.keeps(part.feature(change.feature))) return false
+        val changed = change.feature?.let(part::featureOrNull)
+        if (changed != null && !evaluatorOf(part.id).stepFiles.keeps(changed)) return false
         allRead[part.id.value] = part
         return true
     }
@@ -522,9 +523,8 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             }
         }
         when (change) {
-            Change.None -> Unit
-            is Change.One -> stepFiles.readFor(part, part.feature(change.feature))
             Change.More -> stepFiles.readFor(part)
+            else -> change.feature?.let(part::featureOrNull)?.let { stepFiles.readFor(part, it) }
         }
         if (!passing && tasks.sideBySide && !since.oneChanged(part, parameters.mapValues { it.value.key })) {
             val chains = run(false).let { run -> Ahead.chainsOf(part, run::faceMakersOf, run.reachingOut, since.met::get, since.chains) }
@@ -612,7 +612,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
     private fun applied(run: Run, begun: Begun, change: Change): Ledger {
         // An edit of one feature, the links read as they were, asks the order of nothing else.
         val edited = (change as? Change.One)?.takeIf { run.links == linksOrdered }?.let { one -> partBefore?.let { it to one.feature } }
-        val ordered = orders.of(run.part, null, run::faceMakersOf, edited) { run.solver.shapesReadOf(it.id) }
+        val ordered = orders.of(run.part, null, run::faceMakersOf, edited, run.links) { run.solver.shapesReadOf(it.id) }
         linksOrdered = run.links
         val resumed = carried?.takeIf { it.standsFor(run, ordered, begun) }
         // Else the features edited since the last evaluation that went through every step, with what reads them, alone.
@@ -644,10 +644,13 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
     private fun wholeTaken(run: Run, ordered: ScopeOrder, begun: Begun, resumed: Carried?): Ledger? = if (resumed != null) {
         null
     } else {
-        skips.fromWhole(run, ordered, begun, lender != null) { taken, step -> taken.again(step, run) }?.also {
+        skips.fromWhole(run, ordered, begun, lender != null) { taken, step -> taken.again(step, run) }?.let { (ledger, added) ->
             carried = null
+            // Those made since go last, on what the others left ([Orders]).
+            if (added > 0) ledger.scope(null, run, top = Top(ordered, ordered.steps.size - added, null, begun))
             // Steps taken up that found what to place or make anew end the run, to be made again with it all.
             run.solver.placedAnew(null)
+            ledger
         }
     }
 
@@ -679,7 +682,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         upkeep.used(if (run.passing) listOf(end.used, run.consulted) else listOf(end.used), settling = !run.passing)
         if (!run.passing) settled = end.givens
         // Where no feature came or went, none is forgotten: an edit of one feature among many walks none of the others.
-        if (change == Change.More) {
+        if (change == Change.More || change is Change.Removed) {
             fronts.keepFor(run.part)
             stepFiles.keepFor(run.part)
         }
@@ -744,7 +747,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
          */
         fun of(part: Part, asked: PreparedFor, change: Change): Prepared {
             val last = this.last?.takeIf { change != Change.More && it.asked.shared == asked.shared }
-            val edited = (change as? Change.One)?.feature
+            val edited = change.feature
             val ready = if (last != null && last.asked.held == asked.held && !last.preparesBefore(edited, part)) {
                 Prepared(part, asked, last.scope, last.placements, last.construction, last.sketches).also { it.keepBegun(last, edited) }
             } else {
@@ -806,14 +809,11 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         /** What each element evaluated so far made, for an instance of it to stand for. */
         val made = LinkedHashMap<ElementId, Model>()
 
-        /** For each fillet row, the others it may be made together with where they meet ([meetingRows]). */
-        val meeting: Map<FeatureId, List<Feature>> by lazy { meetingRows(part) }
+        /** For each fillet row, the others it may be made together with where they meet. */
+        val meeting: MeetingRows by lazy { MeetingRows(part) }
 
         /** What decides the rows each fillet row meets ([PartEvaluator.joinedOf]), by row, once worked out for this evaluation. */
         var joined: Map<FeatureId, String>? = null
-
-        /** The rows that meet others, by id. */
-        val met: Set<FeatureId> by lazy { meeting.values.flatMapTo(LinkedHashSet()) { rows -> rows.map { it.id } } }
 
         /** Sketches solved anew where the edges their curves use lie, kept between evaluations. */
         var usedSolves: MutableMap<String, SketchSolve?> = LinkedHashMap()
@@ -1485,7 +1485,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         val definition = (feature.definition as? SketchFeature)?.let { "sketch " + fronts.sketchTexts.of(feature.id, it.sketch) }
             ?: feature.definition
         // A fillet is made with the fillet rows it meets ([joins]): their edges and sizes decide what it makes too.
-        val joined = run.takeIf { feature.id in it.meeting }?.let {
+        val joined = run.takeIf { joinable(feature) && feature.id in it.meeting }?.let {
             (it.joined ?: joinedOf(it.part, it.parameters, ::referencedNames).also { met -> it.joined = met })[feature.id]
         }
         val parts = listOf(
@@ -1835,7 +1835,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         }
 
         /** The other fillet rows that [feature], a fillet, is made together with where their edges meet ([joins]). */
-        private val joining: List<Feature> get() = run.meeting[feature.id].orEmpty()
+        private val joining: List<Feature> get() = run.meeting.of(feature.id)
 
         /**
          * The volumes this fillet row was already made on, together with a row met before it ([connected]), where none
@@ -3110,7 +3110,8 @@ private class Prepared(
     /** Begins as [last] did where [edited], the feature an edit changed if one did, is suppressed as it was there. */
     fun keepBegun(last: Prepared, edited: FeatureId?) {
         // What is suppressed is all the part's own scope begins with that an edit of a step changes.
-        if (edited == null || last.part.featureOrNull(edited)?.suppressed == part.feature(edited).suppressed) begunKept = last.begun
+        val suppressed = { those: Part -> edited != null && those.featureOrNull(edited)?.suppressed == true }
+        if (suppressed(last.part) == suppressed(part)) begunKept = last.begun
     }
 
     private fun begunNow(): Begun {
@@ -3237,12 +3238,19 @@ private class Skips(private val tolerance: Tolerance, private val steps: Steps, 
     /**
      * The scope's ledger of [run] taken from the last evaluation that went through every step ([Whole]), where the part
      * is that one's but for features edited in place: each applied anew by [again] as in its turn, with every later step
-     * that reads what one changed, the rest as they stand. Null where it cannot be, the run given nothing.
+     * that reads what one changed, the rest as they stand; and how many steps of [ordered] made since are still to go,
+     * after all of those. Null where it cannot be, the run given nothing.
      */
-    fun fromWhole(run: PartEvaluator.Run, ordered: ScopeOrder, begun: Begun, lent: Boolean, again: (Ledger, LaterStep) -> Unit): Ledger? {
+    fun fromWhole(
+        run: PartEvaluator.Run,
+        ordered: ScopeOrder,
+        begun: Begun,
+        lent: Boolean,
+        again: (Ledger, LaterStep) -> Unit,
+    ): Pair<Ledger, Int>? {
         val whole = whole ?: return null
         // None edited since, as an edit put back, takes it all as it stands.
-        val edited = whole.editedIn(run, ordered, begun, lent) ?: return null
+        val (edited, added) = whole.editedIn(run, ordered, begun, lent) ?: return null
         // What the run placed before, as it was, for the steps gone through from the first where these cannot be taken up.
         val placed = LinkedHashMap(run.datums) to LinkedHashMap(run.made)
         whole.restore(run)
@@ -3255,7 +3263,7 @@ private class Skips(private val tolerance: Tolerance, private val steps: Steps, 
             taken.used += begun.used
             taken.lineage.held()
             through = null
-            return taken
+            return taken to added
         }
         run.datums.clear()
         run.datums.putAll(placed.first)
@@ -3414,12 +3422,22 @@ private class Whole(
      * The steps to take up for the features of [run]'s part edited in place since, where it is otherwise the part this
      * went through, ordered as [ordered], begun as [begun]: each edited step whose steps before read it only by what it
      * makes ([carries]), and for each sketch or construction placed before any step edited, the steps made from it
-     * ([madeFrom]). Null where any cannot be taken up so.
+     * ([madeFrom]). With them, how many features were made since, each going after every step this went through and read
+     * by none. Null where any cannot be taken up so.
      */
-    fun editedIn(run: PartEvaluator.Run, ordered: ScopeOrder, begun: Begun, lent: Boolean): List<FeatureId>? {
-        val ordering = ordered === order && solving.solvesAs(run.solving) && run.parameters == parameters && run.links == links
+    fun editedIn(run: PartEvaluator.Run, ordered: ScopeOrder, begun: Begun, lent: Boolean): Pair<List<FeatureId>, Int>? {
+        val made = ordered.stepsAfter(order)?.takeIf { run.part.features.size == part.features.size + it } ?: return null
+        // They change nothing gone through before them, so an evaluator lent what another keeps takes that as it stands too.
+        if (run.part.features.takeLast(made).any { !carries(run, it.id, lent = false) }) return null
+        val lead = if (made == 0) run.part else run.part.copy(features = run.part.features.subList(0, part.features.size))
+        return editedAmong(run, lead, begun, lent)?.let { it to made }
+    }
+
+    // The steps to take up for what [lead], [run]'s part less the features made since, changed ([editedIn]).
+    private fun editedAmong(run: PartEvaluator.Run, lead: Part, begun: Begun, lent: Boolean): List<FeatureId>? {
+        val ordering = solving.solvesAs(run.solving) && run.parameters == parameters && run.links == links
         val moved = movedSince(part, run.part)?.takeIf { ordering } ?: return null
-        val edited = editedSince(part, if (moved.isEmpty()) run.part else run.part.copy(elements = part.elements)) ?: return null
+        val edited = editedSince(part, if (moved.isEmpty()) lead else lead.copy(elements = part.elements)) ?: return null
         // Sketches and constructions placed before any step within an element moved stand otherwise with it.
         val firsts = edited.filter { part.feature(it).solvedFirstHere } + firstsWithin(run.part, moved)
         // A sketch's content edited changes only the key its solve is kept under among what the scope begins with.
@@ -3501,7 +3519,7 @@ private fun movedSince(was: Part, now: Part): List<ElementId>? {
  */
 private fun editedSince(was: Part, now: Part): List<FeatureId>? {
     if (was === now) return emptyList()
-    if (was.features.size != now.features.size || was.copy(features = now.features) != now) return null
+    if (was.features.size != now.features.size || !was.alikeButFeatures(now)) return null
     val edited = ArrayList<FeatureId>()
     for (place in now.features.indices) {
         val before = was.features[place]
@@ -3597,10 +3615,14 @@ private fun ScopeOrder.neededBy(after: List<OrderStep>, run: PartEvaluator.Run):
             .filter { run.part.featureOrNull(it.feature)?.definition is ConstructionFeature }
             .forEach { neededBy.getOrPut(it.feature, ::ArrayList) += FeatureId(step.element.value) }
     }
+    // One it waits for by no name or place of its own is among those it needs only where it moves a face it reads.
+    val built = HowBuilt(run.part, run::faceMakersOf)
+    val moving = run.part.features.filter { it.definition.facesMoved.isNotEmpty() }.map { OrderStep.Apply(it.id) }
     after.filterIsInstance<OrderStep.Apply>().forEach { step ->
         val reader = run.part.feature(step.feature)
-        needs[step].orEmpty().filterIsInstance<OrderStep.Apply>()
-            .filter { run.part.because(reader, it.feature, run::faceMakersOf) != Builds.COMES_AFTER }
+        val builds = { read: OrderStep.Apply -> built.on(reader, read.feature) != Builds.COMES_AFTER }
+        val moves = moving.filter { builds(it) && it in needs[step].orEmpty() }
+        (writtenOut[step].orEmpty().filterIsInstance<OrderStep.Apply>().filter(builds) + moves).distinct()
             .forEach { neededBy.getOrPut(it.feature, ::ArrayList) += step.feature }
     }
     return neededBy
@@ -3616,8 +3638,7 @@ private fun carries(run: PartEvaluator.Run, feature: FeatureId, lent: Boolean): 
     val definition = edited?.definition
     // A sketch, a construction placed before any step and a fillet row meeting others are read by steps before them in other ways.
     return !lent && edited != null && run.carriesLinks && edited.element == null && definition !is SketchFeature &&
-        !edited.placedFirst && run.meeting[feature].isNullOrEmpty() &&
-        feature !in run.met
+        !edited.placedFirst && (!joinable(edited) || feature !in run.meeting)
 }
 
 /**
@@ -3672,6 +3693,8 @@ private class HandedOut(private val names: (Feature) -> Set<String>) {
     fun readsOf(part: Part, change: Change): Map<FeatureId, Set<String>> = when (change) {
         Change.None -> reads.unchanged()
         is Change.One -> reads.changing(change.feature, names(part.feature(change.feature)))
+        is Change.Added -> reads.changing(change.feature, names(part.feature(change.feature)))
+        is Change.Removed -> reads.changing(change.feature, null)
         Change.More -> reads.whole(part.features.associate { it.id to names(it) })
     }
 
@@ -3681,29 +3704,46 @@ private class HandedOut(private val names: (Feature) -> Set<String>) {
         run.links.isNotEmpty() || change == Change.More -> faceMakers.whole(
             run.part.features.filterNot { it.suppressed }.associate { it.id to run.faceMakersOf(it) }.filterValues { it.isNotEmpty() },
         )
-        change is Change.One -> run.part.feature(change.feature).let { feature ->
-            faceMakers.changing(feature.id, run.faceMakersOf(feature).takeIf { it.isNotEmpty() && !feature.suppressed })
-        }
-        else -> faceMakers.unchanged()
+        else -> change.feature?.let { id ->
+            val found = run.part.featureOrNull(id)?.takeIf { !it.suppressed }?.let(run::faceMakersOf)
+            faceMakers.changing(id, found?.takeIf { it.isNotEmpty() })
+        } ?: faceMakers.unchanged()
     }
 }
 
-/** What changed of a part between two evaluations: nothing, one feature in its place, or more. */
+/** What changed of a part between two evaluations: nothing, one feature in its place, the last one made or taken away, or more. */
 private sealed interface Change {
+    /** The one feature it changed; null where none, or more. */
+    val feature: FeatureId? get() = null
+
     data object None : Change
 
-    data class One(val feature: FeatureId) : Change
+    data class One(override val feature: FeatureId) : Change
+
+    /** [feature] made after every other. */
+    data class Added(override val feature: FeatureId) : Change
+
+    /** [feature], made after every other, taken away. */
+    data class Removed(override val feature: FeatureId) : Change
 
     data object More : Change
 }
 
 /**
- * What [now] changed of [was]: nothing, one feature in its place and nothing else, or more. Each feature is compared by
+ * What [now] changed of [was]: nothing, one feature in its place or at the end and nothing else, or more. Each feature is compared by
  * place, the very same one first, so an edit of one feature among many compares no other.
  */
-private fun soleChange(was: Part, now: Part): Change {
-    if (was === now) return Change.None
-    if (was.features.size != now.features.size || was.copy(features = now.features) != now) return Change.More
+private fun soleChange(was: Part, now: Part): Change = when {
+    was === now -> Change.None
+    !was.alikeButFeatures(now) -> Change.More
+    now.features.size == was.features.size -> changedInPlace(was, now)
+    now.features.size == was.features.size + 1 && was.beginsAs(now) -> Change.Added(now.features.last().id)
+    now.features.size == was.features.size - 1 && now.beginsAs(was) -> Change.Removed(was.features.last().id)
+    else -> Change.More
+}
+
+// What [now], with as many features as [was], changed of them ([soleChange]).
+private fun changedInPlace(was: Part, now: Part): Change {
     var changed: FeatureId? = null
     for (place in now.features.indices) {
         val before = was.features[place]
@@ -3714,6 +3754,13 @@ private fun soleChange(was: Part, now: Part): Change {
     }
     return changed?.let(Change::One) ?: Change.None
 }
+
+/** Whether [other] is this part in all but its features, and the number the next one made takes, which nothing made reads. */
+private fun Part.alikeButFeatures(other: Part): Boolean = copy(features = other.features, nextFeature = other.nextFeature) == other
+
+/** Whether [longer]'s features begin as this part's do. */
+private fun Part.beginsAs(longer: Part): Boolean =
+    features.indices.all { features[it] === longer.features[it] || features[it] == longer.features[it] }
 
 private fun standingOf(feature: Feature): String? = if (feature.moved) {
     "at ${feature.location} turned ${feature.rotation} about ${feature.origin} scaled ${feature.scale} in ${feature.mirroredIn}"

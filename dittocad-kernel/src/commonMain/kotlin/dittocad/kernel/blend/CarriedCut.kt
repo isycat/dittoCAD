@@ -182,12 +182,18 @@ internal class CarriedCut(
             curvedEnds.any { (at, way) -> clearing((path as IntersectionCurve).knots, at, way).second }
     }
 
-    /** Whether [other] rises from [face] along the edge [between] them: an inside corner there. */
-    private fun rises(face: Face, other: Face, between: Edge): Boolean {
+    /**
+     * Whether [other] stands in the ball's way across the edge [between] it and [face]: at an inside corner there, or,
+     * filling, an outside one. A face [face] runs on into smoothly does not, but a flat one beside an end the blend
+     * stops at, filling: the solid lies behind it, where nothing is to be filled.
+     */
+    private fun stands(other: Face, face: Face, between: Edge): Boolean {
         val uses = face.loops.flatMap(Loop::coedges).firstOrNull { it.edge === between } ?: return false
         val at = between.midpoint
         val runs = between.curve.derivative((between.start + between.end) * half).normalized() * (if (uses.forward) 1.0 else -1.0)
-        return ((face.normalAt(at) cross runs) dot other.normalAt(at)) > tolerance.angular
+        val rise = (face.normalAt(at) cross runs) dot other.normalAt(at)
+        val stopsThere = !convex && other.surface is Plane && between.startVertex !in joints && between.endVertex !in joints
+        return (if (convex) rise else -rise) > (if (stopsThere) -tolerance.angular else tolerance.angular)
     }
 
     /** The flat faces that end the wedge: the [walls] but, carried along a curved path, those it rolls by. */
@@ -202,15 +208,27 @@ internal class CarriedCut(
         val standing = listOf(ball.first, ball.second).flatMap { face ->
             face.edges.filter { it !== edge }.flatMap { between ->
                 body.facesOn(between).filter { other ->
-                    other.name !in own && (other.surface is Plane || other.surface is Cylinder) && rises(face, other, between) == convex
+                    other.name !in own && (other.surface is Plane || other.surface is Cylinder) && stands(other, face, between)
                 }
             }
         }.distinct().filter { wall ->
+            val corner = corners[wall]
             val ahead = { p: Vec3 -> (wall.surface.signedDistance(p) * (if (wall.forward) 1.0 else -1.0)) * (if (convex) 1.0 else -1.0) }
-            listOf(edge.startVertex.position, edge.midpoint, edge.endVertex.position).all { ahead(it) >= -tolerance.linear }
+            listOf(edge.startVertex.position, edge.midpoint, edge.endVertex.position)
+                .all { if (corner != null) !corner.holdsBack(it, tolerance) else ahead(it) >= -tolerance.linear }
         }
         val round = roundWalled(standing)
         standing.filter { it.surface is Plane || round }
+    }
+
+    /** The round walls that round a corner of a pocket the wedge, emptying, runs into. */
+    private val corners: Map<Face, RoundCorner> by lazy {
+        if (!convex) return@lazy emptyMap()
+        listOf(ball.first, ball.second).filter { it.surface is Plane }.flatMap { face ->
+            face.edges.filter { it !== edge }.flatMap { rim ->
+                body.facesOn(rim).filter { it.name !in own }.mapNotNull { wall -> RoundCorner.of(wall, rim)?.let { wall to it } }
+            }
+        }.toMap()
     }
 
     /**
@@ -263,6 +281,7 @@ internal class CarriedCut(
         val round = wall.surface as Cylinder
         val box = left.bounds
         val reach = box.size.length + (box.center - round.frame.origin).length
+        corners[wall]?.let { return Booleans.subtract(left, it.behind(reach, "$name.past", tolerance), tolerance).orFail() }
         val whole = Solids.cylinder(
             round.radius,
             two * reach,
@@ -324,8 +343,7 @@ internal class CarriedCut(
         }
         val firstTry = tryRun(on, log, stopLow = false, stopHigh = false)
         val picked = resolveCarried(on, log, firstTry)
-            ?: cleanResult(tryRun(on, log, stopLow = true, stopHigh = true))
-            ?: tryAsymmetric(on, log)
+            ?: stoppedLeast(on, log)
             ?: (firstTry as? Outcome.Done)?.value?.takeIf { it.isolated }?.made
         return picked ?: run {
             if (firstTry is Outcome.Done) aside()
@@ -348,14 +366,23 @@ internal class CarriedCut(
         return cleanResult(tryRun(on, log, carried.pastLow, carried.pastHigh))
     }
 
-    private fun tryAsymmetric(on: Body, log: AttemptLog): Body? {
-        if (edge.isClosed) return null
+    /** The cut stopped at both ends, or carried on past one where that leaves fewer of the wedge's own sides and ends. */
+    private fun stoppedLeast(on: Body, log: AttemptLog): Body? {
+        val stopped = cleanResult(tryRun(on, log, stopLow = true, stopHigh = true)) ?: return tryAsymmetric(on, log).firstOrNull()
+        if (!convex || wedgeFaces(stopped) == 0) return stopped
+        return (sequenceOf(stopped) + tryAsymmetric(on, log)).minBy(::wedgeFaces)
+    }
+
+    private fun wedgeFaces(made: Body): Int = WEDGE_FACES.count { made.faceNamed(FaceName(name + it)) != null }
+
+    private fun tryAsymmetric(on: Body, log: AttemptLog): Sequence<Body> {
+        if (edge.isClosed) return emptySequence()
         val open = carry(stopLow = false, stopHigh = false)
         val asym = listOfNotNull(
             (false to true).takeIf { open.freeLow && open.low < open.from - tolerance.linear },
             (true to false).takeIf { open.freeHigh && open.high > open.to + tolerance.linear },
         )
-        return asym.firstNotNullOfOrNull { (sLow, sHigh) -> cleanResult(tryRun(on, log, sLow, sHigh)) }
+        return asym.asSequence().mapNotNull { (sLow, sHigh) -> cleanResult(tryRun(on, log, sLow, sHigh)) }
     }
 
     private fun hasShallowCapCrease(made: Body): Boolean {
@@ -493,6 +520,9 @@ internal class CarriedCut(
     }
 
     companion object {
+        /** What a wedge's own sides and ends are called after its blend. */
+        private val WEDGE_FACES = listOf(".first", ".second", ".low", ".high")
+
         private class CutAsk(
             val body: Body,
             val joints: Set<Vertex>,

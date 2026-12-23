@@ -9,6 +9,7 @@ import dittocad.exchange.step.StepFile
 import dittocad.exchange.step.StepProduct
 import dittocad.exchange.step.StepSolid
 import dittocad.exchange.step.StepSplit
+import dittocad.exchange.step.StepSurfaces
 import dittocad.exchange.step.StepUse
 import dittocad.exchange.step.numbers
 import dittocad.kernel.Tasks
@@ -190,8 +191,8 @@ object StepDocuments {
         // The solids are read once for that, kept for evaluating the document ([OpenedStep.solids]).
         val solids = Evaluator(tasks = tasks)
         val found = document.withBlendsAsFeatures(solids, tasks)
-        val said = (listOfNotNull(notice) + blendNote(found.told)).joinToString("; ").ifEmpty { null }
-        return OpenedStep(found.document, said, solids = solids)
+        val said = listOfNotNull(notice, surfaceNote(StepSurfaces.namesIn(parsed))) + blendNote(found.told)
+        return OpenedStep(found.document, said.joinToString("; ").ifEmpty { null }, solids = solids)
     }
 
     /**
@@ -224,8 +225,21 @@ object StepDocuments {
         body.value.substringAfter('/', "").ifEmpty { part.featureOrNull(body.creator)?.name ?: body.value }
 }
 
-/** The most solids' notes one notice carries; a file of many solids would otherwise cover the viewport with it. */
+/** The most solids' notes one notice carries, and the most names; a file of many solids would otherwise cover the viewport with it. */
 private const val NOTE_SOLIDS = 3
+
+/**
+ * That the surface bodies of a file, going by [names], were left out: how many, and the first few named; null where the
+ * file has none. A body the file names nowhere is only counted.
+ */
+internal fun surfaceNote(names: List<String>): String? {
+    if (names.isEmpty()) return null
+    val left = if (names.size == 1) "1 surface body was" else "${names.size} surface bodies were"
+    val told = names.filter { it.isNotEmpty() }.distinct().take(NOTE_SOLIDS)
+    val more = names.size - told.size
+    val which = if (told.isEmpty()) "" else told.joinToString(", ", " (") + if (more > 0) " and $more more)" else ")"
+    return "$left not imported$which: only volumes are"
+}
 
 /** [said], each solid's note of blends it could not read, as one notice: the first few in full and a count of the rest; none where empty. */
 internal fun blendNote(said: List<String>): List<String> {

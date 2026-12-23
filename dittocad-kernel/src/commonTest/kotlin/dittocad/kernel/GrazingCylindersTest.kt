@@ -110,6 +110,24 @@ class GrazingCylindersTest {
     }
 
     /**
+     * Two crossed cylinders a loose file leaves 0.0015 mm into each other, within its own tolerance: they come together at
+     * no point, and are met in the curve they cross in, narrow where they graze. Taken to touch there, no branch could be
+     * followed from the point, and a fillet running into the round failed.
+     */
+    @Test
+    fun cylindersALooseToleranceTakesToTouchAreMetWhereTheyCross() {
+        val wide = Cylinder(Frame(Vec3(25.0, 15.0, -14.998476719560925), -Vec3.Z, Vec3.X), 10.0)
+        val thin = Cylinder(Frame(Vec3(-57.5, -1.3, -24.5), -Vec3.Y, -Vec3.Z), 0.5)
+        val met = intersect(wide, thin, Tolerance(linear = 0.0015681860277834136))
+        assertTrue(met is SurfaceIntersection.Curves, "the cylinders' curves are found: $met")
+        assertTrue(met.curves.isNotEmpty())
+        met.curves.flatMap(::along).forEach { p ->
+            assertTrue(abs(wide.signedDistance(p)) <= tolerance.linear, "$p lies on the round")
+            assertTrue(abs(thin.signedDistance(p)) <= tolerance.linear, "$p lies on the fillet")
+        }
+    }
+
+    /**
      * Where the crease reaches the top it touches it: the rim's fillet runs smoothly into the top there. The upper of
      * the two loops stops where the fillet's line on the top meets the upright, either side of it, points known in
      * closed form, and each stop is put there as

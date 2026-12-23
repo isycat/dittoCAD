@@ -776,7 +776,7 @@ thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/blend/EasedCorn
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/blend/EasedCorner.kt	SQUARE	1e-9
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/blend/EasedCorner.kt	STEEPEST	1.875
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/blend/Ending.kt	CORNER_FACES	3
-thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/blend/Ending.kt	CROSSING_REACH	1000.0
+thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/blend/Crossings.kt	CROSSING_REACH	1000.0
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/blend/Ending.kt	SECTION_REACH	4.0
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/blend/Hop.kt	BISECTIONS	60
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/blend/Hop.kt	STATIONS	16

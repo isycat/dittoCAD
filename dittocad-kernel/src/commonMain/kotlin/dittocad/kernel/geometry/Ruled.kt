@@ -327,11 +327,26 @@ data class Ruled(val first: Curve, val second: Curve, val within: ClosedFloating
      * may cross: what is wanted of the surface is near the face.
      */
     internal fun beyondFace(p: Vec3): Double {
-        val range = within ?: railsRun() ?: return 0.0
+        val range = within ?: railsRun() ?: return pastCuts(p)
         val uv = parameters(p)
         val held = Vec2(wrappedNear(uv.x).coerceIn(range), uv.y.coerceIn(0.0, 1.0))
         val offset = p - point(held)
         val normal = normal(held)
+        return (offset - normal * (offset dot normal)).length
+    }
+
+    /**
+     * How far [p] lies past where a chamfer's surface is searched, along its slope there: past the first or last ruling
+     * its cuts have along an edge that does not close ([NormalFoot.open]), or further along a ruling than [across]
+     * holds it. Nothing within. A point out there is found on the end it lies past, which it would else be taken to lie
+     * on, so that a curve followed over that end would go on along it in ever shorter steps.
+     */
+    private fun pastCuts(p: Vec3): Double {
+        val foot = first as? NormalFoot ?: return 0.0
+        val uv = parameters(p)
+        val along = foot.open?.let { uv.x > it.start && uv.x < it.endInclusive } ?: true
+        if (along && uv.y > -ACROSS_REACH && uv.y < 1.0 + ACROSS_REACH) return 0.0
+        val (offset, normal) = (p - point(uv)) to normal(uv)
         return (offset - normal * (offset dot normal)).length
     }
 

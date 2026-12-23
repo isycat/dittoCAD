@@ -1,5 +1,6 @@
 package dittocad.kernel
 
+import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.construct.Axis2
 import dittocad.kernel.construct.BoreEnds
 import dittocad.kernel.construct.Profile
@@ -14,6 +15,8 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Containment
+import dittocad.kernel.topology.locate
 import kotlin.math.PI
 import kotlin.math.sqrt
 import kotlin.test.Test
@@ -30,6 +33,33 @@ class BoreEndsTest {
     private fun among(part: Body, count: Int): Body {
         val boxes = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (100.0 * it), "box$it").faces }
         return Body(part.faces + boxes)
+    }
+
+    @Test
+    fun aBoreThroughARoundWallCarriesOnlyItsArcDownToTheInsetFloor() {
+        val barrel = cylinder(5.0, 12.0, Frame(Vec3(-6.0, 0.0, 0.0), Vec3.Y, Vec3.Z))
+        val drill = cylinder(2.0, 4.0, Frame(Vec3(0.0, 5.0, 3.0), Vec3.X, Vec3.Y), "drill")
+        val stock = Booleans.subtract(barrel, drill).orThrow()
+        val face = stock.faces.single { !it.forward && it.surface is Cylinder }
+        val floor = stock.faces.single { it.surface is Plane && it.bounds.min.z > 0.0 }
+        val shaft = face.surface as Cylinder
+        assertNull(BoreEnds(setOf(floor.name), fit, stock::facesOn).bottom(face, shaft, t))
+        val counts = listOf(10, 1000).map { count ->
+            val body = among(stock, count)
+            var seen = 0
+            val rims = BoreEnds(emptySet(), fit) { edge ->
+                seen++
+                body.facesOn(edge)
+            }
+            val tool = assertNotNull(rims.bottom(face, shaft, t))
+            assertNear(3.0 - t, tool.bounds.min.z)
+            assertNear(4.0, tool.bounds.max.z)
+            assertNear(PI / 3.0 * (2.5 * 2.5 - 2.0 * 2.0) * (1.0 + t), checkedProperties(tool).volume)
+            assertEquals(Containment.INSIDE, tool.locate(Vec3(0.0, 2.75, 2.75), fit))
+            assertEquals(Containment.OUTSIDE, tool.locate(Vec3(0.0, 4.0, 2.75), fit))
+            seen
+        }
+        assertEquals(listOf(2, 2), counts)
     }
 
     @Test

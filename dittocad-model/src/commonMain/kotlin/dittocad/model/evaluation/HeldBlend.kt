@@ -68,7 +68,8 @@ internal class HeldBlend(
 /**
  * This blend of [filed], a file's solid named under [scope] on its part, as [body] has it now: the faces of [body] that
  * answer to its faces' names and are shaped as the file's are, between the faces that answer to its sides' names. Null
- * where no face of [body] is the blend's any more, or none is left beside it on one side.
+ * where no face of [body] is the blend's any more, or none is left beside it. One side may be used up, as by another
+ * fillet made larger across it.
  */
 private fun HeldBlend.followedOnto(body: Body, scope: String, filed: Body, tolerance: Tolerance): HeldBlend? {
     val now = { names: Set<FaceName> -> names.flatMapTo(LinkedHashSet()) { body.facesAnswering(FaceName(scope + it.value)) } }
@@ -78,10 +79,15 @@ private fun HeldBlend.followedOnto(body: Body, scope: String, filed: Body, toler
     }
     if (own.isEmpty()) return null
     val (first, second) = now(sides.first) to now(sides.second)
-    if (first.isEmpty() || second.isEmpty()) return null
+    if (first.isEmpty() && second.isEmpty()) return null
     val name = { those: Set<Face> -> those.mapTo(LinkedHashSet()) { it.name } }
-    return HeldBlend(name(own), size, second = this.second, sides = name(first) to name(second), apart = apart)
+    // A side used up is named as the file has it.
+    val beside = { side: Set<Face>, names: Set<FaceName> -> name(side).ifEmpty { names.scopedBy(scope) } }
+    return HeldBlend(name(own), size, this.second, sides = beside(first, sides.first) to beside(second, sides.second), apart = apart)
 }
+
+/** These faces of a file's solid named as its part names them, under [scope]. */
+private fun Set<FaceName>.scopedBy(scope: String): Set<FaceName> = mapTo(LinkedHashSet()) { FaceName(scope + it.value) }
 
 /** Whether this surface has the shape of [other] wherever each stands: its kind, and its radii or slope within [tolerance]. */
 private fun Surface.shapedAs(other: Surface, tolerance: Tolerance): Boolean = when (this) {
@@ -91,6 +97,14 @@ private fun Surface.shapedAs(other: Surface, tolerance: Tolerance): Boolean = wh
     is Torus -> other is Torus && abs(major - other.major) <= tolerance.linear && abs(minor - other.minor) <= tolerance.linear
     is Cone -> other is Cone && abs(slope - other.slope) <= tolerance.angular
     else -> this::class == other::class
+}
+
+/** Whether this is the surface a ball of radius [size] rolls along an edge or a circle, or stands in a corner with. */
+private fun Surface.isRolledAt(size: Double, tolerance: Tolerance): Boolean = when (this) {
+    is Cylinder -> abs(radius - size) <= tolerance.linear
+    is Torus -> abs(minor - size) <= tolerance.linear
+    is Sphere -> abs(radius - size) <= tolerance.linear
+    else -> false
 }
 
 /** A solid a part's file holds, as the file has it, its faces named on the part under [scope]. */
@@ -117,9 +131,9 @@ private const val SCOPE_END = "/"
 
 /**
  * A row of a part's blends at its [size]: the rows of one part naming the same two faces share the blends between them
- * ([heldBlendsOf]).
+ * ([heldBlendsOf]). One not [applied] makes nothing, and its blends stand as the file has them.
  */
-internal data class SizedRow(val definition: BlendFeature, val size: Double)
+internal data class SizedRow(val definition: BlendFeature, val size: Double, val applied: Boolean = true)
 
 /**
  * The blends of [body] that [definition] holds: where two faces an edge of it names meet across faces that lie between
@@ -127,9 +141,16 @@ internal data class SizedRow(val definition: BlendFeature, val size: Double)
  * ([withBlendsAsFeatures]), whether or not the two also meet in an edge past where the blend ends. Read from those faces
  * and their neighbours alone, never the whole solid. Two faces a file blends in two places, at two sizes, are named by
  * the row of each: the rows of the part naming them, [rows] in the part's order with this one among them, each hold
- * the blend of their own size ([shared]).
+ * the blend of their own size ([shared]). A blend of any of the faces [own] is this row's whatever its edges say: a file
+ * states so, and one an edit gave another size need not reach the point its edge is named near any more.
  */
-internal fun heldBlendsOf(definition: BlendFeature, body: Body, tolerance: Tolerance, rows: List<SizedRow> = emptyList()): List<HeldBlend> {
+internal fun heldBlendsOf(
+    definition: BlendFeature,
+    body: Body,
+    tolerance: Tolerance,
+    rows: List<SizedRow> = emptyList(),
+    own: Set<FaceName> = emptySet(),
+): List<HeldBlend> {
     val beside = { face: Face -> body.facesBeside(face) }
     // Read at the resolution the body's file is read at, as its blends were found when it was opened
     // ([withBlendsAsFeatures]): what was read of its faces then is what is asked now, and is not read again.
@@ -149,7 +170,12 @@ internal fun heldBlendsOf(definition: BlendFeature, body: Body, tolerance: Toler
             }
         }.distinctBy { it.faces }
         val chains = blends.map { ChainPieces(it, body) { piecesOf(it, body, fine) } }
-        definition.ownAmong(chains, edge, maxOf(TOUCHING, body.fit)) { rows }
+        val stated = chains.filter { chain -> chain.blend.faces.any(own::contains) }
+        if (stated.isNotEmpty()) {
+            stated.mapNotNull { it.heldBy(definition, rows.filter { row -> row.definition.shape == definition.shape }) }
+        } else {
+            definition.ownAmong(chains, edge, maxOf(TOUCHING, body.fit)) { rows }
+        }
     }.distinctBy { it.faces }
 }
 
@@ -273,12 +299,20 @@ internal class HeldBlends(
      */
     fun of(body: Body): List<HeldBlend> = readOn(body.standing ?: body)
 
-    /** The blends the row holds on [filed], a file's solid named under [scope] on the part, named as the file names them. */
-    fun onFile(filed: Body, scope: String): List<HeldBlend> =
-        HeldBlends(definition.unscoped(scope), tolerance, rows.map { SizedRow(it.definition.unscoped(scope), it.size) }).of(filed)
+    /** The blends the row holds on [file]'s solid as the file states them ([statedBlendsOf]), named as the file names them. */
+    private fun stated(file: FileSolid): List<HeldBlend> {
+        val own = definition.unscoped(file.scope)
+        val unscoped = { rows.map { it.copy(definition = it.definition.unscoped(file.scope)) } }
+        return own.edges.flatMap { statedBlendsOf(own, it, file.solid.body, tolerance, unscoped) }.distinctBy { it.faces }
+    }
+
+    /** The faces of [body] that answer to those of the blends the row holds on its part's files, as the files state them. */
+    private fun statedOn(body: Body): Set<FaceName> = files().flatMapTo(LinkedHashSet()) { file ->
+        stated(file).flatMap { blend -> blend.faces.scopedBy(file.scope).flatMap { body.facesAnswering(it) } }.map { it.name }
+    }
 
     /** What tells the run of each fillet the row holds of a file's solid. */
-    fun runs(): FilletRuns = FilletRuns(definition, rows, files())
+    fun runs(): FilletRuns = FilletRuns(definition, rows.map { it.definition }.filter { it.edges != definition.edges }, files(), ::stated)
 
     /** The blends the row held on [was] whose own faces still stand on [body], which a resize made from it. */
     fun stillOn(body: Body, was: Body): List<HeldBlend> =
@@ -296,9 +330,9 @@ internal class HeldBlends(
     private fun measuredOn(body: Body): List<HeldBlend> {
         // A fillet's are read from the faces the row names, those beside them and those each round's reading looked
         // at: kept for a body a move made from this one where it made none of them anew ([Body.keptOrCarried]).
-        if (definition.shape != BlendShape.FILLET) return heldBlendsOf(definition, body, tolerance, rows)
+        if (definition.shape != BlendShape.FILLET) return heldBlendsOf(definition, body, tolerance, rows, statedOn(body))
         return body.keptOrCarried(HeldOn(definition, tolerance, rows)) {
-            val held = heldBlendsOf(definition, body, tolerance, rows)
+            val held = heldBlendsOf(definition, body, tolerance, rows, statedOn(body))
             val names = definition.edgesNamed.flatMap { listOf(FaceName(it.first.value), FaceName(it.second.value)) }
             val near = names.flatMap(body::facesCalled).flatMapTo(LinkedHashSet()) { body.facesBeside(it) + it }
             val read = near.flatMapTo(LinkedHashSet(near)) { facesReadAsRound(it) }
@@ -320,16 +354,25 @@ internal class HeldBlends(
         files().forEach { (scope, solid) ->
             val own = definition.unscoped(scope)
             if (own.edges.isEmpty()) return@forEach
-            val unscoped = { rows.map { SizedRow(it.definition.unscoped(scope), it.size) } }
+            val unscoped = { rows.map { it.copy(definition = it.definition.unscoped(scope)) } }
             val scoped = { face: FaceReference -> FaceReference(scope + face.value) }
             own.edges.forEach { edge ->
                 val here = statedBlendsOf(own, edge, solid.body, tolerance, unscoped)
-                    .mapNotNull { it.followedOnto(body, scope, solid.body, tolerance) }
+                    .mapNotNull { it.followedOnto(body, scope, solid.body, tolerance) ?: it.madeWithAnother(body, scope) }
                 if (here.isNotEmpty()) found += edge.copy(first = scoped(edge.first), second = scoped(edge.second))
                 blends += here
             }
         }
         return Followed(blends.distinctBy { it.faces }, edges.isNotEmpty() && edges.all { it in found })
+    }
+
+    /** This fillet a file states, where [body] has its faces at the row's own size: made so with another row's ([withThoseItReaches]). */
+    private fun HeldBlend.madeWithAnother(body: Body, scope: String): HeldBlend? {
+        val size = rows.firstOrNull { it.definition == definition }?.size ?: return null
+        val own = faces.scopedBy(scope).flatMapTo(LinkedHashSet()) { body.facesAnswering(it) }
+        if (own.isEmpty() || own.any { !it.surface.isRolledAt(size, tolerance) }) return null
+        val named = own.mapTo(LinkedHashSet()) { it.name }
+        return HeldBlend(named, size, size, sides.first.scopedBy(scope) to sides.second.scopedBy(scope), apart)
     }
 
     /** The row's blends a file states that came through to a body ([followedOn]), and whether every edge it names has one. */
@@ -340,13 +383,11 @@ internal class HeldBlends(
      * them, that the file made at [size] and [second]: those the row asks at the file's own size, wherever an edit since
      * has moved their faces.
      */
-    private fun filedAt(size: Double, second: Double): Set<FaceName> = files().flatMapTo(LinkedHashSet()) { (scope, solid) ->
-        val own = definition.unscoped(scope)
-        if (own.edges.isEmpty()) return@flatMapTo emptyList()
-        val near = maxOf(TOUCHING, solid.body.fit)
-        onFile(solid.body, scope)
+    private fun filedAt(size: Double, second: Double): Set<FaceName> = files().flatMapTo(LinkedHashSet()) { file ->
+        val near = maxOf(TOUCHING, file.solid.body.fit)
+        stated(file)
             .filter { abs(it.size - size) <= near && abs(it.second - second) <= near }
-            .flatMap { blend -> blend.faces.map { FaceName(scope + it.value) } }
+            .flatMap { blend -> blend.faces.map { FaceName(file.scope + it.value) } }
     }
 
     /**
@@ -364,7 +405,7 @@ internal class HeldBlends(
     private fun heldOn(file: FileSolid): Boolean = heldBySolid.getOrPut(file) {
         val own = definition.unscoped(file.scope)
         if (own.edges.isEmpty()) return@getOrPut false
-        val unscoped = { rows.map { SizedRow(it.definition.unscoped(file.scope), it.size) } }
+        val unscoped = { rows.map { it.copy(definition = it.definition.unscoped(file.scope)) } }
         own.edges.any { edge -> statedBlendsOf(own, edge, file.solid.body, tolerance, unscoped).isNotEmpty() } ||
             HeldBlends(own, tolerance, unscoped()).of(file.solid.body).isNotEmpty()
     }
@@ -401,7 +442,32 @@ internal class HeldBlends(
         val (full, rest) = resized.partition(isFull)
         if (full.isNotEmpty()) return fullResized(body, full, rest.isNotEmpty(), size, second)
         // Taking a blend off gives the same result at every size the row tries.
-        return resizeRest(body, rest, size)
+        return withThoseItReaches(body, rest, size)?.let { Outcome.Done(it) } ?: resizeRest(body, rest, size)
+    }
+
+    /**
+     * [body] with the fillets [rest] made [size] together with those of other rows also to be made that size, where
+     * [rest] alone at that size uses up the face between: the two run into each other there, so neither can be made
+     * after the other. Null where [rest] uses up no other row's face, or they cannot be made together.
+     */
+    private fun withThoseItReaches(body: Body, rest: List<HeldBlend>, size: Double): Body? {
+        if (definition.shape != BlendShape.FILLET || !(size.isFinite() && size > 0.0)) return null
+        val own = rest.flatMapTo(LinkedHashSet()) { it.faces }
+        val others = othersBeside(body, rest, size)
+        val alone = if (others.isEmpty()) null else (resizeApart(body, own, size) as? Outcome.Done)?.value
+        val stands = { side: Set<FaceName> -> alone == null || side.any { alone.facesAnswering(it).isNotEmpty() } }
+        val reached = others.filterNot { stands(it.sides.first) && stands(it.sides.second) }
+        return if (reached.isEmpty()) null else (resizeApart(body, own + reached.flatMap { it.faces }, size) as? Outcome.Done)?.value
+    }
+
+    /** The fillets of [body] other rows hold beside a face [rest] lie beside too, which those rows ask at [size] and the file has at another. */
+    private fun othersBeside(body: Body, rest: List<HeldBlend>, size: Double): List<HeldBlend> {
+        val near = maxOf(TOUCHING, body.fit)
+        val beside = rest.flatMapTo(LinkedHashSet()) { it.sides.first + it.sides.second }
+        return rows
+            .filter { it.applied && it.definition.shape == BlendShape.FILLET && it.definition != definition && abs(it.size - size) <= near }
+            .flatMap { HeldBlends(it.definition, tolerance, rows, files).of(body) }
+            .filter { blend -> abs(blend.size - size) > near && (blend.sides.first + blend.sides.second).any { it in beside } }
     }
 
     private fun resizeRest(body: Body, rest: List<HeldBlend>, size: Double): Outcome<Body> {
@@ -639,13 +705,13 @@ private class Unscoped(val original: BlendFeature, val row: SizedRow)
 
 /** This part's blend rows whose sizes are numbers, each with its edges of the solid under [scope] named on it ([heldBlendsOf]). */
 private fun Part.sizedRows(scope: String): List<Unscoped> = blendRows { measuredLength(it, "size", emptyMap()) }.map { row ->
-    Unscoped(row.definition, SizedRow(row.definition.unscoped(scope), row.size))
+    Unscoped(row.definition, row.copy(definition = row.definition.unscoped(scope)))
 }
 
 /** This part's blend rows, each at its size as [length] reads it; a row whose size reads as none is left out. */
 internal fun Part.blendRows(length: (String) -> Double): List<SizedRow> = features.mapNotNull { feature ->
     val row = feature.definition as? BlendFeature
-    row?.let { runCatching { length(it.size) }.getOrNull() }?.let { size -> SizedRow(row, size) }
+    row?.let { runCatching { length(it.size) }.getOrNull() }?.let { size -> SizedRow(row, size, applied = !feature.suppressed) }
 }
 
 /** This row with only its edges on the solid under [scope], named as the solid names its faces. */

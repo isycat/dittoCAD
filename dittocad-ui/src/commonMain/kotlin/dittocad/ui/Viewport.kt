@@ -68,6 +68,7 @@ import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.OwnMotion
 import dittocad.model.evaluation.baseOf
 import dittocad.model.evaluation.faceMoving
+import dittocad.model.evaluation.filletRunOf
 import dittocad.model.evaluation.followedOriginalOf
 import dittocad.model.evaluation.lifted
 import dittocad.model.evaluation.makerOf
@@ -1367,7 +1368,7 @@ private fun Target.of(feature: FeatureId): Target? = when (this) {
     is Target.Control -> Target.Of(feature, this)
     Target.Grow -> null
     is Target.Parameter, is Target.Of, is Target.FaceMove, is Target.Along, is Target.Spin, is Target.Location,
-    is Target.Rotation, is Target.FaceSpin,
+    is Target.Rotation, is Target.FaceSpin, is Target.Run,
     -> this
 }
 
@@ -1505,7 +1506,7 @@ private fun madeFaceHandles(session: Session, face: FaceKey, of: (FeatureId) -> 
     // A fillet's or a chamfer's face, however a later feature cut or split it, is sized by the blend's own size, the one
     // its inspector sets, never pressed or pulled on its own: one handle, the one nearest where the face shows.
     val blend = session.part.featureOrNull(maker)?.definition is BlendFeature
-    val made = ownHandlesOn(face, of(maker), blend)
+    val made = ownHandlesOn(face, of(maker), blend).map { it.sizingRun(session, face) }
     val sized = session.ballFaceHandles(face, maker, mesh)
         ?: handlesMoving(face, made, mesh).filter { it.drags }.takeIf { tool || alone || blend }.orEmpty().let { found ->
             val middle = mesh?.let { middleOf(face.face, it) }
@@ -1513,6 +1514,14 @@ private fun madeFaceHandles(session: Session, face: FaceKey, of: (FeatureId) -> 
         }
     if (sized.isNotEmpty() || tool || blend) return maker to sized
     return movedAloneHandles(session, face, mesh, BodyId(face.body).takeIf { derived })
+}
+
+/** This handle of a blend's size setting that of the run of [face] alone, where a Fillet element holds that among others of a file's. */
+private fun Handle.sizingRun(session: Session, face: FaceKey): Handle {
+    val terms = (moves as? Moves.Numbers)?.terms?.takeIf { all -> all.any { it.number is Target.Size || it.own is Target.Size } }
+    val run = terms?.let { session.evaluation.filletRunOf(face.face) } ?: return this
+    val its = { target: Target -> if (target is Target.Size) Target.Run(run) else target }
+    return copying(moves = Moves.Numbers(terms.map { it.copy(number = its(it.number), own = it.own?.let(its)) }))
 }
 
 /**

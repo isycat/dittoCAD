@@ -662,3 +662,15 @@ internal fun TouchingBranch.eitherWay(tolerance: Tolerance): List<TouchingBranch
     val back = end?.takeIf { it.touch.point.distanceTo(start.touch.point) <= tolerance.linear } ?: return listOf(this)
     return listOf(TouchingBranch(first, second, start, tail, null), TouchingBranch(first, second, back, tail.reversed(), null))
 }
+
+/**
+ * The branch the way from its touching point that [ahead] picks, run the other way from the touching point it comes in
+ * to where [ahead] says so, and cut where [cut] says along it: the traced part kept up to there, the far cap dropped.
+ * Null for the other way where it comes in to no touching point.
+ */
+internal fun TouchingBranch.leg(ahead: (TouchingBranch) -> Boolean, cut: (TouchingBranch) -> Double): TouchingBranch? {
+    val way = if (ahead(this)) this else end?.let { TouchingBranch(first, second, it, tail.reversed(), start) } ?: return null
+    val t = cut(way) - way.start.length
+    val within = t > 0.0 && t < way.tail.trace.lengths.last()
+    return if (within) TouchingBranch(first, second, way.start, way.tail.between(0.0, t), null) else way
+}

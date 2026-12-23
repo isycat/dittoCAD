@@ -89,4 +89,21 @@ class OrderScaleTest {
         val hole7 = step(7)
         assertEquals(setOf(step(2), step(4), step(6), hole7), waits(part)[step(8)], "the late chamfer of block 2 follows the hole too")
     }
+
+    /** One block with [count] chamfers of it, each made after the one before. */
+    private fun chamferedOver(count: Int): Part {
+        val block = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("8 mm", "8 mm"), "8 mm")).first
+        return (1..count).fold(block) { part, k ->
+            part.adding("chamfer $k", BlendFeature(emptyList(), "0.1 mm", BlendShape.CHAMFER, bodies = listOf(BodyId("F1")))).first
+        }
+    }
+
+    @Test
+    fun whatIsKeptToOrderTheEditsOfOneVolumeGrowsWithThemThoughEachWaitsForEveryOneBeforeIt() {
+        val orders = listOf(25, 50, 100).map { count -> chamferedOver(count).orderOf(null, Evaluator().evaluate(Part())) }
+        assertEquals(listOf(325, 1275, 5050), orders.map { order -> order.needs.values.sumOf { it.size } }, "each waits for all before it")
+        assertEquals(listOf(25, 50, 100), orders.map { it.waitsKept }, "each keeps the block it is of alone")
+        val last = orders.first().steps
+        assertEquals((1..26).map(::step), last, "they go in the order they were made")
+    }
 }

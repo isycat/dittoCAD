@@ -226,12 +226,15 @@ internal class ChainStep(private val body: Body, private val between: Face, priv
             // The rounds turn to run together and to lie side by side by turns.
             val ordered = order.withIndex().all { (index, turn) -> turn.enters == (index % 2 == 0) } && order.size % 2 == 0
             if (!ordered) return null
-            if (order.isEmpty()) ride(null, null)
-            order.chunked(2).forEachIndexed { index, (enters, leaves) ->
-                ride(enters, leaves)
-                rest(leaves, order[(2 * index + 2) % order.size])
+            // Each stretch they run together is laid, then the one they lie side by side: all of them, or none where one cannot be.
+            val rode = if (order.isEmpty()) {
+                ride(null, null)
+            } else {
+                order.chunked(2).withIndex().all { (index, pair) ->
+                    ride(pair[0], pair[1]).also { if (it) rest(pair[1], order[(2 * index + 2) % order.size]) }
+                }
             }
-            val all = joints.filterNotNull().size == joints.size && feet.filterNotNull().size == feet.size
+            val all = rode && joints.filterNotNull().size == joints.size && feet.filterNotNull().size == feet.size
             return if (all) Laying(rounds, tops, joints.filterNotNull(), feet.filterNotNull(), floors) else null
         }
 
@@ -280,20 +283,26 @@ internal class ChainStep(private val body: Body, private val between: Face, priv
             return leaves != null
         }
 
-        /** The rounds run together from the turn [from] to the turn [until], or all round the ring. */
-        private fun ride(from: Turn?, until: Turn?) {
+        /**
+         * The rounds run together from the turn [from] to the turn [until], or all round the ring; false where their
+         * contact is found to leave face after face without end, which such a ring's does not.
+         */
+        private fun ride(from: Turn?, until: Turn?): Boolean {
             val wall = from?.wall ?: ring.firstWall()
             val start = from?.at ?: ring.spans[0].first
             val at = Place(wall, from?.root ?: 0, start, from?.let(::cut) ?: ring.ball(wall, 0).cut(start))
             val first = at.cut
             var left = ring.roots.size
+            val before = rounds.size
             while (true) {
+                // Once round the ring the rounds end a stretch at each face's end and each concave edge's, and no more.
+                if (rounds.size - before > ring.rims.size + ring.roots.size) return false
                 val last = until?.takeIf { ends(it, at) }
                 if (onward(at, last, first.takeIf { until == null && left == 1 })) continue
-                if (last != null) return
+                if (last != null) return true
                 joint(at.m, at.cut.touch)
                 left--
-                if (until == null && left == 0) return
+                if (until == null && left == 0) return true
                 at.m = (at.m + 1) % ring.roots.size
                 at.s = ring.spans[at.m].first
                 at.cut = at.cut.at(at.s)

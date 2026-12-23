@@ -67,6 +67,19 @@ internal class Joint(
 )
 
 /**
+ * Where the blend along [edge] ends on [face] at this joint's [corner]. A joint made for another blend alone, as one
+ * where a round rolled over a face's rim ends, has no end there for a second blend that comes to the same corner:
+ * said, not thrown.
+ */
+internal fun Joint.contactOf(edge: Edge, face: Face, corner: Vertex, noun: String): Vertex = contacts[edge to face] ?: fail(
+    FailureKind.UNSUPPORTED_GEOMETRY,
+    "two blends meet at a corner in a way that is not built yet: the corner made for one of them leaves the other no end on ${face.name}",
+    listOf(corner.position),
+    listOf(face.name),
+    remedy = "use a smaller $noun",
+)
+
+/**
  * What a blend does past its own corner, at the vertex [at] an edge from that corner ends on: the edges it covers whole
  * are [gone], others there end at new [ends], and faces there follow the [links]. Where it runs on over more than one
  * such edge, [onward] is what it does past the next.

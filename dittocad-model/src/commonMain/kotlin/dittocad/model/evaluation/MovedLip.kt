@@ -37,7 +37,8 @@ internal fun Volume.afterLip(before: Body, move: FaceMoveFeature, distance: Doub
         ?.let { before.movedSeed(solid, it, distance, worked) }
         ?.takeIf { (radius, size, _) -> size.isFinite() && size > near && abs(size - radius) > near }
         ?.let { (radius, size, start) ->
-            MovedLip(before.connectedMovedRounds(solid, start, radius, worked), size, "${plainNumber(sizeOf(radius, near))} mm")
+            val chain = before.connectedMovedRounds(solid, start, radius, worked)
+            MovedLip(before.movedPieces(solid, chain, size, worked), size, "${plainNumber(sizeOf(radius, near))} mm")
         }
     return rolled?.let(::afterRoll) ?: this
 }
@@ -58,6 +59,17 @@ private fun Body.movedBesideBall(after: Body, ball: Face, near: Double, worked: 
             ?: return@firstNotNullOfOrNull null
         (was to now).takeIf { abs(now - was.radius) > near }
     }
+
+/** [found] and the other pieces of the same fillets, as either side of a slot cut through one, that the move made [size] with them. */
+private fun Body.movedPieces(after: Body, found: Set<FaceName>, size: Double, worked: Tolerance): Set<FaceName> {
+    val near = maxOf(TOUCHING, fit)
+    val rounds = found.mapNotNull(::faceCalled)
+    return found + faces.filter { face ->
+        val at = face.edges.firstOrNull()?.midpoint
+        at != null && face.name !in found && rounds.any { it.surface.coincidesWith(face.surface, worked, at) } &&
+            after.facesAnswering(face.name).any { abs((Rounds.roundOf(after, it.name, worked)?.radius ?: 0.0) - size) <= near }
+    }.map { it.name }
+}
 
 private fun Body.connectedMovedRounds(after: Body, seed: Set<FaceName>, radius: Double, worked: Tolerance): Set<FaceName> {
     val near = maxOf(TOUCHING, fit)

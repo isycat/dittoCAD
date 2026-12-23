@@ -138,8 +138,9 @@ class RoundsAcrossAChangingStepTest {
 
     @Test
     fun roundsThatPassEachOtherAllAlongATaperingStepRunIntoEachOther() {
-        // Of 2 and more the inner round rests on the outer edge all along.
-        listOf(0.725, 1.0, 2.0, 6.0).forEach { radius ->
+        // Of 2 and more the inner round rests on the outer edge all along. Of 12 the rounds still touch both walls within
+        // their height, their balls' centres far outside the part.
+        listOf(0.725, 1.0, 2.0, 6.0, 12.0).forEach { radius ->
             assertAlongTheTaper(Blends.filletMade(tapered, taperedEdges, radius, "fillet").orThrow(), radius, radius, inPart = false)
         }
         listOf(1.5 to 0.2, 0.2 to 1.5, 4.0 to 0.5, 0.5 to 4.0).forEach { (round, fill) ->
@@ -151,7 +152,7 @@ class RoundsAcrossAChangingStepTest {
     @Test
     fun roundsTooLargeForTheFacesBesideATaperingStepAreRefused() {
         // The base is 5 thick and 20 high.
-        listOf(12.0, 20.0).forEach { radius ->
+        listOf(20.0, 30.0).forEach { radius ->
             val made = Blends.filletMade(tapered, taperedEdges, radius, "fillet")
             assertTrue((made as Outcome.Failed).failure.message.endsWith(TOO_SHORT), made.failure.message)
         }

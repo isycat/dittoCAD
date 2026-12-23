@@ -363,8 +363,9 @@ private fun conesTouching(a: Cone, b: Cone, tolerance: Tolerance): List<Curve>? 
     val (from, to) = listOf(a, b).map { it.closings().singleOrNull()?.point ?: return null }
     val between = to - from
     if (between.length <= tolerance.linear) return null
-    // Past either apex, where the line may lie on both cones' sides rather than across one's apex from it.
-    val touches = listOf(to + between, from - between).any { p ->
+    // Past either apex, where the line may lie on both cones' sides rather than across one's apex from it, and between
+    // the two, where it does if the cones open towards each other.
+    val touches = listOf(to + between, from - between, from + between / 2.0).any { p ->
         abs(a.signedDistance(p)) <= tolerance.linear && abs(b.signedDistance(p)) <= tolerance.linear &&
             (a.gradient(p).normalized() cross b.gradient(p).normalized()).length <= tolerance.angular
     }

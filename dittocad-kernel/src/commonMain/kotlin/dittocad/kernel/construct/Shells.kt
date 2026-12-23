@@ -270,9 +270,10 @@ object Shells {
             val picked = open.singleOrNull()?.let { body.facesCalled(it).singleOrNull() }
             val made = if (picked != null && thickness > tolerance.linear) {
                 outcomeOf {
-                    BoreRecess(thickness, tolerance.over(body), body::facesOn).cut(picked, name) {
-                        shell(body, thickness, emptySet(), name, tolerance).orNull()
-                    }
+                    CoveredSector(body, tolerance).cut(picked, thickness, name)
+                        ?: BoreRecess(thickness, tolerance.over(body), body::facesOn).cut(picked, name) {
+                            shell(body, thickness, emptySet(), name, tolerance).orNull()
+                        }
                 }.orNull()
             } else {
                 null
@@ -547,14 +548,19 @@ private fun shiftedAny(body: Body, shifted: Face, by: Vec3, tolerance: Tolerance
         // differently, they meet anew as they then do ([Reimprint]).
         Bores.shifted(body, shifted, by, tolerance) ?: unroundedShift(body, face, by, tolerance, going)
             ?: outcomeOf { reimprinted(body, shifted, by, tolerance) }.orNull() ?: slabShifted(body, shifted, by, tolerance)
-            ?: shifted.takeIf { it.surface is Plane }?.let {
-                SteppedPlane(body, it, tolerance).moved(by) ?: SlidingContacts(body, it, tolerance).moved(by, going)
-                    ?: arranged(body, it, by, tolerance)
-                    ?: outcomeOf { SteppedPlane(body, it, tolerance).carried(by) }.orNull()
-                    ?: normalSlabShift(body, it, by, tolerance)
-            }
+            ?: flatShift(body, shifted, by, tolerance, going)
             ?: throw refused
     }
+}
+
+/** [face] of [body] carried [by] where it is flat: with its fillets by the volume they sweep, before it is parted from them by a step. */
+private fun flatShift(body: Body, face: Face, by: Vec3, tolerance: Tolerance, going: () -> Boolean): Body? {
+    if (face.surface !is Plane) return null
+    return RiddenSweep(body, face, by, tolerance).moved()
+        ?: SteppedPlane(body, face, tolerance).moved(by) ?: SlidingContacts(body, face, tolerance).moved(by, going)
+        ?: arranged(body, face, by, tolerance)
+        ?: outcomeOf { SteppedPlane(body, face, tolerance).carried(by) }.orNull()
+        ?: normalSlabShift(body, face, by, tolerance)
 }
 
 private fun normalSlabShift(body: Body, face: Face, by: Vec3, tolerance: Tolerance): Body? {

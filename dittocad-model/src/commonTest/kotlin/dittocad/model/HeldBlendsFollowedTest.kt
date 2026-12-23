@@ -158,6 +158,73 @@ class HeldBlendsFollowedTest {
         assertTrue(body.properties.volume < before.properties.volume, "larger fillets take more off the block")
     }
 
+    /** The same two rounds, each an element of its own, both made larger: each is held by its own, at the size it asks. */
+    @Test
+    fun twoElementsResizedUntilTheirFilletsMeetEachHoldTheirOwn() {
+        val narrow = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "7 mm"), "20 mm")).first
+        val ends = listOf(EdgeReference(sides[0], sides[1]), EdgeReference(sides[1], sides[2]))
+        val rounded = narrow.adding("ends", BlendFeature(ends, "3 mm")).first
+        val read = opened(rounded.adding("rim", BlendFeature(emptyList(), "1 mm", faces = listOf(top))).first)
+        val rows = read.features.filter { (it.definition as? BlendFeature)?.size == "3 mm" }.map { it.id }
+        assertEquals(2, rows.size)
+        val sizedTo = { size: String, which: List<FeatureId> ->
+            read.copy(
+                features = read.features.map { row ->
+                    if (row.id in which) row.copy(definition = (row.definition as BlendFeature).copy(size = size)) else row
+                },
+            )
+        }
+        listOf("3.4 mm" to 3.4, "4 mm" to 4.0, "4.5 mm" to 4.5).forEach { (size, radius) ->
+            val after = evaluated(sizedTo(size, rows))
+            val body = after.solids.values.single()
+            rows.forEach { row ->
+                val held = after.heldBlends.filterValues { it == row }.keys.single()
+                assertEquals(radius, (body.faces.single { it.name == held }.surface as Cylinder).radius, 1e-9, "$row at $size")
+            }
+        }
+        // One made larger alone leaves the other as the file has it, held still.
+        val alone = evaluated(sizedTo("4 mm", rows.take(1)))
+        val kept = alone.heldBlends.filterValues { it == rows.last() }.keys.single()
+        assertEquals(3.0, (alone.solids.values.single().faces.single { it.name == kept }.surface as Cylinder).radius, 1e-9)
+        val unapplied = sizedTo("4 mm", rows).let { part ->
+            part.copy(features = part.features.map { if (it.id == rows.last()) it.copy(suppressed = true) else it })
+        }
+        val radii = evaluated(unapplied).solids.values.single().faces.mapNotNull { (it.surface as? Cylinder)?.radius }
+        assertTrue(radii.any { abs(it - 3.0) <= 1e-9 }, "a fillet not applied stays as the file has it: $radii")
+    }
+
+    /** A pocket through a fillet leaves two between the same two faces: each is an element of its own, and one resized is that one. */
+    @Test
+    fun ofTwoFilletsBetweenTheSameFacesEachIsResizedAlone() {
+        val whole = Part().adding("block", block).first.adding("round", BlendFeature(topEdges.take(1), "3 mm")).first
+        val solid = evaluated(whole).solids.values.single()
+        val round = solid.faces.single { it.surface is Cylinder }.bounds.center
+        val at = Vec3(round.x, round.y, solid.bounds.max.z)
+        val read = opened(holedAt(whole, at, Vec3(0.0, 0.0, -1.0), 5.0, 8.0))
+        val rows = read.features.filter { it.definition is BlendFeature }
+        assertEquals(2, rows.size, "${rows.map { it.definition }}")
+        val before = evaluated(read)
+        val places = rows.associate { row -> row.id to placeOf(before, row.id) }
+
+        rows.forEach { row ->
+            val sized = row.copy(definition = (row.definition as BlendFeature).copy(size = "2 mm"))
+            val after = evaluated(read.copy(features = read.features.map { if (it.id == row.id) sized else it }))
+            rows.forEach { other ->
+                val radius = if (other.id == row.id) 2.0 else 3.0
+                val (face, place) = heldIn(after, other.id) to placeOf(after, other.id)
+                assertEquals(radius, (face.surface as Cylinder).radius, 1e-9)
+                assertTrue(place.distanceTo(places.getValue(other.id)) < 3.0, "each stays where it was")
+            }
+        }
+    }
+
+    private fun heldIn(evaluation: Evaluation, row: FeatureId): Face {
+        val name = evaluation.heldBlends.filterValues { it == row }.keys.single()
+        return evaluation.solids.values.single().faces.single { it.name == name }
+    }
+
+    private fun placeOf(evaluation: Evaluation, row: FeatureId): Vec3 = heldIn(evaluation, row).bounds.center
+
     @Test
     fun aHoleCutIntoAFaceBesideAHeldChamferLeavesItHeld() {
         val read = opened(Part().adding("block", block).first.adding("cut", BlendFeature(topEdges, "2 mm", BlendShape.CHAMFER)).first)

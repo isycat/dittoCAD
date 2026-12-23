@@ -2,6 +2,7 @@ package dittocad.kernel.construct
 
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Ellipse
@@ -15,7 +16,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.over
 import kotlin.math.abs
 
-// Follow both ends of a roll through bends and mitres. A three-way ball ends the strip.
+// Follow both ends of a roll through bends and mitres. A three-way ball or a spline cut ends the strip.
 internal class BetweenBalls(
     private val body: Body,
     private val tolerance: Tolerance,
@@ -24,12 +25,23 @@ internal class BetweenBalls(
     private val fit = tolerance.over(body)
 
     fun remove(picked: FaceName): Body? {
-        val strip = trace(picked) ?: return null
+        val strip = trace(picked) ?: return removeChain(picked)
+        if (strip.spline != null) return FilletRun(body, tolerance, incident).removed(strip.rolls)
         val made = outcomeOf { Resurfacing(body, Unrounding(strip.faces, strip.rails), tolerance).result() }.orNull()
         return made?.takeIf { strip.faces.none { name -> it.faceNamed(name) != null } && BodyCheck.soundSince(it, listOf(body), fit) }
+            ?: FilletRun(body, tolerance, incident).removed(strip.rolls)
     }
 
-    class Strip(val faces: Set<FaceName>, val rails: Set<Edge>)
+    private fun removeChain(picked: FaceName): Body? {
+        val seed = Rounds.roundOf(body, picked, tolerance) ?: return null
+        if (picked !in seed.chain) return null
+        val chain = seed.chain.map { name -> Rounds.roundOf(body, name, tolerance) ?: return null }
+        return FilletRun(body, tolerance, incident).removed(chain)
+    }
+
+    class Strip(val faces: Set<FaceName>, val rolls: List<Round>, val spline: Face?) {
+        val rails = rolls.flatMap { it.rails }.toSet()
+    }
 
     fun trace(picked: FaceName): Strip? {
         val seed = Rounds.roundOf(body, picked, tolerance) ?: return null
@@ -38,13 +50,18 @@ internal class BetweenBalls(
     }
 
     private fun trace(start: Face, seed: Round): Strip? {
-        val rails = linkedSetOf<Edge>()
+        val rolls = mutableListOf<Round>()
+        val splines = linkedSetOf<Face>()
         val faces = linkedSetOf<FaceName>()
         val balls = linkedSetOf<FaceName>()
         val pending = ArrayDeque<Face>()
         pending.add(start)
         while (pending.isNotEmpty()) {
             val face = pending.removeFirst()
+            if (face.surface is BSplineSurface) {
+                splines.add(face)
+                continue
+            }
             if (!faces.add(face.name)) continue
             val ball = face.surface as? Sphere
             if (ball != null) {
@@ -52,14 +69,16 @@ internal class BetweenBalls(
                 balls.add(face.name)
             } else {
                 val piece = piece(face, seed) ?: return null
-                rails.addAll(piece.rails)
+                rolls.add(piece.roll)
                 pending.addAll(piece.ends)
             }
         }
-        return Strip(faces, rails).takeIf { balls.size == 2 && faces.size > balls.size + 1 }
+        return Strip(faces, rolls, splines.singleOrNull()).takeIf {
+            balls.isNotEmpty() && balls.size + splines.size == 2 && rolls.size > 1
+        }
     }
 
-    private class Piece(val rails: Set<Edge>, val ends: List<Face>)
+    private class Piece(val roll: Round, val ends: List<Face>)
 
     private fun piece(face: Face, seed: Round): Piece? {
         val roll = roll(face, seed) ?: return null
@@ -68,9 +87,9 @@ internal class BetweenBalls(
         val adjacent = ends.mapNotNull { edge ->
             val other = incident(edge).singleOrNull { it !== face } ?: return@mapNotNull null
             val follows = edge.curve is Circle && smoothAlong(edge, face, other, fit)
-            other.takeIf { follows || mitre(face, roll, edge, other, seed) }
+            other.takeIf { other.surface is BSplineSurface || follows || mitre(face, roll, edge, other, seed) }
         }
-        return Piece(roll.rails, adjacent).takeIf { adjacent.size == ends.size }
+        return Piece(roll, adjacent).takeIf { adjacent.size == ends.size }
     }
 
     private val triangleSides = 3

@@ -38,6 +38,10 @@ internal class CornerCuts(private val own: Tolerance, private val tolerance: Tol
         if (face.surface is Plane && other.surface is Plane) missedLines += vertex
     }
 
+    fun renamed(vertices: Map<Vertex, Vertex>) {
+        vertices.forEach { (old, new) -> if (missedLines.remove(old)) missedLines += new }
+    }
+
     // A fitted stop survives only if the result keeps its vertex on a new straight section.
     fun missesPlane(body: Body): Boolean = missedLines.any { vertex ->
         val edges = body.edgesEnding(vertex)

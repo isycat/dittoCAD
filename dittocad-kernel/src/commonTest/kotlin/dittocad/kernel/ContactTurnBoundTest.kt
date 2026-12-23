@@ -67,6 +67,22 @@ class ContactTurnBoundTest {
         assertTrue(asked <= RATES, "its box took $asked tangents")
     }
 
+    @Test
+    fun aPartOfAPieceIsTakenToBendNoMoreThanThePiece() {
+        contacts.forEach { contact ->
+            val bent = contact.pieces(FROM to TO).maxOf { (from, to, bend) -> bend / contact.point(from).distanceTo(contact.point(to)) }
+            var width = TO - FROM
+            repeat(HALVINGS) {
+                width /= 2
+                val (from, to, bend) = contact.pieces(FROM to FROM + width).last()
+                val chord = contact.point(from).distanceTo(contact.point(to))
+                assertTrue(bend <= bent * chord * (1 + 1e-6), "$contact is taken to turn $bend over $chord mm")
+                val turned = acos((contact.derivative(from).normalized() dot contact.derivative(to).normalized()).coerceIn(-1.0, 1.0))
+                assertTrue(turned <= bend + 1e-7, "$contact turns $turned from $from to $to, bound $bend")
+            }
+        }
+    }
+
     private fun tilted(radius: Double) = Ellipse(Frame(Vec3.ZERO, Vec3(cos(TILT), 0.0, sin(TILT)), Vec3.Y), radius / cos(TILT), radius)
 
     private fun sideOf(distance: Double, height: Double) = kotlin.math.sqrt(distance * distance - height * height)
@@ -85,5 +101,6 @@ class ContactTurnBoundTest {
 
         // 690 245 where the round's bending was divided by the shrink twice.
         const val RATES = 5_000L
+        const val HALVINGS = 12
     }
 }

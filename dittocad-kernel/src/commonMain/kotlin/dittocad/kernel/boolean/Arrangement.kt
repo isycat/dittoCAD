@@ -155,7 +155,7 @@ internal class Arrangement(
      */
     private val crossedShallowly = LinkedHashMap<Vertex, MutableList<Slide>>()
 
-    private val corners = CornerCuts(own, tolerance, canonical)
+    val corners = CornerCuts(own, tolerance, canonical)
 
     /** How far along [edge] the point where it crosses a face may slide ([along]). */
     private class Slide(val edge: Edge, val along: Double)

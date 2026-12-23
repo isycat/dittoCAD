@@ -29,13 +29,16 @@ class SectionAcross internal constructor(
 
     private val spline = ((surface as? Ruled)?.first as? NormalFoot)?.takeIf { it.edge is BSplineCurve }
 
-    /** Where the cutter crosses the sections at [from] and at [to]; null where it misses either. */
-    private val ends: Pair<Double, Double>? by lazy { crossing(from, near)?.let { low -> crossing(to, nearTo)?.let { low to it } } }
+    /** Where the cutter crosses the section at [from] and the one at [to]; null where it misses it. */
+    private val low: Double? by lazy { crossing(from, near) }
+    private val high: Double? by lazy { crossing(to, nearTo) }
 
     private fun at(t: Double): Vec2 {
         val v = from + (to - from) * t
-        val seed = ends?.let { (low, high) -> low + (high - low) * t } ?: (near + (nearTo - near) * t)
-        return crossing(v, seed)?.let { Vec2(it, v) }
+        val seed = low?.let { start -> high?.let { end -> start + (end - start) * t } } ?: (near + (nearTo - near) * t)
+        // A section the cutter misses is searched to the end of every step out: not again at an end already known missed.
+        val missed = (t == 0.0 && low == null) || (t == 1.0 && high == null)
+        return (if (missed) null else crossing(v, seed))?.let { Vec2(it, v) }
             ?: fail(FailureKind.INVALID_INPUT, "a blend does not reach the face at its end", listOf(surface.point(Vec2(seed, v))))
     }
 
@@ -56,6 +59,7 @@ class SectionAcross internal constructor(
      * distance, doubled each time, until the distance changes sign, and finds the crossing between.
      */
     private fun bracketed(v: Double, seed: Double): Double? {
+        SectionWork.searches += 1
         val off = OfNumber { u -> outcomeOf { cutter.signedDistance(surface.point(Vec2(u, v))) }.orNull() ?: Double.NaN }
         val start = off(seed)
         if (start == 0.0 || !start.isFinite()) return seed.takeIf { start == 0.0 }
@@ -128,4 +132,10 @@ class SectionAcross internal constructor(
         const val SETTLED = 1e-12
         const val EXTREME_SAMPLES = 32
     }
+}
+
+/** The work sections are asked for, counted the same on every machine. */
+internal object SectionWork {
+    /** How many times a crossing was sought without the cutter's slope. */
+    var searches: Long = 0L
 }

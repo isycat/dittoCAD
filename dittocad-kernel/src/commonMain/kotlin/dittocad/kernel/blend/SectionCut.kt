@@ -367,7 +367,7 @@ private fun Body.chainEndWalls(chain: List<Wedge>, tolerance: Tolerance): List<F
 private fun Body.curvedPastEnd(piece: Wedge, end: Vertex, wallClips: Set<Face>, tolerance: Tolerance): Double {
     if (endWalls(this, piece, end, tolerance).any { it in wallClips }) return piece.size
     if (!runsOut(this, piece, end, tolerance)) return 0.0
-    return metAgain(this, piece.edge, end, piece.size, tolerance)?.let { it / 2 } ?: piece.size
+    return metAgain(this, piece, end, tolerance) ?: piece.size
 }
 
 /**
@@ -599,12 +599,21 @@ internal class SectionCut private constructor(
 
     /**
      * The body cut, its blends' own faces named. A cut run on past an edge's end into the solid there, which would
-     * notch it, is made again held to the faces the edge's ends stand on, where the blends end as a sweep's would.
+     * notch it, or across a gap into the next face in line, is made again held to the faces the edge's ends stand on,
+     * where the blends end as a sweep's would.
      */
     private fun held(): Body = ownNamed(roundRims() ?: pieceByPiece()).let { cut ->
-        val (wedge, wall) = wallLeft(cut, runs.flatten(), ::blendName) ?: return onwardFrom(cut)
-        if (heldAtEnds) notched(wedge, wall) else SectionCut(body, wedges, radius, name, tolerance, heldAtEnds = true).held()
+        val left = wallLeft(cut, runs.flatten(), ::blendName)
+        // The blend of an edge that is no line or circle ends where it did however it is held: made again it is the same.
+        val holding = wedges.filter { !it.concave && it.goesOn }
+        val next = left == null && !heldAtEnds && onward.isNone && body.takesNext(cut, holding, ::blendName, tolerance)
+        if (next) atEnds().orNull()?.let { return it }
+        val (wedge, wall) = left ?: return onwardFrom(cut)
+        if (heldAtEnds) notched(wedge, wall) else atEnds().orFail()
     }
+
+    /** The body cut held to the faces its edges' ends stand on. */
+    private fun atEnds(): Outcome<Body> = outcomeOf { SectionCut(body, wedges, radius, name, tolerance, heldAtEnds = true).held() }
 
     /**
      * [cut], or where a cutter's end is left standing in it, inside the solid past its edge's end, the cut carried on
@@ -615,8 +624,8 @@ internal class SectionCut private constructor(
     private fun onwardFrom(cut: Body): Body {
         // Only a straight piece's cut and a round one's go on past their ends: with neither, a cut made again would be
         // this one less the faces it is held to, its cutters' ends where they stand.
-        val goOn = wedges.any { it.edge.curve is Line || it.edge.curve is Circle }
-        val standing = (if (goOn) endsLeftBy(cut, wedges.filterNot { it.concave }, ::blendName) else emptyList()).ifEmpty { return cut }
+        if (wedges.none { it.goesOn }) return cut
+        val standing = endsLeftBy(cut, wedges.filterNot { it.concave }, ::blendName).ifEmpty { return cut }
         val left = standing.mapTo(LinkedHashSet()) { it.second }
         val runs = wedges.filter { it.edge.curve is Line }.flatMap { listOf(it to it.edge.startVertex, it to it.edge.endVertex) }
             .filter { it.second in left }.map { (piece, end) -> body.edgePast(piece, end, tolerance)?.let { RunOn(piece, end, it) } }
@@ -1482,26 +1491,24 @@ internal class SectionCut private constructor(
 
 /**
  * The part of space between the planes through [arc]'s ends and its circle's axis, on the arc's side: where its
- * section, turned round the axis, is its own and not that of the edges it runs on into. Under half a turn only. Its
+ * section, turned round the axis, is its own and not that of the edges it runs on into. Under half a turn it is what
+ * lies beyond both planes, at half a turn one side of the one plane they are, and past it what lies beyond either. Its
  * faces are named for [blend].
  */
 private fun sector(arc: Wedge, reach: Double, blend: FaceName, tolerance: Tolerance): Body {
     val circle = arc.edge.curve as Circle
-    if (arc.edge.end - arc.edge.start >= PI - tolerance.angular) {
-        fail(
-            FailureKind.UNSUPPORTED_GEOMETRY,
-            "a blend round an arc of half a turn or more between straight edges is not built yet",
-            listOf(arc.edge.midpoint),
-            listOf(arc.first.name, arc.second.name),
-        )
-    }
+    val turn = arc.edge.end - arc.edge.start
     val sides = listOf(arc.edge.start to 1.0, arc.edge.end to -1.0).mapIndexed { index, (at, into) ->
         val frame = Frame.fromZ(circle.point(at), circle.derivative(at).normalized() * into)
         val origin = frame.origin - (frame.x + frame.y) * reach
         val box = Vec3(2 * reach, 2 * reach, reach)
         Solids.box(box, "${blend.value}.end$index", Frame(origin, frame.x, frame.y), tolerance).orFail()
     }
-    return Booleans.intersect(sides.first(), sides.last(), tolerance).orFail()
+    return when {
+        abs(turn - PI) <= tolerance.angular -> sides.first()
+        turn > PI -> Booleans.union(sides.first(), sides.last(), tolerance).orFail()
+        else -> Booleans.intersect(sides.first(), sides.last(), tolerance).orFail()
+    }
 }
 
 /** Whether [wedge]'s edge is an arc of more than half a turn. */

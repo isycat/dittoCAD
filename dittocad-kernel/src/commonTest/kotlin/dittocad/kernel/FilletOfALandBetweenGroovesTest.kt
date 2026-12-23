@@ -61,6 +61,19 @@ class FilletOfALandBetweenGroovesTest {
         assertTrue(taken > 0.0 && taken < section * PITCH * RIM, "taken $taken")
     }
 
+    /** The lands beside it rounded first: the rim's circle passes clear of them, and the blend's own meetings with its faces do not. */
+    @Test
+    fun theFilletLeavesTheRoundedLandsBesideIt() {
+        val body = grooved()
+        val lands = rims(body)
+        val beside = Blends.fillet(body, listOf(lands[0], lands[2]), SMALL, "beside").orThrow()
+        val made = Blends.fillet(beside, listOf(rims(beside).single { it.midpoint.distanceTo(lands[1].midpoint) <= 1e-9 }), RADIUS, "round")
+            .orThrow()
+        assertTrue(BodyCheck.findingsSince(made, listOf(beside), Tolerance.DEFAULT).isEmpty())
+        val area = { of: Body -> of.faces.filter { it.name.value.startsWith("beside") }.sumOf { abs(it.measure.area) } }
+        assertEquals(area(beside), area(made), 1e-9, "the fillets of the lands beside it are as they were")
+    }
+
     private companion object {
         const val RIM = 5.0
         const val SIDE = 1.0
@@ -68,6 +81,7 @@ class FilletOfALandBetweenGroovesTest {
         const val GROOVE = 0.05
         const val GROOVES = 4
         const val RADIUS = 0.5
+        const val SMALL = 0.1
 
         // Grooves 0.1 mm wide with 0.075 mm of land between them, as an angle round the rim.
         const val PITCH = 0.175 / RIM

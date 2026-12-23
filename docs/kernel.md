@@ -377,7 +377,8 @@ Where that construction does not apply (a blend as large as a face beside its ed
 is swept along the edge and cut from the body, or added to it in an inside corner (`SectionCut`). The blend keeps its
 surface and ends on whichever face it grows past. Blends that grow into each other, as along both edges of a side
 narrower than the two together, each keep their surface and meet in a crease; a cut whose own edge an earlier cut has
-already taken reads its place off the body as it was. A blend is refused for its size only where nothing would be left:
+already taken reads its place off the body as it was. A cut that runs on past its edge's end across a groove, into a
+face in line with one beside the edge, is made again held to the faces at the edge's ends. A blend is refused for its size only where nothing would be left:
 of the volume, or of the face inside a rim narrower than the blend. The result is checked like any other body.
 
 The cut also runs along edges whose section changes along them, as where a slanted top meets an upright round in an

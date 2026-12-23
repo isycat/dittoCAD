@@ -19,6 +19,7 @@ import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.FeatureOutcome
+import dittocad.model.exchange.OpenedStep
 import dittocad.model.exchange.StepDocuments
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -26,6 +27,9 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+
+/** An instance number no file written here reaches. */
+private const val FREE_ID = 1_000_000
 
 /** A document written as STEP opens again: as its geometry and names from a plain file, as itself from a `.stepx`. */
 class StepDocumentsTest {
@@ -106,6 +110,33 @@ class StepDocumentsTest {
         assertTrue("set aside" in opened.notice.orEmpty())
         assertEquals(false, opened.embedded)
         assertTrue(opened.document.parts.single().features.all { it.definition is ImportedFeature })
+    }
+
+    /** A plain STEP file of the document's solids, with a surface body beside them for each of [bodies], as it and its place are named. */
+    private fun withSurfaces(vararg bodies: Pair<String, String>): String {
+        val text = StepDocuments.write(document, "Bracket", evaluator, "2026-11-10T00:00:00Z", embed = false)
+        val shell = checkNotNull(Regex("""#(\d+)=CLOSED_SHELL\('',\((#\d+)""").find(text)).groupValues[2]
+        val added = bodies.withIndex().joinToString("") { (index, names) ->
+            val id = FREE_ID + index * 3
+            "#$id=OPEN_SHELL('',($shell));\n#${id + 1}=SHELL_BASED_SURFACE_MODEL('${names.first}',(#$id));\n" +
+                "#${id + 2}=MANIFOLD_SURFACE_SHAPE_REPRESENTATION('${names.second}',(#${id + 1}),#1);\n"
+        }
+        val end = text.lastIndexOf("ENDSEC;")
+        return text.substring(0, end) + added + text.substring(end)
+    }
+
+    @Test
+    fun surfacesBesideTheSolidsAreSaidToBeLeftOut() {
+        val opened = { text: String -> StepDocuments.read(text, "Bracket.step") }
+        val volumes = { read: OpenedStep -> read.document.parts.single().features.map { it.name } }
+        val plain = opened(withSurfaces())
+        assertNull(plain.notice)
+        val one = opened(withSurfaces("Skin" to "Bracket"))
+        assertEquals("1 surface body was not imported (Skin): only volumes are", one.notice)
+        assertEquals(volumes(plain), volumes(one), "the document holds the solids alone")
+        val five = opened(withSurfaces("" to "Cover", "NONE" to "", "Lid" to "", "Flap" to "", "Seal" to ""))
+        assertEquals("5 surface bodies were not imported (Cover, Lid, Flap and 2 more): only volumes are", five.notice)
+        assertEquals("1 surface body was not imported: only volumes are", opened(withSurfaces("" to "")).notice)
     }
 
     @Test

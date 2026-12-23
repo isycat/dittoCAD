@@ -20,21 +20,28 @@ internal fun joinable(row: Feature): Boolean =
 /**
  * For each fillet row of [part] that may be made with others ([joinable]), those it may meet: rows of its element whose
  * picks reach a face its own do, or through others that do, neither row built on the other. Fillets that meet at a
- * corner share a face there, so only these can meet; worked out once for the part, by the faces the picks name.
+ * corner share a face there, so only these can meet. The groups are worked out once for the part, by the faces the
+ * picks name, and the rows a row meets only when it is asked for: an edit asks for few of them.
  */
-internal fun meetingRows(part: Part): Map<FeatureId, List<Feature>> {
-    val rows = part.features.filter(::joinable)
-    if (rows.size < 2) return emptyMap()
-    val built = rows.associate { it.id to it.buildsOn() }
-    return reachingGroups(rows).flatMap { group ->
-        group.map { row ->
-            row.id to group.filter { other -> other !== row && other.id !in built.getValue(row.id) && row.id !in built.getValue(other.id) }
-        }
-    }.toMap().filterValues { it.isNotEmpty() }
+internal class MeetingRows(part: Part) {
+    private val together: List<List<Feature>> = meetingGroups(part)
+    private val groups: Map<FeatureId, List<Feature>> = together.flatMap { group -> group.map { it.id to group } }.toMap()
+    private val rows: Map<FeatureId, Feature> = together.flatten().associateBy(Feature::id)
+    private val built = LinkedHashMap<FeatureId, Set<FeatureId>>()
+
+    /** The rows [row] may meet. */
+    fun of(row: FeatureId): List<Feature> = groups[row].orEmpty().filter { meet(row, it) }
+
+    /** Whether [row] may meet any. */
+    operator fun contains(row: FeatureId): Boolean = groups[row].orEmpty().any { meet(row, it) }
+
+    private fun meet(row: FeatureId, other: Feature): Boolean = other.id != row && other.id !in builtBy(row) && row !in builtBy(other.id)
+
+    private fun builtBy(row: FeatureId): Set<FeatureId> = built.getOrPut(row) { rows.getValue(row).buildsOn() }
 }
 
 /**
- * The fillet rows of [part] that may be made with others ([joinable]) in the groups that may meet ([meetingRows]): each
+ * The fillet rows of [part] that may be made with others ([joinable]) in the groups that may meet ([MeetingRows]): each
  * row's meeting rows are worked out of its group alone, so what its group holds decides them.
  */
 internal fun meetingGroups(part: Part): List<List<Feature>> =

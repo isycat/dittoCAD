@@ -1109,6 +1109,7 @@ private fun Face.sampled(): List<List<Vec2>> = loops.map { loop ->
  * each point of it takes the band's width ([torusAcrossU]).
  */
 private fun Face.roundTube(): Double? {
+    tubeCut?.let { return it.around }
     val sampled = sampled()
     val round = sampled.any { uvs ->
         abs((uvs + uvs.first()).zipWithNext { a, b -> wrapped(b.y - a.y, -PI, TWO_PI) }.sum()) > PI

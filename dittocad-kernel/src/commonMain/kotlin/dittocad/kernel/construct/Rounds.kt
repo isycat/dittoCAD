@@ -227,10 +227,12 @@ object Rounds {
 
     private fun resizedDirect(body: Body, faces: Set<FaceName>, radius: Double, tolerance: Tolerance, reach: Reach): Body {
         val all = withSwept(body, tolerance)
-        val chains = chainsOf(all, faces).flatMap { piecesOf(body, it, all, tolerance) }.distinctBy { chain -> chain.map { it.face } }
+        // A fillet on the same line, past a slot, is resized with the one asked as a piece of it, but not where [faces] alone are.
+        val chains = chainsOf(all, faces).flatMap { if (reach == Reach.OWN) listOf(it) else piecesOf(body, it, all, tolerance) }
+            .distinctBy { chain -> chain.map { it.face } }
         val flat = chains.flatten()
         val directBare = outcomeOf { RoundRemoval.removed(body, flat, tolerance, RoundRemoval.Mode.NO_CURVED_WEDGE) }
-        val bare = (directBare.orNull() ?: topologicalBare(body, flat, chains.size, reach, tolerance) ?: directBare.orFail())
+        val bare = (directBare.orNull() ?: bareOnceMore(body, flat, chains.size, reach, tolerance) ?: directBare.orFail())
             .withSplitEdgesJoined(tolerance.over(body))
         val named = { chain: List<Round> -> reach == Reach.OWN && chain.any { it.face in faces } }
         val asked = chains.map { chain -> if (named(chain)) chain.filter { it.face in faces } else chain }
@@ -240,11 +242,21 @@ object Rounds {
         }
     }
 
-    private fun topologicalBare(body: Body, flat: List<Round>, chainCount: Int, reach: Reach, tolerance: Tolerance): Body? {
-        if (reach != Reach.OWN || chainCount <= 1) return null
+    /**
+     * [body] with the whole chains [flat] off where they do not come off in one go and only some of their fillets are to
+     * change size: their corners closed by what meets there, or as a delete of them takes them off ([remove]). Null where
+     * neither makes a sound body.
+     */
+    private fun bareOnceMore(body: Body, flat: List<Round>, chainCount: Int, reach: Reach, tolerance: Tolerance): Body? {
+        if (reach != Reach.OWN) return null
         val takenFaces = flat.mapTo(LinkedHashSet()) { it.face }
-        return RoundRemoval.removeFromUnder(body, takenFaces, tolerance, laidBack = true, mode = RoundRemoval.Mode.TOPOLOGICAL)?.orNull()
-            ?.takeIf { BodyCheck.soundSince(it, listOf(body), tolerance.over(body)) }
+        val closed = if (chainCount <= 1) {
+            null
+        } else {
+            RoundRemoval.removeFromUnder(body, takenFaces, tolerance, laidBack = true, mode = RoundRemoval.Mode.TOPOLOGICAL)
+        }
+        val sound = { made: Body -> BodyCheck.soundSince(made, listOf(body), tolerance.over(body)) }
+        return closed?.orNull()?.takeIf(sound) ?: remove(body, takenFaces, tolerance).orNull()?.takeIf(sound)
     }
 
     /**
@@ -1399,7 +1411,7 @@ private fun inPlaceChain(body: Body, faces: Set<FaceName>, radius: Double, toler
 /**
  * [chain] and every other chain of [body] that is a piece of the same fillet: one of its faces lies on the surface of
  * one of [chain]'s, between the same two surfaces, as either side of a slot cut through a fillet. They are one fillet
- * and are resized as one, whichever piece is asked for.
+ * and are resized as one, whichever piece is asked for, but where only the fillets named are.
  */
 private fun piecesOf(body: Body, chain: List<Round>, all: List<Round>, tolerance: Tolerance): List<List<Round>> {
     val byName = body.faces.associateBy { it.name }
@@ -1414,22 +1426,30 @@ private fun piecesOf(body: Body, chain: List<Round>, all: List<Round>, tolerance
 
 /**
  * [body] with its fillets [faces] at [radius], those of their chain left where they lie: each taken off and put back
- * as one of no chain, with the other pieces of the same fillet ([piecesOf]), so none it runs on into has to come
+ * as one of no chain, so none it runs on into has to come
  * off for it. Null where one of [faces] is no fillet of two sides, as a corner's ball is, or that makes no sound body.
  */
 internal fun Rounds.resizedApart(body: Body, faces: Set<FaceName>, radius: Double, tolerance: Tolerance): Body? = outcomeOf {
     val (own, bare) = takenApart(body, faces, tolerance) ?: return@outcomeOf null
-    RoundPutting.rounded(bare, body, own, radius, tolerance)
+    val single = outcomeOf { RoundPutting.rounded(bare, body, own, radius, tolerance) }
+    // Fillets that run on into each other can end in the air one by one, and go back as the one run they are.
+    single.orNull() ?: RoundPutting.rounded(bare, body, listOf(asOneChain(own.flatten())), radius, tolerance)
 }.orNull()?.takeIf { BodyCheck.soundSince(it, listOf(body), tolerance.meeting(body)) }
 
+/** [rounds] as the fillets of one chain, theirs alone. */
+private fun asOneChain(rounds: List<Round>): List<Round> {
+    val names = rounds.mapTo(LinkedHashSet()) { it.face }
+    return rounds.distinctBy { it.face }.map { Round(it.face, it.sides, it.arc, it.rails, names) }
+}
+
 /**
- * The fillets [faces] of [body], each as one of no chain, with the other pieces of the same fillet ([piecesOf]), and
+ * The fillets [faces] of [body], each as one of no chain, and
  * [body] with those off; null where one of [faces] is no fillet of two sides, as a corner's ball is.
  */
 private fun takenApart(body: Body, faces: Set<FaceName>, tolerance: Tolerance): Pair<List<List<Round>>, Body>? {
     val lone = Rounds.withSwept(body, tolerance).map { Round(it.face, it.sides, it.arc, it.rails, setOf(it.face)) }
     val asked = lone.filter { it.face in faces }.takeIf { it.size == faces.size } ?: return null
-    val own = asked.flatMap { piecesOf(body, listOf(it), lone, tolerance) }.distinct()
+    val own = asked.map { listOf(it) }
     val bare = RoundRemoval.removed(body, own.flatten(), tolerance, RoundRemoval.Mode.NO_CURVED_WEDGE, lone)
     return own to bare.withSplitEdgesJoined(tolerance.over(body))
 }

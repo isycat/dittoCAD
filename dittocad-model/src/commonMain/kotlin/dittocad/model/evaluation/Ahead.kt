@@ -16,6 +16,7 @@ import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.TargetMode
+import kotlin.math.abs
 
 /**
  * Steps of a part that read nothing of its other steps, and the part cut down to them and to the sketches and
@@ -63,18 +64,19 @@ internal class Since {
     }
 
     /**
-     * Whether [part], its parameters' values [now], changed at most one of its features since it was last found, and
-     * nothing else: then at most one chain changed, which is made in order as soon, and no chain need be found. Kept as
+     * Whether [part], its parameters' values [now], changed at most one of its features since it was last found, the last
+     * one made or taken away among them, and nothing else: then at most one chain changed, which is made in order as soon, and no chain need be found. Kept as
      * found when so. Each feature is compared by place, none looked up.
      */
     fun oneChanged(part: Part, now: Map<String, String>): Boolean {
         val was = last ?: return false
-        if (values != now || was.elements != part.elements || was.features.size != part.features.size) return false
-        var changed = 0
-        for (place in part.features.indices) {
+        if (values != now || was.elements != part.elements) return false
+        var changed = abs(was.features.size - part.features.size)
+        for (place in 0 until minOf(was.features.size, part.features.size)) {
             if (was.features[place] !== part.features[place] && was.features[place] != part.features[place]) changed++
             if (changed > 1) return false
         }
+        if (changed > 1) return false
         last = part
         return true
     }

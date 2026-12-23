@@ -914,10 +914,20 @@ private class BlendBuild(
         name,
         tolerance.over(body),
     )
-    private val heldJoints: Map<Vertex, Joint> = held.fold(emptyMap()) { all, corner -> all + corner.joints }
 
-    /** The chosen edges a blend is swept along: all but those a held ball covers. */
-    private val built = held.flatMapTo(LinkedHashSet()) { it.held }.let { covered -> chosen.filter { it !in covered } }
+    /** Runs where the ball passes between two smooth chains of faces over a short edge it never blends ([ChainPass]). */
+    private val passes: List<ChainPass> = ChainPass.among(
+        body,
+        chosen,
+        { edge -> (sections.getValue(edge) as? Section.Round)?.takeUnless { it.varies }?.radius },
+        name,
+        tolerance.over(body),
+    )
+    private val heldJoints: Map<Vertex, Joint> = (held.map { it.joints } + passes.map { it.joints }).fold(emptyMap()) { all, j -> all + j }
+
+    /** The chosen edges a blend is swept along: all but those a held ball covers or a pass goes over. */
+    private val built = (held.flatMap { it.held } + passes.mapNotNull { it.b }).toCollection(LinkedHashSet())
+        .let { covered -> chosen.filter { it !in covered } }
     private val varyingRims: Map<Edge, VaryingRim> = built.filter {
         (sections.getValue(it) as? Section.Round)?.varies == true && it.curve is Circle && Rim.fits(it, usersOf(it), tolerance)
     }.associateWith(::varyingRim)
@@ -1025,30 +1035,30 @@ private class BlendBuild(
         listOf(sweep.forward, sweep.backward).map { face -> (sweep.edge to face) to contactStretch(sweep, face) }
     }.toMap() + arcs.values.flatMap { arc ->
         listOfNotNull((arc.plane to arc.planeCircle).takeUnless { arc.closesToApex }, arc.wall to arc.wallCircle).map { (face, circle) ->
-            val from = joints.getValue(arc.edge.startVertex).contacts.getValue(arc.edge to face)
-            val to = joints.getValue(arc.edge.endVertex).contacts.getValue(arc.edge to face)
+            val from = joints.getValue(arc.edge.startVertex).contactOf(arc.edge, face, arc.edge.startVertex, section.noun)
+            val to = joints.getValue(arc.edge.endVertex).contactOf(arc.edge, face, arc.edge.endVertex, section.noun)
             val start = circle.parameter(from.position)
             (arc.edge to face) to Stretch(circle, start, start + wrapped(circle.parameter(to.position) - start, 0.0, TWO_PI), from, to)
         }
     }.toMap() +
         (openBalls.values.map { it.ending } + openBands.values.map { it.ending } + varyingRims.values.map { it.ending }).flatMap { ending ->
             listOf(ending.first, ending.second).map { face ->
-                val from = joints.getValue(ending.edge.startVertex).contacts.getValue(ending.edge to face)
-                val to = joints.getValue(ending.edge.endVertex).contacts.getValue(ending.edge to face)
+                val from = joints.getValue(ending.edge.startVertex).contactOf(ending.edge, face, ending.edge.startVertex, section.noun)
+                val to = joints.getValue(ending.edge.endVertex).contactOf(ending.edge, face, ending.edge.endVertex, section.noun)
                 val rail = stop?.rails?.get(face) ?: along(ending.contactOn(face), from, to, ending.edge.midpoint, ending.centre)
                 (ending.edge to face) to Stretch(rail)
             }
         }.toMap() + overRolls.values.flatMap { roll ->
-            val from = joints.getValue(roll.edge.startVertex).contacts.getValue(roll.edge to roll.floor)
-            val to = joints.getValue(roll.edge.endVertex).contacts.getValue(roll.edge to roll.floor)
+            val from = joints.getValue(roll.edge.startVertex).contactOf(roll.edge, roll.floor, roll.edge.startVertex, section.noun)
+            val to = joints.getValue(roll.edge.endVertex).contactOf(roll.edge, roll.floor, roll.edge.endVertex, section.noun)
             listOf(
                 (roll.edge to roll.floor) to Stretch(along(roll.floorContact, from, to, roll.edge.midpoint, roll.nearCentre)),
                 (roll.edge to roll.wall) to Stretch(roll.rim),
             )
         }.toMap() + varying.values.flatMap { cone ->
             listOf(cone.forward, cone.backward).map { face ->
-                val from = joints.getValue(cone.edge.startVertex).contacts.getValue(cone.edge to face)
-                val to = joints.getValue(cone.edge.endVertex).contacts.getValue(cone.edge to face)
+                val from = joints.getValue(cone.edge.startVertex).contactOf(cone.edge, face, cone.edge.startVertex, section.noun)
+                val to = joints.getValue(cone.edge.endVertex).contactOf(cone.edge, face, cone.edge.endVertex, section.noun)
                 val line = cone.contact(face)
                 (cone.edge to face) to Stretch(line, line.parameter(from.position), line.parameter(to.position), from, to)
             }
@@ -1101,7 +1111,7 @@ private class BlendBuild(
         requireRoom()
         // An edge the ball rolls on across, or one blended itself, is no edge for a ball to run into: what is made is checked.
         val rolledAcross = past.values.flatMap { it.ends.keys }.toSet() + chosen + pastStrips.keys + steps.flatMap { it.gone + it.passed } +
-            overs?.rims.orEmpty() + held.flatMap { it.ended }
+            overs?.rims.orEmpty() + held.flatMap { it.ended } + passes.flatMap { it.seams }
         // A ball ending where it rolls off a face is handed on there to the blend past the step ([OverStep]).
         val handed = joints.filterValues { joint -> joint.contacts.keys.map { it.first }.distinct().size > 1 }.keys +
             steps.flatMap { it.ends }
@@ -1293,8 +1303,8 @@ private class BlendBuild(
 
     /** The contact line of [sweep] on [face], between where the joints at the edge's two ends stop it. */
     private fun contactStretch(sweep: Sweep, face: Face): Stretch {
-        val from = joints.getValue(sweep.edge.startVertex).contacts.getValue(sweep.edge to face)
-        val to = joints.getValue(sweep.edge.endVertex).contacts.getValue(sweep.edge to face)
+        val from = joints.getValue(sweep.edge.startVertex).contactOf(sweep.edge, face, sweep.edge.startVertex, section.noun)
+        val to = joints.getValue(sweep.edge.endVertex).contactOf(sweep.edge, face, sweep.edge.endVertex, section.noun)
         val line = sweep.contact(face)
         return Stretch(line, line.parameter(from.position), line.parameter(to.position), from, to)
     }
@@ -1383,7 +1393,7 @@ private class BlendBuild(
                 reEndings.toList()
         // An edge the blends either side take the whole of, meeting across it, has no length left and is gone ([MetAcross]).
         val met = reEndings.filterValues { abs(it.length) * it.curve.derivative(it.start).length <= tolerance.linear }.keys
-        val crowded = spans.filter { (was, now) -> was !in met && now.length <= tolerance.linear }
+        val crowded = spans.filter { (was, now) -> was !in met && now.reach <= tolerance.linear }
         val carried = joints.values.flatMapTo(LinkedHashSet()) { joint ->
             joint.ends.keys + joint.gone + joint.past?.all.orEmpty().flatMap { it.ends.keys + it.gone }
         }

@@ -295,14 +295,18 @@ internal fun Face.holds(p: Vec3, tolerance: Tolerance): Boolean {
         else -> null
     }?.let { return it }
     val scan = surface.scan(surface.scanLevel(uv))
-    val height = scan.height(p)
+    val cut = if (surface is Torus) tubeCut?.across else null
+    val height = if (cut == null) scan.height(p) else wrapped(scan.height(p), cut, TWO_PI)
     // A cone's scan is one of its lines, which ends at its apex: the edges are counted the way it runs on without end.
     val apex = (surface as? Cone)?.ends()?.singleOrNull()?.let { scan.height(it.point) }
     // A sphere's scan is a meridian, which ends at both poles: the edges are counted towards the one the face does not hold.
     val up = if (surface is Sphere) heldPole()?.highest != true else apex == null || apex < height
     val beyond = edgeTree.where { !scan.clears(it, tolerance.linear) }.sumOf { at ->
         EdgesWeighed.count++
-        edges[at].crossings(scan).count { if (up) it > height else it < height }
+        edges[at].crossings(scan).count {
+            val value = if (cut == null) it else wrapped(it, cut, TWO_PI)
+            if (up) value > height else value < height
+        }
     }
     return beyond % 2 == 1
 }

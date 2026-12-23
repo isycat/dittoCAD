@@ -22,20 +22,50 @@ import kotlin.math.hypot
  * or it has holes alone, as a ring with a notch cut in it does. Such a face is one face, worked out of its tiles
  * ([tubeTilesOf]).
  */
-internal fun goesRoundTheTube(face: Face): Boolean {
-    val torus = face.surface as? Torus ?: return false
-    if (face.loops.isEmpty() || torus.major <= torus.minor) return false
+internal fun goesRoundTheTube(face: Face): Boolean = tubeSpan(face) === TubeSpan.Whole
+
+internal sealed interface TubeSpan {
+    object Plain : TubeSpan
+    object Whole : TubeSpan
+    class Cut(val around: Double, val across: Double) : TubeSpan
+}
+
+internal fun tubeSpan(face: Face): TubeSpan {
+    val torus = face.surface as? Torus ?: return TubeSpan.Plain
+    if (face.loops.isEmpty() || torus.major <= torus.minor) return TubeSpan.Plain
     // Round neither way: a hole where the face lies on its right, as drawn with the face facing the way the torus does.
     val sign = if (face.forward) 1.0 else -1.0
+    var jumps = false
     var holes = true
     for (loop in face.loops) {
         val drawn = Unwrapped(torus)
         for (use in loop.coedges) for (step in 0 until EDGE_STEPS) drawn.add(sampleOf(use, step))
         drawn.close()
-        if (abs(drawn.last.y - drawn.first.y) > PI) return true
+        if (abs(drawn.last.y - drawn.first.y) > PI) return TubeSpan.Whole
+        jumps = jumps || drawn.crossesSeam
         holes = holes && abs(drawn.last.x - drawn.first.x) < PI && sign * drawn.turned < 0.0
     }
-    return holes
+    return when {
+        holes -> TubeSpan.Whole
+        jumps -> cutAwayFrom(face, torus)
+        else -> TubeSpan.Plain
+    }
+}
+
+// One clear meridian puts the opposite side outside the patch. A clear parallel meets it and is outside too.
+private fun cutAwayFrom(face: Face, torus: Torus): TubeSpan {
+    val rim = face.edgeTree.root?.box ?: return TubeSpan.Plain
+    val axis = torus.frame.z
+    val origin = torus.frame.origin
+    val offset = rim.center - origin
+    val back = axis * (offset dot axis) - offset
+    if (back.length == 0.0 || rim.reachAlong(origin, back.normalized()) >= torus.major - torus.minor) return TubeSpan.Plain
+    val around = torus.parameters(origin + back).x
+    return when {
+        rim.reachAlong(origin, -axis) < torus.minor -> TubeSpan.Cut(around, -PI / 2)
+        rim.reachAlong(origin, axis) < torus.minor -> TubeSpan.Cut(around, PI / 2)
+        else -> TubeSpan.Plain
+    }
 }
 
 /**
@@ -47,6 +77,9 @@ private class Unwrapped(private val torus: Torus) {
     var first: Vec2 = Vec2(0.0, 0.0)
         private set
     var last: Vec2 = Vec2(0.0, 0.0)
+        private set
+
+    var crossesSeam = false
         private set
 
     /** The sum of each step's ends crossed, in turn. */
@@ -64,6 +97,7 @@ private class Unwrapped(private val torus: Torus) {
             return
         }
         val next = Vec2(wrapped(uv.x, last.x - PI, TWO_PI), wrapped(uv.y, last.y - PI, TWO_PI))
+        if (abs(uv.y - next.y) > PI) crossesSeam = true
         turned += last cross next
         last = next
     }

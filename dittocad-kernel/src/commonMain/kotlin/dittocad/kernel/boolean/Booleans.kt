@@ -490,7 +490,7 @@ private class BooleanOperation(
         requireManifold(manifold)
         val joined = Body(simplifier().run(manifold))
         val parted = separatePinchedVertices(separateShellVertices(joined))
-        val (settled, loosened) = settled(parted, arrangement.loosened, arrangement.looserThanBoth)
+        val (settled, loosened) = settled(parted, arrangement.loosened, arrangement.looserThanBoth, arrangement.corners)
         if (settled === joined) settled.settledAt = tolerance
         return descended(settled, far).also { it.first.settledAt = settled.settledAt } to loosened
     }
@@ -523,7 +523,8 @@ private class BooleanOperation(
         val whole = made(joined)
         if (whole.first.shelledHeld.value.count > 1) return null
         val parted = separatePinchedVertices(joined, standing.touched::contains)
-        val (settled, loosened) = settled(parted, parted.flatMap(Face::edges).distinct(), arrangement.loosened, arrangement.looserThanBoth)
+        val edges = parted.flatMap(Face::edges).distinct()
+        val (settled, loosened) = settled(parted, edges, arrangement.loosened, arrangement.looserThanBoth, arrangement.corners)
         return (if (settled === joined) whole.also { it.first.settledAt = tolerance } else made(settled)) to loosened
     }
 

@@ -5,8 +5,10 @@ import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.construct.removeAlone
+import dittocad.kernel.construct.resizedApart
 import dittocad.kernel.construct.smoothRun
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -67,6 +69,25 @@ class RoundResizedAloneTest {
         val bare = checkedProperties(Rounds.removeAlone(body, setOf(long)).orThrow())
         assertTrue(bare.volume > body.properties.volume, "the edge is sharp again")
         assertEquals(2, Rounds.of(Rounds.removeAlone(body, setOf(long)).orThrow()).size, "the others stay")
+    }
+
+    /**
+     * A bracket's top edge running round its rounded inside corner. Its two straight fillets each end where the corner
+     * begins, and one laid back alone would run on there into the bracket: the run goes back as one.
+     */
+    @Test
+    fun aRunRoundAnInsideCornerGoesBackAsOne() {
+        val outline = listOf(Vec2(0.0, 0.0), Vec2(40.0, 0.0), Vec2(40.0, 15.0), Vec2(15.0, 15.0), Vec2(15.0, 40.0), Vec2(0.0, 40.0))
+        val sharp = Solids.extrude(Profile.polygon(outline), Frame(Vec3.ZERO, Vec3.X, Vec3.Y), 10.0, "bracket").orThrow()
+        val inside = sharp.edges.single { it.midpoint.distanceTo(Vec3(15.0, 15.0, 5.0)) <= NEAR }
+        val bracket = Blends.fillet(sharp, listOf(inside), 5.0, UPRIGHT).orThrow()
+        val start = bracket.edges.single { it.midpoint.distanceTo(Vec3(30.0, 15.0, 10.0)) <= NEAR }
+        val run = Blends.tangentEdges(bracket, listOf(start))
+        val rounded = Blends.fillet(bracket, run, 1.0, TOP).orThrow()
+        val faces = rounded.faces.map { it.name }.filterTo(LinkedHashSet()) { it.value.startsWith(TOP) }
+        assertEquals(3, faces.size)
+        val made = checkedProperties(checkNotNull(Rounds.resizedApart(rounded, faces, 2.0, Tolerance.DEFAULT)))
+        assertEquals(Blends.fillet(bracket, run, 2.0, TOP).orThrow().properties.volume, made.volume, NEAR)
     }
 
     /** The block with its upright edge at the corner rounded, then the top's two edges meeting it. */

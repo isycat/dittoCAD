@@ -6,6 +6,7 @@ import dittocad.kernel.construct.SharedWall
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.construct.cutSmoothRegion
 import dittocad.kernel.construct.offsetSeams
+import dittocad.kernel.construct.openingSlab
 import dittocad.kernel.construct.slab
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.OffsetSurface
@@ -60,6 +61,29 @@ class OffsetSeamsTest {
             }
         }
         return base.copy(net = net)
+    }
+
+    @Test
+    fun aLooseTrimUsesTheHeightsOfTheOffsetSheets() {
+        val nominal = wall(left, 0.0)
+        val sheet = nominal.surface as BSplineSurface
+        val shift = fit.linear / 2.0
+        val raised = sheet.copy(net = sheet.net.map { row -> row.map { it + Vec3.Y * shift } })
+        val patch = Face(raised, true, nominal.loops, left)
+        val inward = 0.125
+        val outward = 0.5
+        val counts = listOf(10, 1000).map { size ->
+            val others = (1..size).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (3.0 * it), "other$it").faces }
+            val group = Body(stock.faces.map { if (it.name == left) patch else it } + others)
+            val picked = group.facesCalled(left)
+            val slab = assertNotNull(picked.single().openingSlab(outward, -inward, fit))
+            assertNear(inward + outward, checkedProperties(slab).volume)
+            val ends = slab.vertices.map { it.position.y }
+            assertNear(shift - outward, ends.min())
+            assertNear(shift + inward, ends.max())
+            picked.sumOf { it.edges.size } to slab.faces.size
+        }
+        assertEquals(listOf(4 to 6, 4 to 6), counts)
     }
 
     @Test

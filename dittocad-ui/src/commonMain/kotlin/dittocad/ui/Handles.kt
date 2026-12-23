@@ -295,6 +295,9 @@ sealed interface Target {
 
     /** The size of the half of a blend that a cut divided, the half wall [at] of the cut bounds, unlinked from the blend's. */
     data class Half(val at: dittocad.model.document.FaceReference) : Target
+
+    /** The size of [run], the smooth run of a fillet a file made: a Fillet element of its own once it is set. */
+    data class Run(val run: dittocad.model.evaluation.FilletRun) : Target
 }
 
 /**

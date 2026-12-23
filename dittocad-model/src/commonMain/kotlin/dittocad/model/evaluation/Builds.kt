@@ -33,15 +33,32 @@ internal enum class Builds(val read: (String) -> String, val fix: (String, Strin
 }
 
 /**
- * How [reader] builds on [read]: the first way it reads it by name ([builds]), else through the faces and planes its
- * sketches lie on ([alsoNeeds]), else through a face [read] moves, else as what may change a volume it reads before it.
+ * How the features of [part] build on each other: the first way one reads another by name ([builds]), else through the
+ * faces and planes its sketches lie on ([alsoNeeds]), else through a face the other moves, else as what may change a
+ * volume it reads before it. What a feature reads and what it moves is worked out once, however many others it is asked
+ * of: every fillet of a part comes after every one made before it, and each is asked of each.
  */
-internal fun Part.because(reader: Feature, read: FeatureId, alsoNeeds: (Feature) -> List<FeatureId>): Builds =
-    reader.builds().firstOrNull { read in it.second }?.first
-        ?: Builds.DRAWN_ON.takeIf { read in alsoNeeds(reader) }
-        ?: Builds.READS_MOVED.takeIf {
-            val moved = featureOrNull(read)?.definition?.facesMoved.orEmpty().map { baseOf(FaceName(it.value)) }.toSet()
-            (reader.definition.facesRead + reader.faceLinks.map { FaceReference(it.made) })
-                .any { baseOf(FaceName(it.value)) in moved }
+internal class HowBuilt(private val part: Part, private val alsoNeeds: (Feature) -> List<FeatureId>) {
+    private val readers = LinkedHashMap<FeatureId, Reader>()
+    private val moved = LinkedHashMap<FeatureId, Set<FaceReference>>()
+
+    /** How [reader] builds on [read]. */
+    fun on(reader: Feature, read: FeatureId): Builds = readers.getOrPut(reader.id) { Reader(reader) }.on(read)
+
+    private fun movedBy(feature: FeatureId): Set<FaceReference> = moved.getOrPut(feature) {
+        part.featureOrNull(feature)?.definition?.facesMoved.orEmpty().mapTo(LinkedHashSet()) { baseOf(FaceName(it.value)) }
+    }
+
+    private inner class Reader(private val feature: Feature) {
+        private val named = LinkedHashMap<FeatureId, Builds>().apply {
+            feature.builds().forEach { (way, ids) -> ids.forEach { if (it !in this) put(it, way) } }
+            alsoNeeds(feature).forEach { if (it !in this) put(it, Builds.DRAWN_ON) }
         }
-        ?: Builds.COMES_AFTER
+        private val faces: Set<FaceReference> by lazy {
+            (feature.definition.facesRead + feature.faceLinks.map { FaceReference(it.made) })
+                .mapTo(LinkedHashSet()) { baseOf(FaceName(it.value)) }
+        }
+
+        fun on(read: FeatureId): Builds = named[read] ?: if (movedBy(read).any { it in faces }) Builds.READS_MOVED else Builds.COMES_AFTER
+    }
+}

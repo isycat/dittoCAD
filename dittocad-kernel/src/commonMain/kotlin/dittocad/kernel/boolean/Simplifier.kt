@@ -42,12 +42,16 @@ import kotlin.math.abs
  * answer to different names of [anchors], names the caller asks to keep, stay apart, and so does all that joins each: a file may write a hole's wall in two halves, each under its own name,
  * and a Boolean keeps them so, though a face carried on through them runs along both (report 410). Pieces of one face
  * still join again, and a face that answers to none of them joins the face it lies on.
+ *
+ * Faces lie on one surface where their edges measure so. [bySurface], those whose surface is the very same do too,
+ * however loosely a file drew their edges on it: for a face carried on along a wall, given that wall's surface.
  */
 internal class Simplifier(
     private val tolerance: Tolerance,
     private val anchors: Set<FaceName> = emptySet(),
     private val untouched: Set<Face> = emptySet(),
     private val across: (Face, Face) -> Boolean = { _, _ -> true },
+    private val bySurface: Boolean = false,
 ) {
     fun run(faces: List<Face>): List<Face> = joinEdges(mergeFaces(faces))
 
@@ -87,8 +91,10 @@ internal class Simplifier(
     private fun apart(one: Set<FaceName>, other: Set<FaceName>): Boolean =
         one.isNotEmpty() && other.isNotEmpty() && one.none { it in other }
 
+    private fun onOneSurface(a: Face, b: Face): Boolean = (bySurface && a.surface == b.surface) || coincident(a, b, tolerance)
+
     private fun sameSide(a: Face, b: Face, edge: Edge): Boolean =
-        coincident(a, b, tolerance) && (a.normalAtMiddleOf(edge) dot b.normalAtMiddleOf(edge)) > 0.0
+        onOneSurface(a, b) && (a.normalAtMiddleOf(edge) dot b.normalAtMiddleOf(edge)) > 0.0
 
     private fun merged(group: List<Face>): List<Face> {
         val first = group.minBy { it.name }

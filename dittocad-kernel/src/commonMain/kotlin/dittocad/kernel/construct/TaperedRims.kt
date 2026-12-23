@@ -60,10 +60,11 @@ internal class TaperedRims(private val open: Set<FaceName>, private val fit: Tol
 
     private fun limit(wall: Face, end: List<Rim>, neckWall: Double?): Limit? {
         val rim = end.firstOrNull() ?: return null
-        val mate = commonMate(wall, end) ?: return null
+        val mates = end.map { arc -> incident(arc.edge).singleOrNull { it !== wall && it.name !in open } ?: return null }
+        val mate = mates.first()
         val other = mate.surface
         return when {
-            other is Torus && tangent(wall, end, mate, other) -> parallel(rim, rim.cone.slope)
+            end.indices.all { tangent(wall, end[it], mates[it]) } -> parallel(rim, rim.cone.slope)
             !rim.edge.isClosed || end.size != 1 -> null
             other is Plane && !wall.forward && neckWall != null -> atPlane(rim, mate, neckWall)
             other is Cone && wall.forward == mate.forward && shared(rim, other) ->
@@ -72,20 +73,14 @@ internal class TaperedRims(private val open: Set<FaceName>, private val fit: Tol
         }
     }
 
-    private fun commonMate(wall: Face, end: List<Rim>): Face? {
-        val mates = end.map { arc -> incident(arc.edge).singleOrNull { it !== wall && it.name !in open } ?: return null }
-        return mates.first().takeIf { first -> mates.all { it === first } }
-    }
-
-    private fun tangent(wall: Face, end: List<Rim>, mate: Face, torus: Torus): Boolean {
-        val cone = end.first().cone
+    private fun tangent(wall: Face, arc: Rim, mate: Face): Boolean {
+        val torus = mate.surface as? Torus ?: return false
+        val cone = arc.cone
         val axis = cone.frame.z
         val offset = torus.frame.origin - cone.frame.origin
         if ((axis cross torus.frame.z).length > fit.angular || (offset cross axis).length > fit.linear) return false
-        return end.all { arc ->
-            val angle = (mate.normalAtMiddleOf(arc.edge) - wall.normalAtMiddleOf(arc.edge)).length
-            angle <= fit.angular && abs(cone.radius + cone.slope * arc.height - arc.radius) <= fit.linear
-        }
+        val angle = (mate.normalAtMiddleOf(arc.edge) - wall.normalAtMiddleOf(arc.edge)).length
+        return angle <= fit.angular && abs(cone.radius + cone.slope * arc.height - arc.radius) <= fit.linear
     }
 
     private fun parallel(rim: Rim, slope: Double): Limit {

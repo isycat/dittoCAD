@@ -7,6 +7,7 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
@@ -14,6 +15,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.sqrt
 
 internal class BoreEnds(private val open: Set<FaceName>, private val fit: Tolerance, private val incident: (Edge) -> List<Face>) {
     fun follows(loop: Loop, side: Face?, plane: Plane, radius: Double): Boolean {
@@ -43,11 +45,53 @@ internal class BoreEnds(private val open: Set<FaceName>, private val fit: Tolera
     fun bottom(face: Face, shaft: Cylinder, wall: Double): Body? {
         if (face.forward || face.edges.size != 2 || face.name in open) return null
         val ends = face.edges.mapNotNull { end(face, shaft, it) }.sortedBy { it.height }
+        if (ends.isEmpty()) return notch(face, shaft, wall)
         if (ends.size != 2 || ends.first().height + fit.linear >= ends.last().height) return null
         val (low, high) = ends
         val start = if (low.normal > 0.0) low.height - wall else low.height
         val stop = if (high.normal < 0.0) high.height + wall else high.height
         return if (start < low.height || stop > high.height) annulus(shaft, start, stop, wall) else null
+    }
+
+    private fun floorArc(edge: Edge, shaft: Cylinder): Circle? {
+        val arc = edge.curve as? Circle ?: return null
+        val coaxial = shaft.frame.offAxis(arc.frame.origin) <= fit.linear && (arc.frame.z cross shaft.frame.z).length <= fit.angular
+        return arc.takeIf { !edge.isClosed && coaxial && abs(arc.radius - shaft.radius) <= fit.linear }
+    }
+
+    private fun notch(face: Face, shaft: Cylinder, wall: Double): Body? {
+        val rim = face.edges.singleOrNull { it.curve is Circle } ?: return null
+        val arc = floorArc(rim, shaft) ?: return null
+        val top = face.edges.single { it !== rim }
+        val floor = incident(rim).singleOrNull { it !== face && it.name !in open && it.surface is Plane } ?: return null
+        val outer = incident(top).singleOrNull { it !== face && it.forward && it.name !in open }?.surface as? Cylinder ?: return null
+        val up = floor.normalAtMiddleOf(rim)
+        val rises = ((top.midpoint - arc.frame.origin) dot up) > fit.linear
+        return heightAboveFloor(arc, up, outer, wall)?.takeIf { rises }?.let { sector(rim, arc, up, it, wall) }
+    }
+
+    // The point of the arc nearest the outer axis in plan has the greatest height above the floor.
+    private fun heightAboveFloor(arc: Circle, up: Vec3, outer: Cylinder, wall: Double): Double? {
+        val axis = outer.frame.z
+        if ((up cross arc.frame.z).length > fit.angular || abs(up dot axis) > fit.angular) return null
+        val delta = arc.frame.origin - outer.frame.origin
+        val level = delta dot up
+        val nearest = abs(delta dot (up cross axis)) - arc.radius
+        if (level <= fit.linear || nearest <= wall || nearest >= outer.radius) return null
+        val rise = sqrt((outer.radius - nearest) * (outer.radius + nearest)) - level
+        return rise.takeIf { it > fit.linear }
+    }
+
+    private fun sector(rim: Edge, arc: Circle, up: Vec3, height: Double, wall: Double): Body? {
+        val centre = arc.frame.origin
+        val axis = arc.frame.z
+        val frame = Frame(centre, (arc.point(rim.start) - centre).normalized(), axis)
+        val (low, high) = if ((axis dot up) > 0.0) -wall to height else -height to wall
+        val inner = arc.radius
+        val outer = inner + wall
+        val section = Profile.polygon(listOf(Vec2(inner, low), Vec2(outer, low), Vec2(outer, high), Vec2(inner, high)))
+        val turn = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
+        return Solids.revolve(section, frame, turn, rim.end - rim.start, "shell.notch", fit).orNull()
     }
 
     // Only the annulus continues past the old floor. Its centre may contain another opening.

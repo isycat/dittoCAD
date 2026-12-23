@@ -661,15 +661,25 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
         }
 
     /**
-     * The pieces of a kept stretch holding all of [over], cut to it: a piece's bend bounds its every part, so a box of a
-     * part of an edge reads its edge's pieces and bounds none anew.
+     * The pieces of a kept stretch holding all of [over], cut to it: a piece's curvature bounds its every part's, so a box
+     * of a part of an edge reads its edge's pieces and bounds none anew.
      */
     private fun keptOver(over: Pair<Double, Double>): List<Triple<Double, Double, Double>>? {
         val (from, to) = over
         val kept = bounded.firstOrNull { (span, _) -> span != null && span.first <= from && to <= span.second } ?: return null
-        return kept.second.filter { it.second > from && it.first < to }.map { (low, high, bend) ->
-            Triple(maxOf(low, from), minOf(high, to), bend)
+        return kept.second.filter { it.second > from && it.first < to }.map { piece ->
+            if (from <= piece.first && piece.second <= to) piece else cutTo(maxOf(piece.first, from), minOf(piece.second, to), piece)
         }
+    }
+
+    /**
+     * The part from [low] to [high] of [piece], turning by no more than the piece's curvature takes it over its own arc:
+     * given the whole piece's turn, a part a hundred times shorter would be read as bent a hundred times as sharply.
+     */
+    private fun cutTo(low: Double, high: Double, piece: Triple<Double, Double, Double>): Triple<Double, Double, Double> {
+        val (from, to, bend) = piece
+        val share = point(low).distanceTo(point(high)) / point(from).distanceTo(point(to))
+        return Triple(low, high, if (share < 1.0) bend * share else bend)
     }
 
     // The pieces of the last few stretches asked: an edge's own stretch is asked again by every scan across its face.

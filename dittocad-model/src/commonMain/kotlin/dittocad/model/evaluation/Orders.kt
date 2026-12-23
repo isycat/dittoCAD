@@ -28,14 +28,22 @@ import dittocad.model.document.SketchFeature
  */
 internal class Orders(private val did: Did = Did()) {
     class Kept(
-        val elements: List<Element>,
         val active: List<Feature>,
         val also: List<Pair<List<FeatureId>, List<FaceLink>>>,
         val order: ScopeOrder,
-        val flips: Map<OrderStep, List<OrderStep>>,
         /** The part the order was last asked for. */
         var part: Part,
+        /** What the links made by snapping had each step read. */
+        val links: Map<FeatureId, Set<FeatureId>>,
+        /** What this was made of by steps added last ([grown]). */
+        val before: Kept? = null,
+        flips: () -> Map<OrderStep, List<OrderStep>>,
     ) {
+        val flips by lazy(flips)
+
+        /** How many steps were added since the order was worked out whole. */
+        val added: Int = before?.let { it.added + active.size - it.active.size } ?: 0
+
         /** Each of [active]'s places by its id, the first of an id. */
         val activePlaces: Map<FeatureId, Int> by lazy {
             LinkedHashMap<FeatureId, Int>(2 * active.size)
@@ -61,20 +69,32 @@ internal class Orders(private val did: Did = Did()) {
         element: ElementId?,
         alsoNeeds: (Feature) -> List<FeatureId>,
         edited: Pair<Part, FeatureId>? = null,
+        links: Map<FeatureId, Set<FeatureId>> = emptyMap(),
         readsShape: (Feature) -> List<FaceLink> = { emptyList() },
     ): ScopeOrder {
         asked += element
-        kept[element]?.takeIf { alikeButPlaced(it.elements, part.elements) && it.standsFor(part, edited, alsoNeeds, readsShape) }?.let {
+        val stands = { kept: Kept ->
+            alikeButPlaced(kept.part.elements, part.elements) && kept.standsFor(part, edited, alsoNeeds, readsShape)
+        }
+        kept[element]?.takeIf(stands)?.let {
             it.part = part
             return it.order
+        }
+        if (element == null) {
+            val lead = generateSequence(kept[null]) { it.before }.firstOrNull { it.leads(part, links) }
+            lead?.grown(part, alsoNeeds, readsShape)?.let {
+                it.part = part
+                kept[null] = it
+                return it.order
+            }
         }
         val active = part.features.filter { !it.suppressed && it.takesAPlace }
         val also = active.map { alsoNeeds(it) to readsShape(it) }
         did.ordersWorked++
         kept.keys.retainAll { it == null || it in part.elementsById }
         return scopeOrder(part, element, alsoNeeds, readsShape).also {
-            kept[element] =
-                Kept(part.elements, active, also, it, scopeFlips(part, element, alsoNeeds, it, readsShape), part)
+            val flips = scopeFlips(part, element, alsoNeeds, it, readsShape)
+            kept[element] = Kept(active, also, it, part, links) { flips }
         }
     }
 
@@ -126,6 +146,38 @@ private fun Orders.Kept.standsForEdited(
     val before = active[at]
     return (before === now || before.standing() == now.standing()) && also[at].let { (needs, shapes) ->
         needs == alsoNeeds(now) && shapes == readsShape(now)
+    }
+}
+
+/**
+ * Whether [part], its links having each step read [links], is the part this order was last asked for, but for what no
+ * order reads, with none or more features made after.
+ */
+private fun Orders.Kept.leads(part: Part, links: Map<FeatureId, Set<FeatureId>>): Boolean =
+    part.features.size >= this.part.features.size && links == this.links && alikeButPlaced(this.part.elements, part.elements) &&
+        this.part.features.indices.all { at ->
+            val (was, now) = this.part.features[at] to part.features[at]
+            was === now || (was.definition !is SketchFeature && now.definition !is SketchFeature && was.standing() == now.standing())
+        }
+
+/**
+ * This order for [part], which it leads ([leads]), each feature made after going last; null where one may not, or where
+ * more would have been added since the order was worked out whole than it was worked out for: working it out again then
+ * costs each of them no more than its share.
+ */
+private fun Orders.Kept.grown(part: Part, alsoNeeds: (Feature) -> List<FeatureId>, readsShape: (Feature) -> List<FaceLink>): Orders.Kept? {
+    val made = part.features.subList(this.part.features.size, part.features.size)
+    val standing = made.all { it.element == null && !it.suppressed && it.takesAPlace }
+    if (made.isEmpty() || !standing || added + made.size > active.size - added) return takeIf { made.isEmpty() }
+    val active = made.fold(EditedList.of(active)) { all, feature -> all.appending(feature) }
+    val also = made.fold(EditedList.of(also)) { all, feature -> all.appending(alsoNeeds(feature) to readsShape(feature)) }
+    val reads by lazy { active.indices.associate { active[it].id to also[it] } }
+    val whole by lazy { scopeOrder(part, null, { reads.getValue(it.id).first }, { reads.getValue(it.id).second }) }
+    val order = made.fold(order as ScopeOrder?) { before, feature ->
+        before?.withLast(feature) { whole.needs[OrderStep.Apply(feature.id)].orEmpty() }
+    } ?: return null
+    return Orders.Kept(active, also, order, part, links, this) {
+        scopeFlips(part, null, { reads.getValue(it.id).first }, order, { reads.getValue(it.id).second })
     }
 }
 

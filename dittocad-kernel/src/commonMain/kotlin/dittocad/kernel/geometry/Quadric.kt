@@ -1,5 +1,8 @@
 package dittocad.kernel.geometry
 
+import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.diagnostics.orFail
+import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -102,14 +105,14 @@ internal fun rulingBranches(
     val height = { theta: Double, sign: Double -> (-beta(theta) + sign * sqrt(max(0.0, discriminant(theta)))) / a }
     val at = { theta: Double, sign: Double -> cylinder.point(Vec2(theta, level + height(theta, sign))) }
     val deepest = { theta: Double -> cylinder.point(Vec2(theta, level - beta(theta) / a)) }
-    val turns = Turns(discriminant, cylinder.radius, tolerance) { abs(other.signedDistance(deepest(it))) <= tolerance.linear }
-    return turningBranches(
-        Meeting(cylinder, other),
-        Turned(discriminant, turns.touches, turns.crossings, cylinder.radius),
-        at,
-        deepest,
-        keep,
-    )
+    val branches = { within: Tolerance ->
+        val turns = Turns(discriminant, cylinder.radius, within) { abs(other.signedDistance(deepest(it))) <= within.linear }
+        turningBranches(Meeting(cylinder, other), Turned(discriminant, turns.touches, turns.crossings, cylinder.radius), at, deepest, keep)
+    }
+    // Surfaces that pass deeper into each other than rounding leaves them, though no deeper than a loose file's tolerance,
+    // touch at no point a branch could leave: where none can be followed from there, the curve is the one they cross in.
+    val found = outcomeOf { branches(tolerance) }
+    return if (found is Outcome.Failed && tolerance.linear > Tolerance.DEFAULT.linear) branches(Tolerance.DEFAULT) else found.orFail()
 }
 
 /**
