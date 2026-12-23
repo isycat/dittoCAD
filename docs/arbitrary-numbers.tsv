@@ -631,7 +631,6 @@ thresholds	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/f3d/F3dDesi
 thresholds	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/f3d/F3dDesign.kt	UNIT	1e-9
 thresholds	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/mesh/MeshFineness.kt	CENTIMETRE_MM	10.0
 thresholds	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/mesh/MeshFineness.kt	FOOT_MM	304.8
-thresholds	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/mesh/MeshFineness.kt	HALF_TURN_DEGREES	180.0
 thresholds	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/mesh/MeshFineness.kt	INCH_MM	25.4
 thresholds	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/mesh/MeshFineness.kt	METRE_MM	1000.0
 thresholds	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/mesh/SolidMesh.kt	SIX	6.0

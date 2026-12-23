@@ -113,7 +113,7 @@ internal class ConstraintsLinked(private val part: Part, private val evaluation:
     }
 
     private fun arrowLinked(case: Case, by: Double, anchor: Anchor, offset: String): Made {
-        val move = FaceMoveFeature(case.constraint.moved, "${round(by)} mm", case.constraint.body)
+        val move = FaceMoveFeature(case.constraint.moved, lengthWritten(round(by)), case.constraint.body)
         return Made.Row(move, listOf(SnapLink(SnappedHandle(part.id, HandleOwner.Feature(case.feature.id), listOf(ARROW)), anchor, offset)))
     }
 
@@ -139,7 +139,7 @@ internal class ConstraintsLinked(private val part: Part, private val evaluation:
                 FaceRotation(
                     case.constraint.moved,
                     RotationAxis.Fixed(through.list(), along.list()),
-                    "${round(angle)} deg",
+                    angleWritten(round(angle)),
                     case.constraint.body,
                 ),
             )
@@ -200,7 +200,8 @@ internal class ConstraintsLinked(private val part: Part, private val evaluation:
     private fun located(case: Case, link: SnapLink): Made {
         val (before, after) = (case.was.surface as Cylinder).frame to (case.now.surface as Cylinder).frame
         val shift = (after.origin - before.origin).let { it - after.z * (it dot after.z) }
-        val location = FaceLocation(case.constraint.moved, case.own.direction(shift).list().map { "${round(it)} mm" }, case.constraint.body)
+        val by = case.own.direction(shift).list().map { lengthWritten(round(it)) }
+        val location = FaceLocation(case.constraint.moved, by, case.constraint.body)
         return Made.Row(FaceMoveFeature(case.constraint.moved, UNMOVED, case.constraint.body, locations = listOf(location)), listOf(link))
     }
 
@@ -212,7 +213,7 @@ internal class ConstraintsLinked(private val part: Part, private val evaluation:
         val on = case.was.point(standing)
         val outward = (on - before.frame.origin).let { it - before.frame.z * (it dot before.frame.z) }.normalized()
         val side = if ((case.was.normalAt(standing) dot outward) < 0.0) -1.0 else 1.0
-        val by = "${round((after.radius - before.radius) * side)} mm"
+        val by = lengthWritten(round((after.radius - before.radius) * side))
         return Made.Row(FaceMoveFeature(case.constraint.moved, by, case.constraint.body), emptyList())
     }
 

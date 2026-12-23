@@ -253,7 +253,11 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   snap action: nothing moves, so nothing is offered.
 - **point to point**: a move from one point picked to another, the first point landing on the second; a snap action.
 - **unlink**: ending a link, leaving the thing where it is.
-- **dissolve**: putting a composite element's children in its place.
+- **dissolve**: taking a thing away so that what is round it closes over where it was. **Dissolve** on a face takes
+  the face out of its solid, the faces round it closing the gap; on an edge or a vertex it joins the faces left, closed
+  over where it stood into the solid, by one flat slope from corner to corner where it stood out; on a composite
+  element or a pattern it puts what it holds in its place. It is something done, never an element. Never "remove
+  face", "delete and heal" or "defeature".
 - **convert**: giving an element its other form: **Convert to code** writes the script that declares the same volume,
   **Convert to visual** makes the element a script declares, **Convert to extrusion** and **Convert to revolve** make a
   solid read from a file again as a sketch and an extrusion of it (a prism) or a revolve of its half section (a turned

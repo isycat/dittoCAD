@@ -22,6 +22,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
 import dittocad.numbers.LengthUnit
+import dittocad.numbers.withoutFloatNoise
 import androidx.compose.material3.Text as MaterialText
 
 /*
@@ -38,6 +39,9 @@ import androidx.compose.material3.Text as MaterialText
  */
 fun degreeSigned(text: String): String = if ("deg" !in text) text else valueText(text, NO_UNITS).text
 
+/** [definition] as a value's box holds it to type in: [degreeSigned], and with no digits only a double writes. */
+internal fun definitionShown(definition: String): String = degreeSigned(withoutFloatNoise(definition))
+
 /**
  * [text] as a value is drawn: [degreeSigned], each other unit after a number at [UNIT_SIZE] of its size, a narrow space
  * between them. [units] says which words after a number are units: in a value's box, every unit a value can be typed
@@ -50,6 +54,9 @@ fun valueText(text: String, units: Regex = SHOWN_UNITS): AnnotatedString = value
  * the same sizes makes nothing new for them. Drawn on the window's thread alone.
  */
 fun labelText(text: String): AnnotatedString = Labels.of(text)
+
+/** The labels the last frames drew on the model, each as it was drawn: no other text there is read by its semantics. */
+fun labelsDrawn(): Set<String> = Labels.drawn()
 
 /**
  * The labels made lately, in two generations: one asked for again while in the newer begins the next, the older let go.
@@ -71,6 +78,8 @@ private object Labels {
         newer[text] = made
         return made
     }
+
+    fun drawn(): Set<String> = (older.values + newer.values).mapTo(LinkedHashSet()) { it.text }
 }
 
 /** [valueText] of text already styled, as a link's or a search's lit words: its styles kept, on what it adds too. */

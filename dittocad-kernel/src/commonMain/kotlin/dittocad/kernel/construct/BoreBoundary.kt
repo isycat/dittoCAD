@@ -1,5 +1,6 @@
 package dittocad.kernel.construct
 
+import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.BoxTree
@@ -12,12 +13,15 @@ import dittocad.kernel.topology.box
 import dittocad.kernel.topology.holds
 import dittocad.kernel.topology.parameterArea
 import dittocad.kernel.topology.withLoops
+import kotlin.math.PI
+import kotlin.math.abs
 
 internal class BoreBoundary(val row: BoreRow, val shelf: Face, private val slots: Set<Face>) {
     private val gone = slots.flatMapTo(mutableSetOf()) { it.edges }
     private val added = mutableMapOf<Face, MutableList<Edge>>()
     private val shared = mutableMapOf<Edge, Edge>()
     private val origins = mutableMapOf<Edge, Edge>()
+    private val startsOnBore = mutableSetOf<Edge>()
     private val rims = mutableSetOf<Edge>()
     private val spans = mutableMapOf<Edge, MutableList<Pair<Vertex, Vertex>>>()
     private val fit = row.fit
@@ -32,6 +36,29 @@ internal class BoreBoundary(val row: BoreRow, val shelf: Face, private val slots
 
     fun keep(face: Face, edge: Edge) {
         added.getOrPut(face) { mutableListOf() }.add(edge)
+    }
+
+    fun startOnBore(edge: Edge) {
+        startsOnBore += edge
+    }
+
+    fun split(edge: Edge, a: Vertex, b: Vertex) {
+        val curve = edge.curve as? Circle ?: row.missed(shelf)
+        if (edge.isClosed) {
+            val t = curve.parameter(a.position)
+            val u = curve.parameter(b.position)
+            val turn = if (u < t) u - t + 2 * PI else u - t
+            val (from, to) = if (turn < PI) b to a else a to b
+            val start = curve.parameter(from.position)
+            val sweep = maxOf(turn, 2 * PI - turn)
+            gone += edge
+            retain(edge, Edge(curve, start, start + sweep, from, to))
+        } else {
+            val first = edge.passing(a.position, fit.linear) ?: row.missed(shelf)
+            val last = edge.passing(b.position, fit.linear) ?: row.missed(shelf)
+            if (abs(last - first) >= PI) row.missed(shelf)
+            remaining(edge, listOf(a to b))
+        }
     }
 
     fun lip(edge: Edge) {
@@ -64,7 +91,7 @@ internal class BoreBoundary(val row: BoreRow, val shelf: Face, private val slots
         spans.getOrPut(edge) { mutableListOf() }.add(a to b)
     }
 
-    // One straight length can lose both ends and several spans between them.
+    // One edge can lose both ends and several spans between them.
     private fun remaining(edge: Edge, cuts: List<Pair<Vertex, Vertex>>) {
         gone += edge
         fun at(v: Vertex) = when (v) {
@@ -88,10 +115,10 @@ internal class BoreBoundary(val row: BoreRow, val shelf: Face, private val slots
         val known = changed.flatMap { it.coedges }.associate { it.edge to it.forward }
         val edges = (known.keys.filterNot { it in gone } + extra).toMutableSet()
         val byEnd = edges.flatMap { listOf(it.startVertex to it, it.endVertex to it) }.groupBy({ it.first }, { it.second })
-        val starts = edges.filter { it in rims || (origins[it] ?: it) in known }
+        val starts = edges.filter { it in startsOnBore || it in rims || (origins[it] ?: it) in known }
         val loops = starts.mapNotNull { first ->
             if (!edges.remove(first)) return@mapNotNull null
-            val forward = first !in rims && known.getValue(origins[first] ?: first)
+            val forward = first in startsOnBore || (first !in rims && known.getValue(origins[first] ?: first))
             val loop = mutableListOf(Coedge(first, forward))
             while (loop.last().endVertex !== loop.first().startVertex) {
                 val point = loop.last().endVertex

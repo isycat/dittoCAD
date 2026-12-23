@@ -4,6 +4,7 @@ import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Document
 import dittocad.model.document.ElementId
 import dittocad.model.document.Feature
@@ -101,9 +102,17 @@ internal fun Session.handleOf(mover: Mover): Vec3 = placeOf(mover).point(originO
 internal fun Session.originOf(mover: Mover, document: Document = this.document): Vec3 {
     if (mover is Mover.Face) return faceOriginOf(mover)
     val thing = locatedOf(document, mover) ?: return Vec3.ZERO
+    constructionPointOf(thing)?.let { return it }
     if (thing.standsAsMade) middleOf(mover)?.let { return placeOf(mover, document).inverse().point(it) }
     return Locating.vectorOf(thing.origin, Dimension.LENGTH, evaluation.parameters.inScope)
 }
+
+/**
+ * The point construction [thing] is drawn at by its own numbers, in its own coordinates, which is its origin: what moves
+ * it moves that. Null for anything else, and for construction with no such point ([originOf]).
+ */
+private fun Session.constructionPointOf(thing: Located): Vec3? = ((thing as? Feature)?.definition as? ConstructionFeature)
+    ?.let(::originOf)?.let { Locating.vectorOf(it, Dimension.LENGTH, evaluation.parameters.inScope) }
 
 /** The element or volume [mover] is, in [document]'s part being edited; null for a part, or one not there. */
 internal fun Session.locatedOf(document: Document, mover: Mover): Located? {
@@ -239,9 +248,15 @@ private fun Session.middleOf(mover: Mover): Vec3? = when (mover) {
 /**
  * [document] with [mover], where it stands as it was made, given its middle for its origin, its location following,
  * nothing moved: its handle stood there already, so what moves it moves it from there, and its origin is then its own.
+ * Construction has the point it is drawn at for its origin, so its location is where it really stands.
  */
 internal fun Session.centred(document: Document, mover: Mover): Document {
-    val thing = locatedOf(document, mover)?.takeIf { it.standsAsMade } ?: return document
+    val thing = locatedOf(document, mover) ?: return document
+    constructionPointOf(thing)?.let { point ->
+        val origin = Locating.vectorOf(thing.origin, Dimension.LENGTH, evaluation.parameters.inScope)
+        return if ((origin - point).length <= SAME) document else originSet(document, mover, placeOf(mover, document).point(point))
+    }
+    if (!thing.standsAsMade) return document
     return middleOf(mover)?.let { originSet(document, mover, it) } ?: document
 }
 

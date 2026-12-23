@@ -1,15 +1,22 @@
 package dittocad.ui
 
 import dittocad.model.document.BodyId
+import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.ElementId
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureId
+import dittocad.model.document.HandleOwner
 import dittocad.model.document.PartId
+import dittocad.model.document.snapLinksOf
+import dittocad.model.document.standsAsMade
+import dittocad.model.evaluation.DatumGeometry
+import dittocad.model.evaluation.Locating
 import dittocad.model.evaluation.elementMaking
+import dittocad.model.evaluation.linksOf
 import dittocad.model.evaluation.patternHolding
 
 /**
- * A thing a move moves (owner, 2026-11-18): a volume, by the feature that
+ * A thing a move moves (owner, 2026-11-18): a volume or a construction plane, line or point, by the feature that
  * makes it, an element, or a part among the document's parts. Each stands by one location and one rotation, and a move,
  * a drag, a snap, a point to point or a rotate ring sets only those; never its origin, which Set origin alone sets.
  */
@@ -32,12 +39,27 @@ internal fun Session.moversOf(selection: Selection = view.selection): List<Mover
     is Selection.Part -> listOf(Mover.Part(selection.id)).takeIf { movesAsPart(selection.id) }.orEmpty()
     is Selection.Element -> listOf(Mover.Element(selection.id)).takeIf { part.elementsById[selection.id]?.locked == false }.orEmpty()
     is Selection.Feature -> listOf(Mover.Volume(selection.id)).takeIf {
-        evaluation.bodies.keys.any { it.creator == selection.id }
+        evaluation.bodies.keys.any { it.creator == selection.id } || constructionMoves(selection.id)
     }.orEmpty()
     is Selection.Rows -> selection.rows.flatMap { moversOf(it) }.distinct()
     is Selection.Assembly, Selection.Empty -> emptyList()
     else -> view.bodiesOf(selection).filter { toolOf(it.value) == null && it in evaluation.bodies }.sorted().map(::moverOf).distinct()
 }
+
+/**
+ * Whether [feature] is a construction plane, line or point a move can carry: one placed, that no link holds. One linked
+ * stands where its links say, so it moves with what it is linked to until it is unlinked.
+ */
+private fun Session.constructionMoves(feature: FeatureId): Boolean = feature in evaluation.datums &&
+    part.featureOrNull(feature)?.definition is ConstructionFeature && !constructionLinked(feature)
+
+/** Whether a link holds construction [feature], one made by snapping or one its definition reads. */
+internal fun Session.constructionLinked(feature: FeatureId): Boolean =
+    part.linksOf(feature).isNotEmpty() || document.snapLinksOf(active, HandleOwner.Feature(feature)).isNotEmpty()
+
+/** Whether [mover] is construction, which makes no volume: it is neither scaled nor given an origin apart from its place. */
+internal fun Session.isConstruction(mover: Mover): Boolean =
+    mover is Mover.Volume && part.featureOrNull(mover.feature)?.definition is ConstructionFeature
 
 /** What moves volume [body]: the composite it is one solid of, the instance it stands in, or the feature that makes it. */
 private fun Session.moverOf(body: BodyId): Mover = compositeOf(body)?.let { Mover.Element(it) }
@@ -55,4 +77,24 @@ internal fun Session.moverName(mover: Mover): String = when (mover) {
     is Mover.Element -> part.elementsById[mover.element]?.name.orEmpty()
     is Mover.Volume -> part.featureOrNull(mover.feature)?.name.orEmpty()
     is Mover.Face -> faceMoverName(mover)
+}
+
+/** Whether [feature] is construction with no location of its own yet: its own numbers alone place it. */
+internal fun Session.constructionAsMade(feature: FeatureId): Boolean =
+    part.featureOrNull(feature)?.let { it.definition is ConstructionFeature && it.standsAsMade } == true
+
+/**
+ * Where linked construction [feature] stands now, in the coordinates its location is written in, said to the document's
+ * places; null where no link holds it, or it has no place of its own numbers' to show in its stead.
+ */
+internal fun Session.heldPlaceOf(feature: FeatureId): String? {
+    val made = part.featureOrNull(feature)?.takeIf { (it.definition as? ConstructionFeature)?.let(::originOf) != null } ?: return null
+    if (!constructionLinked(feature)) return null
+    val at = when (val geometry = evaluation.datums[feature] ?: return null) {
+        is DatumGeometry.Plane -> geometry.frame.origin
+        is DatumGeometry.Line -> geometry.origin
+        is DatumGeometry.Point -> geometry.at
+    }
+    val scope = evaluation.frameOf(made.element)
+    return Locating.lengthsWritten(scope.inverse().point(at)).joinToString { shownAt(definitionShown(it), Units.decimals) }
 }

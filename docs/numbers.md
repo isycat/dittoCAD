@@ -27,7 +27,8 @@ document is its detail and its honest status. It is updated in the commit that c
 
 ## Order of work, and where it stands
 
-1. **One formatter, and a test that fails on floating-point artifacts in text users see.** Built.
+1. **One formatter, and a test that fails on floating-point artifacts in text users see.** Built; `NumbersShownRuleTest` fails any double made text past
+   the formatter.
 2. **Exact number types** (`dittocad-numbers`): `BigInt`, `Rational` (two 64-bit integers while they fit), `Real`
    (rational combinations of π^k·√r decided symbolically; anything else evaluated with a certified bound; a comparison
    it cannot settle answers `Undecided`, never a guess). Built.
@@ -47,8 +48,9 @@ document is its detail and its honest status. It is updated in the commit that c
   `arbitrary-numbers.tsv` lists the named thresholds still to be derived or replaced.
 - **Some stored values are doubles.** Sketch points, fixed rotation axes and placements are stored as doubles in the
   document. Changing that is a change of stored representation.
-- **Values the app writes back are a double's digits.** A drag's distance, a solved size and a linked offset are
-  written as the text of a double, not as what was meant.
+- **Values the app writes back are rounded, not exact.** A drag's distance is written as a decimal to four places, a
+  place found on the model to nine, never as the digits a double prints. A place found on the model is still measured
+  in doubles first, so what is kept is the nearest decimal, not its definition.
 
 ### What is exact in the kernel today
 
@@ -97,3 +99,29 @@ test that an edit does no more exact work than the decisions the filter left ope
 - Edges found off their faces by 10⁻⁷ to 10⁻³ mm are not rounding. Nearly all are a file's own edges, as its writer
   fitted them; the rest are curves fitted to a looser accuracy than the model's, and edges that end at a file's loose
   corners.
+
+## What was tried on the kernel, and what it showed
+
+Measured in a cloud container on the RC buggy and Wabeco files and on the failing cases of the 6,000-case sample.
+
+- **A file's edges laid on the file's own faces as it is read.** Each edge between two closed-form faces that strays
+  more than 10⁻⁷ mm was laid on the curve its faces meet in, and corners moved to where their faces meet. Edges off
+  their faces fell from 1,142 to 287 on Wabeco and from 8,895 to 7,462 on the buggy; reading took 17 to 23 % longer
+  (Wabeco 3.6 s to 4.3 s, the buggy 8.2 s to 9.6 s). Taking the curve's course from the written edge, with no walk and
+  no search, laid the same edges and cost the same: the cost is the proven bend a meeting curve keeps for every 0.1 rad
+  of its length (52 pieces an edge on Wabeco, 138 on the buggy) and checks that are slower on such curves than on the
+  file's splines. Not on `dev`. The edges it moves lie off their faces by less than 0.001 mm, which fails no result.
+  Laying at no cost when a file is read needs a curve that answers through the written edge's own parameters and is
+  solved only when a point is asked; 64 places in the kernel treat a fitted curve specially and each would have to
+  learn it.
+- **Smooth or corner.** `smoothAlong` is the one decision, used in 81 places, taken at an edge's middle; a B-spline
+  face is given 0.001 mm of room to touch its neighbour. The sampled fillets refused as smooth were corners of 0.2 to
+  1.5 degrees that the file fits to 10⁻¹⁴ mm, each under 0.001 mm deep. A new fillet on such an edge leaves the solid
+  as it is, which is right for a change that small; nothing is changed.
+- **One surface or two.** `Plane.coincidesWith` allows directions 10⁻¹⁰ rad apart whatever the faces' size. Of 360
+  failing sampled drags and fillets, 12 meet two faces of one kind called different that lie within 0.001 mm of each
+  other; in the three where that is the only difference (two flat faces 7·10⁻⁸ mm apart over 33 mm), judging them one
+  surface by how far apart they lie over their whole extent changed no result. The decision is not what fails them.
+- **The exact coincidence and contact code** decides on exact definitions. On surfaces held as doubles it would call
+  any two planes worked out separately different. It is of use once the values that reach the kernel are exact, which
+  waits on stored sketch points, axes and placements becoming exact: a change of stored representation.

@@ -56,7 +56,7 @@ fun XyzField(label: String, values: List<String>, check: (String) -> FieldCheck,
     val measurer = rememberTextMeasurer()
     val style = FieldLook().ofValue().style()
     val places = Units.decimals
-    val shown = values.map { degreeSigned(bare(it)) }
+    val shown = values.map { definitionShown(bare(it)) }
     val wanted = remember(shown, style, places) {
         shown.map { measurer.measure(valueText(shownAt(it, places)), style, maxLines = 1, softWrap = false).size.width }
     }
@@ -118,7 +118,7 @@ private fun FoldedXyz(wanted: List<Int>, modifier: Modifier, content: @Composabl
  */
 @Composable
 private fun InlineValue(definition: String, check: (String) -> FieldCheck, onCommit: (String) -> Unit, modifier: Modifier) {
-    val edit = rememberValueEdit(definition, degreeSigned(bare(definition)), check, onCommit)
+    val edit = rememberValueEdit(definition, definitionShown(bare(definition)), check, onCommit)
     ValueBox(edit, modifier)
 }
 

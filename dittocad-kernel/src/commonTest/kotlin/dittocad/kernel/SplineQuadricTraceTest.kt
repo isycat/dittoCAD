@@ -73,6 +73,29 @@ class SplineQuadricTraceTest {
     }
 
     @Test
+    fun aNearTangentRootIsIsolatedAcrossTheShortSide() {
+        val u = listOf(0.0, 0.0, 0.0, 1.0, 1.0, 1.0)
+        val v = listOf(0.0, 0.0, 1.0, 1.0)
+        val box = Aabb(Vec3(-1.0, -1.0, -1.0), Vec3(1.0, 1.0, 1.0))
+        val root = 1.0 / 3000
+        fun work(length: Double): Long {
+            val net = listOf(0.0 to 0.0, 0.5 to 0.0, 1.0 to 1.0).map { (x, height) ->
+                listOf(-length, length).map { y -> Vec3(x, y, height - root * root) }
+            }
+            val sheet = BSplineSurface(2, 1, u, v, net)
+            val pieces = TracingWork.pieces
+            val curves = assertNotNull(splineQuadricBranches(sheet, Plane(Frame.WORLD), box)).curves
+            val points = (curves.single() as IntersectionCurve).trace.points
+            assertTrue(points.minOf { it.y } <= box.min.y && points.maxOf { it.y } >= box.max.y)
+            assertTrue(points.all { abs(it.x - root) + abs(it.z) <= Tolerance.DEFAULT.linear })
+            return TracingWork.pieces - pieces
+        }
+        val count = work(10.0)
+        assertTrue(count > 0)
+        assertEquals(count, work(1000.0))
+    }
+
+    @Test
     fun aLongSheetTracesOnlyWhereItsControlHullCanMeetTheBox() {
         val knots = listOf(0.0, 0.0, 1.0, 1.0)
         val plane = Plane(Frame.fromZ(Vec3.ZERO, Vec3.Y))

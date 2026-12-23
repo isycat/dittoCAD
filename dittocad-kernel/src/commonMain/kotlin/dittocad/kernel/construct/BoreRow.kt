@@ -26,6 +26,17 @@ internal class BoreRow(
     val fit: Tolerance,
     private val nearby: (Aabb, Double) -> List<Edge> = body::edgesMeeting,
 ) {
+    fun crossing(picked: Face): Body? = outcomeOf {
+        val torus = picked.surface as? Torus ?: return@outcomeOf null
+        if (!picked.forward || torus.minor >= size || picked.edges.any { !it.isClosed }) return@outcomeOf null
+        val shelf = body.facesBeside(picked).singleOrNull { it.surface is Plane } ?: missed(picked)
+        val bore = body.facesBeside(picked).singleOrNull { it.surface is Cylinder && !it.forward } ?: missed(picked)
+        val boundary = BoreBoundary(this, shelf, setOf(picked))
+        val made = BoreLip(boundary, picked, bore).around()
+        val result = carriedBody(body, boundary.closed() + (picked to made), emptyList())
+        result.takeIf { BodyCheck.soundSince(it, listOf(body), fit) }
+    }.orNull()
+
     fun grown(round: Round): Body? {
         if (!round.arc.convex || size <= round.radius || round.chain.size < 2) return null
         val picked = body.faceCalled(round.face) ?: return null

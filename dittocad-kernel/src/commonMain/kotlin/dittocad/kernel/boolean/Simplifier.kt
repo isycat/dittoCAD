@@ -298,6 +298,8 @@ internal class Simplifier(
 
     /** A use of [edge], joined through where [first] ends, that runs the way [first] does. */
     private fun joinedUse(first: Coedge, edge: Edge): Coedge {
+        // A short split can double back. Only a ring needs its tangent to tell the two directions apart.
+        if (!edge.isClosed) return Coedge(edge, first.startVertex === edge.startVertex)
         // Read at the middle of the first use: its start may be a point the curve passes twice, where a branch two
         // surfaces touch along crosses itself, and the joined edge's direction there is either passage's.
         val middle = (first.edge.start + first.edge.end) / 2

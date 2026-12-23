@@ -31,22 +31,35 @@ private val DELETED_FACES: String get() = Language.spoken.deletedFaces()
  * A face of a file's solid that cannot go alone goes with what it is part of, the hole, the pocket or the boss, where
  * that can go whole, and the heads-up says so (regression case 425).
  */
-fun Session.deleteMakersOf(faces: List<FaceKey>) = deleteMakersOf(faces, emptyList())
+fun Session.deleteMakersOf(faces: List<FaceKey>) = takeOut(faces, emptyList(), FacesGo.WITH_THEIR_MAKER)
 
-/** [deleteMakersOf] with the faces [whole] deleted too, each from the solid it is a face of. */
-private fun Session.deleteMakersOf(faces: List<FaceKey>, whole: List<FaceName>) {
+/**
+ * Dissolve on picked [faces]: each goes from its solid, the gap healed by the faces round it, whatever made the solid;
+ * what is left is the solid's deleted faces, listed with it (Model: things), and nothing of the Dissolve itself is kept
+ * (Model: operations). A face of a fillet or a chamfer leaves it as Delete takes it, the edge sharp again. Where the
+ * gap cannot be healed nothing is changed, nothing is left to undo, and why is said.
+ */
+fun Session.dissolveFaces(faces: List<FaceKey>) = takeOut(faces, emptyList(), FacesGo.FROM_THEIR_SOLID)
+
+/** What becomes of a picked face that what made it does not read: Delete's way, or Dissolve's. */
+private enum class FacesGo { WITH_THEIR_MAKER, FROM_THEIR_SOLID }
+
+/** Takes [faces] out the way [go] says, with the faces [whole] deleted too, each from the solid it is a face of. */
+private fun Session.takeOut(faces: List<FaceKey>, whole: List<FaceName>, go: FacesGo) {
     val picked = view.selection
     val byMaker = faces.groupBy { makerOf(it) }.entries
     val (next, healing) = byMaker.fold(part to emptyList<FeatureId>()) { (next, healing), (maker, of) ->
         val feature = next.featureOrNull(maker)
+        val with = whole.filter { makerOf(it) == maker }
         when {
             feature == null -> next to healing
             // A solid read from a file reads nothing to take a face from: the faces go from the solid, the gap healed.
-            (feature.definition as? ImportedFeature)?.fromFile == true -> {
-                val named = of.map { it.name } + whole.filter { makerOf(it) == maker }
-                val deleting = FaceDeleteFeature(named.distinct().map { FaceReference(it.value) })
-                next.adding(DELETED_FACES, deleting, element = feature.element).let { (added, id) -> added to healing + id }
-            }
+            (feature.definition as? ImportedFeature)?.fromFile == true ->
+                next.deletingFaces(of.map { it.name } + with, null, feature).let { (added, id) -> added to healing + id }
+            go == FacesGo.FROM_THEIR_SOLID && feature.definition.trimmedOf(of) == feature.definition ->
+                of.groupBy { it.body }.entries.fold(next to healing) { (part, ids), (body, onIt) ->
+                    part.deletingFaces(onIt.map { it.name } + with, BodyId(body), feature).let { (added, id) -> added to ids + id }
+                }
             else -> next.without(feature, of, evaluation.targetsOf(maker)?.targets.orEmpty()) to healing
         }
     }
@@ -55,20 +68,24 @@ private fun Session.deleteMakersOf(faces: List<FaceKey>, whole: List<FaceName>) 
     madeWhole(healing, picked) { refused ->
         val more = refused.instead.filterNot { it in whole }
         if (more.isNotEmpty()) {
-            deleteMakersOf(faces, whole + more)
+            takeOut(faces, whole + more, go)
             view.announce(Language.spoken.deleteWholeMoreDistinctSizeFaces((faces.map { it.name } + whole + more).distinct().size))
         }
         more.isNotEmpty()
     }
 }
 
+/** The part with the faces [named] deleted from [body], or from every solid that has them, listed beside what [made] them. */
+internal fun Part.deletingFaces(named: List<FaceName>, body: BodyId?, made: Feature): Pair<Part, FeatureId> =
+    adding(DELETED_FACES, FaceDeleteFeature(named.distinct().map { FaceReference(it.value) }, body), element = made.element)
+
+/** The definition with what the faces [picked] stand for no longer read; null where nothing is left for it to act on. */
+private fun FeatureDefinition.trimmedOf(picked: List<FaceKey>): FeatureDefinition? = picked.flatMap { referencesOf(it.name) }
+    .fold<FeatureReference, FeatureDefinition?>(this) { left, reference -> left?.without(reference) }
+
 /** The part with [feature] no longer making the faces [picked] of the volumes [targets] it acts on. */
 private fun Part.without(feature: Feature, picked: List<FaceKey>, targets: List<BodyId>): Part {
-    val trimmed = picked.flatMap {
-        referencesOf(it.name)
-    }.fold<FeatureReference, FeatureDefinition?>(feature.definition) { left, reference ->
-        left?.without(reference)
-    }
+    val trimmed = feature.definition.trimmedOf(picked)
     val dropped = targets.filter { target -> picked.any { it.body == target.value } }
     val scope = feature.definition.targets
     return when {

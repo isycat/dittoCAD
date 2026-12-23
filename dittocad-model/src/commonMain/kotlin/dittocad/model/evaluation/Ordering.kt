@@ -149,6 +149,11 @@ private fun Feature.faceEditBuilds(): List<Pair<Builds, Collection<FeatureId>>> 
         Builds.TURNS_ABOUT to definition.rotations.flatMap { it.about.faces.flatMap(::featuresIn) } +
             definition.rotations.mapNotNull { (it.about as? RotationAxis.Construction)?.feature },
     )
+    // Faces are deleted where what made and split them left them: a pocket's walls go after the cut that made the pocket.
+    is FaceDeleteFeature -> {
+        val makers = definition.faces.flatMap(::featuresIn).toSet() + listOfNotNull(definition.body?.creator)
+        listOf(Builds.DELETES to makers)
+    }
     // A chain needs only the face it keeps to: it is found again from whichever of its edges are there, so a round
     // whose edges it took in when picked may go after it again (report 642).
     is BlendFeature -> listOf(

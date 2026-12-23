@@ -59,16 +59,10 @@ private fun Session.scaleHandleOf(open: MoveTool): Handle? {
         handleOf(mover),
         SCALE_DIRECTION,
         unit * scale,
-        term?.copy(writing = ::scaleOf)?.let { Moves.Numbers(listOf(it)) } ?: Moves.Not(FORMULA),
+        term?.copy(writing = Units::share)?.let { Moves.Numbers(listOf(it)) } ?: Moves.Not(FORMULA),
         reach = unit * SMALLEST..Double.MAX_VALUE,
-        says = { scaleOf(it / unit) },
+        says = { Units.share(it / unit) },
     )
-}
-
-/** A scale as it is written: a factor to three places, whole where it is whole. */
-private fun scaleOf(factor: Double): String {
-    val rounded = kotlin.math.round(factor * SCALE_PLACES) / SCALE_PLACES
-    return if (rounded == kotlin.math.floor(rounded)) rounded.toLong().toString() else rounded.toString()
 }
 
 /** A ring named [name] about [line], round its origin, rotating by [target] by as much as it is dragged round. */
@@ -92,4 +86,3 @@ private val SCALE_DIRECTION = Vec3(1.0, 1.0, 1.0).normalized()
 // The least a scale handle shrinks to, of its length at a scale of one.
 private const val SMALLEST = 0.01
 private const val HALF = 0.5
-private const val SCALE_PLACES = 1000.0

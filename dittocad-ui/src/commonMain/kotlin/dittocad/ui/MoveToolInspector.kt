@@ -50,7 +50,9 @@ internal fun MoveToolInspector(session: Session, tool: MoveTool) {
         }
         ToolHandle.SCALE -> (one as? Mover.Volume)?.let { ScaleField(session, it) }
     }
-    if (tool.movers.size == 1) InspectorButtons { WaitAction(tool, SET_ORIGIN_TITLE, Icons.Outlined.MyLocation, Waiting.ORIGIN) }
+    if (one != null && !session.isConstruction(one)) {
+        InspectorButtons { WaitAction(tool, SET_ORIGIN_TITLE, Icons.Outlined.MyLocation, Waiting.ORIGIN) }
+    }
 }
 
 /** The move tool's modes as one toggle, the one shown lit, each with its keys in its tooltip. */

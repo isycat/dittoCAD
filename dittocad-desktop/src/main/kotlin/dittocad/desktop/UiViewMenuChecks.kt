@@ -92,17 +92,7 @@ internal fun UiRun.unlinkChoices(): String {
     settled(session, "the block and its mirror").takeIf { it.isNotEmpty() }?.let { fail("$name: ${it.joinToString("; ")}") }
     fun linked(feature: String) =
         step("whether $feature is linked") { session.isLinked(session.part.features.single { it.name == feature }.id) }
-    // Unlink's keys as the keymap binds them now, never written here: Ungroup took Ctrl+Shift+G.
-    val keys = workspace.keymap.keysFor(Commands.UNLINK) ?: fail("$name: Unlink has no keys")
-    val parts = keys.split("+")
-    val letter = parts.last().singleOrNull() ?: fail("$name: Unlink's keys $keys do not end in a letter")
-    ctrlHeld = "Ctrl" in parts
-    shiftHeld = "Shift" in parts
-    altHeld = "Alt" in parts
-    key(KeyEvent.getExtendedKeyCodeForChar(letter.lowercaseChar().code), what = "$keys, Unlink")
-    ctrlHeld = false
-    shiftHeld = false
-    altHeld = false
+    val keys = pressUnlink()
     if (!settles("the list of links") { session.view.choosingLink && nodesTagged("$LINK_CHOICE:$ALL_LINKS").isNotEmpty() }) {
         fail("$name: $keys (Unlink) on an element of several links opened no list")
     }
@@ -113,6 +103,21 @@ internal fun UiRun.unlinkChoices(): String {
     if (!settles("the block's link cut") { !linked(BLOCK) && !session.view.choosingLink }) fail("$name: $BLOCK_LINK clicked cut nothing")
     if (!linked(IMAGE)) fail("$name: cutting the block's link cut the mirror's too")
     return "$keys (Unlink) on an element of three links listed them with $ALL_LINKS; the block's clicked cut it alone"
+}
+
+/** Unlink run by its keys as the keymap binds them now, never written here: Ungroup took Ctrl+Shift+G. The keys pressed. */
+internal fun UiRun.pressUnlink(): String {
+    val keys = workspace.keymap.keysFor(Commands.UNLINK) ?: fail("$name: Unlink has no keys")
+    val parts = keys.split("+")
+    val letter = parts.last().singleOrNull() ?: fail("$name: Unlink's keys $keys do not end in a letter")
+    ctrlHeld = "Ctrl" in parts
+    shiftHeld = "Shift" in parts
+    altHeld = "Alt" in parts
+    key(KeyEvent.getExtendedKeyCodeForChar(letter.lowercaseChar().code), what = "$keys, Unlink")
+    ctrlHeld = false
+    shiftHeld = false
+    altHeld = false
+    return keys
 }
 
 private val ORDER = listOf(OrbitAbout.SELECTION, OrbitAbout.CURSOR, OrbitAbout.CENTRE)

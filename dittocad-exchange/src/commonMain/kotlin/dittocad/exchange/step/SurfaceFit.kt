@@ -1,11 +1,13 @@
 package dittocad.exchange.step
 
 import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
+import dittocad.numbers.Message
 import kotlin.math.abs
 import kotlin.math.roundToLong
 
@@ -46,9 +48,18 @@ internal fun fitFace(face: Face, tolerance: Double, what: String): FaceFit {
         if (splitS.isEmpty() && splitT.isEmpty()) return FaceFit(fit.surface, domain.turned(fit.surface))
         knots = s.split(splitS, what) to t.split(splitT, what)
         if (knots.first.count.toLong() * knots.second.count > MAX_POINTS) {
-            throw StepException("$what could not be written as a B-spline within ${tolerance * 2} mm by $MAX_POINTS control points")
+            throw StepException(
+                Message.of("$what could not be written as a B-spline within ") + Message.say("{}", Message.Size.Length(tolerance * 2)) +
+                    " by $MAX_POINTS control points",
+            )
         }
     }
+}
+
+/** The work of writing faces as B-splines, counted the same on every machine. */
+internal object SurfaceFitWork {
+    /** How many points of surfaces were worked out to fit them. */
+    var points: Long = 0L
 }
 
 /** How the unit square maps onto a face in its surface's parameters, and the surface over it. */
@@ -63,7 +74,7 @@ private abstract class Domain(val surface: Surface) {
 
     /** The surface at every pair of [ss] and [ts], s by t: each point found once, however many rounds of knots ask for it. */
     fun grid(ss: List<Double>, ts: List<Double>): List<List<Vec3>> =
-        ss.map { s -> ts.map { t -> points.getOrPut(s to t) { surface.point(uv(s, t)) } } }
+        ss.map { s -> ts.map { t -> points.getOrPut(s to t) { surface.point(uv(s, t)).also { SurfaceFitWork.points += 1 } } } }
 
     /** Whether the B-spline's natural normal, s then t, runs against the surface's own, read at the square's middle. */
     fun turned(fit: SplineSurface): Boolean {
@@ -85,9 +96,17 @@ private fun domainOf(face: Face, what: String): Domain {
     }
 }
 
+/**
+ * [loop]'s edges in turn. Where two of them meet at a point the [surface] closes to, as where a fillet runs out to
+ * nothing, each comes to it at its own place across the surface: the point is a side of the face there, between the two.
+ */
 private fun pieces(loop: Loop, surface: Surface, period: Double?): List<Piece> {
     var previous: Vec2? = null
-    return loop.coedges.map { coedge -> Piece(coedge, surface, period, previous).also { previous = it.samples.last() } }
+    val edges = loop.coedges.map { coedge -> EdgePiece(coedge, surface, period, previous).also { previous = it.samples.last() } }
+    return edges.flatMapIndexed { k, piece ->
+        val next = edges[(k + 1) % edges.size]
+        if (piece.closes(1.0) && next.closes(0.0)) listOf(piece, PointPiece(piece.samples.last(), next.samples.first())) else listOf(piece)
+    }
 }
 
 /** The square mapped onto a face's [outline], its outer loop, as four sides by a Coons map. */
@@ -176,26 +195,56 @@ private class Band(surface: Surface, private val period: Double, first: List<Pie
     }
 }
 
+/** One run of a face's outline in its surface's parameters, from 0 to 1 along it. */
+private sealed interface Piece {
+    val samples: List<Vec2>
+    val length: Double
+
+    fun at(x: Double): Vec2
+}
+
+/** A point its surface closes to, all of it from [from] to [to] across the surface: a side of the face with no length in space. */
+private class PointPiece(private val from: Vec2, private val to: Vec2) : Piece {
+    override val samples = listOf(from, to)
+    override val length = from.distanceTo(to)
+
+    override fun at(x: Double): Vec2 = from + (to - from) * x
+}
+
 /** A coedge in its surface's parameters, sampled, the angle round a periodic surface carried on from [after]. */
-private class Piece(val coedge: Coedge, val surface: Surface, val period: Double?, after: Vec2?) {
+private class EdgePiece(val coedge: Coedge, val surface: Surface, val period: Double?, after: Vec2?) : Piece {
     private val edge = coedge.edge
 
-    private fun raw(x: Double): Vec2 {
+    private fun read(x: Double): Vec2 {
         val share = if (coedge.forward) x else 1.0 - x
         return polished(surface, edge.curve.point(edge.start + (edge.end - edge.start) * share))
     }
 
+    private val closing = listOf(0.0, 1.0).filter { surface.derivatives(read(it)).second.length <= Tolerance.DEFAULT.linear }
+
+    /** Whether the surface closes to a point at this end, [x] 0 or 1: every place across it is that point. */
+    fun closes(x: Double): Boolean = x in closing
+
+    private val ends = closing.associateWith { x -> Vec2(read(x).x, approached(x)) }
+
+    private fun raw(x: Double): Vec2 = ends[x] ?: read(x)
+
+    /** Where across the surface this edge comes to its end [x], which the end's own point does not tell: closed in on by halves until they settle. */
+    private fun approached(x: Double): Double = generateSequence(1.0 / PIECE_SAMPLES) { it / 2 }.map { read(abs(x - it)).y }
+        .zipWithNext().zipWithNext().first { (before, after) -> abs(after.second - after.first) >= abs(before.second - before.first) }
+        .first.second
+
     private fun near(uv: Vec2, guess: Double): Vec2 =
         if (period == null) uv else Vec2(uv.x + ((guess - uv.x) / period).roundToLong() * period, uv.y)
 
-    val samples: List<Vec2> = (0..PIECE_SAMPLES).fold(emptyList()) { taken, k ->
+    override val samples: List<Vec2> = (0..PIECE_SAMPLES).fold(emptyList()) { taken, k ->
         val uv = raw(k.toDouble() / PIECE_SAMPLES)
         taken + near(uv, (taken.lastOrNull() ?: after ?: uv).x)
     }
 
-    val length: Double = samples.zipWithNext { a, b -> a.distanceTo(b) }.sum()
+    override val length: Double = samples.zipWithNext { a, b -> a.distanceTo(b) }.sum()
 
-    fun at(x: Double): Vec2 {
+    override fun at(x: Double): Vec2 {
         val place = x.coerceIn(0.0, 1.0) * PIECE_SAMPLES
         val k = place.toInt().coerceIn(0, PIECE_SAMPLES - 1)
         val guess = samples[k].x + (samples[k + 1].x - samples[k].x) * (place - k)
@@ -333,25 +382,29 @@ internal fun basis(knots: DoubleArray, count: Int, t: Double): Pair<Int, DoubleA
     return span to values
 }
 
-/** Interpolation by a clamped cubic on [knots] at [sites], one site per control point: its matrix factored once. */
+/**
+ * Interpolation by a clamped cubic on [knots] at [sites], one site per control point: its matrix factored once. Each site
+ * touches four control points beside it, so only the band about the diagonal is held, and the work grows with the
+ * sites, not with their square or cube. Such a matrix is totally positive: it factors stably with no rows swapped.
+ */
 private class Collocation(knots: DoubleArray, sites: List<Double>) {
     private val n = sites.size
-    private val lu = Array(n) { DoubleArray(n) }
-    private val pivots = IntArray(n)
+
+    /** Row by row, the entries from [DEGREE] before the diagonal to [DEGREE] past it. */
+    private val band = Array(n) { DoubleArray(2 * DEGREE + 1) }
+
+    private fun after(c: Int): IntRange = c + 1..minOf(c + DEGREE, n - 1)
 
     init {
         sites.forEachIndexed { row, site ->
             val (span, values) = basis(knots, n, site)
-            for (k in 0..DEGREE) lu[row][span - DEGREE + k] = values[k]
+            for (k in 0..DEGREE) band[row][span + k - row] = values[k]
         }
         for (c in 0 until n) {
-            val pivot = (c until n).maxBy { abs(lu[it][c]) }
-            pivots[c] = pivot
-            lu[c] = lu[pivot].also { lu[pivot] = lu[c] }
-            for (r in c + 1 until n) {
-                val factor = lu[r][c] / lu[c][c]
-                lu[r][c] = factor
-                for (k in c + 1 until n) lu[r][k] -= factor * lu[c][k]
+            for (r in after(c)) {
+                val factor = band[r][c - r + DEGREE] / band[c][DEGREE]
+                band[r][c - r + DEGREE] = factor
+                for (k in after(c)) band[r][k - r + DEGREE] -= factor * band[c][k - c + DEGREE]
             }
         }
     }
@@ -359,13 +412,9 @@ private class Collocation(knots: DoubleArray, sites: List<Double>) {
     /** The control points whose cubic passes through [values] at the sites. */
     fun solve(values: List<Vec3>): List<Vec3> {
         val x = values.toMutableList()
-        // The rows were swapped whole, multipliers and all, so every swap is made before any is eliminated.
-        for (c in 0 until n) x[c] = x[pivots[c]].also { x[pivots[c]] = x[c] }
-        for (c in 0 until n) for (r in c + 1 until n) x[r] = x[r] - x[c] * lu[r][c]
+        for (c in 0 until n) for (r in after(c)) x[r] = x[r] - x[c] * band[r][c - r + DEGREE]
         for (c in n - 1 downTo 0) {
-            var sum = x[c]
-            for (k in c + 1 until n) sum -= x[k] * lu[c][k]
-            x[c] = sum / lu[c][c]
+            x[c] = after(c).fold(x[c]) { sum, k -> sum - x[k] * band[c][k - c + DEGREE] } / band[c][DEGREE]
         }
         return x
     }
@@ -409,6 +458,7 @@ private const val TOP = 2
 private const val LEFT = 3
 private const val START_SPANS = 4
 private const val PIECE_SAMPLES = 32
+
 private const val MIDDLE = 0.5
 private const val NUDGE = 1e-4
 

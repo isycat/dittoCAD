@@ -148,11 +148,18 @@ data class Pipe(
         val velocity = spine.derivative(u)
         val tangent = velocity.normalized()
         val side = if (reference.signedDistance(centre) > 0.0) -1.0 else 1.0
-        val toward = reference.gradient(centre) * side
+        // The reference's gradient made square to the spine: its nearest point to the centre may lie on another sheet
+        // than the one the spine keeps its distance from, and the ring is the circle square to the spine all the same.
+        val gradient = reference.gradient(centre) * side
+        val along = gradient dot tangent
+        val square = gradient - tangent * along
+        val toward = square.normalized()
         val across = toward cross tangent
         return Ring(centre, velocity, toward, across) {
-            val turnToward = reference.hessian(centre) * velocity * side
+            val turnGradient = reference.hessian(centre) * velocity * side
             val turnTangent = spine.curvature(u) * velocity.length
+            val turnSquare = turnGradient - tangent * ((turnGradient dot tangent) + (gradient dot turnTangent)) - turnTangent * along
+            val turnToward = (turnSquare - toward * (turnSquare dot toward)) / square.length
             turnToward to (turnToward cross tangent) + (toward cross turnTangent)
         }
     }

@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.FileCopy
 import androidx.compose.material.icons.outlined.FitScreen
 import androidx.compose.material.icons.outlined.Flip
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Healing
 import androidx.compose.material.icons.outlined.Hexagon
 import androidx.compose.material.icons.outlined.IosShare
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
@@ -177,6 +178,7 @@ object Commands {
     const val UNDO = "edit.undo"
     const val REDO = "edit.redo"
     const val DELETE = "edit.delete"
+    const val DISSOLVE = "edit.dissolve"
     const val COPY = "edit.copy"
     const val SELECT_ALL = "edit.select-all"
     const val DUPLICATE = "edit.duplicate"
@@ -334,6 +336,16 @@ object Commands {
                 session.delete(session.deletion())
             }
         },
+        // Faces, edges or vertices picked go and what is round them is joined: nothing of the Dissolve is kept ([dissolve]).
+        Command(
+            DISSOLVE,
+            Language.spoken.dissolve(),
+            EDIT,
+            Icons.Outlined.Healing,
+            forSelection = true,
+            available = { it.onPart { session -> !session.dissolvable().isEmpty } },
+            needs = Language.spoken.aFaceAnEdgeOrAVertex(),
+        ) { it.session.dissolve() },
         Command(
             FRAME_ALL,
             Language.spoken.frameAll(),

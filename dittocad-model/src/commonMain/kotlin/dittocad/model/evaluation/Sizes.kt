@@ -5,6 +5,7 @@ import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchPointId
+import dittocad.numbers.Notation
 import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.round
@@ -100,7 +101,7 @@ private sealed interface Size {
 
         override fun constraint(sizes: Sizes, exact: Boolean): SketchConstraint {
             val (from, to) = if (value >= 0) a to b else b to a
-            val written = if (exact) "${abs(value)} mm" else sizes.length(abs(value))
+            val written = if (exact) Notation.TYPED.length(abs(value)) else sizes.length(abs(value))
             return when (way) {
                 Way.ACROSS -> SketchConstraint.HorizontalDistance(from, to, written)
                 Way.UP -> SketchConstraint.VerticalDistance(from, to, written)
@@ -114,7 +115,7 @@ private sealed interface Size {
         override fun moves(free: SketchFreedom): Boolean = curve.id in free.curves || curve.points.any { it in free.points }
 
         override fun constraint(sizes: Sizes, exact: Boolean): SketchConstraint =
-            SketchConstraint.Radius(curve.id, if (exact) "${curve.radius} mm" else sizes.length(curve.radius))
+            SketchConstraint.Radius(curve.id, if (exact) Notation.TYPED.length(curve.radius) else sizes.length(curve.radius))
     }
 
     /** Lines [a] and [b], parallel, [value] apart. */
@@ -123,7 +124,7 @@ private sealed interface Size {
             a.id in free.curves || b.id in free.curves || listOf(a.start, a.end, b.start, b.end).any { it in free.points }
 
         override fun constraint(sizes: Sizes, exact: Boolean): SketchConstraint =
-            SketchConstraint.CurveGap(a.id, b.id, if (exact) "$value mm" else sizes.length(value))
+            SketchConstraint.CurveGap(a.id, b.id, if (exact) Notation.TYPED.length(value) else sizes.length(value))
 
         companion object {
             /** [a] and [b] the gap apart they lie, where they run parallel and not along one another, with points [at]. */
@@ -142,7 +143,7 @@ private sealed interface Size {
         override fun moves(free: SketchFreedom): Boolean = line.id in free.curves || line.start in free.points || line.end in free.points
 
         override fun constraint(sizes: Sizes, exact: Boolean): SketchConstraint =
-            SketchConstraint.PointGap(SketchPointId.ORIGIN, line.id, if (exact) "$value mm" else sizes.length(value))
+            SketchConstraint.PointGap(SketchPointId.ORIGIN, line.id, if (exact) Notation.TYPED.length(value) else sizes.length(value))
 
         companion object {
             fun of(line: SketchCurve.Line, at: Map<SketchPointId, Vec2>): FromOrigin {

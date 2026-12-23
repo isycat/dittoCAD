@@ -151,8 +151,24 @@ internal class MetAcross(private val body: Body, private val made: Set<FaceName>
     private fun whole(): Body = Body(joined(body.faces.mapNotNull(::remade)), body.motion)
 
     private fun remade(face: Face): Face? {
-        val loops = face.loops.map { loop -> Loop(unspiked(loop.coedges.flatMap(::kept))) }.filter { it.coedges.isNotEmpty() }
-        return loops.takeIf { it.isNotEmpty() }?.let { face.withLoops(it) }
+        val loops = unpaired(face.loops.map { loop -> unspiked(loop.coedges.flatMap(::kept)) }.filter { it.isNotEmpty() })
+        return loops.takeIf { it.isNotEmpty() }?.let { face.withLoops(it.map(::Loop)) }
+    }
+
+    /** [loops] without each two that run round the same edges in opposite senses, as a ring's two rims made one: they hold nothing between them. */
+    private fun unpaired(loops: List<List<Coedge>>): List<List<Coedge>> {
+        val left = ArrayList<List<Coedge>>()
+        loops.forEach { loop -> left.firstOrNull { backOf(it, loop) }?.let(left::remove) ?: left.add(loop) }
+        return left
+    }
+
+    /** Whether [b] runs round the edges of [a] the other way. */
+    private fun backOf(a: List<Coedge>, b: List<Coedge>): Boolean {
+        if (a.size != b.size) return false
+        val back = b.asReversed()
+        return a.indices.any { turn ->
+            a.indices.all { i -> back[(i + turn) % a.size].let { it.edge === a[i].edge && it.forward != a[i].forward } }
+        }
     }
 
     /**

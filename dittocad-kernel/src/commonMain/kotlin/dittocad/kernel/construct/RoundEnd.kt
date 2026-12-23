@@ -25,7 +25,12 @@ import kotlin.math.sqrt
 
 fun Rounds.resizedAtTrims(body: Body, faces: Set<FaceName>, radius: Double, tolerance: Tolerance): Body? {
     if (faces.isEmpty()) return null
-    val worked = tolerance.over(body)
+    val only = faces.singleOrNull()?.let(body::faceCalled)
+    if (only?.surface is Torus) return BoreRow(body, radius, tolerance).crossing(only)
+    return resizedCylinders(body, faces, radius, tolerance.over(body))
+}
+
+private fun Rounds.resizedCylinders(body: Body, faces: Set<FaceName>, radius: Double, worked: Tolerance): Body? {
     val result = faces.fold(body) { current, name ->
         val face = current.faceCalled(name)?.takeIf {
             it.surface is Cylinder && roundOf(current, name, worked)?.chain?.all(faces::contains) == true

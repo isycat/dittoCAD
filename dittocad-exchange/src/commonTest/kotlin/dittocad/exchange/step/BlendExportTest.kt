@@ -5,6 +5,7 @@ import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.SetbackPatch
@@ -108,9 +109,34 @@ class BlendExportTest {
         assertWrittenOnTheirSurfaces(blended, blended.faces.count { it.surface is SetbackPatch })
     }
 
+    /** A block whose top's rim runs line, arc, line: a blend on the arc alone runs out to nothing along the lines. */
+    private val rounded: Body = Solids.box(Vec3(40.0, 30.0, 20.0), "box", Frame.WORLD).orThrow().let { box ->
+        Blends.fillet(box, Blends.edgesBetween(box, FaceName("box.side0"), FaceName("box.side1")), 8.0, "u").orThrow()
+    }
+
+    private val arc = rounded.edges.filter { it.curve is Circle && it.midpoint.z > 10.0 }
+
+    /** A face closing to a point is fitted from that point as from a side: it settles in few points, not in ever more round it. */
+    private fun assertSettlesSoon(body: Body) {
+        val before = SurfaceFitWork.points
+        val faces = body.faces.count { it.surface is Pipe || it.surface is Ruled }
+        assertWrittenOnTheirSurfaces(body, faces)
+        val fitted = SurfaceFitWork.points - before
+        assertTrue(fitted <= faces * SETTLED, "$fitted points worked out for $faces faces")
+    }
+
+    @Test
+    fun aFilletRunningOutToAPointIsWrittenAsABSpline() = assertSettlesSoon(Blends.fillet(rounded, arc, 0.5, "f").orThrow())
+
+    @Test
+    fun aChamferRunningOutToAPointIsWrittenAsABSpline() = assertSettlesSoon(Blends.chamfer(rounded, arc, 0.5, "c").orThrow())
+
     private companion object {
         const val GRID = 20
         const val REFINE = 40
+
+        /** The most points a small blend face's B-spline takes to settle. */
+        const val SETTLED = 1000L
 
         /** The share of its volume a solid read back may differ by: the B-splines' fit is within [tolerance]. */
         const val VOLUME = 1e-4

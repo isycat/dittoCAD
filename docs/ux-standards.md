@@ -574,6 +574,19 @@ Held by SelectionGroupTest, GroupContextTest and GroupSurvivesContextTest.
   with the pocket, hole or boss it is part of, as one step, and the heads-up place pulses "Delete N faces together"
   ([§5](#5-inferred-actions-say-what-they-did)); where nothing can go with it, nothing changes and the heads-up place
   says why (ImportedSolidTest).
+- **Dissolve** takes the faces picked out of their solids, the faces round each closing the gap, whatever made the
+  solid: a wall of a prism goes and the walls beside it run on until they meet. It is an operation (Model: operations):
+  nothing of it is kept. What it leaves is the solid's deleted faces, listed with the solid as any deleted faces are
+  (Model: things), or, for a face of a fillet or a chamfer, that fillet or chamfer without the edge, as Delete leaves
+  it. Where Delete on a face takes away what made it, Dissolve keeps what made it and changes the solid. Where the gap
+  cannot close, nothing changes, nothing is left to undo, and the heads-up place says why. It has no key of its own
+  to start with: it is offered beside what is picked, in its menu and in the palette (DissolveFacesTest).
+  On an edge or a vertex, it goes and the faces left are joined. One standing into the solid, as the inside corner of
+  a step, is closed over: the faces round it run on until they meet, and it leaves the solid's deleted faces. One
+  standing out of the solid is replaced by one flat slope through the corners next to it, corner to corner, never a
+  size chosen: it leaves one cutting plane, held to those corners by links, so the slope follows them through later
+  edits. Where those corners do not lie in one flat face, or the faces meet smoothly, nothing changes and the heads-up
+  place says why. It is offered on straight edges and on vertices (DissolveCornersTest).
 
 - **A tool changes state, never adds an operation** (owner, 2026-11-16). Moving, rotating or scaling sets where a thing
   stands, its one location and one rotation (and a volume's scale), values of the thing, shown in its inspector as
@@ -610,8 +623,14 @@ feature open in its own context (a fillet just made, a feature opened to edit). 
   ([§14](#14-what-a-selection-offers)). It is found by its name and by what it is wanted for in the command list
   ("resize", "convert units", "inches to millimetres"), in the right-click menu of one volume, and by its key, S. Its
   panel is headed Scale, with no toggle: what it scales, its factor to type (25.4 for a file drawn in inches) or to drag
-  by its handle, and Set origin, as it scales about the volume's origin. While it is open M and R do nothing, as S does
+  by its handle, and Set origin, as it scales about the volume's origin. The handle stands at that origin, inside the
+  volume, and always shows, whatever the view menu says of the handles. While it is open M and R do nothing, as S does
   nothing in the move tool: one is applied or cancelled before the other opens (MoveToolTest, ToolPanelTest).
+- **Construction moves and shows its place as a volume does.** A construction plane, line or point picked alone and
+  linked to nothing opens the move tool by M (a plane or a line by R too), which sets its location and rotation: a plane
+  along its normal, a line square to itself, a ray or a point every way. Its inspector shows one place, where it really
+  stands: the point it was made with until it is moved, its location from then on. While a link holds it, that place is
+  shown and not set, and M and R leave it, as the link says where it is (ConstructionPlaceTest).
 - **A face rotated is a rotation of the element it belongs to.** R on a flat face shows rings that tilt it about an axis
   picked (an edge, a round face's axis, a construction line) or its own axes; however often it is rotated, it holds one
   rotation per axis, an attribute of the feature that made the face, with no row of its own (report 616). A face no one
@@ -827,6 +846,10 @@ Already built, each held by its test:
   Geometry always comes before the grid (owner, 2026-11-25). A pan moves what was grabbed with the pointer and a wheel
   zooms towards what is under it as fast as that is far: a volume, else the pointer's ray at the depth of the view's
   centre, never the far grid: ViewHoweverComeToTest, ViewCentreOverGridTest, FlightTest.
+- **A touchpad's pinch zooms the view as far as the fingers move**, towards what is under the pointer: fingers twice as far
+  apart, twice as near. In the browser the page itself never zooms by a pinch or by the wheel with Ctrl held, over the
+  panels either; Ctrl with plus, minus and 0 stay the browser's. Two fingers scrolling zoom as the wheel does: PinchTest,
+  `tools/cdp/StartCheck.java`.
 - **The pointer's rate never adds work** (owner, 2026-11-12, 2026-11-19 and 2026-11-24). The same motion costs the same
   however often the mouse reports, from 500 to 40,000 times a second: hovering, dragging, panning, turning and the wheel
   each do their work once a frame, the frame's last position (or its wheel turns added up) winning. The exe's pointer
@@ -1044,12 +1067,20 @@ thing and never as a number and a word. The app's own `Text` draws every text th
 `UnitStyling` (each character where it was typed, so the caret keeps its place), and the labels on the model through it
 too; ValueTextTest fails a file that draws text past them. A box shows an angle it holds with the degree sign and
 takes both as typed; what is kept stays as typed, and a value left untouched is never taken anew for being shown
-otherwise. Every value's box draws its text at one size: a number too long for its box is never drawn smaller, it is
-shown rounded to the document's places, as the rest of the app shows it, and only past those, fewer places marked "…",
-the whole of it back as the box takes the keyboard (ValueFitTest). That last is a box's guard, never a layout: a row
+otherwise. Every value's box shows a plain number to the document's places, as the rest of the app shows it, a small one
+to its first three figures, and draws its text at one size: a number too long even so is never drawn smaller, it is
+shown to fewer places marked "…". The whole of it is back as the box takes the keyboard (ValueFitTest). That last is a box's guard, never a layout: a row
 gives every box the room its value needs at the document's places (see "A value or a name in an inspector is shown
 whole"). A name longer than its box reads from its start
 (InspectorLooksTest).
+
+**No number shows a double's rounding.** 0.30000000000000004, 19.999999999999996 and 1.0E-7 are never shown, and never
+kept. A size a drag, a pick or a new dimension sets is written to four places (`Units.written`). A place found on the
+model (a location, a point, a line or plane unlinked where it lay) is kept to nine (`lengthWritten`), finer than two points
+are told apart, so it stands where it was found. A size measured on the model is rounded as it is shown, never as it is
+measured. A document that already holds such digits opens unchanged and shows the decimal they stand for. Only files
+another program reads are written to a double's last bit. `NumbersShownRuleTest` reads the compiled app and fails any code
+that makes a double into text past the formatter; `VisibleTextTest` reads every text of the window.
 
 **A value's box is as wide as its value, everywhere**. A value's box never fills
 its row and never stretches to its widest: it is as wide as what it holds needs, never narrower than `VALUE_LEAST` (room
@@ -1361,28 +1392,28 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | 2 vertices | Frame selection, Line from 2 points, Point at midpoint, Move point to point, Swap roles, Create plane from ... |
 | 3 vertices | Frame selection, Plane from 3 points, Point at centroid |
 | 4 vertices | Frame selection, Point at centroid |
-| 1 construction point | Delete, Suppress, Frame selection, Lock, Combine, Hide, Isolated view, Line through point, Create plane from ..., Create point from ..., Add box, Add cylinder, Add prism, Cut with a box, Add a box onto it |
+| 1 construction point | Delete, Suppress, Frame selection, Lock, Combine, Hide, Isolated view, Move, Line through point, Create plane from ..., Create point from ..., Add box, Add cylinder, Add prism, Cut with a box, Add a box onto it |
 | 2 construction points | Frame selection, Line from 2 points, Point at midpoint, Create plane from ... |
 | 3 construction points | Frame selection, Plane from 3 points, Point at centroid |
 | vertex and construction point | Frame selection, Line from 2 points, Point at midpoint, Create plane from ... |
-| 1 straight edge | Edit, Frame selection, Fillet, Chamfer, Line along edge, Point at midpoint, Plane at angle about line, Point along edge |
-| 2 straight edges meeting | Edit, Frame selection, Fillet, Chamfer, Plane through 2 lines, Create line from ... |
-| 2 straight edges apart, not in one plane | Edit, Frame selection, Fillet, Chamfer, Create plane from ..., Create line from ... |
+| 1 straight edge | Edit, Dissolve, Frame selection, Fillet, Chamfer, Line along edge, Point at midpoint, Plane at angle about line, Point along edge |
+| 2 straight edges meeting | Edit, Dissolve, Frame selection, Fillet, Chamfer, Plane through 2 lines, Create line from ... |
+| 2 straight edges apart, not in one plane | Edit, Dissolve, Frame selection, Fillet, Chamfer, Create plane from ..., Create line from ... |
 | circle edge | Edit, Frame selection, Fillet, Chamfer, Line from circle, Point at centre, Plane of circle, Point along edge, Add box, Add cylinder, Add prism, Cut with a box, Add a box onto it |
 | straight edge and vertex off it | Frame selection, Plane through line and point, Plane normal to line at point, Point at centroid, Line normal to line at point, Line parallel through point |
-| flat face | Edit, Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Cut with this face, Move, Plane on face, Point at centroid, Sketch on it, Extrude, Cut, Sweep, Rotate, Create line from ..., Revolve, Add box, Add cylinder, Add prism, Cut with a box, Add a box onto it |
-| 2 flat faces meeting | Edit, Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Rotate face, Make parallel, Swap roles, Line where 2 planes meet, Point at centroid, Cut, Create plane from ..., Extrude, Revolve, Sweep |
-| 2 parallel flat faces | Edit, Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Link distance, Swap roles, Make coincident, Plane midway between 2 planes, Point at centroid, Cut, Create line from ..., Extrude, Revolve, Sweep, Loft |
-| 3 flat faces meeting | Edit, Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Point at centroid, Point where 3 planes meet, Cut, Extrude, Revolve, Sweep |
-| cylindrical face | Edit, Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move, Line from cylinder, Point at centre, Cut, Create plane from ... |
-| flat and cylindrical face | Edit, Delete, Frame selection, Hide, Isolated view, Fillet, Chamfer, Shell, Draft, Move face, Rotate face, Make tangent, Swap roles, Point at centroid, Cut |
+| flat face | Edit, Delete, Dissolve, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Cut with this face, Move, Plane on face, Point at centroid, Sketch on it, Extrude, Cut, Sweep, Rotate, Create line from ..., Revolve, Add box, Add cylinder, Add prism, Cut with a box, Add a box onto it |
+| 2 flat faces meeting | Edit, Delete, Dissolve, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Rotate face, Make parallel, Swap roles, Line where 2 planes meet, Point at centroid, Cut, Create plane from ..., Extrude, Revolve, Sweep |
+| 2 parallel flat faces | Edit, Delete, Dissolve, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Link distance, Swap roles, Make coincident, Plane midway between 2 planes, Point at centroid, Cut, Create line from ..., Extrude, Revolve, Sweep, Loft |
+| 3 flat faces meeting | Edit, Delete, Dissolve, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Point at centroid, Point where 3 planes meet, Cut, Extrude, Revolve, Sweep |
+| cylindrical face | Edit, Delete, Dissolve, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move, Line from cylinder, Point at centre, Cut, Create plane from ... |
+| flat and cylindrical face | Edit, Delete, Dissolve, Frame selection, Hide, Isolated view, Fillet, Chamfer, Shell, Draft, Move face, Rotate face, Make tangent, Swap roles, Point at centroid, Cut |
 | flat face and vertex | Frame selection, Hide, Isolated view, Plane parallel through point, Point at centroid, Line normal to plane at point, Add box, Add cylinder, Add prism, Cut with a box, Add a box onto it |
-| construction plane | Delete, Suppress, Frame selection, Lock, Combine, Hide, Isolated view, Sketch on it, Plane offset from plane, Create line from ..., Create point from ... |
+| construction plane | Delete, Suppress, Frame selection, Lock, Combine, Hide, Isolated view, Move, Rotate, Sketch on it, Plane offset from plane, Create line from ..., Create point from ... |
 | 2 construction planes meeting | Frame selection, Line where 2 planes meet, Create plane from ..., Create point from ... |
 | 2 parallel construction planes | Frame selection, Plane midway between 2 planes, Create line from ..., Create point from ... |
 | 3 construction planes meeting | Frame selection, Point where 3 planes meet |
 | construction plane and flat face | Frame selection, Hide, Isolated view, Line where 2 planes meet, Cut, Create plane from ..., Create point from ... |
-| construction line | Delete, Suppress, Frame selection, Lock, Combine, Hide, Isolated view, Plane at angle about line, Create line from ..., Create point from ... |
+| construction line | Delete, Suppress, Frame selection, Lock, Combine, Hide, Isolated view, Move, Rotate, Plane at angle about line, Create line from ..., Create point from ... |
 | construction line and plane | Frame selection, Point where line meets plane |
 | construction line and point | Frame selection, Plane through line and point, Plane normal to line at point, Line normal to line at point, Line parallel through point |
 | construction line and flat face | Frame selection, Hide, Isolated view, Point where line meets plane |

@@ -1,5 +1,6 @@
 package dittocad.exchange.mesh
 
+import dittocad.numbers.Notation
 import kotlin.math.PI
 
 /**
@@ -10,15 +11,14 @@ import kotlin.math.PI
 data class MeshFineness(val deviation: Double, val turn: Double = DEFAULT_TURN, val longestSide: Double = Double.POSITIVE_INFINITY) {
     /** In words, as a file's header says it. */
     val said: String get() = buildString {
-        append("within $deviation mm of the exact surfaces")
-        append(", normals refined to within ${turn * HALF_TURN_DEGREES / PI}° where the surface is smooth")
-        if (longestSide.isFinite()) append(", sides no longer than $longestSide mm")
+        append("within ${Notation.DEFAULT.length(deviation)} of the exact surfaces")
+        append(", normals refined to within ${Notation.DEFAULT.angle(turn)} where the surface is smooth")
+        if (longestSide.isFinite()) append(", sides no longer than ${Notation.DEFAULT.length(longestSide)}")
     }
 
     companion object {
         /** A twelfth of a half turn, as display meshes are bent. */
         const val DEFAULT_TURN = PI / 12.0
-        private const val HALF_TURN_DEGREES = 180.0
     }
 }
 

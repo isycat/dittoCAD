@@ -131,6 +131,10 @@ internal fun Body.passedBy(edge: Edge, size: Double, edges: Collection<Edge>, to
         val round = runsInto(this, strip, rim, tolerance) ?: return@firstNotNullOfOrNull null
         val other = faces.single { it !== strip }
         if (!sideBySide(edge, strip, other, rim)) return@firstNotNullOfOrNull null
+        if (edge.cutsAcross(strip, other, at)) {
+            val pass = Passed(edge, strip, setOf(strip), round, rim)
+            return@firstNotNullOfOrNull pass.takeIf { it.onOutsideOfGroove(this, other, size, tolerance) }
+        }
         val small = (round.surface as? Cylinder)?.let { it.radius < size - tolerance.linear } == true
         when {
             round === other -> null
@@ -139,6 +143,28 @@ internal fun Body.passedBy(edge: Edge, size: Double, edges: Collection<Edge>, to
             else -> overSmaller(this, edge, strip, round, rim)?.takeIf { it.beyond !== other }
         }
     }
+}
+
+private fun Edge.cutsAcross(strip: Face, other: Face, at: Vec3): Boolean {
+    val lip = curve is Line && strip.surface is Plane && other.surface is Cylinder
+    return lip && ((at - midpoint) dot other.normalAt(midpoint)) < 0.0
+}
+
+// A ball cutting a convex lip touches a concave groove from outside, even if the groove is smaller.
+private fun Passed.onOutsideOfGroove(body: Body, other: Face, size: Double, tolerance: Tolerance): Boolean {
+    val groove = beyond.surface as? Cylinder ?: return false
+    val barrel = other.surface as Cylinder
+    val axis = (edge.curve as Line).direction
+    val parallel = (groove.frame.z cross axis).length <= tolerance.angular && (barrel.frame.z cross axis).length <= tolerance.angular
+    val outside = !beyond.forward && other.forward
+    if (!parallel || !outside || past.curve !is Line) return false
+    return tried {
+        val ball = RollingBall(edge, uses(body.usesOf.getValue(edge)), Section.Round(size), strip.name.value, tolerance)
+        ball.convex && listOf(other, beyond).all { wall ->
+            val contact = ball.contactOn(wall)
+            wall.locate(contact.point(contact.parameter(ball.nearCentre)), tolerance) == Containment.INSIDE
+        }
+    } == true
 }
 
 /**
@@ -171,7 +197,8 @@ internal fun Edge.contactBeside(
     tried { Sweep(this, forward, backward, section, tolerance) }?.takeUnless { it.convex }
         ?.contact(face)?.let { it.point(it.parameter(midpoint)) }
 } else {
-    ball()?.takeUnless { it.convex }?.let { rolled -> rolled.contactOn(face).let { it.point(it.parameter(rolled.nearCentre)) } }
+    ball()?.takeIf { !it.convex || (curve is Line && face.surface is Plane && uses.any { use -> use.first.surface is Cylinder }) }
+        ?.let { rolled -> rolled.contactOn(face).let { it.point(it.parameter(rolled.nearCentre)) } }
 }
 
 /**

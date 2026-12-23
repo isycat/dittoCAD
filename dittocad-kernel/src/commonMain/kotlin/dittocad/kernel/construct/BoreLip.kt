@@ -18,6 +18,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.facesMeeting
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
@@ -119,7 +120,11 @@ internal class BoreLip(private val boundary: BoreBoundary, val slot: Face, priva
             val excess = major * cos(t - base) - limit
             plane + radial(t) * major - normal * (sqrt(reach * reach - excess * excess) - side.radius)
         }
-        val path = IntersectionCurve(ridge, fence, trace)
+        sweep(left, right, face, IntersectionCurve(ridge, fence, trace))
+    }
+
+    private fun sweep(left: Side, right: Side, face: Face, path: IntersectionCurve) {
+        val side = face.surface
         val start = path.knots.first()
         val stop = path.knots.last()
         val edge = Edge(ContactCurve(path, side), start, stop, left.top, right.top)
@@ -197,13 +202,59 @@ internal class BoreLip(private val boundary: BoreBoundary, val slot: Face, priva
         }
     }
 
-    private fun ends(): List<Side> {
+    private fun boreDepth() {
+        aligned()
+        if (!mouth.isClosed || !rail.isClosed || slot.edges.size != 2) row.missed(slot)
+        val root = rail.curve as Circle
+        if ((root.frame.origin - ring.frame.origin).length > fit.linear || abs(root.radius - boreRadius) > fit.linear) row.missed(slot)
+        val far = bore.edges.singleOrNull { it !== rail } ?: row.missed(bore)
+        val end = far.curve as? Circle ?: row.missed(bore)
+        if (!far.isClosed || (end.frame.z cross normal).length > fit.angular) row.missed(bore)
+        if (((plane - end.frame.origin) dot normal) <= size + fit.linear) row.missed(bore)
+    }
+
+    private fun crossing(stop: Face, edge: Edge): CrossingCove {
+        val cove = stop.surface as? Torus ?: row.missed(stop)
+        val circle = edge.curve as? Circle ?: row.missed(stop)
+        if (stop.forward || (cove.frame.z cross normal).length > fit.angular) row.missed(stop)
+        if ((cove.frame.origin - circle.frame.origin - normal * cove.minor).length > fit.linear) row.missed(stop)
+        if (abs(cove.major - circle.radius) > fit.linear) row.missed(stop)
+        return CrossingCove(Cylinder(Frame(plane, x, y), major), cove, size)
+    }
+
+    fun around(): List<Face> {
+        boreDepth()
+        val edge = boundary.contacts(this).singleOrNull() ?: row.missed(shelf)
+        val stop = row.beside(shelf, edge)
+        val crossing = crossing(stop, edge)
+        val span = crossing.interval(ring.major, fit.linear) ?: row.missed(stop)
+        val local = setOf(bore, shelf, slot, stop)
+        if (row.body.facesMeeting(crossing.bounds(), fit.linear).any { it !in local }) row.missed(slot)
+        val a = span.start
+        val b = span.endInclusive
+        val left = section(a)
+        val right = section(b)
+        val land = Edge(Circle(Frame(plane, x, y), major), b, a + 2 * PI, right.top, left.top)
+        val foot = Edge(Circle(proposed.frame, boreRadius), b, a + 2 * PI, right.low, left.low)
+        boundary.lip(land)
+        boundary.split(edge, left.top, right.top)
+        boundary.startOnBore(foot)
+        patch(proposed, right, left, land, foot)
+        sweep(left, right, stop, crossing.path(span))
+        return parts
+    }
+
+    private fun aligned() {
         val square = (ring.frame.z cross normal).length <= fit.angular && (tube.frame.z cross normal).length <= fit.angular
         val aligned = ((plane - tube.frame.origin) cross normal).length <= fit.linear
         if (!slot.forward || !square || !aligned) row.missed(slot)
         if (abs(boreRadius + ring.minor - ring.major) > fit.linear) row.missed(slot)
         if (mouth.curve !is Circle || rail.curve !is Circle) row.missed(slot)
         if (abs((mouth.midpoint - plane) dot normal) > fit.linear) row.missed(slot)
+    }
+
+    private fun ends(): List<Side> {
+        aligned()
         val cuts = slot.edges.filterNot { it === mouth || it === rail }
         if (cuts.size != 2) row.missed(slot)
         return cuts.map { edge -> Side(Coedge(boundary.seam(slot, edge) { seam(edge, it) }, false)) }.sortedBy { it.begin }

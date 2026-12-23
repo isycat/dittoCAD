@@ -48,7 +48,7 @@ class WheelZoomWorkTest {
             val after = Aim(scene, Picking(scene), zoomed, size, aim.snap, aim.snaps)
             val was = session.viewCentre(after)?.let(zoomed::lookingAt) ?: zoomed
             val before = picking.rays.count
-            val camera = wheel.step(aim, NOTCH, at)
+            val camera = wheel.step(aim, NOTCH, 0f, at)
             rays += picking.rays.count - before
             assertEquals(was, camera, "the step comes where it came")
             cameras += camera

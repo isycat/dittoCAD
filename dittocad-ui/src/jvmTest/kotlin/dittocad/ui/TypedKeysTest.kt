@@ -1,6 +1,9 @@
 package dittocad.ui
 
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
@@ -26,7 +29,7 @@ import kotlin.test.assertTrue
  * a text field has the keyboard, every key that types, every key that edits text and AltGr (Ctrl+Alt on Windows) are
  * the field's; only Ctrl+Space, Ctrl+Tab, Ctrl+Shift+Tab and Escape still reach the window.
  */
-@OptIn(ExperimentalTestApi::class)
+@OptIn(ExperimentalTestApi::class, InternalComposeUiApi::class)
 class TypedKeysTest {
     private val letters = listOf(
         Key.A, Key.B, Key.C, Key.D, Key.E, Key.F, Key.G, Key.H, Key.I, Key.J, Key.K, Key.L, Key.M,
@@ -106,6 +109,20 @@ class TypedKeysTest {
         assertFalse(workspace.paletteOpen, "Escape closes it")
         ctrl(Key.Spacebar)
         assertTrue(workspace.paletteOpen, "and Ctrl+Space opens it again")
+    }
+
+    /** The palette's search stands in a popup, whose typed keys the window hears as left over: none of them runs a command. */
+    @Test
+    fun aKeyThePaletteLeavesToTheWindowRunsNoCommand() {
+        val session = Session(BracketModel.document(), BracketModel.TITLE)
+        val workspace = Workspace(session)
+        session.view.select(Selection.Body(session.evaluation.bodies.keys.first()))
+        workspace.paletteOpen = true
+        letters.forEach { handleKey(workspace, KeyEvent(it, KeyEventType.KeyDown)) }
+        assertEquals(emptyList(), workspace.commandsRun.toList(), "typed into the palette")
+        workspace.paletteOpen = false
+        handleKey(workspace, KeyEvent(Key.S, KeyEventType.KeyDown))
+        assertEquals(listOf(MoveCommands.SCALE), workspace.commandsRun.toList(), "the palette closed, S is Scale's again")
     }
 
     @Test

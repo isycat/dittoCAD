@@ -210,6 +210,19 @@ class MoveToolTest {
         sample.endGesture()
     }
 
+    /** The scale handle stands at the volume's origin, inside it, and shows all the same, the handle setting off too. */
+    @Test
+    fun theScaleHandleShowsInsideTheVolumeItScalesWhateverTheHandleSetting() = uiTest {
+        sample.view.select(Selection.Body(plate))
+        setContent { DittoScreen(workspace) }
+        assertTrue(workspace.runKeys("S"))
+        HandleShow.entries.forEach { show ->
+            sample.view.handleShow = show
+            waitForIdle()
+            onNodeWithTag("$DRAG_HANDLE:${HandleName.SCALE}").assertExists("$show: the scale handle is there to drag")
+        }
+    }
+
     @Test
     fun sScalesThePickedVolumeAboutItsOriginByItsHandle() {
         val before = boundsOf(plate)

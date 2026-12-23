@@ -19,6 +19,7 @@ import dittocad.model.evaluation.SketchGeometry
 import dittocad.model.evaluation.SketchSetupFailure
 import dittocad.model.evaluation.SolvedSketch
 import dittocad.model.evaluation.evaluateExpression
+import dittocad.model.evaluation.lengthWritten
 import dittocad.model.evaluation.solveSketch
 import dittocad.model.evaluation.swept
 import kotlin.concurrent.Volatile
@@ -339,7 +340,7 @@ private fun sizeKnobs(sketch: SketchedProfile, base: SketchDefinition): List<Kno
                         if (i ==
                             index
                         ) {
-                            resized(c, millimetres(value + NUDGE))
+                            resized(c, lengthWritten(value + NUDGE))
                         } else {
                             c
                         }
@@ -405,8 +406,6 @@ private fun lengthOf(constraint: SketchConstraint): String? = when (constraint) 
     is SketchConstraint.CurveGap -> constraint.value
     else -> null
 }
-
-private fun millimetres(value: Double) = "$value mm"
 
 /**
  * For each of [walls] walls in turn, the amounts of each knob, whose [columns] say how far each wall moves for one step of

@@ -116,9 +116,11 @@ class InspectorLooksTest {
         }
         waitForIdle()
         val box = onNodeWithTag("$NUMBER_FIELD:Rotation")
-        assertEquals("80.123456°", box.fetchSemanticsNode().config.getOrNull(SemanticsProperties.EditableText)?.text)
+        val shown = { box.fetchSemanticsNode().config.getOrNull(SemanticsProperties.EditableText)?.text }
+        assertEquals("80.1235°", shown(), "to the document's places")
         box.performClick()
         waitForIdle()
+        assertEquals("80.123456°", shown(), "whole as it is typed in")
         onNodeWithTag(NAME_ELSEWHERE).performClick()
         waitForIdle()
         assertEquals(emptyList(), taken, "an angle left untouched is not taken")

@@ -315,9 +315,21 @@ private class InParameters(
             // space leaves a cell past a border level with the other the same way.
             piece.oneSided && !spline.spanHolds(piece.patch.span.let { Vec2(it.middleU, it.middleV) }) -> true
             monotone != null -> settledMonotone(piece, monotone)
-            piece.size > smallest -> piece.halves()?.all(::settled) == true
+            piece.size > smallest -> divide(piece)
             else -> stopsAt(piece)
         }.also { piece.letGoOfHalves() }
+    }
+
+    private fun divide(piece: CrossingPiece): Boolean {
+        val strip = if (resolvable(piece)) null else narrowStrip(piece)
+        return strip?.let(::settled) ?: (piece.halves()?.all(::settled) == true)
+    }
+
+    // Near tangency, discard a whole empty strip before splitting a long run of the same root.
+    private fun narrowStrip(piece: CrossingPiece): CrossingPiece? {
+        val (u, v) = piece.patch.netLengths()
+        if (minOf(u, v) <= smallest) return null
+        return piece.splitAlong(u < v)?.singleOrNull { it.crossed }
     }
 
     private fun settledMonotone(piece: CrossingPiece, alongU: Boolean): Boolean {
@@ -326,7 +338,7 @@ private class InParameters(
         if (stretches != null && stretches.isEmpty()) return true
         val needsHalving = !resolvable(piece) || ((pass != Pass.CHECK_REST || stretches == null) && worthHalving(piece))
         if (needsHalving) {
-            return if (piece.size > smallest) piece.halves()?.all(::settled) == true else stopsAt(piece)
+            return if (piece.size > smallest) divide(piece) else stopsAt(piece)
         }
         val drawn = stretches != null && arcsOf(piece, c, alongU, stretches)
         return drawn || stopsAt(piece) ||

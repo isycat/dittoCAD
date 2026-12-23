@@ -161,9 +161,9 @@ private class Making(private val feature: Feature, private val scene: Scene) {
             at,
             out,
             length * portion,
-            Moves.Numbers(listOf(term.copy(writing = ::portionWritten))),
+            Moves.Numbers(listOf(term.copy(writing = Units::share))),
             reach = length * PORTION_STEP..length,
-            says = { portionWritten(it / length) },
+            says = { Units.share(it / length) },
         )
     }
 
@@ -428,15 +428,8 @@ private const val AXES = 3
 // The least a turn, a spacing or a wall drags to: a hundredth, of a radian or of a millimetre.
 private const val ANGLE_STEP = 0.01
 
-// The least share of its path a sweep's portion drags to, and the decimals it is written to.
+// The least share of its path a sweep's portion drags to.
 private const val PORTION_STEP = 0.001
-private const val PORTION_DECIMALS = 1000.0
-
-/** A sweep's portion as it is written: to a thousandth, trailing zeros trimmed, as 0.5 or 1. */
-private fun portionWritten(portion: Double): String {
-    val rounded = kotlin.math.round(portion * PORTION_DECIMALS) / PORTION_DECIMALS
-    return if (rounded == kotlin.math.floor(rounded)) rounded.toLong().toString() else rounded.toString()
-}
 
 /**
  * [this] handle, marked [Handle.locked] where it would set a parameter named in [locked]: it is shown and held as any,

@@ -99,7 +99,7 @@ internal class ValueEdit(definition: String, shown: String, private var takesUnc
         // Typed back to what it was before anything was taken live: what was taken is put back whole, as Escape does,
         // the model as it stood; a box whose definition stays as it opened, as a handle's, came back from nothing else.
         // Read as shown, so "90°" typed back over "90 deg" is the same value back, nothing taken.
-        if (degreeSigned(now.definition) == degreeSigned(before ?: definition)) {
+        if (definitionShown(now.definition) == definitionShown(before ?: definition)) {
             if (live) restore()
             return
         }

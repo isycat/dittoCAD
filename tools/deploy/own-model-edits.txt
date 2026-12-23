@@ -93,3 +93,8 @@ ball-one-face
 row-across
 prism-on-face
 failure-letters
+numbers-sketch
+numbers-unlinked
+numbers-scaled
+numbers-palette
+numbers-reopened

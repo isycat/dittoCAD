@@ -11,6 +11,20 @@ fun floatingPointArtifacts(text: String): List<String> = EXPONENT.findAll(text).
     NEGATIVE_ZERO.findAll(text).map { it.value }.toList() +
     SPECIAL.findAll(text).map { it.value }.toList()
 
+/**
+ * [text], an expression as it is kept, each decimal in it that only a double writes (more digits than one keeps of a
+ * decimal, with a run of nines or zeros among them) written as the decimal it stands for, to nine places:
+ * `19.999999999999996 mm` as `20 mm`. Every other decimal, one with as many digits of its own among them, is as it was.
+ */
+fun withoutFloatNoise(text: String): String = DECIMAL.replace(text) { found ->
+    val digits = found.value.filter { it != '.' }.trimStart('0').length
+    if (digits > DOUBLE_DIGITS && hasRun(found.value)) {
+        Rational.parseOrNull(found.value)?.let { decimalOf(it, Precision.PLACE) } ?: found.value
+    } else {
+        found.value
+    }
+}
+
 private fun hasRun(decimal: String): Boolean {
     val whole = decimal.substringBefore('.')
     val fraction = decimal.substringAfter('.')

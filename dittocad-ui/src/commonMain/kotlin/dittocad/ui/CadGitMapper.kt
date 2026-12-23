@@ -7,6 +7,7 @@ import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
 import dittocad.model.document.PartId
 import dittocad.model.document.ProjectFiles
+import dittocad.numbers.withoutFloatNoise
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -303,7 +304,11 @@ object CadGitMapper {
 
     private fun formatPrimitive(element: JsonElement): String = when (element) {
         is JsonNull -> "null"
-        is JsonPrimitive -> element.content
+        is JsonPrimitive -> if (element.isString) {
+            withoutFloatNoise(element.content)
+        } else {
+            element.content.takeIf { '.' in it }?.toDoubleOrNull()?.let(Units.shown::number) ?: element.content
+        }
         else -> element.toString()
     }
 

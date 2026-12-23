@@ -323,7 +323,7 @@ private const val CLEAR_ABOVE = 20.0
 private const val UP = 0.99
 
 /** A new document with [definition] made in it as [named], framed and drawn. */
-private fun UiRun.newDocumentWith(named: String, definition: ExtrudeFeature): Session {
+internal fun UiRun.newDocumentWith(named: String, definition: ExtrudeFeature): Session {
     val session = step("a new document with $named") {
         workspace.newDocument()
         val session = workspace.front ?: fail("$name: a new document opened no part")

@@ -9,6 +9,7 @@ import dittocad.code.Suggestion
 import dittocad.code.SuggestionKind
 import dittocad.code.Suggestions
 import dittocad.code.units.Quantity
+import dittocad.numbers.Notation
 
 /**
  * What the library gives every script, as suggestions: its functions, one for each number of arguments they take;
@@ -166,7 +167,8 @@ internal class KotlinSuggestions(private val catalogue: Catalogue) {
             .sortedWith(compareByDescending<Declared> { it.scope.start }.thenBy { it.kind == SuggestionKind.FUNCTION }.thenBy { it.name })
             .distinctBy { it.name }
         val model = parameters.filterKeys { name -> declared.none { it.name == name } }.map { (name, value) ->
-            Suggestion(name, name, "${ModelKind.of(value)?.written ?: value.dimension.toString()} = $value", SuggestionKind.PARAMETER)
+            val kind = ModelKind.of(value)?.written ?: value.dimension.toString()
+            Suggestion(name, name, "$kind = ${value.written(Notation(forTyping = true))}", SuggestionKind.PARAMETER)
         }.sortedBy { it.label }
         val (functions, values) = declared.partition { it.kind == SuggestionKind.FUNCTION }
         return (values + functions).map { Suggestion(it.name, it.insert, it.signature, it.kind) }.let { own ->

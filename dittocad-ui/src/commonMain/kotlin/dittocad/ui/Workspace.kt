@@ -150,6 +150,12 @@ class Workspace(
     /** Whether keys go to what has the keyboard before the keymap: a text field, or anything else away from the window. */
     val keysOwned: Boolean get() = typing || keysAway || keysInLayer
 
+    /**
+     * Whether a key pressed is another's before the keymap's: [keysOwned], or the palette is open, whose search stands in a
+     * popup of its own, which hands the window the keys it types as left over. Its commands stay as available as before.
+     */
+    internal val keysElsewhere: Boolean get() = keysOwned || paletteOpen
+
     /** A part with changes not saved whose tab is asked to close, until the user says what becomes of them. */
     var closing: Tab.Part? by mutableStateOf(null)
 

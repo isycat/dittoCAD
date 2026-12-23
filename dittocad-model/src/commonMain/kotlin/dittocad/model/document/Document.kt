@@ -9,6 +9,7 @@ import dittocad.model.evaluation.appending
 import dittocad.model.evaluation.buildsWorkedOut
 import dittocad.model.evaluation.changedFrom
 import dittocad.model.evaluation.edited
+import dittocad.model.evaluation.lengthWritten
 import dittocad.model.evaluation.removing
 import dittocad.model.evaluation.setting
 import kotlinx.serialization.EncodeDefault
@@ -489,7 +490,7 @@ sealed interface Datum {
         val runs: Direction = Direction.BOTH,
         val from: FaceLink? = null,
     ) : Datum {
-        override val origin: List<String> get() = point.map { "$it mm" }
+        override val origin: List<String> get() = point.map(::lengthWritten)
     }
 
     /**
@@ -510,7 +511,7 @@ sealed interface Datum {
         val reference: String = "",
         val line: Boolean = false,
     ) : Datum {
-        override val origin: List<String> get() = point.map { "$it mm" }
+        override val origin: List<String> get() = point.map(::lengthWritten)
     }
 
     /**

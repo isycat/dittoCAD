@@ -1368,7 +1368,7 @@ private inline fun casteljau(size: Int, s: Double, of: (Int) -> Double): Double 
 }
 
 /** The last of a cubic's four control points. */
-private const val BEZIER_CUBIC = 3
+internal const val BEZIER_CUBIC = 3
 
 /** A cubic's control points. */
 private const val CONTROLS = 4

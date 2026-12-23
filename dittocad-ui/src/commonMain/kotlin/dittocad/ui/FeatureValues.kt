@@ -88,7 +88,7 @@ fun FeatureDefinition.values(session: Session? = null, feature: FeatureId? = nul
     is PlaneCutFeature -> planeValues(session, plane) { copy(plane = it) } +
         choice(Language.spoken.keeps(), listOf(false, true), flipped, { if (it) IN_FRONT else BEHIND }) { copy(flipped = it) } +
         listOfNotNull(targetsValue())
-    is ConstructionFeature -> constructionValues(session)
+    is ConstructionFeature -> constructionValues(session, feature)
     is ImportedFeature -> importedValues()
     is CodeFeature -> codeValues(session, feature)
     is SketchFeature -> sketchValues(session, feature)
@@ -494,8 +494,12 @@ private val IN_PLANE = PlaneAsked("plane", { "In" }, PlaneReference.Principal())
 // A draft pulls along Z until told otherwise, as one made from picked faces does where they allow it.
 private val NEUTRAL_PLANE = PlaneAsked("neutral_plane", { Language.spoken.neutralPlane() }, PlaneReference.Principal(SketchPlane.XY))
 
-/** A construction plane, line or point: which way it lies, a point it passes through or where it is, and whether it cuts. */
-private fun ConstructionFeature.constructionValues(session: Session?): List<ToolInput> {
+/**
+ * A construction plane, line or point: which way it lies, a point it passes through or where it is, and whether it cuts.
+ * One standing at a location of its own, or held by a link, shows that instead of the point ([StandingFields],
+ * [heldPlaceOf]): one place, where it is.
+ */
+private fun ConstructionFeature.constructionValues(session: Session?, feature: FeatureId?): List<ToolInput> {
     val set = { changed: Datum -> copy(datum = changed) }
     // The number it is made around: an angle about a line, an offset out from a face or a plane, a portion along an edge.
     val leading = datum.leading()?.let { (field, value) -> ToolInput.Size(field, value) }
@@ -507,7 +511,9 @@ private fun ConstructionFeature.constructionValues(session: Session?): List<Tool
         is Datum.Point -> ToolInput.Point("through", Language.spoken.through(), made.origin) { set(made.copy(origin = it)) }
         else -> null
     }
-    return datumValues(session) + listOfNotNull(leading, through) + if (datum.isPlane) cuttingValues() else emptyList()
+    val placed = session != null && feature != null && (!session.constructionAsMade(feature) || session.constructionLinked(feature))
+    val places = listOfNotNull(leading, through.takeUnless { placed })
+    return datumValues(session) + places + if (datum.isPlane) cuttingValues() else emptyList()
 }
 
 /** What a construction plane, line or point is, said, and the way it lies where that is set here. */

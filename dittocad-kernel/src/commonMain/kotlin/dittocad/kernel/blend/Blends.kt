@@ -181,8 +181,23 @@ object Blends {
         chain: Boolean = false,
     ): Outcome<Body> = outcomeOf {
         val picked = filletEdges(body, edges, radius, chain, tolerance)
+        acrossSteps(body, picked.associateWith { radius }, name, tolerance)?.let { met ->
+            return@outcomeOf rolled(met.body, met.radii.keys.toList(), radius, name, tolerance).orFail()
+        }
         rolled(body, picked, radius, name, tolerance).orFail()
     }
+
+    /**
+     * The convex and the concave edge of each step of [body] where fillets of [radii] pass each other on the face between
+     * them: made together they run into each other across it ([RoundsAcrossSteps]), where one made after the other would
+     * roll onto it.
+     */
+    fun passingAcross(body: Body, radii: Map<Edge, Double>, tolerance: Tolerance = Tolerance.DEFAULT): List<Pair<Edge, Edge>> =
+        if (radii.size > 1) RoundsAcrossSteps(body, tolerance).passing(radii) else emptyList()
+
+    /** Where rounds of [radii] on a step's two edges pass each other on its face, the body and edges to fillet instead ([RoundsAcrossSteps]). */
+    private fun acrossSteps(body: Body, radii: Map<Edge, Double>, name: String, tolerance: Tolerance): RoundsAcrossSteps.Tilted? =
+        radii.takeIf { it.size > 1 }?.let { RoundsAcrossSteps(body, tolerance).tilted(it, name) }
 
     private fun filletEdges(body: Body, edges: List<Edge>, radius: Double, chain: Boolean, tolerance: Tolerance): List<Edge> {
         if (!radius.isFinite() || radius <= 0.0) {
@@ -198,6 +213,10 @@ object Blends {
     private fun rolled(body: Body, picked: List<Edge>, radius: Double, name: String, tolerance: Tolerance): Outcome<Body> = outcomeOf {
         overNarrowFaces(body, picked, radius, name, tolerance)?.let { return@outcomeOf it }
         overSmallerRounds(body, picked, radius, name, tolerance)?.let { return@outcomeOf it }
+        picked.singleOrNull()?.let { edge ->
+            taperingFillet(body, edge, radius, name, tolerance)?.let { return@outcomeOf it }
+            sweptCorner(body, edge, radius, name, tolerance)?.let { return@outcomeOf it }
+        }
         val smooth = smoothOf(body, picked, tolerance)
         if (smooth.isEmpty()) {
             val made = outcomeOf { inside(body, picked, Section.Round(radius), tolerance) { blended(body, picked, it, name, tolerance) } }
@@ -239,8 +258,13 @@ object Blends {
         val chained = filletEdges(body, edges, radius, chain, tolerance)
         val picked = chained - smoothAlongNoRound(body, chained, radius, tolerance)
         if (picked.isEmpty()) return@outcomeOf body
+        acrossSteps(body, picked.associateWith { radius }, name, tolerance)?.let { met ->
+            return@outcomeOf filletMade(met.body, met.radii.keys.toList(), radius, name, tolerance).orFail()
+        }
         val edge = picked.singleOrNull()?.takeIf { it.curve is BSplineCurve && !it.isClosed }
         edge?.let { CurvedRoot(body, it, radius, tolerance).made(name) }?.let { return@outcomeOf it }
+        // Over a wall shallower than the radius the ball rolls on the wall's foot, where a sweep would take the whole wall.
+        curvedRim(body, picked, radius, name, tolerance)?.subtract(body, tolerance)?.let { return@outcomeOf it }
         val made = rolled(body, picked, radius, name, tolerance)
         if (made is Outcome.Done) return@outcomeOf made.value
         val section = Section.Round(radius)
@@ -363,6 +387,10 @@ object Blends {
         return outcomeOf {
             if (sizes.any { it <= 0.0 }) {
                 fail(FailureKind.INVALID_INPUT, "a fillet of no radius removes nothing", remedy = "use positive radii")
+            }
+            acrossSteps(body, radii, name, tolerance)?.let { met ->
+                val sectionOf = { edge: Edge -> Section.Round(met.radii.getValue(edge)) }
+                return@outcomeOf BlendBuild(met.body, met.radii.keys.toList(), sectionOf, name, tolerance).result()
             }
             BlendBuild(body, radii.keys.toList(), { Section.Round(radii.getValue(it)) }, name, tolerance).result()
         }

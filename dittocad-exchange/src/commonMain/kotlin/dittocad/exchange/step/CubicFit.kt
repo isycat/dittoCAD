@@ -2,6 +2,7 @@ package dittocad.exchange.step
 
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.math.Vec3
+import dittocad.numbers.Notation
 
 /** A cubic B-spline by its control [points], [knots] and their [multiplicities], over the parameters of the curve it fits. */
 class CubicFit(val points: List<Vec3>, val knots: List<Double>, val multiplicities: List<Int>)
@@ -14,6 +15,8 @@ class CubicFit(val points: List<Vec3>, val knots: List<Double>, val multipliciti
  */
 fun cubicFit(curve: Curve, from: Double, to: Double, tolerance: Double): CubicFit {
     val pieces = ArrayList<Pair<Double, List<Vec3>>>()
+    val unfitted = { "a curve could not be fitted within ${Notation.DEFAULT.length(tolerance)} by $MAX_PIECES cubic pieces" }
+
     fun fitSpan(a: Double, b: Double) {
         val control = hermite(curve, a, b)
         val targets = SAMPLES.map { share -> curve.point(a + (b - a) * share) }
@@ -26,11 +29,11 @@ fun cubicFit(curve: Curve, from: Double, to: Double, tolerance: Double): CubicFi
         val linear = chord(control.first(), control.last())
         val chordFits = SAMPLES.indices.all { i -> bezier(linear, SAMPLES[i]).distanceTo(targets[i]) <= tolerance }
         if (chordFits || mid == a || mid == b) {
-            check(chordFits) { "a curve could not be fitted within $tolerance mm by $MAX_PIECES cubic pieces" }
+            check(chordFits, unfitted)
             pieces += b to linear
             return
         }
-        check(pieces.size + 1 < MAX_PIECES) { "a curve could not be fitted within $tolerance mm by $MAX_PIECES cubic pieces" }
+        check(pieces.size + 1 < MAX_PIECES, unfitted)
         fitSpan(a, mid)
         fitSpan(mid, b)
     }

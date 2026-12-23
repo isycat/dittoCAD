@@ -31,6 +31,7 @@ import dittocad.exchange.sheet.SheetPicture
 import dittocad.exchange.sheet.TextAlign
 import dittocad.kernel.math.Vec2
 import kotlin.math.PI
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -109,7 +110,7 @@ fun SheetCanvas(picture: SheetPicture, framing: SheetFraming, hand: SheetHand, m
         modifier.testTag(DRAWING_SHEET).pointerSteps(framing) { step ->
             val map = SheetToScreen(shownPicture.width, shownPicture.height, size, framing)
             when (step.kind) {
-                StepKind.SCROLL -> zoomAbout(framing, map, step.position, step.notches) {
+                StepKind.SCROLL -> zoomAbout(framing, map, step.position, ZOOM_STEP.pow(-step.notches) * exp(-step.pinched)) {
                     SheetToScreen(shownPicture.width, shownPicture.height, size, framing)
                 }
                 StepKind.PRESS -> {
@@ -145,10 +146,10 @@ fun SheetCanvas(picture: SheetPicture, framing: SheetFraming, hand: SheetHand, m
     }
 }
 
-/** Zooms [framing] by [notches] of the wheel, keeping the point of the sheet at [at] where it is, as [mapNow] places it after. */
-private fun zoomAbout(framing: SheetFraming, map: SheetToScreen, at: Offset, notches: Float, mapNow: () -> SheetToScreen) {
+/** Makes [framing] [times] as large, keeping the point of the sheet at [at] where it is, as [mapNow] places it after. */
+private fun zoomAbout(framing: SheetFraming, map: SheetToScreen, at: Offset, times: Float, mapNow: () -> SheetToScreen) {
     val held = map.sheet(at)
-    framing.zoom = (framing.zoom * ZOOM_STEP.pow(-notches)).coerceIn(ZOOM_LEAST, ZOOM_MOST)
+    framing.zoom = (framing.zoom * times).coerceIn(ZOOM_LEAST, ZOOM_MOST)
     val moved = mapNow().screen(held)
     framing.pan += at - moved
 }

@@ -114,7 +114,7 @@ class MeshDocumentsTest {
             MeshSettings(MeshDetail.CUSTOM, deviation = "0.1 mm", angle = "20 deg", longestSide = "2 mm", unit = MeshUnit.CENTIMETRE)
         val (_, lines) = objLines(custom, setOf(p1)).single()
         assertTrue(lines[1].startsWith("# centimetres, within 0.1 mm"), lines[1])
-        assertTrue("sides no longer than 2.0 mm" in lines[1], lines[1])
+        assertTrue("sides no longer than 2 mm" in lines[1], lines[1])
         assertEquals(1.0, xs(lines).max(), 1e-9, "10 mm is 1 cm")
         assertTrue(lines.count { it.startsWith("f ") } > 12, "faces divided to sides of 2 mm, where a plain cube has 12 triangles")
     }

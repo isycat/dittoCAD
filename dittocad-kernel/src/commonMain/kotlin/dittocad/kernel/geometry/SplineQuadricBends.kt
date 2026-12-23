@@ -372,8 +372,12 @@ internal class CrossingPiece(val patch: SpanPatch, val f: Array<DoubleArray>, va
 
     /** Its two halves across its longer way, F's coefficients halved with it, without keeping them on this piece. */
     fun splitHalves(): Array<CrossingPiece>? {
-        val span = patch.span
         val alongU = patch.netLengths().let { (u, v) -> u >= v }
+        return splitAlong(alongU)
+    }
+
+    fun splitAlong(alongU: Boolean): Array<CrossingPiece>? {
+        val span = patch.span
         val middle = if (alongU) span.middleU else span.middleV
         if (middle <= (if (alongU) span.fromU else span.fromV) || middle >= (if (alongU) span.toU else span.toV)) return null
         val (low, high) = patch.halved(alongU)

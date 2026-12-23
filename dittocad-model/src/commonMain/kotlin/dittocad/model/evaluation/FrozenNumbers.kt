@@ -39,7 +39,7 @@ internal fun FeatureDefinition.frozenCarried(move: Transform): FeatureDefinition
  * written in, each written back by [written]. Lengths written as anything but a plain length were typed in the element,
  * so are kept as they are, as is one placed otherwise.
  */
-fun inCoordinatesOf(datum: Datum, place: Transform, written: (Double) -> String = { "$it mm" }): Datum {
+fun inCoordinatesOf(datum: Datum, place: Transform, written: (Double) -> String = ::lengthWritten): Datum {
     if (place == Transform.IDENTITY) return datum
     val back = place.inverse()
     return picked(datum, back, written) ?: datum.carried(back)

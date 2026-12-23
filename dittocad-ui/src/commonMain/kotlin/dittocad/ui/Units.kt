@@ -37,8 +37,11 @@ object Units {
     var decimals: Int by mutableStateOf(Document.DECIMALS)
 
     private val precision: Precision get() = decimals.coerceIn(Document.DECIMALS, Document.MOST_DECIMALS).let { places ->
-        Precision.DEFAULT.copy(decimals = places, finest = maxOf(Precision.DEFAULT.finest, places))
+        Precision.DEFAULT.copy(decimals = places, finest = maxOf(RESOLVED, places))
     }
+
+    // Two points nearer than this many places of a millimetre are one: a size below it is nothing, not a size to show.
+    internal const val RESOLVED = 7
 
     /**
      * How a drag, a pick or a new dimension writes a size: to the fewest places a document shows, [Document.DECIMALS],
@@ -49,6 +52,12 @@ object Units {
             precision = Precision(decimals = Document.DECIMALS, significant = 1, finest = Document.DECIMALS, ofMillimetres = true),
             forTyping = true,
         )
+
+    /** A scale, or a share of a whole, as a drag writes it: to a thousandth, trailing zeros trimmed, as 0.5 or 1. */
+    fun share(value: Double): String = shareNotation.number(value)
+
+    private val shareNotation = Notation(precision = Precision(decimals = SHARE_PLACES, significant = 1, finest = SHARE_PLACES))
+    private const val SHARE_PLACES = 3
 
     /** How a value is written back as typed, in the units shown: to the 15 significant digits a double holds. */
     private val typedNotation: Notation get() = shown.copy(precision = Precision.TYPED, forTyping = true)
@@ -62,7 +71,8 @@ object Units {
     private val TYPED_DIMENSIONS = setOf(Dimension.LENGTH, Dimension.ANGLE, Dimension.NONE)
 
     /** [message] as the user reads it: its sizes in the units shown. */
-    fun written(message: Message): String = FailureWords.said(message.written(shown))
+    fun written(message: Message): String =
+        FailureWords.said(message.written(shown.copy(precision = precision.copy(finest = maxOf(Precision.DEFAULT.finest, decimals)))))
 
     /** How lengths are written on the model, where the unit is stated once and each length goes without it. */
     val onModel: Notation get() = onModelOf(shown)

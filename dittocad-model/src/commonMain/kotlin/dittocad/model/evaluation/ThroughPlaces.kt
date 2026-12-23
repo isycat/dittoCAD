@@ -50,7 +50,7 @@ internal fun fixedThrough(geometry: DatumGeometry): Datum? = when (geometry) {
     )
     is DatumGeometry.Plane -> geometry.frame.let { frame ->
         val points = listOf(frame.origin, frame.origin + frame.x, frame.origin + frame.y)
-        Datum.ThroughPoints(points.map { point -> point.listed().map { "$it mm" } })
+        Datum.ThroughPoints(points.map { point -> point.listed().map(::lengthWritten) })
     }
     is DatumGeometry.Point -> null
 }

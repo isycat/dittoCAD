@@ -32,11 +32,14 @@ data class Precision(val decimals: Int, val significant: Int, val finest: Int, v
          * so every decimal of up to 15 digits returns unchanged. Enough places for the smallest double.
          */
         val TYPED = Precision(decimals = 0, significant = DOUBLE_DIGITS, finest = DOUBLE_PLACES)
+
+        /** A place on the model as it is kept: always to the finest place a size is shown to, finer than two points are told apart. */
+        val PLACE = DEFAULT.copy(decimals = DEFAULT.finest, ofMillimetres = false)
     }
 }
 
 /** Significant decimal digits that survive a round trip through a double. */
-private const val DOUBLE_DIGITS = 15
+internal const val DOUBLE_DIGITS = 15
 
 /** Places that hold 15 significant digits of the smallest positive double, 4.9·10^-324. */
 private const val DOUBLE_PLACES = 340

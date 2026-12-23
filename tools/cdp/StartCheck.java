@@ -23,7 +23,7 @@ import javax.imageio.ImageIO;
 /**
  * Opens the browser app's folder in a headless browser and fails unless it starts: java StartCheck.java SITE WORK.
  * The app has started once it has drawn on the page; an uncaught error before that, such as a Wasm module whose imports
- * are missing, fails it with the browser's own message. It is opened as in a browser without WebGPU, so the outcome is
+ * are missing, fails it with the browser's own message; so does a touchpad's pinch left to the browser. It is opened as in a browser without WebGPU, so the outcome is
  * the same on a machine with no GPU. The browser is Chrome, Chromium or Edge, private, signed in to nothing, in a
  * throwaway profile in WORK; DITTOCAD_BROWSER names another. WORK keeps the last picture, started.png.
  */
@@ -70,13 +70,21 @@ public class StartCheck {
             while (!error.isDone()) {
                 byte[] picture = picture();
                 if (picture != null) Files.write(work.resolve("started.png"), picture);
-                if (picture != null && drawn(ImageIO.read(new ByteArrayInputStream(picture)))) return null;
+                if (picture != null && drawn(ImageIO.read(new ByteArrayInputStream(picture)))) return pinched();
                 Thread.sleep(200);
             }
             return error.join();
         } catch (Exception e) {
             return "the check could not run: " + e;
         }
+    }
+
+    /** Pinches a touchpad over the app, as the browser reports it; the failure where the page itself would zoom by it. */
+    static String pinched() throws Exception {
+        String answer = Drive.send("Runtime.evaluate", "{\"expression\":\"(() => { const pinch = new WheelEvent('wheel',"
+            + " { deltaY: -10, ctrlKey: true, bubbles: true, composed: true, cancelable: true });"
+            + " document.body.dispatchEvent(pinch); return pinch.defaultPrevented; })()\"}");
+        return answer.contains("\"value\":true") ? null : "a touchpad's pinch zooms the page, not the view: " + answer;
     }
 
     /** The page as it looks now; null while the browser is still going to it and has none to show. */

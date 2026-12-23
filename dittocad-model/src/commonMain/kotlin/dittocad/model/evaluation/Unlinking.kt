@@ -86,7 +86,7 @@ private fun frozenDatum(definition: ConstructionFeature, placed: DatumGeometry?,
         }
         // A point between places on the model stays where it last lay.
         is Datum.Between, is Datum.Centroid -> (placed as? DatumGeometry.Point)?.let { point ->
-            definition.copy(datum = Datum.Point(listOf(point.at.x, point.at.y, point.at.z).map { "$it mm" }))
+            definition.copy(datum = Datum.Point(listOf(point.at.x, point.at.y, point.at.z).map(::lengthWritten)))
         }
         // A line or plane through places on the model stays where it last lay.
         is Datum.Through -> placed?.let(::fixedThrough)?.let { definition.copy(datum = it) }

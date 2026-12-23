@@ -98,30 +98,8 @@ internal class CurvedRoot(
         private val across = normal cross edge.curve.derivative(edge.start)
         private val orientation = if ((side.normalAt(origin) dot across) > 0) 1.0 else -1.0
 
-        private fun transverse(curve: BSplineCurve): Boolean {
-            val shape = side.surface as BSplineSurface
-            if (shape.weights != null) return false
-            val alongU = shape.degreeU == curve.degree && shape.degreeV == 1
-            val alongV = shape.degreeV == curve.degree && shape.degreeU == 1
-            if (!alongU && !alongV) return false
-            val knots = if (alongU) shape.knotsU else shape.knotsV
-            val rows = if (alongU) shape.net else shape.net.first().indices.map { j -> shape.net.map { it[j] } }
-            return matches(curve, rows, knots) || matches(curve, rows.asReversed(), knots.asReversed())
-        }
-
-        private fun matches(curve: BSplineCurve, rows: List<List<Vec3>>, knots: List<Double>): Boolean {
-            if (curve.knots.size != knots.size || curve.points.size != rows.size) return false
-            val normalized = curve.knots.zip(knots).all { (u, t) ->
-                val along = (u - curve.from) / (curve.to - curve.from)
-                val across = (t - knots.first()) / (knots.last() - knots.first())
-                abs(along - across) <= tolerance.angular
-            }
-            return normalized && curve.points.zip(rows).all { (p, row) ->
-                val low = minOf((row.first() - p) dot up, (row.last() - p) dot up)
-                val high = maxOf((row.first() - p) dot up, (row.last() - p) dot up)
-                low <= epsilon && high >= height - epsilon && row.all { ((it - p) cross up).length <= epsilon }
-            }
-        }
+        private fun transverse(curve: BSplineCurve): Boolean =
+            ExtrudedProfile(up, height, tolerance).matches(side.surface as BSplineSurface, curve)
 
         private fun valid(): Boolean {
             val sweep = (side.surface as BSplineSurface).sweepWay(tolerance) ?: return false

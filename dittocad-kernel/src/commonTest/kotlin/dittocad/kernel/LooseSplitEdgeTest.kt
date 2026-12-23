@@ -35,12 +35,12 @@ class LooseSplitEdgeTest {
     private val box = Solids.box(Vec3(SIZE, SIZE, SIZE), "box").orThrow()
 
     /** The box with its first upright edge split in two at 0.7 of its height, the split's vertex [LOOSE] off both walls. */
-    private fun split(): Body {
+    private fun split(fraction: Double = 0.7): Body {
         val upright = box.edges.first { edge -> (edge.curve as? Line)?.direction?.let { abs(abs(it.z) - 1.0) < 1e-12 } == true }
         val (from, to) = upright.startVertex to upright.endVertex
         val walls = box.faces.filter { upright in it.edges }
         val off = walls.map { (it.surface as Plane).frame.z }.reduce(Vec3::plus).normalized() * LOOSE
-        val middle = Vertex(from.position + (to.position - from.position) * 0.7 + off)
+        val middle = Vertex(from.position + (to.position - from.position) * fraction + off)
         val line = { a: Vertex, b: Vertex ->
             Edge(Line(a.position, (b.position - a.position).normalized()), 0.0, a.position.distanceTo(b.position), a, b)
         }
@@ -61,6 +61,17 @@ class LooseSplitEdgeTest {
                 Face(face.surface, face.forward, loops, face.name, face.origins)
             },
         )
+    }
+
+    @Test
+    fun aSplitJustBeyondEitherEndKeepsBothLoopsClosed() {
+        val beyond = LOOSE / SIZE
+        for (fraction in listOf(-beyond, 1.0 + beyond)) {
+            val read = split(fraction).withSplitEdgesJoined(Tolerance.DEFAULT)
+            assertEquals(box.edges.size, read.edges.size)
+            assertEquals(emptyList(), BodyCheck.findings(read))
+            assertEquals(MassProperties.of(box).volume, MassProperties.of(read).volume, Tolerance.DEFAULT.linear)
+        }
     }
 
     private fun bottom(body: Body): Face = body.faces.single { face ->

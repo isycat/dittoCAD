@@ -20,13 +20,13 @@ internal class WheelZoom(private val session: Session) {
 
     private var centred: Centred? = null
 
-    /** The camera [aim]'s view is zoomed to by [wheel] notches with the pointer at [at]. */
-    fun step(aim: Aim, wheel: Float, at: Offset): Camera {
+    /** The camera [aim]'s view is zoomed to by [wheel] notches and a touchpad [pinched] so far, with the pointer at [at]. */
+    fun step(aim: Aim, wheel: Float, pinched: Float, at: Offset): Camera {
         val frame = session.viewFrame()
         val known = centred?.takeIf { it.camera == aim.camera && it.picking === aim.picking && it.size == aim.size && it.frame == frame }
         // Towards what is under the pointer, as far as it truly is: the same view zooms the same however it came there.
         val under = session.viewPointAt(aim, at) { if (known != null) known.centre else session.viewCentre(aim) }
-        val factor = exp(wheel.toDouble() * RATE)
+        val factor = exp(wheel * RATE + pinched)
         val zoomed = aim.camera.zoomed(factor, at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second, under)
         // Zoomed and looking at what is at the middle then, as one change of the camera, not two. Looking at it keeps the
         // view as it is, so what is at the middle is what the next step finds there.

@@ -142,6 +142,9 @@ internal fun UiRun.framedWhole() {
  * - `assembly-parameters`: a box in an assembly that gives a parameter: the assembly picked shows its own parameter and
  *   the document's, each with a lock, and Add parameter; a click opens the lock; the box follows it ([assemblyParameters]).
  * - `loft-profiles`: three discs in a new document lofted through, two clicked and the middle one added ([loftProfiles]).
+ * - `numbers-sketch`, `numbers-unlinked`, `numbers-scaled`, `numbers-palette`, `numbers-reopened`: every number the
+ *   window shows is a plain decimal, as a sketch point is dragged, a construction point and plane unlinked, a volume
+ *   scaled by its handle, parameters listed in the palette, and a file saved and opened again (UiNumberChecks.kt).
  *
  * After every step of an edit of a volume it must stand ([valid]): not refused, no problem new to the part, the volume
  * there, nothing wrong by [BodyCheck] that it did not have before, its volume changed, every face meshed and the model
@@ -417,6 +420,11 @@ private val OWN_MODEL_CHECKS: Map<String, UiRun.() -> String> = mapOf(
     SKETCH_ON_FACE_CHECK to UiRun::sketchOnFace,
     REVOLVE_SKETCH_CHECK to UiRun::revolveSketch,
     LOFT_CHECK to UiRun::loftProfiles,
+    NUMBERS_SKETCH_CHECK to UiRun::numbersInSketch,
+    NUMBERS_UNLINKED_CHECK to UiRun::numbersUnlinked,
+    NUMBERS_SCALED_CHECK to UiRun::numbersScaled,
+    NUMBERS_PALETTE_CHECK to UiRun::numbersInPalette,
+    NUMBERS_REOPENED_CHECK to UiRun::numbersReopened,
     ENCLOSURE_CHECK to UiRun::enclosure,
     STEP_ROUND_TRIP_CHECK to UiRun::stepRoundTrip,
     DRAWING_VIEWS_CHECK to UiRun::drawingViews,

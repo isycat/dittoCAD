@@ -105,11 +105,10 @@ object Locating {
     private fun apart(one: Vec3, other: Vec3): Double = abs(one.x - other.x) + abs(one.y - other.y) + abs(one.z - other.z)
 
     /** Three lengths in millimetres, written as a location is. */
-    fun lengthsWritten(at: Vec3): List<String> = listOf(at.x, at.y, at.z).map { "${plainNumber(it)} mm" }
+    fun lengthsWritten(at: Vec3): List<String> = listOf(at.x, at.y, at.z).map(::lengthWritten)
 
     /** A rotation in radians written in degrees, as a rotation is. */
-    fun anglesWritten(rotation: Vec3): List<String> =
-        listOf(rotation.x, rotation.y, rotation.z).map { "${plainNumber(it * DEGREES / PI)} deg" }
+    fun anglesWritten(rotation: Vec3): List<String> = listOf(rotation.x, rotation.y, rotation.z).map { angleWritten(it * DEGREES / PI) }
 
     /** [written], three expressions of [dimension], as numbers in the model's units; one that is not is a problem and nothing. */
     fun vectorOf(
@@ -136,6 +135,15 @@ fun plainNumber(value: Double): String {
     val digits = (scaled % PLACES).toString().padStart(NINE, '0').trimEnd('0')
     return (if (value < 0) "-" else "") + (scaled / PLACES) + (if (digits.isEmpty()) "" else ".$digits")
 }
+
+/**
+ * A length in millimetres as a place on the model is kept, to nine places: finer than two points are told apart, so it
+ * stands where it was found, and with none of a double's rounding, so 19.999999999999996 is kept as 20.
+ */
+fun lengthWritten(millimetres: Double): String = "${plainNumber(millimetres)} mm"
+
+/** An angle in degrees, kept as [lengthWritten] keeps a length. */
+internal fun angleWritten(degrees: Double): String = "${plainNumber(degrees)} deg"
 
 private val AXIS_LETTERS = listOf("x", "y", "z")
 private const val DEGREES = 180.0

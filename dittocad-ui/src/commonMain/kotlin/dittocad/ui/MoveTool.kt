@@ -167,7 +167,7 @@ internal fun Session.handlesOf(tool: MoveTool): List<ToolHandle> = when {
 }
 
 /** Whether [movers] are what the scale tool scales: one volume alone, about its own origin. */
-internal fun scales(movers: List<Mover>): Boolean = movers.singleOrNull() is Mover.Volume
+internal fun Session.scales(movers: List<Mover>): Boolean = movers.singleOrNull().let { it is Mover.Volume && !isConstruction(it) }
 
 /** Makes what the move tool did one edit that can be undone, and closes it. */
 fun Session.applyMove() {

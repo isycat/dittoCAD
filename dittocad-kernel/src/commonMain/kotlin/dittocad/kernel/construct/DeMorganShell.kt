@@ -91,7 +91,13 @@ internal object DeMorganShell {
     }
 
     private fun runOutward(body: Body, thickness: Double, open: Set<FaceName>, name: String, fit: Tolerance): Body? = try {
-        outcomeOf { OutwardSession(body, thickness, open, name, fit).build() }.orNull()
+        val session = OutwardSession(body, thickness, open, name, fit)
+        val made = outcomeOf { session.build() }.orNull()
+        if (made == null && session.joinedBevel) {
+            outcomeOf { OutwardSession(body, thickness, open, name, fit, join = false).build() }.orNull()
+        } else {
+            made
+        }
     } catch (dropped: DroppedException) {
         throw dropped
     } catch (_: RuntimeException) {
@@ -921,7 +927,10 @@ private class CavityFinisher(
     private val fit: Tolerance,
 ) {
     fun verified(made: Body?, asked: Tolerance, onPlanes: () -> Body?): Body? {
-        val valid = made?.let { checked(it, fit) }
+        val valid = made?.let { cut ->
+            val trimmed = OpeningCorners(body, cut, fit).trimmed(open)
+            checked(trimmed, fit) ?: if (trimmed !== cut) checked(cut, fit) else null
+        }
         val retry = open.size > 1 && openedFaces.size == open.size && openedFaces.all { it.surface is Plane }
         if (valid != null || !retry) return valid
         // Moving an opening can carry a round away from its original wall cut.
@@ -2654,7 +2663,15 @@ private class SmoothSlabBuilder(
     private val openings: Map<Edge, Face> = emptyMap(),
 ) {
     private val outer = region.associateWith { f -> offsetFaceSurface(f, outDist, fit) }
-    private val inner = region.associateWith { f -> offsetFaceSurface(f, inDist, fit) }
+    private val seams = region.associateWith { f -> offsetFaceSurface(f, inDist, fit) }.let { inner ->
+        if (exact && region.size > 1) {
+            offsetSeams(region.flatMap { f -> f.edges.map { f to it } }, inner, inDist, fit)
+        } else {
+            OffsetSeams(inner)
+        }
+    }
+    private val inner = seams.surfaces
+    private val corrected = seams.rails.keys.flatMap { listOf(it.startVertex, it.endVertex) }.toSet()
     private val soleOwner = LinkedHashMap<Vertex, Face?>()
     private val vTop = LinkedHashMap<Vertex, Vertex>()
     private val vBot = LinkedHashMap<Vertex, Vertex>()
@@ -2667,6 +2684,10 @@ private class SmoothSlabBuilder(
     fun build(): Body? {
         if (outDist - inDist <= fit.linear) return null
         if (exact) indexSoleVertexOwners()
+        for ((edge, rail) in seams.rails) {
+            vBot[edge.startVertex] = Vertex(rail.points.first())
+            vBot[edge.endVertex] = Vertex(rail.points.last())
+        }
         val uses = region.flatMap { f -> f.loops.flatMap { l -> l.coedges.map { f to it } } }
         val counts = uses.groupingBy { it.second.edge }.eachCount()
         for ((f, use) in uses) {
@@ -2732,7 +2753,7 @@ private class SmoothSlabBuilder(
         }
         if (e in openings) return false
         val cT = offsetEdgeCurve(f, e, outDist, outer.getValue(f), topVerts to isRim)
-        val cB = cT?.let { offsetEdgeCurve(f, e, inDist, inner.getValue(f), botVerts to isRim) }
+        val cB = seams.rails[e] ?: cT?.let { offsetEdgeCurve(f, e, inDist, inner.getValue(f), botVerts to isRim) }
         return if (cT != null && cB != null) {
             eTop[e] = Edge(cT, e.start, e.end, topVerts.first, topVerts.second)
             eBot[e] = Edge(cB, e.start, e.end, botVerts.first, botVerts.second)
@@ -2747,12 +2768,15 @@ private class SmoothSlabBuilder(
         val lo = min(e.start, e.end)
         val hi = max(e.start, e.end)
         val pT = clampedOffsetCurveFn(f, e, outDist, topVerts, if (exact) outer.getValue(f) else null)
-        val pB = clampedOffsetCurveFn(f, e, inDist, botVerts, if (exact) inner.getValue(f) else null)
+        val target = inner.getValue(f)
+        val projected = projectedTrim(f, e, target, botVerts)
+        val pB = projected ?: clampedOffsetCurveFn(f, e, inDist, botVerts, if (exact) target else null)
+        val precision = if (projected == null) fit.linear else min(fit.linear, Tolerance.DEFAULT.linear)
         val stepScale = 1e-4
         val h = (hi - lo) * stepScale
         val dT = finiteDiff(pT, lo, hi, h)
         val dB = finiteDiff(pB, lo, hi, h)
-        val pair = outcomeOf { hermitesThrough(listOf(pT to dT, pB to dB), lo, hi, fit.linear) }.orNull() ?: return false
+        val pair = outcomeOf { hermitesThrough(listOf(pT to dT, pB to dB), lo, hi, precision) }.orNull() ?: return false
         val (cT, cB) = pair
         eTop[e] = Edge(cT, e.start, e.end, topVerts.first, topVerts.second)
         eBot[e] = Edge(cB, e.start, e.end, botVerts.first, botVerts.second)
@@ -2760,6 +2784,20 @@ private class SmoothSlabBuilder(
         val degreeU = 3
         rimWallSurf[e] = BSplineSurface(degreeU, 1, cT.knots, linearKnots, cT.points.zip(cB.points) { p, q -> listOf(p, q) })
         return true
+    }
+
+    private fun projectedTrim(face: Face, edge: Edge, target: Surface, ends: Pair<Vertex, Vertex>): ((Double) -> Vec3)? {
+        val single = region.size == 1 && target is BSplineSurface
+        val supported = single || target is Cone
+        if (!exact || !supported || edge.end <= edge.start) return null
+        // Correct the imported edge on the source side. Moving the offset points afterwards takes them off the wall.
+        val guide = clampedOffsetCurveFn(face, edge, 0.0, edge.startVertex to edge.endVertex)
+        val point: (Double) -> Vec3 = { t -> exactOffsetPoint(face, guide(t), inDist, target) }
+        val precision = min(fit.linear, Tolerance.DEFAULT.linear)
+        return point.takeIf {
+            point(edge.start).distanceTo(ends.first.position) <= precision &&
+                point(edge.end).distanceTo(ends.second.position) <= precision
+        }
     }
 
     private fun offsetEdgeCurve(
@@ -2770,7 +2808,12 @@ private class SmoothSlabBuilder(
         vertsAndRim: Pair<Pair<Vertex, Vertex>, Boolean>,
     ): Curve? {
         val (verts, isRim) = vertsAndRim
-        directOffsetCurve(f, e, dist, verts, fit)?.let { return it }
+        val local = if (dist == inDist && (e.startVertex in corrected || e.endVertex in corrected)) {
+            fit.copy(linear = min(fit.linear, Tolerance.DEFAULT.linear))
+        } else {
+            fit
+        }
+        directOffsetCurve(f, e, dist, verts, local)?.let { return it }
         val lo = min(e.start, e.end)
         val hi = max(e.start, e.end)
         val minParamSpan = 1e-12
@@ -3771,6 +3814,7 @@ private class OutwardSession(
     private val open: Set<FaceName>,
     private val name: String,
     private val fit: Tolerance,
+    private val join: Boolean = true,
 ) {
     private val analytics = AnalyticWalls(thickness, fit)
     private val openedFaces = body.facesCalledAny(open)
@@ -3834,7 +3878,7 @@ private class OutwardSession(
 
     private fun carveSharpConvexFeatures(afterFaces: Body, kept: List<Face>, validate: Boolean): Body {
         val miters = OutwardMiters(body, thickness, open, name, fit)
-        val sharpEdges = miters.findSharpConvexKeptEdges(kept)
+        val sharpEdges = miters.findSharpConvexKeptEdges(kept).filterNot { it.first in covered }
         val edgePad = 2.5
         val edgeTools = sharpEdges.mapNotNull { entry ->
             whileWanted(::wantedStill)
@@ -3868,7 +3912,13 @@ private class OutwardSession(
         }
     }
 
+    private val bevels = OutwardBevels(open, fit, body::facesOn)
+    private val covered = mutableSetOf<Edge>()
+    var joinedBevel = false
+        private set
+
     private fun carveKeptFacesOnce(start: Body, kept: List<Face>, priority: List<Face>): Pair<Body?, List<Face>> {
+        covered.clear()
         val handled = LinkedHashSet<Face>()
         val failed = mutableListOf<Face>()
         val afterPrio = if (priority.isEmpty()) {
@@ -3889,6 +3939,7 @@ private class OutwardSession(
     }
 
     private fun carveFaceGroup(start: Body, group: List<Face>, spec: BatchSpec, failedOut: MutableList<Face>): Body {
+        val joined = mutableSetOf<Face>()
         if (group.isEmpty()) return start
         val index = CoaxialIndex(group)
         val tools = mutableListOf<Pair<List<Face>, Body>>()
@@ -3896,7 +3947,14 @@ private class OutwardSession(
         for (f in group.sortedBy(::spatialKey)) {
             whileWanted(::wantedStill)
             if (f in claimed) continue
-            val built = outwardPrimaryWall(f, index)
+            val tool = if (join) bevels.tool(f, thickness) { it in clipPlanes }?.takeIf { safeBounds(it) != null } else null
+            val built = if (tool == null) {
+                outwardPrimaryWall(f, index)
+            } else {
+                joinedBevel = true
+                joined += f
+                listOf(f) to tool
+            }
             if (built != null) {
                 tools += built
                 claimed += built.first
@@ -3905,6 +3963,8 @@ private class OutwardSession(
             }
         }
         val (after, failedMain) = applyIndexedBatches(start, tools, spec)
+        if (joined.isNotEmpty()) joined.removeAll(failedMain.toSet())
+        joined.flatMapTo(covered) { it.edges }
         failedOut += failedMain
         return after
     }
@@ -4245,10 +4305,14 @@ private class OutwardSession(
     private fun extractOutsideFromFarAir(farAir: Body, outerBox: Aabb): Body? {
         val innerShells = farAir.shells.filter { sh -> !shellTouchesOuterBox(sh, outerBox) }
         if (innerShells.isEmpty()) return null
+        val offsets = mutableListOf<Face>()
         val outsideFaces = innerShells.flatten().mapIndexed { i, f ->
-            Face(f.surface, !f.forward, f.loops.map(Loop::reversed), FaceName("$name.o$i"))
+            val face = Face(f.surface, !f.forward, f.loops.map(Loop::reversed), FaceName("$name.o$i"))
+            if (face.surface is OffsetSurface) offsets += face
+            face
         }
-        val outside = Body(outsideFaces)
+        val skin = Body(outsideFaces)
+        val outside = if (offsets.isEmpty()) skin else RollingOffsets(body, fit).recover(skin, offsets)
         val minVol = fit.linear * fit.linear * fit.linear
         return outside.takeIf { MassProperties.of(it).volume > MassProperties.of(body).volume + minVol }
     }

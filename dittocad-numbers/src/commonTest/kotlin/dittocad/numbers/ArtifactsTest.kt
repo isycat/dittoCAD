@@ -36,4 +36,16 @@ class ArtifactsTest {
         "3.1416 ± 0.01",
         "use a radius of at most 14.999 mm",
     ).forEach { assertEquals(emptyList(), floatingPointArtifacts(it), it) }
+
+    @Test
+    fun aDoublesRoundingIsWrittenAsTheDecimalItStandsFor() = listOf(
+        "19.999999999999996 mm" to "20 mm",
+        "0.30000000000000004 mm" to "0.3 mm",
+        "-7.000000000000001 mm" to "-7 mm",
+        "width / 3 + 30.000000000001435 mm" to "width / 3 + 30 mm",
+        "34.64101615137755 mm" to "34.64101615137755 mm",
+        "3.141592653589793" to "3.141592653589793",
+        "1.00001 mm" to "1.00001 mm",
+        "0.00001 mm" to "0.00001 mm",
+    ).forEach { (kept, read) -> assertEquals(read, withoutFloatNoise(kept), kept) }
 }

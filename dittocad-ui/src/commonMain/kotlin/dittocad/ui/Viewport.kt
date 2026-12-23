@@ -335,10 +335,9 @@ private fun SizesAndHandles(
         derivedStateOf<Following?>(nothingAlike) {
             val aim = aimNow()
             val over = overOf(session, aim)
-            // A face picked keeps its handle (report 305); the rest stand only on faces the eye sees.
-            val picked = session.view.selection is Selection.Faces
+            // A face picked and the open tool keep theirs (Session.handlesStay); the rest stand only on faces the eye sees.
             val handles = session.handlesKept.found?.seenBy(aim.camera)
-                ?.let { (feature, all) -> feature to if (picked) all else aim.inSight(all, arrowPixels) }
+                ?.let { (feature, all) -> feature to if (session.handlesStay) all else aim.inSight(all, arrowPixels) }
             val sized = session.sizesKept.found.at(SizeView(aim.camera, aim.size, aim::visible, over, labelPixels))
             val follows = session.view.reaching != null || handles != null || drawingSizes(session).isNotEmpty() ||
                 dragSize(session, sized.driven).isNotEmpty() || sized.driven.isNotEmpty() || sized.notes.isNotEmpty()
@@ -448,12 +447,12 @@ private fun SizesAndHandles(
             snapped = { arrows, target -> session.offerLink(feature, arrows, target) },
             model = clickOnHandle,
         )
-        // A picked face's handle and the move handle always show (report 305); a volume's or an element's sizes as
-        // the view menu says.
-        val picked = session.view.selection is Selection.Faces
+        // A picked face's handle, the open tool's and the move handle always show (report 305); a volume's or an
+        // element's sizes as the view menu says.
+        val stay = session.handlesStay
         val show = session.view.handleShow
-        val near = !picked && show == HandleShow.NEAR
-        val shownNow = if (picked || show != HandleShow.OFF) handles else handles.filter { it.gizmoAxis != null }
+        val near = !stay && show == HandleShow.NEAR
+        val shownNow = if (stay || show != HandleShow.OFF) handles else handles.filter { it.gizmoAxis != null }
         if (shownNow.isNotEmpty()) DragHandles(session, shownNow, cameraNow, width, height, actions, grips, near)
     }
 }
@@ -722,7 +721,7 @@ private class ViewportGestures(private val session: Session, private val picture
             }
             // A notch zooms as far on every platform: the browser reports pixels, the desktop notches. The notches of
             // every event in a frame zoom once, about where the pointer last was.
-            StepKind.SCROLL -> zoom(step.notches, at, scope.size.width, scope.size.height)
+            StepKind.SCROLL -> zoom(step, at, scope.size.width, scope.size.height)
             StepKind.EXIT -> {
                 actions.hover(null)
                 session.view.pointer = null
@@ -1238,14 +1237,14 @@ private class ViewportGestures(private val session: Session, private val picture
         session.bringTo(waiting, reach)
     }
 
-    private fun zoom(wheel: Float, at: Offset, width: Int, height: Int) {
+    private fun zoom(step: PointerStep, at: Offset, width: Int, height: Int) {
         // 3DxWare turns a cap tilted in an app it has no profile for into wheel notches too: the cap moves the view already.
         if (actions.flying()) return
         val aim = picture().aim
         val camera = session.view.camera
         val size = width to height
         val now = if (aim.camera == camera && aim.size == size) aim else Aim(aim.scene, aim.picking, camera, size, aim.snap, aim.snaps)
-        session.view.camera = wheelZoom.step(now, wheel, at)
+        session.view.camera = wheelZoom.step(now, step.notches, step.pinched, at)
     }
 }
 
@@ -1274,6 +1273,12 @@ private suspend fun easeView(session: Session, to: Camera, shorter: Boolean) {
     // Exactly there at the end, so a view turned to a face looks straight at it and, with ortho faces, is parallel.
     session.view.camera = from.copy(yaw = to.yaw, pitch = to.pitch, turnedToFace = to.turnedToFace)
 }
+
+/**
+ * Whether the handles shown stay whole wherever they stand and whatever the view menu says: a picked face's (report 305),
+ * and the open tool's, as Scale's, which stands at the origin inside the volume it scales and is what its drag needs.
+ */
+private val Session.handlesStay: Boolean get() = view.selection is Selection.Faces || view.tool != null
 
 /**
  * [handlesShown] found for what is selected and made, whichever way the view looks: of a size's two sides, the one
@@ -1424,7 +1429,9 @@ private fun locationHandles(session: Session, feature: FeatureId): List<Handle> 
  */
 private fun placeHandles(session: Session, feature: FeatureId): List<Handle> =
     // Opened in its own context, or picking curves for it, what it picks is under the pointer, never a move handle.
-    locationHandles(session, feature).takeIf { session.view.operation != feature && session.view.pickingCurves == null }.orEmpty()
+    // Construction as it was made is moved by the numbers it was made with, its location once it has one.
+    locationHandles(session, feature).takeUnless { session.constructionAsMade(feature) }.orEmpty()
+        .takeIf { session.view.operation != feature && session.view.pickingCurves == null }.orEmpty()
         .ifEmpty { originHandles(session, feature) }
 
 /**

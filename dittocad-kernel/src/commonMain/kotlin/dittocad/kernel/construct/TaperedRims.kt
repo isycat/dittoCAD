@@ -5,12 +5,16 @@ import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.box
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.sign
@@ -29,11 +33,78 @@ internal class TaperedRims(private val open: Set<FaceName>, private val fit: Tol
 
     fun section(wall: Face, thickness: Double): Section? {
         val cone = wall.surface as? Cone ?: return null
-        val pair = ends(wall, cone) ?: return null
+        val pair = ends(wall, cone) ?: return clipped(wall, cone, thickness)
         val (neck, lip) = pair
         val tube = incident(neck.edge).singleOrNull { it !== wall }?.takeIf { it.forward == wall.forward }
         val offset = if (wall.forward) -thickness else thickness
         return tube?.let { section(it, neck, lip, offset) }
+    }
+
+    private fun clipped(wall: Face, cone: Cone, t: Double): Section? {
+        val sector = wall.forward && wall.name !in open && wall.loops.size == 1
+        if (!sector || abs(cone.slope) <= fit.angular) return null
+        val arcs = wall.edges.mapNotNull { edge -> circle(edge, cone)?.let { Rim(edge, it, cone) } }
+        if (arcs.size != 2 || arcs.any { it.edge.isClosed }) return null
+        val (neck, lip) = arcs.sortedByDescending { it.radius }
+        val sides = wall.edges.filter { it !== neck.edge && it !== lip.edge }
+        val top = incident(lip.edge).singleOrNull { it !== wall }
+        val flat = top?.surface is Plane && (top.normalAtMiddleOf(lip.edge) cross cone.frame.z).length <= fit.angular
+        return if (flat && sides.size == 2 && clippedSides(wall, neck, lip, sides)) crossing(wall, neck, lip, t) else null
+    }
+
+    private fun clippedSides(wall: Face, neck: Rim, lip: Rim, sides: List<Edge>): Boolean {
+        val joins = listOf(neck.use.startVertex to lip.use.startVertex, neck.use.endVertex to lip.use.endVertex)
+        return sides.all { edge ->
+            val neighbour = incident(edge).singleOrNull { it !== wall }
+            val across = joins.any { (a, b) ->
+                (a === edge.startVertex && b === edge.endVertex) || (a === edge.endVertex && b === edge.startVertex)
+            }
+            across && edge.curve is Line && neighbour?.surface is Plane && neighbour.name !in open
+        }
+    }
+
+    private fun crossing(wall: Face, neck: Rim, lip: Rim, t: Double): Section? {
+        val cone = neck.cone
+        val tube = incident(neck.edge).singleOrNull { it !== wall }?.takeIf { it.forward && it.name !in open }
+        val shaft = tube?.surface as? Cylinder ?: return null
+        val join = (shaft.radius - cone.radius) / cone.slope
+        val aligned = (shaft.frame.z cross cone.frame.z).length <= fit.angular && coaxial(shaft, neck.circle)
+        val radii = abs(join - neck.height) <= fit.linear && abs(cone.radius + cone.slope * lip.height - lip.radius) <= fit.linear
+        // The foot of the inward normal at the old cylinder end must still lie on the bevel.
+        val depth = (join - lip.height) * sign(cone.slope)
+        if (!aligned || !radii || depth < t * abs(cone.slope) / hypot(1.0, cone.slope)) return null
+        val outline = shaftLimit(tube, neck, t)?.let { profile(cone, shaft.radius, join to lip.height, -t, it) }
+        return outline?.let { covering(neck, lip, it) }
+    }
+
+    private fun shaftLimit(tube: Face, neck: Rim, t: Double): Double? {
+        val slope = neck.cone.slope
+        val reach = t * abs(slope) / (hypot(1.0, slope) + 1.0)
+        val band = neck.edge.bounds.grown(reach + fit.linear)
+        val sides = tube.edges.filter { it !== neck.edge && band.overlaps(it.box) }
+        if (sides.size != 2) return null
+        val axis = neck.cone.frame.z * sign(slope)
+        val travel = listOf(neck.use.startVertex, neck.use.endVertex).mapNotNull { v ->
+            val edge = sides.singleOrNull { it.startVertex === v || it.endVertex === v }
+            val line = edge?.curve as? Line
+            if (edge == null || line == null || (line.direction cross axis).length > fit.angular) {
+                null
+            } else {
+                val other = if (edge.startVertex === v) edge.endVertex else edge.startVertex
+                (other.position - v.position) dot axis
+            }
+        }
+        return if (travel.size == 2) neck.height + sign(slope) * travel.min() else null
+    }
+
+    private fun covering(neck: Rim, lip: Rim, profile: Profile): Section? {
+        // Longitude on each straight side is monotone. Include the extreme of both arcs even across the seam.
+        val from = wrapped(lip.start, neck.start - PI, TWO_PI)
+        val lo = minOf(neck.start, from)
+        val hi = maxOf(neck.start + neck.sweep, from + lip.sweep)
+        val shared = minOf(neck.start + neck.sweep, from + lip.sweep) - maxOf(neck.start, from)
+        val sweep = hi - lo
+        return Section(profile, lo, sweep).takeIf { shared * lip.radius > fit.linear && sweep < TWO_PI }
     }
 
     private fun section(tube: Face, neck: Rim, lip: Rim, offset: Double): Section? {
@@ -84,7 +155,7 @@ internal class TaperedRims(private val open: Set<FaceName>, private val fit: Tol
             (outward dot cone.frame.z) * cone.slope * span > 0.0
     }
 
-    private fun coaxial(shaft: Cylinder, neck: Circle, other: Circle): Boolean = listOf(neck, other).all { rim ->
+    private fun coaxial(shaft: Cylinder, vararg rims: Circle): Boolean = rims.all { rim ->
         val offset = shaft.frame.origin - rim.frame.origin
         abs(shaft.radius - rim.radius) <= fit.linear && (offset cross shaft.frame.z).length <= fit.linear
     }

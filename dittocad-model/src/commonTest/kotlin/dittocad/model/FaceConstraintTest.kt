@@ -105,7 +105,7 @@ class FaceConstraintTest {
         val (upgraded, links) = Upgrades.linkingConstraints(part, evaluation, HELD_AS_ELEMENTS)
         assertEquals(before, LaidOut.count, "volumes laid out, upgrading")
         val move = assertIs<FaceMoveFeature>(upgraded.features.last().definition)
-        assertEquals("15.0 mm", move.distance, "the top's extension by as far as the constraint moved it")
+        assertEquals("15 mm", move.distance, "the top's extension by as far as the constraint moved it")
         val anchor = assertIs<Anchor.OnFace>(links.single().to)
         assertEquals("35 mm", links.single().offset)
         // The image's bottom is its source's, reflected: held at the same place of it as the source's own would be.

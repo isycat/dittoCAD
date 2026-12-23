@@ -60,7 +60,7 @@ internal fun UiRun.constructionFollows(): String {
 }
 
 /** Picks what [pick] says, runs [command] and Enter where a tool opens: the one construction feature it made. */
-private fun UiRun.made(session: Session, command: String, what: String, pick: () -> Selection): FeatureId {
+internal fun UiRun.made(session: Session, command: String, what: String, pick: () -> Selection): FeatureId {
     step("picking for $what") { session.view.select(pick()) }
     val count = step("the features") { session.part.features.size }
     if (!step(what) { workspace.runCommand(command) }) fail("$name: $what is not offered")

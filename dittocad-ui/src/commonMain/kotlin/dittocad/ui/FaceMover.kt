@@ -22,6 +22,7 @@ import dittocad.model.document.locationHolderOf
 import dittocad.model.document.locationOf
 import dittocad.model.document.rotatingFace
 import dittocad.model.document.rotationHolderOf
+import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.Locating
 import dittocad.model.evaluation.OwnMotion
 import dittocad.model.evaluation.StandingFace
@@ -166,6 +167,14 @@ internal fun Session.openFaceMove(handle: ToolHandle) {
     view.tool = MoveTool(listOf(face), handle, picked = view.selection)
 }
 
-/** Whether [tool] rotates what it moves: a face only where it is flat, as a round face's rotation is not made. */
-internal fun Session.rotates(tool: MoveTool): Boolean =
-    tool.movers.none { mover -> mover is Mover.Face && faceOf(mover)?.second?.face?.surface !is dittocad.kernel.geometry.Plane }
+/**
+ * Whether [tool] rotates what it moves: a face only where it is flat, as a round face's rotation is not made, and no
+ * construction point, which turned about itself is as it was.
+ */
+internal fun Session.rotates(tool: MoveTool): Boolean = tool.movers.none { mover ->
+    when (mover) {
+        is Mover.Face -> faceOf(mover)?.second?.face?.surface !is dittocad.kernel.geometry.Plane
+        is Mover.Volume -> evaluation.datums[mover.feature] is DatumGeometry.Point
+        is Mover.Element, is Mover.Part -> false
+    }
+}

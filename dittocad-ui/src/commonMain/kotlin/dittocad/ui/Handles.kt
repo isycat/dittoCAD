@@ -38,6 +38,7 @@ import dittocad.model.evaluation.OwnMotion
 import dittocad.model.evaluation.SolvedSketch
 import dittocad.model.evaluation.evaluateExpression
 import dittocad.model.evaluation.frameOn
+import dittocad.model.evaluation.lengthWritten
 import dittocad.model.evaluation.lifted
 import dittocad.model.evaluation.placement
 import dittocad.model.evaluation.planeOf
@@ -145,7 +146,7 @@ class Handle(
         (moves as? Moves.Numbers)?.takeIf { locked == null }?.terms?.map { term ->
             val value = term.value + term.perMillimetre * (within(length) - this.length)
             // A sketch's point or free radius is kept as solved, not written as a size: rounding it would move what it holds.
-            Change(term.number, term.writing?.invoke(value) ?: if (term.number.isPlace) placeOf(value) else write(value))
+            Change(term.number, term.writing?.invoke(value) ?: if (term.number.isPlace) lengthWritten(value) else write(value))
         }
 
     /** The size that brings this handle's face to [point]: along its direction, or for a radius, out from its axis. */
@@ -303,9 +304,6 @@ sealed interface Target {
  */
 private val Target.isPlace: Boolean get() =
     this is Target.Along || (this is Target.Of && (inner is Target.SketchPoint || inner is Target.SketchRadius))
-
-/** [millimetres] in full, as a place is kept. */
-private fun placeOf(millimetres: Double) = "$millimetres mm"
 
 /** One number set by a drag, to [expression]. */
 data class Change(val number: Target, val expression: String)

@@ -41,6 +41,7 @@ import dittocad.model.document.withRadius
 import dittocad.model.evaluation.evaluateExpression
 import dittocad.model.evaluation.frameOn
 import dittocad.model.evaluation.makerOf
+import dittocad.numbers.withoutFloatNoise
 import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
 import dittocad.viewport.InPart
@@ -601,10 +602,10 @@ private fun labelOf(expression: String, parameters: Map<String, Quantity>): Stri
  * number itself, as a parameter's name or a formula is.
  */
 internal fun sizeLabel(expression: String, value: Quantity): String {
-    val typed = expression.trim()
+    val typed = withoutFloatNoise(expression.trim())
     val shown = value.written(Units.onModel)
     // A plain number reads as itself, however its unit was typed: 90 deg as 90°.
-    val plain = typed == shown || typed == value.written(Units.shown) || typed == Units.typed(value)
+    val plain = typed == shown || typed == value.written(Units.shown) || isPlainAsShown(typed)
     return if (plain) shown else "$typed = $shown"
 }
 

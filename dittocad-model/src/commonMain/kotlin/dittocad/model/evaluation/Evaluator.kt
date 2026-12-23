@@ -1658,12 +1658,6 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             return applied.with(declared, script, handlesOf(feature.id, script, made))
         }
 
-        private fun value(expression: Expression, span: Span, values: (String) -> Quantity?): Quantity =
-            when (val evaluated = expression.evaluate(values)) {
-                is Evaluated.Value -> evaluated.quantity
-                is Evaluated.Failed -> throw FeatureFailure(Problem(evaluated.reason, source = span))
-            }
-
         /**
          * What finds the outline of each of [code]'s sketch and face inputs: the regions of the sketch bound to it, solved,
          * or the region of the face, in every piece it is split into; where they lie from [at], the script's own zero.
@@ -1872,14 +1866,14 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 val reached = ends(found.flatMap { it.second })
                 found +
                     waiting.filter { (other, edges) ->
-                        found.none { it.first === other } && meets(other, edges, reached)
+                        found.none { it.first === other } && (meets(other, edges, reached) || passes(body, found, other, edges, radius))
                     }
             }.zipWithNext().first { (before, after) -> before.size == after.size }.first
             if (group.size == 1) return null
             val radii = LinkedHashMap<Edge, Double>()
             val owner = LinkedHashMap<Edge, Feature>()
             group.forEach { (row, edges) ->
-                val size = if (row === feature) radius else radiusOf(row)
+                val size = sizeOf(row, radius)
                 edges.filter { it !in radii }.forEach {
                     radii[it] = size
                     owner[it] = row
@@ -1901,6 +1895,20 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         }
 
         private fun radiusOf(row: Feature): Double = length((row.definition as BlendFeature).size, "radius")
+
+        /** The radius of fillet row [row]: [own] for this row, as it is being made. */
+        private fun sizeOf(row: Feature, own: Double): Double = if (row === feature) own else radiusOf(row)
+
+        /**
+         * Whether fillet row [row], of [edges], rounds one edge of a step of [body] whose other edge a row of [found]
+         * rounds, so large together that they pass each other on the face between: they run into each other across it.
+         * Asked of those rows' edges alone.
+         */
+        private fun passes(body: Body, found: List<Pair<Feature, List<Edge>>>, row: Feature, edges: List<Edge>, own: Double): Boolean {
+            val size = radiusOf(row).takeIf { it != 0.0 } ?: return false
+            val radii = found.flatMap { (other, theirs) -> theirs.map { it to sizeOf(other, own) } }.toMap() + edges.associateWith { size }
+            return Blends.passingAcross(body, radii, tolerance).any { (convex, concave) -> (convex in edges) != (concave in edges) }
+        }
 
         /** Whether fillet row [row], of [edges], comes to a corner in [reached]: one of radius 0 rounds nothing there. */
         private fun meets(row: Feature, edges: List<Edge>, reached: Set<Vertex>): Boolean =
@@ -2226,19 +2234,6 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             return made.ending(done.copy(profiles = profiles.map { (region, frame) -> frozen(listOf(frame to region)) }))
         }
 
-        /** Refuses a loft whose profiles have not the same number of [holes]: a hole runs the whole way through. */
-        private fun holesMatching(holes: List<Int>) {
-            val other = holes.indexOfFirst { it != holes.first() }
-            if (other < 0) return
-            throw FeatureFailure(
-                Problem(
-                    "profile 1 of the loft has ${holes.first()} holes and profile ${other + 1} has ${holes[other]}, " +
-                        "and a hole runs the whole way through",
-                    remedy = "give each profile the same number of holes",
-                ),
-            )
-        }
-
         /** The regions [definition] turns, the plane they are drawn in, and its axis there: a sketch's, or a frozen outline's. */
         private fun turned(definition: RevolveFeature): Triple<List<Profile>, Frame, Pair<Vec2, Vec2>> {
             val (regions, frame) = regionsIn(definition.profile, "a revolve turns", "turn")
@@ -2282,12 +2277,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 val start = line?.let { points?.get(it.start) }
                 val end = line?.let { points?.get(it.end) }
                 if (start == null || end == null || (end - start).length <= tolerance.linear) {
-                    throw FeatureFailure(
-                        Problem(
-                            "the line it turns about is not a line of ${Names.quoted(run.part, "the sketch", sketch)}",
-                            remedy = "turn it about one of the sketch's lines, or its x or y axis",
-                        ),
-                    )
+                    throw notALine(run.part, sketch)
                 }
                 start to (end - start)
             }
@@ -2942,6 +2932,34 @@ private class Besides(private val around: Map<BodyId, Volume>, private val bodie
 
     override val entries: Set<Map.Entry<BodyId, Body>> get() = ReadEntries(volumes, Volume::laidOut)
 }
+
+/** What [expression], written at [span], comes to, each name in it standing for what [values] gives. */
+private fun value(expression: Expression, span: Span, values: (String) -> Quantity?): Quantity =
+    when (val evaluated = expression.evaluate(values)) {
+        is Evaluated.Value -> evaluated.quantity
+        is Evaluated.Failed -> throw FeatureFailure(Problem(evaluated.reason, source = span))
+    }
+
+/** Refuses a loft whose profiles have not the same number of [holes]: a hole runs the whole way through. */
+private fun holesMatching(holes: List<Int>) {
+    val other = holes.indexOfFirst { it != holes.first() }
+    if (other < 0) return
+    throw FeatureFailure(
+        Problem(
+            "profile 1 of the loft has ${holes.first()} holes and profile ${other + 1} has ${holes[other]}, " +
+                "and a hole runs the whole way through",
+            remedy = "give each profile the same number of holes",
+        ),
+    )
+}
+
+/** Why a volume turned about a line that is none of [sketch]'s is not made. */
+private fun notALine(part: Part, sketch: FeatureId) = FeatureFailure(
+    Problem(
+        "the line it turns about is not a line of ${Names.quoted(part, "the sketch", sketch)}",
+        remedy = "turn it about one of the sketch's lines, or its x or y axis",
+    ),
+)
 
 /**
  * What blend row [definition] makes with no edge left to make: the file's blends it holds as they stand ([held]); nothing

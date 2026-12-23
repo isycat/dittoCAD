@@ -59,7 +59,7 @@ internal fun UiRun.saveAndOpen(): String {
 }
 
 /** [file] opened as the window opens a recent file, and its tab. */
-private fun UiRun.openedFrom(files: PartFiles, file: File): Session {
+internal fun UiRun.openedFrom(files: PartFiles, file: File): Session {
     step("opening ${file.name}") {
         runBlocking { files.perform(FileRequest.OpenAt(file.absolutePath)) }
         files.failure?.let { fail("$name: ${file.name} did not open: $it") }

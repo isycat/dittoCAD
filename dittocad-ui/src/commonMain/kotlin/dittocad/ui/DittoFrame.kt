@@ -58,6 +58,7 @@ import com.isycat.compose.components.DialogAnswer
 import com.isycat.compose.components.PaletteItem
 import com.isycat.compose.components.SlimDialog
 import dittocad.model.document.ElementId
+import dittocad.numbers.withoutFloatNoise
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -283,8 +284,8 @@ internal fun shortcut(workspace: Workspace, event: KeyEvent): Boolean {
     if (!(event.isCtrlPressed || event.isAltPressed || event.isMetaPressed)) return false
     // While a field or anything else has the keyboard, its keys are its own: only the chords no field uses go past it
     // (report 640).
-    val ran = (!workspace.keysOwned || passesFields(event)) && handleKey(workspace, event)
-    return ran || (!workspace.keysOwned && (event.key == Key.Spacebar || event.key == Key.Enter || event.key == Key.NumPadEnter))
+    val ran = (!workspace.keysElsewhere || passesFields(event)) && handleKey(workspace, event)
+    return ran || (!workspace.keysElsewhere && (event.key == Key.Spacebar || event.key == Key.Enter || event.key == Key.NumPadEnter))
 }
 
 /**
@@ -380,7 +381,7 @@ private fun keyDown(workspace: Workspace, event: KeyEvent): Boolean {
     // What has the keyboard keeps every key it did not take but the chords no field uses (regression case 640).
     // Escape still reaches the keymap from what is no text field, as a menu or a button the keyboard was tabbed to.
     val escapes = event.key == Key.Escape && !workspace.typing
-    if (workspace.keysOwned && !passesFields(event) && !escapes) return false
+    if (workspace.keysElsewhere && !passesFields(event) && !escapes) return false
     // A size typed while a sketch tool draws takes the keys it types first; a heads-up question's letters come next.
     return workspace.front?.let { typedSize(it, event) } == true ||
         keysOf(event)?.let { workspace.keysTaken(it, keyName(event.key)) } == true
@@ -548,10 +549,10 @@ private fun partItems(session: Session): List<PaletteItem> {
     }
     val values = session.evaluation.parameters.inScope
     val parameters = part.parameters.map { parameter ->
-        val value = values[parameter.name]?.let { " = $it" }.orEmpty()
+        val value = values[parameter.name]?.let { " = ${it.written(Units.shown)}" }.orEmpty()
         PaletteItem(
             parameter.name,
-            detail = parameter.expression + value,
+            detail = withoutFloatNoise(parameter.expression) + value,
             kind = Language.spoken.parameter(),
             icon = Icons.Outlined.Tune,
             verb = "shows",

@@ -297,12 +297,12 @@ fun NumberField(
     onEntered: () -> Unit = {},
     slider: InBoxSlider? = null,
 ) {
-    val edit = rememberValueEdit(definition, degreeSigned(definition), check, onCommit, takesUnchanged)
+    val edit = rememberValueEdit(definition, definitionShown(definition), check, onCommit, takesUnchanged)
     edit.onEntered = onEntered
     // What is said of the value, and no more of it: a value set anew that says the same composes nothing again.
     val said by remember(edit, definition, check) {
         derivedStateOf {
-            val result = edit.resultOf(definition, degreeSigned(definition), check)
+            val result = edit.resultOf(definition, definitionShown(definition), check)
             (result as? FieldCheck.Valid)?.shown?.let { "= $it" } to (result as? FieldCheck.Invalid)?.reason
         }
     }

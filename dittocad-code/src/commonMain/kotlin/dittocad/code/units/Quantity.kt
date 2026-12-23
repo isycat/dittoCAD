@@ -60,12 +60,12 @@ enum class Unit(val symbol: String, val dimension: Dimension, val exact: Real) {
 /** A value in base units with its dimension. Arithmetic checks dimensions as it goes. */
 data class Quantity(val value: Double, val dimension: Dimension) {
     operator fun plus(other: Quantity): Quantity {
-        require(dimension == other.dimension) { "cannot add $other to $this" }
+        require(dimension == other.dimension) { "cannot add ${other.shown} to $shown" }
         return Quantity(value + other.value, dimension)
     }
 
     operator fun minus(other: Quantity): Quantity {
-        require(dimension == other.dimension) { "cannot subtract $other from $this" }
+        require(dimension == other.dimension) { "cannot subtract ${other.shown} from $shown" }
         return Quantity(value - other.value, dimension)
     }
 
@@ -77,7 +77,7 @@ data class Quantity(val value: Double, val dimension: Dimension) {
 
     /** The value in [unit], which must share this quantity's dimension. */
     fun inUnit(unit: Unit): Double {
-        require(unit.dimension == dimension) { "$this is not measured in ${unit.symbol}" }
+        require(unit.dimension == dimension) { "$shown is not measured in ${unit.symbol}" }
         return value / unit.size
     }
 
@@ -96,6 +96,8 @@ data class Quantity(val value: Double, val dimension: Dimension) {
         Dimension.NONE -> notation.number(value)
         else -> "${notation.number(value)} ($dimension)"
     }
+
+    private val shown: String get() = written(Notation.DEFAULT)
 
     /** The value as typed, back from the double that holds it: see [Notation.TYPED]. */
     override fun toString(): String = written(Notation.TYPED)

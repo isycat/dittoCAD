@@ -2,11 +2,16 @@ package dittocad.ui
 
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.Datum
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
+import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
@@ -28,14 +33,6 @@ class VisibleTextTest {
         val sample = Session(SampleModel.document(), SampleModel.TITLE)
         selectHoleWall(sample)
         Workspace(sample).let { made -> setContent { DittoScreen(made) } }
-        val shown = {
-            waitForIdle()
-            onAllNodes(SemanticsMatcher("any node") { true }, useUnmergedTree = true).fetchSemanticsNodes().flatMap { node ->
-                node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } +
-                    listOfNotNull(node.config.getOrNull(SemanticsProperties.EditableText)?.text) +
-                    node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
-            }
-        }
         val asSnapshot = shown() + annotationsOf(sample).map { it.text }
         sample.view.select(Selection.Feature(FeatureId("F1")))
         val withSizes = shown()
@@ -45,6 +42,40 @@ class VisibleTextTest {
         assertTrue("R 8" in asSnapshot && "20" in asSnapshot, "the wall's radius and height are drawn: $asSnapshot")
         assertTrue("thickness = 20" in withSizes && "70" in withSizes, "the plate's sizes are drawn: $withSizes")
         assertTrue(drawn("40 mm") in withControls, "the block's size control shows its value: $withControls")
+    }
+
+    /**
+     * A document that holds a double's rounding, as files kept before places were written as decimals do, shows none of it
+     * in the inspector, the list or on the model, whatever is selected, and is not changed by being shown.
+     */
+    @Test
+    fun aDocumentHoldingADoublesRoundingShowsNone() = uiTest {
+        val plate = ProfileDefinition.Rectangle("29.999999999999996 mm", "0.1 mm + 40.300000000000004 mm")
+        val (withPlate, extruded) = Part().withParameter("thickness", "19.999999999999996 mm")
+            .adding("plate", ExtrudeFeature(plate, "10.000000000000002 mm"))
+        val (part, point) = withPlate.adding(
+            "point",
+            ConstructionFeature(Datum.Point(listOf("0.30000000000000004 mm", "34.64101615137755 mm", "-7.000000000000001 mm"))),
+        )
+        val session = Session(part, "noise")
+        val kept = session.document
+        setContent { DittoScreen(Workspace(session)) }
+        val seen = listOf(null, extruded, point).flatMap { feature ->
+            feature?.let { session.view.select(Selection.Feature(it)) }
+            shown() + annotationsOf(session).map { it.text }
+        }
+        seen.forEach { assertEquals(emptyList(), floatingPointArtifacts(it), it) }
+        assertTrue(seen.any { "34.641" in it } && seen.none { "34.64101" in it }, "a long value reads to the document's places: $seen")
+        assertEquals(kept, session.document)
+    }
+
+    private fun ComposeUiTest.shown(): List<String> {
+        waitForIdle()
+        return onAllNodes(SemanticsMatcher("any node") { true }, useUnmergedTree = true).fetchSemanticsNodes().flatMap { node ->
+            node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } +
+                listOfNotNull(node.config.getOrNull(SemanticsProperties.EditableText)?.text) +
+                node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+        }
     }
 
     @Test

@@ -10,6 +10,8 @@ import androidx.compose.material.icons.outlined.Rotate90DegreesCcw
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.UnfoldMore
 import dittocad.model.document.BodyId
+import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.Datum
 import dittocad.viewport.VertexKey
 
 /**
@@ -128,12 +130,13 @@ object MoveCommands {
  * never turn.
  */
 internal fun Session.canRotate(): Boolean = view.tool != null ||
-    (!inTool && view.sketch.feature == null && (volumesPicked())) || faceToTurn() != null
+    (!inTool && view.sketch.feature == null && (volumesPicked() || constructionPicked().let { it != null && it.datum !is Datum.Point })) ||
+    faceToTurn() != null
 
 /** Whether one thing with an origin of its own is picked, an element or a volume, and no tool is open. */
 internal fun Session.canSetOrigin(): Boolean = view.tool == null && !inTool && view.sketch.feature == null &&
     view.selection.let { it is Selection.Body || it is Selection.Feature || it is Selection.Element } &&
-    moversOf().singleOrNull().let { it != null && it !is Mover.Part }
+    moversOf().singleOrNull().let { it != null && it !is Mover.Part && !isConstruction(it) }
 
 /** Opens the move tool on what is picked, waiting for the place its origin goes. */
 internal fun Session.openSetOrigin() {
@@ -156,6 +159,10 @@ internal fun Session.volumesPicked(): Boolean = view.selection.picks.each().isEm
     // Each row picked moves, so none is left behind: construction geometry beside a volume is not carried.
     view.selection.rows.all { movableBodies(it).isNotEmpty() }
 
+/** The construction plane, line or point picked alone, where a move can carry it; null for any other pick. */
+private fun Session.constructionPicked(): ConstructionFeature? = (view.selection as? Selection.Feature)
+    ?.takeIf { moversOf(it).isNotEmpty() }?.let { part.featureOrNull(it.id)?.definition as? ConstructionFeature }
+
 /** Whether Move moves what is picked: the move tool's volumes or points ([canMove]), or faces along their normals. */
 internal fun Session.movesPicked(): Boolean = canMove() || movesFaces()
 
@@ -167,10 +174,11 @@ val MOVE_FACE: String get() = Language.spoken.moveFace()
 
 /**
  * Whether the move tool can open on what is picked, or is open: on whole volumes (a volume, an element, a part, rows),
- * never on a face, an edge or a vertex of one, which Move moves as Move face; on two points, point to point.
+ * on a construction plane, line or point alone that no link holds, never on a face, an edge or a vertex of one, which
+ * Move moves as Move face; on two points, point to point.
  */
 internal fun Session.canMove(): Boolean = view.tool != null ||
-    (!inTool && view.sketch.feature == null && (volumesPicked() || twoPointsPicked() != null))
+    (!inTool && view.sketch.feature == null && (volumesPicked() || constructionPicked() != null || twoPointsPicked() != null))
 
 /** The two points picked, for point to point, where the first is on a volume a move can carry. */
 internal fun Session.twoPointsPicked(): Pair<VertexKey, VertexKey>? = (view.selection as? Selection.Vertices)?.vertices
