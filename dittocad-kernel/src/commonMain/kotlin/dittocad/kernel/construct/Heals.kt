@@ -1,6 +1,7 @@
 package dittocad.kernel.construct
 
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.check.closedUp
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
@@ -38,7 +39,7 @@ object Heals {
         // A whole chain comes off as chains do.
         val named = fillets?.takeIf { it.any { face -> Rounds.roundOf(body, face, tolerance)?.chain?.let(it::containsAll) == false } }
         val off = named?.let { outcomeOf { refusingFaults(it.toList(), FAULT) { Rounds.offAlone(body, it, tolerance) } }.orNull() }
-        return off?.let { Outcome.Done(it) } ?: deleted(body, faces, tolerance, rounds)
+        return (off?.let { Outcome.Done(it) } ?: deleted(body, faces, tolerance, rounds)).closedUp(body)
     }
 
     /**

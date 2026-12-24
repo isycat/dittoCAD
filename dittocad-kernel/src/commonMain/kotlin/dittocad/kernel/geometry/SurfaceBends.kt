@@ -7,6 +7,7 @@ import dittocad.kernel.math.LargestOf
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.ValueTest
 import dittocad.kernel.math.Vec3
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -96,19 +97,20 @@ internal class SurfaceBends private constructor(
      * How the surface bends along a direction within m of the nearest of [directions], at its points within [reach] of
      * [p] ([BendAlong]): of its pieces that near, halved while one bends along its axis by more than [wanted], or its
      * normal turns along it by more than that over [PIECE_BEND], each piece's own bounds ([Along]); null where any
-     * has no such bound, as about a point a side closes to, or the surface is read offset.
+     * has no such bound, as about a point a side closes to, or the surface read offset has none any way there.
      */
     fun along(directions: List<Vec3>, p: Vec3, reach: Double, wanted: Double): BendAlong? {
         stillWanted()
-        if (reading.distance != 0.0) return null
         val found = AlongFound(into?.let { directions.map(it::direction) } ?: directions, wanted)
         val q = read(p)
         val walk = BendWalk(reading, pieces)
-        val reachSq = reach * reach
-        pieces.tree.any(q, reach, { false }) { at ->
-            nearestSq(pieces.hulls[at], q) <= reachSq && !walk.alongIn(walk.root(at), q, reach, found)
+        val near = reach + reading.reach
+        pieces.tree.any(q, near, { false }) { at ->
+            nearestSq(pieces.hulls[at], q) <= near * near && !walk.alongIn(walk.root(at), q, reach, found)
         }
-        return found.bend
+        val base = found.bend
+        if (base == null || reading.distance == 0.0) return base
+        return bound(p, reach).takeIf { it.isFinite() }?.let { BendAlong.Offset(base, abs(reading.distance), it) }
     }
 
     /**

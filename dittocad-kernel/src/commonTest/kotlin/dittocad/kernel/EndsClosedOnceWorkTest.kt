@@ -46,7 +46,10 @@ class EndsClosedOnceWorkTest {
         val named = mapOf(FaceName("step.side2") to FaceName("f"), FaceName("step.side3") to FaceName("f.low"))
         val made = step.renamed { named[it] ?: it }
         val once = closings { Heals.closedOver(made, setOf(FaceName("f.low")), Tolerance.DEFAULT) }
-        assertEquals(once, closings { assertSame(made, MadeUpEnds(step, "f", Tolerance.DEFAULT).off(made)) })
+        val (floor, riser) = listOf("step.side2", "step.side3").map { checkNotNull(step.faceNamed(FaceName(it))).edges }
+        val picked = floor.filter(riser::contains)
+        val ends = MadeUpEnds(step, picked, radius = 1.0, "f", Tolerance.DEFAULT)
+        assertEquals(once, closings { assertSame(made, ends.off(made)) })
     }
 
     private companion object {

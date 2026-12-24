@@ -4,16 +4,23 @@ import dittocad.kernel.construct.FaceSlabs
 import dittocad.kernel.construct.SplineCorners
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
+import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.locate
+import kotlin.math.PI
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -40,6 +47,47 @@ class SplineCornersTest {
         val ends = listOf(use.edge.startVertex.position, use.edge.endVertex.position)
         val net = ends.map { listOf(it - way, it + way) }
         return Face(BSplineSurface(1, 1, knots, knots, net), use.forward, listOf(boundary), FaceName(name))
+    }
+
+    private fun bore(seam: Coedge): Face {
+        val frame = Frame(Vec3.Y, -Vec3.Y, Vec3.X)
+        val height = Vec3.Z * length
+        val low = Vertex(Vec3.X + Vec3.Y)
+        val high = Vertex(low.position + height)
+        val bottom = Edge(Circle(frame, 1.0), 0.0, PI / 2, seam.startVertex, low)
+        val top = Edge(Circle(frame.copy(origin = frame.origin + height), 1.0), 0.0, PI / 2, seam.endVertex, high)
+        val loop = Loop(listOf(seam, Coedge(top, true), straight(high, low), Coedge(bottom, false)))
+        return Face(Cylinder(frame, 1.0), false, listOf(loop), FaceName("bore"))
+    }
+
+    @Test
+    fun aFiniteSplineEndKeepsTheWallAllTheWayToTheBore() {
+        val seam = straight(Vertex(Vec3.ZERO), Vertex(Vec3.Z * length))
+        val bound = side(seam.reversed(), Vec3.Y, "flank")
+        val rows = listOf(Vec3.ZERO, Vec3.Y * 0.5, Vec3.Y).map { listOf(it, it + Vec3.Z * length) }
+        val spline = BSplineSurface(2, 1, listOf(0.0, 0.0, 0.0, 1.0, 1.0, 1.0), knots, rows)
+        val flank = Face(spline, true, bound.loops, bound.name)
+        val stock = Body(listOf(flank, bore(seam)))
+        val ends = listOf(seam to -Vec3.X, seam.reversed() to -Vec3.Y).map { (use, way) ->
+            val face = side(use, way, "end${use.forward}")
+            val plane = Plane(Frame(Vec3.ZERO, way, Vec3.Z))
+            Face(plane, use.forward, face.loops, face.name)
+        }
+        val counts = listOf(10, 1000).map { count ->
+            val others = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (10.0 + it * 2), "other$it").faces }
+            val cavity = Body(ends + others)
+            var seen = 0
+            val corners = SplineCorners(wall, precision) { stock.facesOn(it).also { seen++ } }
+            val tool = assertNotNull(corners.joins(listOf(flank), emptySet(), cavity, slabs)).single()
+            checkedProperties(tool)
+            val arc = tool.faces.single { it.surface is Cylinder }.surface as Cylinder
+            assertNear(wall, arc.radius)
+            assertNear(0.0, arc.frame.offAxis(seam.edge.midpoint))
+            assertEquals(Containment.INSIDE, tool.locate(Vec3(-0.3, -0.3, 1.0), precision))
+            assertEquals(Containment.OUTSIDE, tool.locate(Vec3(-0.4, -0.4, 1.0), precision))
+            seen
+        }
+        assertEquals(listOf(2, 2), counts)
     }
 
     private fun sides(at: Vec3): List<Face> {

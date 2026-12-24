@@ -82,6 +82,27 @@ internal fun branchThrough(
     return SurfaceIntersection.Curves(listOf(branch))
 }
 
+/**
+ * The branch where [a] and [b] meet that joins [ends], where the two cross steeply at one of them alone, followed from
+ * that one. One branch runs through a point the two cross at, so where it goes elsewhere none joins the two and the list
+ * is empty. Null where they cross steeply at both or neither, and where the other end settles onto no point of a curve or
+ * the branch is lost on the way, which say nothing of where it goes.
+ */
+internal fun branchFromSteepEnd(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb, ends: Pair<Vec3, Vec3>): List<Curve>? {
+    val meeting = Meeting(a, b)
+    val shallow = ends.toList().singleOrNull { meeting.unitSine(it) < CROSSING }
+    if (shallow == null || meeting.offCurve(shallow) == null) return null
+    var lost = false
+    val joining = branchThrough(a, b, tolerance, region, ends.toList()) { lost = true }
+    return joining?.curves ?: emptyList<Curve>().takeIf { !lost }
+}
+
+/**
+ * How far [p] lies off the curve where the meeting's surfaces meet, or null where no point of it is settled on from
+ * there. A point off one of them by little lies far off the curve where the two cross at a shallow angle.
+ */
+internal fun Meeting.offCurve(p: Vec3): Double? = outcomeOf { nearest(p) }.orNull()?.distanceTo(p)
+
 /** The sine of the angle the unit normals of the meeting's surfaces make at [p]. */
 internal fun Meeting.unitSine(p: Vec3): Double = (first.gradient(p).normalized() cross second.gradient(p).normalized()).length
 
@@ -121,4 +142,42 @@ private fun towardShallowEnd(meeting: Meeting, from: Vec3, to: Vec3, tolerance: 
     return curve.takeIf {
         walked.arrived != null || (((points.last() - to) dot chord) >= 0.0 && it.trace.passes(settled, it.errorBound + tolerance.linear))
     }
+}
+
+/**
+ * The stretch of the branch through [middle], a point where [a] and [b] cross, that runs to both [ends], walked each way
+ * from there no further than past the end: beyond it the two may come to touch, as two tubes side by side do, and a
+ * search of a region that holds such a point covers it in the smallest cells there are. Null where the two do not cross
+ * at every point walked, where the ends do not lie to either side of [middle], and where the walk misses one of them.
+ */
+internal fun branchAcross(a: Surface, b: Surface, tolerance: Tolerance, middle: Vec3, ends: Pair<Vec3, Vec3>): IntersectionCurve? {
+    val meeting = Meeting(a, b)
+    val crossing = { p: Vec3 -> meeting.unitSine(p) >= CROSSING }
+    val seed = meeting.takeIf { listOf(ends.first, middle, ends.second).all(crossing) }?.nearest(middle) ?: return null
+    val past = ends.toList().maxOf { maxOf(a.beyond(it), b.beyond(it)) }
+    val walked = outcomeOf { ends.toList().mapNotNull { passing(meeting, seed, it, past) } }.orNull()?.takeIf { ways ->
+        ways.size == 2 && ((ways[0].points[1] - seed) dot (ways[1].points[1] - seed)) < 0.0 && ways.all { it.points.all(crossing) }
+    }
+    return walked?.let { (before, after) ->
+        val points = before.points.asReversed() + after.points.drop(1)
+        val trace = Trace(points, meeting.tangents(points, false), false, before.bends.asReversed() + after.bends)
+        IntersectionCurve(a, b, trace).takeIf { curve ->
+            ends.toList().all { curve.trace.passes(it, curve.errorBound + tolerance.linear) }
+        }
+    }?.also { TracingWork.followedThrough++ }
+}
+
+/** The walk along [meeting] from [from] the way that heads for [to] until it has passed it, or null where it turns back first. */
+private fun passing(meeting: Meeting, from: Vec3, to: Vec3, past: Double): WalkedOut? {
+    val chord = to - from
+    val tangent = meeting.tangentAt(from, meeting.first.gradient(from) cross meeting.second.gradient(from))
+    val heading = if ((tangent dot chord) >= 0.0) tangent else -tangent
+    var last = from
+    val around = Aabb(from, from).including(to).grown(chord.length)
+    val walked = Marcher(meeting, around, past = past).walkOut(from, heading) { at ->
+        val back = ((at - last) dot chord) < 0.0
+        last = at
+        back || ((at - to) dot chord) >= 0.0
+    }
+    return walked.takeIf { it.points.size > 1 && ((it.points.last() - to) dot chord) >= 0.0 }
 }

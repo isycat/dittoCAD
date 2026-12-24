@@ -102,7 +102,8 @@ internal class ChamferAnalytic(private val ctx: CarriedChamferContext) {
         val freeHigh = ctx.isFree(highVertex)
         val carry = max(size * four, (to - from) * half)
         return ChamferCurveSweep(ctx).sectionTriangle(frame, mid, pA, pB)?.let { poly ->
-            LineSetup(line, frame, poly, from to to, freeLow to freeHigh, carry)
+            val section = ctx.noses.deepened(poly) { way -> Vec2(way dot frame.x, way dot frame.y) }
+            LineSetup(line, frame, section, from to to, freeLow to freeHigh, carry)
         }
     }
 
@@ -113,10 +114,10 @@ internal class ChamferAnalytic(private val ctx: CarriedChamferContext) {
         val wedge = Solids.extrude(Profile.polygon(s.poly), toolFrame, high - low, "${ctx.name}.chamfer", fit).orFail()
         val clipped = ctx.ended(wedge)
         val (made, lumps) = ctx.cut(on, clipped)
-        val mine = lumps.filter(ctx::holdsEdge)
+        val mine = ctx.atEdge(lumps)
         if (mine.isEmpty() && lumps.isNotEmpty()) return null
         val ps = mine.flatMap { it.vertices }.map { (it.position - s.line.origin) dot s.dir }
-        val slack = max(size, ctx.curvedEnds.reach) + max(fit.linear, ctx.body.fit)
+        val slack = maxOf(size, ctx.curvedEnds.reach, ctx.noses.reach) + max(fit.linear, ctx.body.fit)
         val pastLow = s.freeLow && !stopLow && ps.any { it < s.from - slack }
         val pastHigh = s.freeHigh && !stopHigh && ps.any { it > s.to + slack }
         val done = if (mine.size == lumps.size || pastLow || pastHigh) {
@@ -140,8 +141,13 @@ internal class ChamferAnalytic(private val ctx: CarriedChamferContext) {
     private fun meetsNextAt(end: Vertex): Boolean = !ctx.convex && end in ctx.joints && ctx.ask.across(end) != null
 
     /** How far past [end] the wedge reaches where nothing else carries it on: to the walls beside it, or a curved face it ends on. */
-    private fun endReach(end: Vertex): Double =
-        if (ctx.stopsAt(end) || meetsNextAt(end)) 0.0 else max(if (ctx.walls.isEmpty()) 0.0 else size, ctx.curvedEnds.reachAt(end))
+    private fun endReach(end: Vertex): Double = if (ctx.stopsAt(end) ||
+        meetsNextAt(end)
+    ) {
+        0.0
+    } else {
+        max(if (ctx.walls.isEmpty()) 0.0 else size, maxOf(ctx.curvedEnds.reachAt(end), ctx.noses.reachAt(end)))
+    }
 
     private fun trimLineLump(on: Body, cut: CutLumps, s: LineSetup, bounds: Pair<Double, Double>): Body? {
         val (lo, hi) = bounds
@@ -150,7 +156,7 @@ internal class ChamferAnalytic(private val ctx: CarriedChamferContext) {
                 .orFail(),
         )
         val (m2, l2) = ctx.cut(on, trimmed)
-        return if (l2.all(ctx::holdsEdge)) m2 else ctx.isolatedCut(on, cut.tool, cut.mine, cut.all)
+        return if (ctx.allAtEdge(l2)) m2 else ctx.isolatedCut(on, cut.tool, cut.mine, cut.all)
     }
 
     fun applyCircle(on: Body, circle: Circle): Body? {
@@ -165,7 +171,10 @@ internal class ChamferAnalytic(private val ctx: CarriedChamferContext) {
         if (pA == null || pB == null) return null
         val meridianFrame = Frame(origin, radial, axis)
         val valid = pA.distanceTo(pB) > fit.linear && (pA - origin) dot radial > fit.linear && (pB - origin) dot radial > fit.linear
-        return meridianTriangle(meridianFrame, mid, pA, pB)?.takeIf { valid }?.let { applyCircleWithPoly(on, circle, meridianFrame, it) }
+        return meridianTriangle(meridianFrame, mid, pA, pB)?.takeIf { valid }?.let {
+            val poly = ctx.noses.deepened(it) { way -> Vec2(way dot meridianFrame.x, way dot meridianFrame.y) }
+            applyCircleWithPoly(on, circle, meridianFrame, poly)
+        }
     }
 
     private fun applyCircleWithPoly(on: Body, circle: Circle, meridianFrame: Frame, poly: List<Vec2>): Body? {
@@ -187,7 +196,7 @@ internal class ChamferAnalytic(private val ctx: CarriedChamferContext) {
     private fun applyClosedCircle(on: Body, meridianFrame: Frame, poly: List<Vec2>, revAxis: Axis2): Body? =
         Solids.revolve(Profile.polygon(poly), meridianFrame, revAxis, TWO_PI, "${ctx.name}.chamfer", fit).orNull()?.let { tool ->
             val (made, lumps) = ctx.cut(on, ctx.ended(tool))
-            made.takeIf { lumps.any(ctx::holdsEdge) && lumps.all(ctx::holdsEdge) && ctx.leavesNoWall(it) }
+            made.takeIf { lumps.isNotEmpty() && ctx.allAtEdge(lumps) && ctx.leavesNoWall(it) }
         }
 
     private fun buildCircleSetup(circle: Circle, poly: List<Vec2>, revAxis: Axis2): CircleSetup {
@@ -206,10 +215,10 @@ internal class ChamferAnalytic(private val ctx: CarriedChamferContext) {
         val (low, high) = circleArcRange(s, stops, carryConcave)
         val tool = revolveArc(s, low, (high - low).coerceAtMost(TWO_PI))
         val (made, lumps) = ctx.cut(on, tool)
-        val mine = lumps.filter(ctx::holdsEdge)
+        val mine = ctx.atEdge(lumps)
         if (mine.isEmpty() && lumps.isNotEmpty()) return null
         val angles = circleReachAngles(s, mine)
-        val slack = (max(size, ctx.curvedEnds.reach) + max(fit.linear, ctx.body.fit)) / s.circle.radius
+        val slack = (maxOf(size, ctx.curvedEnds.reach, ctx.noses.reach) + max(fit.linear, ctx.body.fit)) / s.circle.radius
         val pastLow = s.freeLow && !stops.first && angles.any { it < s.from - slack }
         val pastHigh = s.freeHigh && !stops.second && angles.any { it > s.to + slack }
         val done = if (mine.size == lumps.size || pastLow || pastHigh) {
@@ -254,7 +263,7 @@ internal class ChamferAnalytic(private val ctx: CarriedChamferContext) {
         val (lo, hi) = bounds
         if (hi - lo >= TWO_PI - fit.angular) return ctx.isolatedCut(on, cut.tool, cut.mine, cut.all)
         val (m2, l2) = ctx.cut(on, revolveArc(s, lo, hi - lo))
-        return if (l2.all(ctx::holdsEdge)) m2 else ctx.isolatedCut(on, cut.tool, cut.mine, cut.all)
+        return if (ctx.allAtEdge(l2)) m2 else ctx.isolatedCut(on, cut.tool, cut.mine, cut.all)
     }
 
     private fun offsetOnStraight(face: Face, mid: Vec3, t: Vec3, into: Vec3, dist: Double): Vec3? = when (val s = face.surface) {

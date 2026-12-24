@@ -5,6 +5,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
+import kotlin.random.Random
 
 /**
  * Boxes in a tree, each node holding the boxes of its two halves, split across the middle of its longest side: the
@@ -82,7 +83,7 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
      * points, tens of thousands to a tree, kept each point twice over and a box round it besides, and the trees of
      * many surfaces in one search filled the memory a test may take.
      */
-    internal val root: Node? = if (boxes.isEmpty()) null else build(boxes, IntArray(boxes.size) { it }, 0, boxes.size)
+    internal val root: Node? = if (boxes.isEmpty()) null else build(boxes, IntArray(boxes.size) { it }, 0, boxes.size, Random(boxes.size))
 
     init {
         BoxTreeWork.boxes += boxes.size
@@ -93,7 +94,7 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
      * longest side, parted in place about their middle one with no sort: a spread of a surface's points, thousands to a
      * tree and a tree to each surface, is built in the time it takes to read them a few times over.
      */
-    private fun build(boxes: List<Aabb>, indices: IntArray, from: Int, to: Int): Node {
+    private fun build(boxes: List<Aabb>, indices: IntArray, from: Int, to: Int, pivots: Random): Node {
         if (to - from <= LEAF_SIZE) {
             val box = leafBox(boxes, indices, from, to)
             val most = ceilings?.let { given -> (from until to).maxOf { given[indices[it]] } } ?: Double.POSITIVE_INFINITY
@@ -130,9 +131,9 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
             else -> 2
         }
         val half = from + (to - from) / 2
-        part(boxes, indices, from to to - 1, half, axis)
+        part(boxes, indices, from to to, axis, pivots)
         val box = Aabb(Vec3(least[0], least[1], least[2]), Vec3(most[0], most[1], most[2]))
-        return Split(box, build(boxes, indices, from, half), build(boxes, indices, half, to))
+        return Split(box, build(boxes, indices, from, half, pivots), build(boxes, indices, half, to, pivots))
     }
 
     /** Twice the middle of box [index] along [axis]. */
@@ -145,14 +146,19 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
     }
 
     /**
-     * Orders [indices] within [span], both ends counted, so that none before place [middle] lies higher along [axis]
+     * Orders [indices] from the start of [span] up to its end, so that none before its middle place lies higher along [axis]
      * than any from it on (Hoare's selection): each pass parts a stretch about one of its boxes and goes on into the
-     * side that holds the middle.
+     * side that holds the middle. The box is drawn from [pivots], the same ones each time a tree is built: at a place
+     * fixed in the stretch it may be the worst there is every pass, as the middle one of the pieces of a face's outline
+     * is, which run out to its far end and back, and the passes then grow as the square of the pieces.
      */
-    private fun part(boxes: List<Aabb>, indices: IntArray, span: Pair<Int, Int>, middle: Int, axis: Int) {
-        var (low, high) = span
+    private fun part(boxes: List<Aabb>, indices: IntArray, span: Pair<Int, Int>, axis: Int, pivots: Random) {
+        val (from, to) = span
+        val middle = from + (to - from) / 2
+        var (low, high) = from to to - 1
         while (low < high) {
-            val pivot = place(boxes, indices[(low + high) ushr 1], axis)
+            BoxTreeWork.parted += high - low + 1
+            val pivot = place(boxes, indices[pivots.nextInt(low, high + 1)], axis)
             var (rising, falling) = low to high
             while (rising <= falling) {
                 while (place(boxes, indices[rising], axis) < pivot) rising++
@@ -663,8 +669,11 @@ private fun leafBox(boxes: List<Aabb>, indices: IntArray, from: Int, to: Int): A
     return Aabb(Vec3(lx, ly, lz), Vec3(hx, hy, hz))
 }
 
-/** The boxes put into box trees as they are built: work, counted and never timed. */
+/** The boxes put into box trees as they are built, and those gone through to part them: work, counted and never timed. */
 internal object BoxTreeWork {
     @Volatile
     var boxes = 0L
+
+    @Volatile
+    var parted = 0L
 }

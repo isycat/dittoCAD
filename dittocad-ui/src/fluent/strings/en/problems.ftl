@@ -596,6 +596,7 @@ problem-the-sketch-bounds-no-region = the sketch bounds no region
 problem-the-sketch-it-lies-in = the sketch it lies in could not be placed
 problem-the-sketch-it-lies-in-2 = the sketch it lies in is not there, or holds it in turn
 problem-the-sketch-point-it-is = the sketch point it is tied to is not there now
+problem-the-slab-would-part = the slab would part the face { $a1 } from one it runs on into smoothly
 problem-the-solid-s-surface-crosses = the solid's surface crosses itself here: { $a1 } and { $a2 } pass through each other along a ring,
 problem-the-solid-s-volume-changes = the solid's volume changes by { $a1 } when it is moved { $a2 }
 problem-the-undercut-flank-of-teeth = the undercut flank of { $a1 } teeth that the root round does not cross is not built yet

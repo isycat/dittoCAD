@@ -662,7 +662,7 @@ internal class Corners(
     private fun meetingAlone(vertex: Vertex, turns: List<Turn>, edges: List<Edge>, faces: List<Face>, blended: List<Edge>): Joint? {
         if (faces.size == CORNER_FACES + 1 && blended.size == 2) {
             val facesOf = { edge: Edge -> turns.filter { it.touches(edge) }.map(Turn::face).distinct() }
-            return SmoothPass(vertex, endingOf(blended[0]), endingOf(blended[1]), edges, facesOf, tolerance, fit).joint(::cornerName)
+            return passingOrClosedUp(vertex, endingOf(blended[0]) to endingOf(blended[1]), edges, facesOf)
         }
         if (faces.size != CORNER_FACES) return null
         val cones = blended.mapNotNull { alone[it] }.filter { it.edge.curve is Line && it.surface is Cone }

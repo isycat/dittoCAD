@@ -1033,6 +1033,8 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemSweepingAlongAClosedPath() },
     "taking off this fillet is not built yet: {}" to
         { s, a -> s.problemTakingOffThisFilletIs(a[0]) },
+    "the slab would part the face {} from one it runs on into smoothly" to
+        { s, a -> s.problemTheSlabWouldPart(a[0]) },
     "the {} {} '{}' is not {}" to
         { s, a -> s.problemTheIsNot(a[0], a[1], a[2], a[3]) },
     "the {} cannot be made at this size: without it, the faces beside it do not meet" to

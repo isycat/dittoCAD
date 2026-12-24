@@ -1,11 +1,13 @@
 package dittocad.kernel.construct
 
 import dittocad.kernel.blend.Blends
+import dittocad.kernel.blend.MadeUpEnds
 import dittocad.kernel.blend.NOT_REACHING
 import dittocad.kernel.boolean.coincident
 import dittocad.kernel.boolean.withSplitEdgesJoined
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.StoppedRounds
+import dittocad.kernel.check.closedUp
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.KERNEL_STOPPED
 import dittocad.kernel.diagnostics.Outcome
@@ -207,7 +209,7 @@ object Rounds {
         radius: Double,
         tolerance: Tolerance = Tolerance.DEFAULT,
         alone: Boolean = false,
-    ): Outcome<Body> = outcomeOf { resized(body, faces, radius, tolerance, if (alone) Reach.OWN else Reach.CHAIN) }
+    ): Outcome<Body> = outcomeOf { resized(body, faces, radius, tolerance, if (alone) Reach.OWN else Reach.CHAIN).closedUp(body) }
 
     /** How much of the chains of the fillets asked a resize takes to the new radius. */
     private enum class Reach { CHAIN, OWN }
@@ -224,7 +226,7 @@ object Rounds {
                 made.orNull() ?: when (reach) {
                     Reach.CHAIN -> inPlaceChain(body, faces, radius, tolerance)
                     Reach.OWN -> resizedApart(body, faces, radius, tolerance)
-                } ?: made.orFail()
+                } ?: grownInPlace(body, faces, radius, tolerance) ?: made.orFail()
             }
 
     private fun resizedDirect(body: Body, faces: Set<FaceName>, radius: Double, tolerance: Tolerance, reach: Reach): Body {
@@ -488,9 +490,7 @@ object RoundPieces {
         val balls = given.flatMapTo(LinkedHashSet()) { it.chain }
             .filter { it !in fillets && it !in faces && named[it]?.edges?.any(ends::contains) == true }
         val off = faces + balls
-        val pieces = given.map { Round(it.face, it.sides, it.arc, it.rails, off) }
-        // A wedge swept along a curved edge takes off no piece the faces round it do not, and is seconds to rule out.
-        RoundRemoval.removed(body, pieces, tolerance, RoundRemoval.Mode.NO_CURVED_WEDGE)
+        RoundRemoval.removed(body, given.map { Round(it.face, it.sides, it.arc, it.rails, off) }, tolerance)
     }
 }
 
@@ -1075,7 +1075,15 @@ private object RoundPutting {
         val name = madeAs(chain.first()) ?: chain.first().face.value
         val before = made.faces.mapTo(LinkedHashSet()) { it.name }
         val radii = picked.entries.flatMap { (round, own) -> own.map { it to sizes.of(round) } }.toMap()
-        val filleted = Blends.filletEach(made, edges.associateWith { radii[it] ?: radius }, name, tolerance).orFail()
+        val each = edges.associateWith { radii[it] ?: radius }
+        // Laid back larger or smaller it can end where nothing it was cut for ends it, as a fillet just made can.
+        val filleted = MadeUpEnds(
+            made,
+            edges,
+            each.values.max(),
+            name,
+            tolerance,
+        ).off(Blends.filletEach(made, each, name, tolerance).orFail())
         val names = PutBackNames(was, whole, into, { onSurface(it).distinct() }, { it in faces || it in joined }) {
             Rounds.withSwept(was, tolerance).associate { it.face to (it.sides.first + it.sides.second) }
         }

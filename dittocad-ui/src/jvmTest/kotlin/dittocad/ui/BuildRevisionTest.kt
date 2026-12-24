@@ -12,7 +12,8 @@ import kotlin.test.assertTrue
 class BuildRevisionTest {
     @Test
     fun theStartPageShowsTheRevisionThisBuildIsMadeFrom() = uiTestV1 {
-        setContent { DittoScreen(Workspace()) }
+        val workspace = Workspace()
+        setContent { DittoScreen(workspace) }
         val shown = onAllNodesWithTag(BUILD_REVISION_TAG).fetchSemanticsNodes().size
         assertEquals(if (BUILD_REVISION.isEmpty()) 0 else 1, shown)
     }

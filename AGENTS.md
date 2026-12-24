@@ -221,9 +221,10 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
   counts anew when none is lost: commit them with the change. Where a rebase brings other kept counts, take theirs
   and run the check again.
 - Before every push to `dev`, `tools/check-submodules.sh` (run by `tools/check.sh`) must pass: each submodule commit `dev` points at must be on its
-  remote (kool's and compose-lib's on their `dittocad` branches), and never behind what `origin/dev` points at.
-  A compose-lib change dittoCAD needs goes on compose-lib's long-lived `dittocad` branch, with a PR to its `main`
-  kept open for upstreaming; dittoCAD never points at a PR's own branch. After a rebase, run
+  remote (kool's on its `dittocad` branch, compose-lib's on `main`), and never behind what `origin/dev` points at.
+  compose-lib is one library every app shares: a change dittoCAD needs goes straight onto its `main` once its tests
+  pass, with no branch of dittoCAD's own and no PR, and dittoCAD points at a commit of `main`. A change of how a shared
+  component looks or behaves is an option the app turns on, off for the others. After a rebase, run
   `git submodule update` before `git add -A`, or the old pointer is staged back.
 - **The backlog lives in dittoSPACE** (project `dittocad`), not in git. A thread that starts, finishes or changes the
   status of work reports it to the coordinator at once, with the commit that did it and a line on what is left; the

@@ -158,38 +158,52 @@ private fun rollsOnto(rolled: RollingBall, p: Vec3, hop: Hop, size: Double, tole
 
 /**
  * The point of [hop]'s valley where a ball of [size] standing on both faces there, its centre that far off them, is
- * also that far from the wall, with that centre; null where there is none within the valley.
+ * also that far from the wall, with that centre; the one nearest the edge where there are more, as on the rim round a
+ * post a corner's round comes near twice; null where there is none within the valley as far as the ball rolls.
  */
 private fun crossingOf(hop: Hop, size: Double): Pair<Vec3, Vec3>? {
     val valley = hop.valley
     val centreOver = { p: Vec3 -> p + hop.left.normalAt(p) * size }
-    val s = rootOn(valley, valley.start, valley.end) { p -> outward(hop.wall, centreOver(p)) - size } ?: return null
-    val foot = valley.curve.point(s)
-    return foot to centreOver(foot)
+    val (from, to) = stretchBeside(valley, hop.edge, size)
+    val feet = rootsOn(valley, from, to) { p -> outward(hop.wall, centreOver(p)) - size }.map { valley.curve.point(it) }
+    return feet.minByOrNull(hop.edge::distanceTo)?.let { it to centreOver(it) }
+}
+
+/** The parameters of [valley] between which a ball of [size] rolled along [edge] can touch it: all of it where it is no longer. */
+private fun stretchBeside(valley: Edge, edge: Edge, size: Double): Pair<Double, Double> {
+    val near = valley.parameterOf(edge.midpoint)
+    val along = stationsAlong(edge).zipWithNext { a, b -> a.distanceTo(b) }.sum()
+    val reach = (along + size) / valley.curve.derivative(near).length
+    if (2 * reach >= valley.end - valley.start) return valley.start to valley.end
+    return if (valley.isClosed) near - reach to near + reach else maxOf(valley.start, near - reach) to minOf(valley.end, near + reach)
 }
 
 /** How far [p] lies outside [face]'s surface, along the face's outward normal. */
 private fun outward(face: Face, p: Vec3): Double = face.surface.signedDistance(p) * (if (face.forward) 1.0 else -1.0)
 
-/** A parameter of [edge] between [low] and [high] where [f] of its point changes sign, by bisection of the first sign change on a sampling; null where none. */
-private fun rootOn(edge: Edge, low: Double, high: Double, f: (Vec3) -> Double): Double? {
+/** The first of [rootsOn]; null where there is none. */
+private fun rootOn(edge: Edge, low: Double, high: Double, f: (Vec3) -> Double): Double? = rootsOn(edge, low, high, f).firstOrNull()
+
+/** The parameters of [edge] between [low] and [high] where [f] of its point changes sign on a sampling, each by bisection, in order. */
+private fun rootsOn(edge: Edge, low: Double, high: Double, f: (Vec3) -> Double): List<Double> {
     val samples = 64
     val ts = (0..samples).map { low + (high - low) * it / samples }
     val values = ts.map { f(edge.curve.point(it)) }
-    val i = (0 until samples).firstOrNull { values[it] == 0.0 || values[it] * values[it + 1] < 0.0 } ?: return null
-    var (a, b) = ts[i] to ts[i + 1]
-    var fa = values[i]
-    repeat(BISECTIONS) {
-        val m = (a + b) / 2
-        val fm = f(edge.curve.point(m))
-        if (fa * fm <= 0.0) {
-            b = m
-        } else {
-            a = m
-            fa = fm
+    return (0 until samples).filter { values[it] == 0.0 || values[it] * values[it + 1] < 0.0 }.map { i ->
+        var (a, b) = ts[i] to ts[i + 1]
+        var fa = values[i]
+        repeat(BISECTIONS) {
+            val m = (a + b) / 2
+            val fm = f(edge.curve.point(m))
+            if (fa * fm <= 0.0) {
+                b = m
+            } else {
+                a = m
+                fa = fm
+            }
         }
+        (a + b) / 2
     }
-    return (a + b) / 2
 }
 
 private const val BISECTIONS = 60

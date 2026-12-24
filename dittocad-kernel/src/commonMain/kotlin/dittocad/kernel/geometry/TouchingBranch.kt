@@ -654,6 +654,10 @@ internal fun branchToward(meeting: Meeting, touch: Touch, toward: Vec3, region: 
         last = p
         passed || (away && p.distanceTo(touch.point) < reach)
     }
+    // A cap that reaches out of the region leaves nothing to walk.
+    if (points.size < 2) {
+        fail(FailureKind.UNSUPPORTED_GEOMETRY, "two surfaces that touch at a point meet nowhere else near it", listOf(touch.point))
+    }
     val tail = IntersectionCurve(meeting.first, meeting.second, Trace(points, meeting.tangents(points, false), false, bends))
     return TouchingBranch(meeting.first, meeting.second, start, tail, null)
 }

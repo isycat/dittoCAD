@@ -1,0 +1,286 @@
+package dittocad.kernel.construct
+
+import dittocad.kernel.blend.along
+import dittocad.kernel.blend.meetingCurve
+import dittocad.kernel.blend.meetingOf
+import dittocad.kernel.blend.segment
+import dittocad.kernel.boolean.runOnReach
+import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.diagnostics.tried
+import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.gradient
+import dittocad.kernel.geometry.runOnPastBorders
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Coedge
+import dittocad.kernel.topology.Containment
+import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.locate
+import dittocad.kernel.topology.meeting
+import kotlin.math.abs
+
+/**
+ * [body] with each of its fillets [faces] made larger, to [radius], where it lies ([GrownRound]); null where one is not a
+ * straight fillet in an inside corner, or is not made so.
+ */
+fun Rounds.grownInPlace(body: Body, faces: Set<FaceName>, radius: Double, tolerance: Tolerance = Tolerance.DEFAULT): Body? =
+    faces.fold<FaceName, Body?>(body) { made, face -> made?.let { GrownRound.of(it, face, radius, tolerance) } }
+
+/**
+ * A straight fillet in an inside corner made larger where it lies: its face drawn to the new radius, and every face it
+ * ends on run on out to it. On each wall the new end follows the wall's own edges from the old one, past however many
+ * narrow faces stand there, to where the new fillet touches the wall: what the walls lose the end faces gain.
+ */
+internal class GrownRound private constructor(
+    private val body: Body,
+    private val old: Face,
+    private val walls: List<Face>,
+    private val now: Cylinder,
+    private val tolerance: Tolerance,
+) {
+    private val was = old.surface as Cylinder
+    private val met = tolerance.meeting(body)
+
+    /** Each edge the new fillet's rail parts, in its two pieces, in its own direction. */
+    private val parted = LinkedHashMap<Edge, List<Edge>>()
+
+    /** The edges each face gains, or loses where it has them already. */
+    private val changed = LinkedHashMap<Face, MutableList<Edge>>()
+
+    private fun change(face: Face, edge: Edge) {
+        changed.getOrPut(face) { mutableListOf() } += edge
+    }
+
+    /** The edge on [a] and [b] between [from] and [to]; null where there is none. */
+    private fun joined(a: Surface, b: Surface, from: Vertex, to: Vertex): Edge? = tried {
+        meetingCurve(a, b, from, to, tolerance)?.let { along(it, from, to, (from.position + to.position) / 2.0) }
+    }
+
+    /**
+     * The corner on [wall] of the new fillet's end on [cap], the way there from the old one's corner [from] given to the
+     * cap and taken from the wall: along the wall's own edges where they keep to the cap's surface, else across the wall
+     * where that surface cuts it. Null where it does neither.
+     */
+    private fun cornerOn(wall: Face, rail: Edge, from: Vertex, cap: Face): Vertex? {
+        val (way, to) = alongEdges(wall, rail, from, cap) ?: across(wall, from, cap) ?: return null
+        way.forEach { edge ->
+            change(wall, edge)
+            change(cap, edge)
+        }
+        return to
+    }
+
+    private fun across(wall: Face, from: Vertex, cap: Face): Pair<List<Edge>, Vertex>? {
+        val axis = now.frame.z
+        val touching = footOn(wall, now)
+        val to = Vertex(on(cap.surface, Line(touching + axis * ((from.position - touching) dot axis), axis)) ?: return null)
+        val side = joined(wall.surface, cap.surface, from, to) ?: return null
+        val within = listOf(side.midpoint, to.position).all { wall.locate(it, tolerance) == Containment.INSIDE }
+        return (listOf(side) to to).takeIf { within }
+    }
+
+    /** The edges of [wall] from [from], away from its rail [rail], to where the new fillet touches it; null where they leave [cap] first. */
+    private fun alongEdges(wall: Face, rail: Edge, from: Vertex, cap: Face): Pair<List<Edge>, Vertex>? {
+        val edges = wall.loops.single { loop -> loop.coedges.any { it.edge === rail } }.coedges.map { it.edge }
+        val turned = edges.indexOf(rail).let { edges.drop(it + 1) + edges.take(it) }
+        val way = if (turned.first().let { it.startVertex === from || it.endVertex === from }) turned else turned.asReversed()
+        val touching = footOn(wall, now)
+        val toward = (touching - footOn(wall, was)).normalized()
+        val beyond = { p: Vec3 -> (p - touching) dot toward }
+        val whole = way.takeWhile { edge -> maxOf(beyond(edge.startVertex.position), beyond(edge.endVertex.position)) < 0.0 }
+        val last = way.getOrNull(whole.size)?.takeIf { it !in parted } ?: return null
+        val pieces = partedAt(last, beyond)
+        val passing = whole + pieces.minBy { beyond(it.midpoint) }
+        val held = passing.all { edge ->
+            val along = listOf(edge.startVertex.position, edge.midpoint, edge.endVertex.position)
+            along.all { abs(cap.surface.signedDistance(it)) <= met.linear }
+        }
+        if (!held) return null
+        parted[last] = pieces
+        return passing to pieces.first().endVertex
+    }
+
+    /** [edge] in two pieces, parted where [beyond] is nothing. */
+    private fun partedAt(edge: Edge, beyond: (Vec3) -> Double): List<Edge> {
+        val rising = beyond(edge.endVertex.position) > beyond(edge.startVertex.position)
+        var (near, far) = if (rising) edge.start to edge.end else edge.end to edge.start
+        var middle = (near + far) / 2
+        while (middle != near && middle != far) {
+            if (beyond(edge.curve.point(middle)) < 0.0) near = middle else far = middle
+            middle = (near + far) / 2
+        }
+        val at = Vertex(edge.curve.point(near))
+        return listOf(Edge(edge.curve, edge.start, near, edge.startVertex, at), Edge(edge.curve, near, edge.end, at, edge.endVertex))
+    }
+
+    /**
+     * The edge the end faces [a] and [b] meet in, run on from the old fillet's corner [at] to the new one: straight the
+     * way it comes to the corner where both run on so, as two that meet smoothly there do, else where they cross.
+     */
+    private fun between(a: Face, b: Face, at: Vertex): Pair<Edge, Vertex>? {
+        val edge = body.edgesEnding(at).singleOrNull { edge -> body.facesOn(edge).let { a in it && b in it } } ?: return null
+        val way = if (edge.startVertex === at) -edge.curve.derivative(edge.start) else edge.curve.derivative(edge.end)
+        val straight = on(now, Line(at.position, way.normalized()))?.takeIf { end ->
+            listOf(end, (at.position + end) / 2.0).all { p -> listOf(a, b).all { abs(it.surface.signedDistance(p)) <= tolerance.linear } }
+        }
+        if (straight != null) return Vertex(straight).let { segment(at, it) to it }
+        val end = Vertex(meetingOf(listOf(a.surface, b.surface, now), at.position, tolerance) ?: return null)
+        return joined(a.surface, b.surface, at, end)?.let { it to end }
+    }
+
+    /** Where [line] meets [surface] near its origin; null where it comes to none. */
+    private fun on(surface: Surface, line: Line): Vec3? {
+        val square = Frame.fromZ(line.origin, line.direction)
+        return meetingOf(listOf(surface) + listOf(square.x, square.y).map { Plane(Frame.fromZ(line.origin, it)) }, line.origin, tolerance)
+    }
+
+    /** The new fillet's edges at the end whose old ones are [rims], from the first wall to the second, with its corners there. */
+    private fun end(rims: List<Coedge>, rails: List<Edge>): Pair<List<Edge>, List<Vertex>>? {
+        val caps = rims.map { rim -> body.facesOn(rim.edge).singleOrNull { it !== old } ?: return null }
+        val first = cornerOn(walls[0], rails[0], rims.first().startVertex, caps.first()) ?: return null
+        val last = cornerOn(walls[1], rails[1], rims.last().endVertex, caps.last()) ?: return null
+        val inner = (1 until rims.size).map { i ->
+            val (side, corner) = between(caps[i - 1], caps[i], rims[i].startVertex) ?: return null
+            change(caps[i - 1], side)
+            change(caps[i], side)
+            corner
+        }
+        val corners = listOf(first) + inner + last
+        val fresh = caps.mapIndexed { i, cap ->
+            val edge = joined(cap.surface, now, corners[i], corners[i + 1]) ?: return null
+            change(cap, rims[i].edge)
+            change(cap, edge)
+            edge
+        }
+        return fresh to corners
+    }
+
+    private fun made(): Body? {
+        val loop = old.loops.singleOrNull()?.coedges ?: return null
+        val uses = walls.map { wall -> loop.singleOrNull { wall in body.facesOn(it.edge) } ?: return null }
+        val turned = loop.indexOf(uses[0]).let { loop.drop(it + 1) + loop.take(it) }
+        val second = turned.indexOf(uses[1])
+        val ends = listOf(turned.take(second), turned.drop(second + 1).asReversed().map { it.reversed() })
+        return if (ends.any { it.isEmpty() }) null else grown(uses, ends)
+    }
+
+    /** The body with the fillet between its old rails [uses], and the rims of its [ends] from the first to the second, made anew. */
+    private fun grown(uses: List<Coedge>, ends: List<List<Coedge>>): Body? {
+        val rails = uses.map { it.edge }
+        val (a, b) = ends.map { end(it, rails) ?: return null }
+        val wide = listOf(segment(a.second.first(), b.second.first()), segment(a.second.last(), b.second.last()))
+        walls.forEachIndexed { i, wall ->
+            change(wall, rails[i])
+            change(wall, wide[i])
+        }
+        val round = chained(a.first + wide[1] + b.first + wide[0]) ?: return null
+        val alike = round.first { it.edge === wide[0] }.runsWith(uses[0])
+        val made = Face(now, old.forward, listOf(Loop(if (alike) round else round.turnedBack())), old.name, old.origins)
+        val faces = body.faces.mapNotNull { face -> if (face === old) made else drawn(face) }
+        return if (faces.size < body.faces.size) null else Body(faces).takeIf { BodyCheck.soundSince(it, listOf(body), met) }
+    }
+
+    private fun List<Coedge>.turnedBack(): List<Coedge> = asReversed().map(Coedge::reversed)
+
+    private fun Coedge.runsWith(other: Coedge): Boolean =
+        ((endVertex.position - startVertex.position) dot (other.endVertex.position - other.startVertex.position)) > 0.0
+
+    /** [face] with the edges it gains and without those it loses; null where they close no outline. */
+    private fun drawn(face: Face): Face? {
+        val gains = changed[face].orEmpty()
+        if (gains.isEmpty() && face.edges.none { it in parted }) return face
+        val loops = face.loops.map { loop ->
+            loop.coedges.flatMap { use ->
+                val pieces = parted[use.edge]?.map { Coedge(it, use.forward) } ?: listOf(use)
+                if (use.forward) pieces else pieces.asReversed()
+            }
+        }
+        val (cut, whole) = loops.partition { loop -> loop.any { it.edge in gains } }
+        val outline = if (cut.isEmpty()) emptyList() else listOf(outlineOf(cut.flatten(), gains) ?: return null)
+        return Face(face.surface, face.forward, (whole + outline).map(::Loop), face.name, face.origins)
+    }
+
+    /** The outline of [had] with those of [gains] it has not, and without those it has, the way round it ran. */
+    private fun outlineOf(had: List<Coedge>, gains: List<Edge>): List<Coedge>? {
+        val kept = had.filter { it.edge !in gains }
+        val seed = kept.firstOrNull() ?: return null
+        val round = chained(kept.map { it.edge } + gains.filter { edge -> had.none { it.edge === edge } }) ?: return null
+        return if (round.first { it.edge === seed.edge }.forward == seed.forward) round else round.turnedBack()
+    }
+
+    /** [edges] in turn as one closed round; null where they are none. */
+    private fun chained(edges: List<Edge>): List<Coedge>? {
+        val left = edges.toMutableList()
+        val round = mutableListOf(Coedge(left.removeAt(0), true))
+        while (left.isNotEmpty()) {
+            val at = round.last().endVertex
+            val next = left.singleOrNull { it.startVertex === at || it.endVertex === at } ?: return null
+            left.remove(next)
+            round += Coedge(next, next.startVertex === at)
+        }
+        return round.takeIf { it.last().endVertex === it.first().startVertex }
+    }
+
+    companion object {
+        /** [body] with its fillet [face] at the larger [radius]; null where it is no straight one in an inside corner, or not made so. */
+        fun of(body: Body, face: FaceName, radius: Double, tolerance: Tolerance): Body? {
+            val round = Rounds.roundOf(body, face, tolerance) ?: return null
+            val old = body.faceCalled(face) ?: return null
+            val was = old.surface as? Cylinder ?: return null
+            val walls = round.sides.toList().map { side -> body.faceCalled(side.singleOrNull() ?: return null) ?: return null }
+            if (round.arc.convex || radius <= round.radius || !walls.all { it.runsAlong(was.frame.z, tolerance) }) return null
+            val now = rolled(was, walls, radius, tolerance) ?: return null
+            val ready = body.endsRunOn(old, walls, body.runOnReach(radius - round.radius), tolerance)
+            return GrownRound(ready, old, walls, now, tolerance).made()
+        }
+
+        /** Whether this face is straight along [axis]: a plane or a cylinder that runs that way. */
+        private fun Face.runsAlong(axis: Vec3, tolerance: Tolerance): Boolean = when (val on = surface) {
+            is Plane -> abs(on.frame.z dot axis) <= tolerance.angular
+            is Cylinder -> (on.frame.z cross axis).length <= tolerance.angular
+            else -> false
+        }
+
+        /** Where the fillet [round] touches [wall], on its axis's own cross-section. */
+        private fun footOn(wall: Face, round: Cylinder): Vec3 =
+            round.frame.origin.let { it - wall.surface.gradient(it) * wall.surface.signedDistance(it) }
+
+        /** The fillet [was] between [walls] at [radius], its centre line where the walls set off by that much meet. */
+        private fun rolled(was: Cylinder, walls: List<Face>, radius: Double, tolerance: Tolerance): Cylinder? {
+            val centre = was.frame.origin
+            val offset = walls.map { wall ->
+                val out = if (wall.surface.signedDistance(centre) < 0.0) -radius else radius
+                when (val on = wall.surface) {
+                    is Plane -> Plane(Frame(on.frame.origin + on.frame.z * out, on.frame.x, on.frame.y))
+                    is Cylinder -> if (on.radius + out > 0.0) Cylinder(on.frame, on.radius + out) else return null
+                    else -> return null
+                }
+            }
+            val square = Plane(Frame.fromZ(centre, was.frame.z))
+            return meetingOf(offset + square, centre, tolerance)?.let { Cylinder(Frame(it, was.frame.x, was.frame.y), radius) }
+        }
+
+        /** This body with the B-spline faces [old] ends on, those beside it but its [walls], run on past their borders by [reach]. */
+        private fun Body.endsRunOn(old: Face, walls: List<Face>, reach: Double, tolerance: Tolerance): Body {
+            val ends = old.edges.flatMapTo(LinkedHashSet()) { facesOn(it) } - old - walls.toSet()
+            return Body(
+                faces.map { face ->
+                    val surface = face.surface as? BSplineSurface
+                    if (surface == null || face !in ends) face else face.on(surface.runOnPastBorders(reach, tolerance))
+                },
+            )
+        }
+
+        private fun Face.on(surface: Surface): Face = Face(surface, forward, loops, name, origins)
+    }
+}

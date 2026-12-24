@@ -98,7 +98,14 @@ internal class DraftMove(
         }
     }
 
-    private data class NeutralCurve(val curve: Curve, val sFrom: Double, val sTo: Double, val closed: Boolean)
+    /** The curve a face is drafted about, from [sFrom] to [sTo], and where between them it passes [corners] of the face. */
+    private data class NeutralCurve(
+        val curve: Curve,
+        val sFrom: Double,
+        val sTo: Double,
+        val closed: Boolean,
+        val corners: List<Double> = emptyList(),
+    )
 
     /**
      * Exact developable ruled constant-draft surface through the neutral curve where [face] crosses [neutral]:
@@ -115,25 +122,21 @@ internal class DraftMove(
     }
 
     private fun neutralCurveOf(face: Face, within: Vec3): NeutralCurve? {
-        val neutralEdge = face.edges.firstOrNull { edge ->
-            abs(above(edge.startVertex.position)) <= tolerance.linear &&
-                abs(above(edge.midpoint)) <= tolerance.linear &&
-                abs(above(edge.endVertex.position)) <= tolerance.linear
+        val along = face.edges.filter { edge ->
+            listOf(edge.startVertex.position, edge.midpoint, edge.endVertex.position).all { abs(above(it)) <= tolerance.linear }
         }
-        val nc = if (neutralEdge != null) {
-            NeutralCurve(
-                neutralEdge.curve,
-                min(neutralEdge.start, neutralEdge.end),
-                max(neutralEdge.start, neutralEdge.end),
-                neutralEdge.isClosed,
-            )
-        } else {
-            intersectNeutralCurve(face, within)
-        }
+        // A cut into the face can part its neutral edge: the pieces lie on the one curve, and the face drafts about all of it.
+        // One piece of a line or a circle gives the whole of it.
+        val fitted = along.size > 1 && along.none { it.curve is Line || it.curve is Circle }
+        val parted = if (fitted) intersectNeutralCurve(face, within, along)?.let { throughCorners(it, along) } else null
+        val nc = parted
+            ?: along.firstOrNull()?.let { NeutralCurve(it.curve, min(it.start, it.end), max(it.start, it.end), it.isClosed) }
+            ?: intersectNeutralCurve(face, within, face.edges)
         return nc?.takeIf { it.sTo - it.sFrom > tolerance.linear }
     }
 
-    private fun intersectNeutralCurve(face: Face, within: Vec3): NeutralCurve? {
+    /** The curve [face]'s surface crosses the neutral plane in, as far as [edges] of the face reach along it. */
+    private fun intersectNeutralCurve(face: Face, within: Vec3, edges: List<Edge>): NeutralCurve? {
         val box = face.bounds.grown(face.bounds.size.length)
         val meeting = intersect(face.surface, Plane(neutral), tolerance, box) as? SurfaceIntersection.Curves ?: return null
         val projected = within - pull * above(within)
@@ -142,10 +145,27 @@ internal class DraftMove(
         return if (period != null) {
             NeutralCurve(curve, 0.0, period, closed = true)
         } else {
-            val ps = face.edges.flatMap { listOf(it.startVertex.position, it.midpoint) }
+            val ps = edges.flatMap { listOf(it.startVertex.position, it.midpoint, it.endVertex.position) }
                 .map { p -> curve.parameter(p - pull * above(p)) }
             NeutralCurve(curve, ps.min(), ps.max(), closed = false)
         }
+    }
+
+    /** [nc] led through the ends of [edges], which the file writes a little off it: the drafted face then meets the others there. */
+    private fun throughCorners(nc: NeutralCurve, edges: List<Edge>): NeutralCurve? {
+        if (nc.closed) return null
+        val ends = edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinct().map { it.position }
+        val passed = ends.map { nc.curve.parameter(it) to it }.sortedBy { it.first }
+        if (passed.zipWithNext().any { (a, b) -> b.first - a.first <= tolerance.linear }) return null
+        val offs = passed.map { (s, at) -> at - nc.curve.point(s) }
+        fun stretch(s: Double) = passed.indexOfLast { it.first <= s }.coerceIn(0, passed.size - 2)
+        fun turn(i: Int) = (offs[i + 1] - offs[i]) / (passed[i + 1].first - passed[i].first)
+        val point = { s: Double -> stretch(s).let { i -> nc.curve.point(s) + offs[i] + turn(i) * (s - passed[i].first) } }
+        val derivative = { s: Double -> nc.curve.derivative(s) + turn(stretch(s)) }
+        val corners = passed.drop(1).dropLast(1).map { it.first }
+        val (from, to) = passed.first().first to passed.last().first
+        val led = hermitesThrough(listOf(point to derivative), from, to, tolerance.linear * HALF, corners).single()
+        return NeutralCurve(led, from, to, closed = false, corners)
     }
 
     private fun neutralOutwardDir(face: Face, curve: Curve, sMid: Double, within: Vec3): Vec3? {
@@ -185,7 +205,7 @@ internal class DraftMove(
         val sPad = if (nc.closed) 0.0 else span * HALF
         val low = nc.sFrom - sPad
         val high = nc.sTo + sPad
-        val breaks = if (nc.closed) emptyList() else listOf(nc.sFrom, nc.sTo).filter { it > low && it < high }
+        val breaks = if (nc.closed) emptyList() else (listOf(nc.sFrom) + nc.corners + nc.sTo).filter { it > low && it < high }
         val (c0, c1) = hermitesThrough(
             listOf(
                 { s: Double -> pointAt(s, h0) } to { s: Double -> derivAt(s, h0) },
@@ -193,7 +213,8 @@ internal class DraftMove(
             ),
             low,
             high,
-            tolerance.linear,
+            // A curve led through corners is a fit itself, and the two together stray no further than the tolerance.
+            if (nc.corners.isEmpty()) tolerance.linear else tolerance.linear * HALF,
             breaks,
         )
         val net = c0.points.zip(c1.points) { a, b -> listOf(a, b) }

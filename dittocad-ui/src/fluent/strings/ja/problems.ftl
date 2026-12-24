@@ -596,6 +596,7 @@ problem-the-sketch-bounds-no-region = スケッチは領域を囲んでいませ
 problem-the-sketch-it-lies-in = それがあるスケッチを配置できませんでした
 problem-the-sketch-it-lies-in-2 = それがあるスケッチが存在しないか、逆にそれを保持しています
 problem-the-sketch-point-it-is = 結び付けられていたスケッチの点が、もう存在しません
+problem-the-slab-would-part = スラブが、面{ $a1 }を、なめらかに続く隣の面から切り離してしまいます
 problem-the-solid-s-surface-crosses = ソリッドの表面がここで自己交差しています：{ $a1 }と{ $a2 }が輪に沿って互いに貫通しており、
 problem-the-solid-s-volume-changes = { $a2 }移動すると、ソリッドの体積が{ $a1 }変化します
 problem-the-undercut-flank-of-teeth = 歯底の丸めが横切らない、{ $a1 }個の歯のアンダーカットした歯面は、まだ実装されていません

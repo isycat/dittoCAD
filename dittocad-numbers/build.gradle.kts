@@ -15,6 +15,12 @@ kotlin {
         d8()
     }
 
+    // dittoTRACE's kernel runs without a virtual machine on every desktop.
+    linuxX64()
+    linuxArm64()
+    mingwX64()
+    macosArm64()
+
     sourceSets {
         commonTest.dependencies {
             implementation(kotlin("test"))

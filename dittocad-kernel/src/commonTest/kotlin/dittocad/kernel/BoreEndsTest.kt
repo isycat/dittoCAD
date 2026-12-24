@@ -38,6 +38,47 @@ class BoreEndsTest {
     }
 
     @Test
+    fun aStepAcrossTheMouthLeavesTheRingAtTheBlindEnd() {
+        val stock = box(6.0, 6.0, 6.0)
+        val ledge = box(3.0, 6.0, 2.0, Vec3(0.0, 0.0, 6.0), "ledge")
+        val frame = Frame(Vec3(3.0, 3.0, 2.0), Vec3.X, Vec3.Y)
+        val drill = Solids.extrude(Profile.circle(1.0), frame, 7.0, "drill").orThrow()
+        val part = Booleans.subtract(Booleans.union(stock, ledge).orThrow(), drill).orThrow()
+        val face = part.faces.single { it.surface is Cylinder }
+        val cylinder = face.surface as Cylinder
+        val low = 2.0 - cylinder.frame.origin.z
+        val span = low..(low + 6.0)
+        val ends = BoreEnds(emptySet(), fit, part::facesOn)
+        val wall = assertNotNull(ends.recessed(face, cylinder, span, t))
+        assertNear(1.5, wall.bounds.minZ)
+        assertNear(PI * (1.5 * 1.5 - 1.0) * 6.5, checkedProperties(wall).volume)
+        assertEquals(Containment.OUTSIDE, wall.locate(Vec3(3.0, 3.0, 1.75), fit))
+    }
+
+    @Test
+    fun aHalfBoreMeetsBothFloorsWithoutClosingItsOpenSide() {
+        val stock = box(6.0, 6.0, 6.0)
+        val frame = Frame(Vec3(0.0, 3.0, 2.0), -Vec3.X, -Vec3.Y)
+        val drill = Solids.extrude(Profile.circle(2.0), frame, 2.0, "drill").orThrow()
+        val part = Booleans.subtract(stock, drill).orThrow()
+        val face = part.faces.single { it.surface is Cylinder }
+        val cylinder = face.surface as Cylinder
+        val counts = listOf(10, 1000).map { count ->
+            val group = among(part, count)
+            var seen = 0
+            val ends = BoreEnds(emptySet(), fit) { edge -> group.facesOn(edge).also { seen++ } }
+            val wall = assertNotNull(ends.recessed(face, cylinder, 0.0..2.0, t))
+            assertNear(1.5, wall.bounds.minZ)
+            assertNear(4.5, wall.bounds.maxZ)
+            assertNear(PI * (2.5 * 2.5 - 2.0 * 2.0) * 1.5, checkedProperties(wall).volume)
+            assertEquals(Containment.INSIDE, wall.locate(Vec3(2.25, 3.0, 1.75), fit))
+            assertEquals(Containment.OUTSIDE, wall.locate(Vec3(-2.25, 3.0, 3.0), fit))
+            seen
+        }
+        assertEquals(listOf(2, 2), counts)
+    }
+
+    @Test
     fun twoDrillPointsMeetTheirShaftAtTheOffsetCircles() {
         val slope = 1.5
         val tip = 0.1

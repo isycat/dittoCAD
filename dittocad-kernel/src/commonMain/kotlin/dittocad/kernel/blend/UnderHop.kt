@@ -287,7 +287,7 @@ private class HopCut(private val body: Body, hops: List<Hop>, private val size: 
  * Where [edge]'s curve, followed on from its end [at] either way by up to [reach], crosses [surface]: the root nearest
  * that end, by bisection of a sign change; null where it crosses nowhere so near.
  */
-private fun crossingOn(edge: Edge, at: Vertex, surface: Surface, reach: Double): Vec3? {
+internal fun crossingOn(edge: Edge, at: Vertex, surface: Surface, reach: Double): Vec3? {
     val t = edge.curve.parameter(at.position)
     val span = reach / maxOf(edge.curve.derivative(t).length, Double.MIN_VALUE)
     val f = { u: Double -> surface.signedDistance(edge.curve.point(u)) }
@@ -311,7 +311,7 @@ private const val CROSSING_STEPS = 32
 private const val CROSSING_BISECTIONS = 60
 
 /** [edge] with its end at [from] moved to [to], along its own curve. */
-private fun extendedTo(edge: Edge, from: Vertex, to: Vertex): Edge {
+internal fun extendedTo(edge: Edge, from: Vertex, to: Vertex): Edge {
     val at = edge.curve.parameter(to.position)
     return if (edge.endVertex ===
         from
@@ -339,7 +339,7 @@ private fun spliced(loop: List<Coedge>, old: List<Coedge>, new: List<Coedge>): L
 }
 
 /** The curve [a] and [b] meet along nearest both [from] and [to]: the line through both where both are planes. */
-private fun meetingCurve(a: Surface, b: Surface, from: Vertex, to: Vertex, tolerance: Tolerance): Curve? {
+internal fun meetingCurve(a: Surface, b: Surface, from: Vertex, to: Vertex, tolerance: Tolerance): Curve? {
     if (a is Plane && b is Plane) return segment(from, to).curve
     val reach = from.position.distanceTo(to.position) + tolerance.linear * REACH
     val region = Aabb(from.position, from.position).including(to.position).grown(reach)

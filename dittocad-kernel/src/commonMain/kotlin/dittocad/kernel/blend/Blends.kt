@@ -3,6 +3,7 @@ package dittocad.kernel.blend
 import dittocad.kernel.boolean.disambiguated
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.Finding
+import dittocad.kernel.check.closedUp
 import dittocad.kernel.construct.FullRounds
 import dittocad.kernel.construct.Heals
 import dittocad.kernel.construct.InterruptedRim
@@ -101,7 +102,7 @@ object Blends {
         carriedChamfer(body, picked, section, name, tolerance, flatly = made == null)
             ?.takeIf { made == null || it.faces.size < made.faces.size }
             ?: direct.orFail()
-    }
+    }.closedUp(body)
 
     /** [chamfer] of every one of [edges], for a construction that needs them all: one with no corner to cut is refused. */
     internal fun chamferAll(body: Body, edges: List<Edge>, distance: Double, name: String, tolerance: Tolerance): Outcome<Body> =
@@ -272,9 +273,9 @@ object Blends {
     ): Outcome<Body> = outcomeOf {
         if (radius == 0.0) return@outcomeOf body
         val chained = filletEdges(body, edges, radius, chain, tolerance)
-        MadeUpEnds(body, name, tolerance).off(
+        MadeUpEnds(body, chained, radius, name, tolerance).off(
             filletJoined(body, chained, radius, name, tolerance) ?: filletAsCut(body, chained, radius, name, tolerance).orFail(),
-        )
+        ).closedUp(body)
     }
 
     /** This fillet with the pieces a file split an edge into joined ([withPiecesJoined]); null where there are none, or it is not made so. */
@@ -444,7 +445,7 @@ object Blends {
      */
     fun filletEach(body: Body, radii: Map<Edge, Double>, name: String, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> {
         val sizes = radii.values.distinct()
-        if (sizes.size == 1) return fillet(body, radii.keys.toList(), sizes.single(), name, tolerance)
+        if (sizes.size == 1) return fillet(body, radii.keys.toList(), sizes.single(), name, tolerance).closedUp(body)
         return outcomeOf {
             if (sizes.any { it <= 0.0 }) {
                 fail(FailureKind.INVALID_INPUT, "a fillet of no radius removes nothing", remedy = "use positive radii")
@@ -454,7 +455,7 @@ object Blends {
                 return@outcomeOf onwards(met) { on, left -> BlendBuild(on, left, sectionOf, name, tolerance).result() }
             }
             BlendBuild(body, radii.keys.toList(), { Section.Round(radii.getValue(it)) }, name, tolerance).result()
-        }
+        }.closedUp(body)
     }
 
     /**
@@ -539,7 +540,7 @@ object Blends {
             )
         }
         BlendBuild(body, edges, { Section.Round(from, to) }, name, tolerance).result()
-    }
+    }.closedUp(body)
 
     /**
      * The blend swept along its edges, their ends moved to make room for it; where that cannot be made, as a blend that
@@ -833,7 +834,12 @@ object Blends {
     private fun Body.rolledOff(edges: List<Edge>, section: Section, reached: List<Vec3>, name: String, tolerance: Tolerance): Body? {
         val round = section as? Section.Round ?: return null
         val hops = hopsOf(edges, round.radius, reached, name, tolerance).ifEmpty { return null }
-        return outcomeOf {
+        val back = outcomeOf {
+            underHopAndBack(this@rolledOff, hops, round.radius, tolerance)?.let { under ->
+                BlendBuild(under.body, under.edgesFor(edges), { section }, name, tolerance, under.steps).result()
+            }
+        }.orNull()
+        return back ?: outcomeOf {
             val under = underHop(this@rolledOff, edges, hops, round.radius, tolerance)
             BlendBuild(under.body, under.edges, { section }, name, tolerance, listOf(under.step)).result()
         }.orNull()
@@ -1542,7 +1548,7 @@ private class BlendBuild(
             return RoundChord(edge, line, ARC_STEPS, span)
         }
 
-        val crossing = boxesMeeting(segments.map { it.third }).any { (i, j) ->
+        val crossing = boxesMeeting(segments.map { it.third }).firstOrNull { (i, j) ->
             val a = segments[i].third
             val b = segments[j].third
             when {
@@ -1551,11 +1557,11 @@ private class BlendBuild(
                 else -> overlaps(a, b) && runsAlong(arc(i).edge, arc(j).edge)
             }
         }
-        if (crossing) {
+        if (crossing != null) {
             fail(
                 FailureKind.INVALID_INPUT,
                 "the ${section.noun} does not fit on ${face.name}: the blend's edge there runs into another part of the face's boundary",
-                listOf(face.edges.first().midpoint),
+                crossing.toList().map { arc(it).edge.midpoint },
                 listOf(face.name),
                 remedy = "use a smaller ${section.noun}",
             )

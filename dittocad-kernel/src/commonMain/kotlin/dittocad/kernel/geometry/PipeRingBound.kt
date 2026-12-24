@@ -22,17 +22,22 @@ import kotlin.math.ulp
 /** The surfaces' unit normals at a knot of a traced spine. */
 internal class KnotNormals(val a: Vec3, val b: Vec3)
 
-/** The most each surface bends over a piece of a traced spine, and how far the piece runs along its arc at most. */
-internal class PieceBends(val a: Double, val b: Double, val extent: Double)
+/**
+ * The most each surface bends along the spine over a piece of it, the most its normal turns along it there ([turnA],
+ * [turnB]), and how far the piece runs along its arc at most.
+ */
+internal class PieceBends(val a: Double, val b: Double, val turnA: Double, val turnB: Double, val extent: Double)
 
 /**
  * What a ring bound reads of a traced spine, each read once when a pipe about it is first asked its bend there: the
- * surfaces' normals at each knot and their bends over each piece.
+ * surfaces' normals at each knot and their bends over each piece, as sharply as each bends any way and, where that does not
+ * tell, as it bends along the piece alone.
  */
 internal class RingReads(private val curve: IntersectionCurve) {
     private val numbers = curve.trace.numbers
     private val normals = arrayOfNulls<KnotNormals>(numbers.count)
     private val bends = arrayOfNulls<PieceBends>(numbers.pieceCount)
+    private val alongs = arrayOfNulls<PieceBends>(numbers.pieceCount)
 
     fun normalsAt(knot: Int): KnotNormals = normals[knot] ?: numbers.point(knot).let { at ->
         TraceWork.ringKnots++
@@ -41,13 +46,29 @@ internal class RingReads(private val curve: IntersectionCurve) {
 
     fun bendsOver(index: Int): PieceBends = bends[index] ?: run {
         TraceWork.ringPieces++
-        val (start, end) = numbers.point(index) to numbers.point(numbers.next(index))
-        // The piece turns by no more than its bend, so its arc is no longer than its chord by more than that allows, and
-        // every point of it lies within that arc of its chord's middle.
-        val extent = start.distanceTo(end) * ARC_PER_CHORD
-        val middle = (start + end) / 2.0
-        PieceBends(curve.first.bendAbout(middle, extent), curve.second.bendAbout(middle, extent), extent)
+        val (middle, _, extent) = reachOf(index)
+        val (a, b) = curve.first.bendAbout(middle, extent) to curve.second.bendAbout(middle, extent)
+        PieceBends(a, b, a, b, extent)
     }.also { bends[index] = it }
+
+    /** The same along the piece itself: along any direction no further off its chord than the piece turns. */
+    fun bendsAlong(index: Int): PieceBends = alongs[index] ?: run {
+        val (middle, chord, extent) = reachOf(index)
+        val turns = numbers.curvatureOf(index) * extent
+        val (a, b) = listOf(curve.first, curve.second).map { it.bendAlong(listOf(chord), middle, extent) }
+        val most = { bend: BendAlong -> maxOf(abs(bend.low(turns)), abs(bend.high(turns))) }
+        PieceBends(most(a), most(b), a.turning(turns), b.turning(turns), extent)
+    }.also { alongs[index] = it }
+
+    /**
+     * The middle of piece [index]'s chord, the chord, and how far its arc reaches from there: the piece turns by no more
+     * than its bend, so its arc is no longer than its chord by more than that allows, and every point of it lies within that
+     * arc of its chord's middle.
+     */
+    private fun reachOf(index: Int): Triple<Vec3, Vec3, Double> {
+        val (start, end) = numbers.point(index) to numbers.point(numbers.next(index))
+        return Triple((start + end) / 2.0, end - start, start.distanceTo(end) * ARC_PER_CHORD)
+    }
 }
 
 /**
@@ -83,11 +104,13 @@ private fun Pipe.ringBend(spine: IntersectionCurve, index: Int, p: Vec3, reach: 
     val farthest = maxOf(p.distanceTo(piece.start.point), p.distanceTo(piece.end.point)) + off
     if (nearest > radius + reach || farthest < radius - reach) return 0.0
     val reads = spine.ringReads
-    val bends = reads.bendsOver(index)
-    val halves = listOf(index, trace.numbers.next(index)).map { knot ->
-        halfBend(trace.numbers.point(knot), reads.normalsAt(knot), bends, p, reach)
+    val read = { bends: PieceBends ->
+        val halves = listOf(index, trace.numbers.next(index)).mapNotNull { knot ->
+            halfBend(trace.numbers.point(knot), reads.normalsAt(knot), bends, p, reach)
+        }
+        halves.takeIf { it.size == 2 }?.max()
     }
-    return if (halves.any { it == null }) null else halves.maxOf { checkNotNull(it) }
+    return read(reads.bendsOver(index)) ?: read(reads.bendsAlong(index))
 }
 
 /**
@@ -98,8 +121,8 @@ private fun Pipe.halfBend(knot: Vec3, normals: KnotNormals, bends: PieceBends, p
     val run = bends.extent / 2
     val offset = p - knot
     val apart = offset.length
-    val turnA = bends.a * run
-    val turnB = bends.b * run
+    val turnA = bends.turnA * run
+    val turnB = bends.turnB * run
     // The ring is square to the spine, along both normals' cross at its centre, which turns from the knot's by no more
     // than the normals do: p lies within reach of that plane, the centre within the run of the knot.
     val square = normals.a cross normals.b

@@ -12,6 +12,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.components.SlimDialog
 import java.io.File
 import kotlin.math.abs
 import kotlin.test.Test
@@ -44,11 +45,28 @@ class RaisedSurfacesTest {
         }
     }
 
+    /** compose-lib's own dialog keeps Material's shadow, drawn under it too, unless the app's theme turns it off. */
+    @Test
+    fun composeLibsDialogIsOneColourToItsEdgeInTheAppsTheme() = uiTestV1 {
+        setContent {
+            DittoTheme {
+                Box(Modifier.background(Color(0xFFAFAFEA))) {
+                    SlimDialog("Title", "Question", null, emptyList(), {}, Modifier.testTag(SCENE), Color.White.copy(alpha = 0.3f))
+                }
+            }
+        }
+        val pixels = onNodeWithTag(SCENE).captureToImage().toPixelMap()
+        val clear = with(density) { 14.dp.toPx() }.toInt()
+        // All within the margin left of the text, from the dialog's edge inwards.
+        val margin = (2..clear).map { pixels[it, pixels.height / 2] }.distinct()
+        assertEquals(1, margin.size, "the dialog's margin is drawn in several colours: $margin")
+    }
+
     @Test
     fun everyRaisedSurfaceTakesItsShadowFromOuterShadow() {
         val root = File("..").canonicalFile
-        val faults = listOf("dittocad-ui/src/commonMain", "compose-lib/src/commonMain", "dittocad-desktop/src").flatMap { dir ->
-            root.resolve(dir).walk().filter { it.extension == "kt" && it.name != "OuterShadow.kt" }.flatMap { file ->
+        val faults = listOf("dittocad-ui/src/commonMain", "dittocad-desktop/src").flatMap { dir ->
+            root.resolve(dir).walk().filter { it.extension == "kt" }.flatMap { file ->
                 file.readLines().withIndex().filter { RAISED.containsMatchIn(it.value) }.map { "${file.name}:${it.index + 1}" }
             }
         }

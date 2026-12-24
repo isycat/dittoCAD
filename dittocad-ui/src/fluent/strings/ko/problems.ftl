@@ -596,6 +596,7 @@ problem-the-sketch-bounds-no-region = 스케치가 어떤 영역도 둘러싸지
 problem-the-sketch-it-lies-in = 그것이 속한 스케치를 배치할 수 없었습니다
 problem-the-sketch-it-lies-in-2 = 그것이 속한 스케치가 없거나 거꾸로 그것을 담고 있습니다
 problem-the-sketch-point-it-is = 연결되어 있던 스케치 점이 이제 없습니다
+problem-the-slab-would-part = 슬래브가 면 { $a1 }을(를) 매끄럽게 이어지는 면에서 떼어 놓게 됩니다
 problem-the-solid-s-surface-crosses = 솔리드의 표면이 여기서 스스로와 교차합니다: { $a1 }와(과) { $a2 }이(가) 고리를 따라 서로를 관통하며,
 problem-the-solid-s-volume-changes = { $a2 }만큼 이동하면 솔리드의 부피가 { $a1 }만큼 변합니다
 problem-the-undercut-flank-of-teeth = 이뿌리 둥글림이 가로지르지 않는 { $a1 }개 이의 언더컷 이면은 아직 구현되지 않았습니다

@@ -2,16 +2,24 @@ package dittocad.kernel
 
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.construct.FaceSlabs
+import dittocad.kernel.construct.LoftSection
 import dittocad.kernel.construct.PlaneCorners
+import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Shells
+import dittocad.kernel.construct.Solids
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.edgesMeeting
+import dittocad.kernel.topology.locate
+import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 class PlaneCornersTest {
     private val precision = Tolerance.DEFAULT
@@ -24,14 +32,48 @@ class PlaneCornersTest {
     fun everyPointOfTheCavityClearsTheFloorAndSidesOfTheSocket() {
         val result = Shells.shell(stock, wall, emptySet(), "shell").orThrow()
         val cavity = result.shells.single { shell -> shell.all { it.bounds.minZ > precision.linear } }
-        // For axis-aligned walls a gap between the boxes bounds the distance over the entire pair of faces.
+        // For axis-aligned walls a gap between the boxes bounds the distance over the entire pair of faces; a ring's box
+        // covers what it runs round as well, so its edges stand for it.
         cavity.forEach { inner ->
+            val boxes = if (inner.loops.size == 1) listOf(inner.bounds) else inner.edges.map { it.bounds }
             stock.faces.forEach { outer ->
-                assertFalse(inner.bounds.overlaps(outer.bounds, wall - precision.linear), "${inner.name} reaches ${outer.name}")
+                assertTrue(boxes.none { it.overlaps(outer.bounds, wall - precision.linear) }, "${inner.name} reaches ${outer.name}")
             }
         }
         val removed = 7.0 * 7.0 * 7.0 - 5.0 * 5.0 * 4.0
         assertNear(removed, stock.properties.volume - checkedProperties(result).volume)
+    }
+
+    @Test
+    fun aDraftedSocketReachesTheIntersectionOfAllThreeOffsetPlanes() {
+        fun end(z: Double, half: Double): LoftSection {
+            val shape = Profile.polygon(listOf(Vec2(-half, -half), Vec2(half, -half), Vec2(half, half), Vec2(-half, half)))
+            return LoftSection.Planar(shape, Frame(Vec3(4.0, 4.0, z), Vec3.X, Vec3.Y))
+        }
+        val tool = Solids.loft(listOf(end(4.0, 1.0), end(9.0, 2.0)), "socket").orThrow()
+        val part = Booleans.subtract(blank, tool, precision).orThrow()
+        val slabs = FaceSlabs(wall, precision)
+        val slope = 1.0 / 5.0
+        val reach = wall * (sqrt(1.0 + slope * slope) - slope)
+        val corner = Vec3(5.0, 5.0, 4.0)
+        val delta = Vec3(reach, reach, -wall)
+        val counts = listOf(10, 1000).map { count ->
+            val others = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (10.0 + it * 2), "other$it").faces }
+            val group = Body(part.faces + others)
+            val corners = PlaneCorners(wall, precision, group)
+            var seen = 0
+            val joins = corners.joins(part.faces, emptySet(), slabs) { edge ->
+                group.edgesMeeting(edge.bounds, precision.linear).also { seen += it.size }
+            }
+            val fills = assertNotNull(joins)
+            assertEquals(12, fills.size)
+            val cell = fills.single { it.locate(corner + delta * 0.5, precision) == Containment.INSIDE }
+            assertNear(wall * wall * wall * (1.0 + slope * slope), checkedProperties(cell).volume)
+            assertEquals(Containment.BOUNDARY, cell.locate(corner + delta, precision))
+            assertEquals(Containment.OUTSIDE, cell.locate(corner + delta * 1.1, precision))
+            seen
+        }
+        assertEquals(counts.first(), counts.last())
     }
 
     @Test

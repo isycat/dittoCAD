@@ -29,7 +29,6 @@ import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
-import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.Wanted
 import dittocad.kernel.geometry.beyond
@@ -49,7 +48,6 @@ import dittocad.kernel.geometry.unshared
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
-import dittocad.kernel.topology.AXES
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Containment
@@ -59,8 +57,6 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
-import dittocad.kernel.topology.apartAlong
-import dittocad.kernel.topology.closelyBoxed
 import dittocad.kernel.topology.holds
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
@@ -155,6 +151,8 @@ internal class Arrangement(
      * a micron from where the curve of the two faces crosses it.
      */
     private val crossedShallowly = LinkedHashMap<Vertex, MutableList<Slide>>()
+
+    private val passages = Passages(edgeFaces, own, tolerance, fit)
 
     val corners = CornerCuts(own, tolerance, canonical)
 
@@ -303,7 +301,7 @@ internal class Arrangement(
     private fun askOf(face: Face, other: Face): Meet = Meet(
         face.surface,
         other.surface,
-        tolerance,
+        if (passages.barely(face, other)) own else tolerance,
         overlap(face.extent, other.extent),
         maxOf(reachPast(face), reachPast(other)),
         FacePair(FaceValue(face), FaceValue(other)).takeIf { face.surface.isSearched || other.surface.isSearched },
@@ -556,8 +554,9 @@ internal class Arrangement(
         val bounding = if (where == Containment.BOUNDARY) face.edges else face.edges.filter { it in strays }
         val met = bounding.filter { withinReach(it, point) }
         val cuts = (listOf(edge) + met).mapNotNull { splitAt(it, vertex) }
+        val splitsHere = passages.noted(cuts.map(Split::edge), edge, face)
         val shallow = along != null && along > tolerance.linear
-        if (shallow && edge !in strays && cuts.any { it.edge === edge }) {
+        if (shallow && edge !in strays && splitsHere) {
             corners.crossing(edge, face, vertex, along)
         }
         cuts
@@ -773,7 +772,7 @@ internal class Arrangement(
      * near it passes the nearest point it does not stop at. Curves found alike are said once. The middles are given with it.
      */
     fun meetingSaid(face: Face, other: Face): Pair<Message, List<Vec3>> {
-        if (eitherSideOfAPlane(face, other)) return Message.of("they lie either side of a plane") to emptyList()
+        if (passages.apart(face, other)) return Message.of("they lie either side of a plane") to emptyList()
         return when (val meeting = meetingOf(face, other)) {
             SurfaceIntersection.Coincident -> Message.of("they lie on one surface") to emptyList()
             is SurfaceIntersection.Unsupported -> Message.of(meeting.reason) to emptyList()
@@ -802,7 +801,7 @@ internal class Arrangement(
     private fun imprint(face: Face, other: Face): List<Cut> {
         whileWanted(going)
         // A face the solids share is cut by nothing the other holds of it: their boundaries are one.
-        if (twins[other] === face || eitherSideOfAPlane(face, other) || ownPair(face, other)) return emptyList()
+        if (twins[other] === face || passages.apart(face, other) || ownPair(face, other)) return emptyList()
         return when (val meeting = meetingOf(face, other)) {
             SurfaceIntersection.Coincident -> overlap(face, other) + overlap(other, face)
             is SurfaceIntersection.Unsupported -> fail(
@@ -822,7 +821,7 @@ internal class Arrangement(
     }
 
     private fun needsTrace(face: Face, other: Face): Boolean =
-        (face.surface.isSearched || other.surface.isSearched) && twins[other] !== face && !eitherSideOfAPlane(face, other) &&
+        (face.surface.isSearched || other.surface.isSearched) && twins[other] !== face && !passages.apart(face, other) &&
             !ownPair(face, other) && !sameSurface(face, other, tolerance, fit) &&
             rollingContact(face, other) == null && tangentContacts.find(face, other) == null
 
@@ -839,29 +838,6 @@ internal class Arrangement(
         if (corners(face) != corners(other) || !alike(middles(face), middles(other)) || !alike(middles(other), middles(face))) return false
         val inner = outcomeOf { other.interiorPoints().firstOrNull() }.orNull() ?: return false
         return face.locate(inner, tolerance) == Containment.INSIDE
-    }
-
-    /**
-     * Whether the two faces lie either side of a plane, each reaching away from it, and so share no more than points of
-     * it: there each lies at its own farthest, on its boundary or touching the plane, so neither passes through the other
-     * and neither is cut. Their surfaces may meet beyond the faces all the same, and in no simple curve: two fillets
-     * that touch at one point lie on a cylinder and a torus that share a whole circle, or on a cylinder and a pipe whose
-     * end ball is the cylinder's. The plane is square to an axis, or, where the surfaces would be traced, to an axis of
-     * either face: of its cylinder, cone or torus, or of a circle or ellipse it ends on, where two fillets that meet
-     * along a slanted rim part, or where a fillet's straight piece runs on into its arc along a slanted edge. Only faces
-     * whose reach along an axis is their own ([closelyBoxed]) are told apart so.
-     */
-    private fun eitherSideOfAPlane(face: Face, other: Face): Boolean {
-        if (sameSurface(face, other, tolerance, fit)) return false
-        if (oneSideOfPlane(face.surface, other.surface, tolerance)) return true
-        if (!face.closelyBoxed || !other.closelyBoxed) return false
-        val (a, b) = face.extent to other.extent
-        val square = AXES.any { axis -> apart((a.min dot axis)..(a.max dot axis), (b.min dot axis)..(b.max dot axis), tolerance) }
-        // Two curved faces are traced too, as a fillet's cylinder and the torus of the arc it runs on into, which share
-        // the section where they join and meet beyond it in curves through that section's sides.
-        val traced = face.surface.isSearched || other.surface.isSearched || (face.surface !is Plane && other.surface !is Plane)
-        if (square || !traced) return square
-        return (axesOf(face, tolerance) + axesOf(other, tolerance)).any { axis -> face.apartAlong(other, axis, tolerance.linear) == true }
     }
 
     /** Edges of [other] that lie inside [face], where the two faces share a surface. */
@@ -1268,7 +1244,7 @@ internal fun flatOnPlane(a: Surface, b: Surface, tolerance: Tolerance, fit: Doub
     return corners.all { (spline.normal(it) cross plane.frame.z).length < CROSSING_ALONG }
 }
 
-private fun sameSurface(face: Face, other: Face, tolerance: Tolerance, fit: Double): Boolean =
+internal fun sameSurface(face: Face, other: Face, tolerance: Tolerance, fit: Double): Boolean =
     coincident(face, other, tolerance) || flatOnPlane(face.surface, other.surface, tolerance, fit)
 
 private fun unifiedOwn(
@@ -1284,31 +1260,6 @@ private fun unifiedOwn(
     return Triple(ofTarget, ofTool, toolReach)
 }
 
-/** Whether two spans along an axis share no more than a point, each reaching away from it. */
-private fun apart(span: ClosedFloatingPointRange<Double>, other: ClosedFloatingPointRange<Double>, tolerance: Tolerance): Boolean =
-    minOf(span.endInclusive, other.endInclusive) - maxOf(span.start, other.start) <= tolerance.linear &&
-        span.endInclusive - span.start > tolerance.linear && other.endInclusive - other.start > tolerance.linear
-
-/** The axes of [face]'s surface and of the circles and ellipses it ends on, other than the three a box is square to. */
-private fun axesOf(face: Face, tolerance: Tolerance): List<Vec3> {
-    val own = when (val shape = face.surface) {
-        is Cylinder -> listOf(shape.frame.z)
-        is Cone -> listOf(shape.frame.z)
-        is Torus -> listOf(shape.frame.z)
-        else -> emptyList()
-    }
-    val ends = face.edges.mapNotNull { edge ->
-        when (val curve = edge.curve) {
-            is Circle -> curve.frame.z
-            is Ellipse -> curve.frame.z
-            else -> null
-        }
-    }
-    return (own + ends).fold(emptyList()) { kept, axis ->
-        if ((AXES + kept).any { (it cross axis).length <= tolerance.angular }) kept else kept + axis
-    }
-}
-
 /**
  * Largest vertex-unification reach within [body] that stays strictly below its shortest open edge, so a loose file's
  * own short edges never collapse to zero-length loops when arranged at its file fit.
@@ -1319,71 +1270,6 @@ private fun ownVertexReach(body: Body, limit: Double): Double {
         .filter { it > 0.0 }
         .minOrNull()
     return if (shortest != null && shortest <= limit) shortest / 2 else limit
-}
-
-/**
- * Whether one of [a] and [b] is a plane and the other a positive-weight B-spline lying wholly on one side of that plane
- * with no two-dimensional flat patch in it: checked first by the control net's convex hull, then in closed form where
- * the spline is quadratic along one parameter and linear along the other.
- */
-private fun oneSideOfPlane(a: Surface, b: Surface, tolerance: Tolerance): Boolean {
-    val (spline, plane) = when {
-        a is BSplineSurface && b is Plane -> a to b
-        b is BSplineSurface && a is Plane -> b to a
-        else -> return false
-    }
-    if (spline.weights?.any { row -> row.any { it <= 0.0 } } == true) return false
-    val linear = tolerance.linear
-    return netOneSide(spline, plane, linear) ?: when {
-        spline.weights != null -> false
-        spline.degreeU <= 2 && spline.degreeV == 1 -> ruledQuadraticOneSide(spline, plane, linear, alongU = true)
-        spline.degreeU == 1 && spline.degreeV <= 2 -> ruledQuadraticOneSide(spline, plane, linear, alongU = false)
-        else -> false
-    }
-}
-
-private fun netOneSide(spline: BSplineSurface, plane: Plane, linear: Double): Boolean? {
-    val dists = spline.net.map { row -> row.map(plane::signedDistance) }
-    if (!isOneSide(dists.minOf { it.min() }, dists.maxOf { it.max() }, linear)) return null
-    val rows = spline.degreeU + 1
-    val cols = spline.degreeV + 1
-    val flatPatch = (0..dists.size - rows).any { r ->
-        (0..dists[0].size - cols).any { c ->
-            (r until r + rows).all { i -> (c until c + cols).all { j -> abs(dists[i][j]) <= linear } }
-        }
-    }
-    return !flatPatch
-}
-
-private fun isOneSide(min: Double, max: Double, linear: Double): Boolean {
-    val above = min >= -linear && max > linear
-    val below = max <= linear && min < -linear
-    return above || below
-}
-
-private fun ruledQuadraticOneSide(spline: BSplineSurface, plane: Plane, linear: Double, alongU: Boolean): Boolean {
-    val quadKnots = (if (alongU) spline.knotsU else spline.knotsV).distinct()
-    val linKnots = (if (alongU) spline.knotsV else spline.knotsU).distinct()
-    val eval = { q: Double, l: Double ->
-        plane.signedDistance(spline.point(if (alongU) Vec2(q, l) else Vec2(l, q)))
-    }
-    val spanExtrema = { q0: Double, q1: Double, l: Double ->
-        val y0 = eval(q0, l)
-        val ym = eval((q0 + q1) / 2, l)
-        val y1 = eval(q1, l)
-        val a = 2 * y0 - 4 * ym + 2 * y1
-        val b = -3 * y0 + 4 * ym - y1
-        val apex = if (abs(a) > 0.0) (-b / (2 * a)).takeIf { it > 0.0 && it < 1.0 }?.let { s -> a * s * s + b * s + y0 } else null
-        listOfNotNull(y0, ym, y1, apex)
-    }
-    val flatPatch = quadKnots.zipWithNext().any { (q0, q1) ->
-        linKnots.zipWithNext().any { (l0, l1) ->
-            (spanExtrema(q0, q1, l0) + spanExtrema(q0, q1, l1)).all { abs(it) <= linear }
-        }
-    }
-    if (flatPatch) return false
-    val extrema = quadKnots.zipWithNext().flatMap { (q0, q1) -> linKnots.flatMap { l -> spanExtrema(q0, q1, l) } }
-    return isOneSide(extrema.min(), extrema.max(), linear)
 }
 
 private fun flatPlaneNamesOf(met: List<Pair<Face, Face>>, tolerance: Tolerance, fit: Double): Set<FaceName> =

@@ -10,6 +10,7 @@ import dittocad.kernel.construct.FullRounds
 import dittocad.kernel.construct.Heals
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.facesReadAsRound
+import dittocad.kernel.construct.grownInPlace
 import dittocad.kernel.construct.removeAlone
 import dittocad.kernel.construct.resizedAtTrims
 import dittocad.kernel.diagnostics.Failure
@@ -33,6 +34,7 @@ import dittocad.kernel.topology.latestResultOrNull
 import dittocad.kernel.topology.over
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
+import dittocad.model.document.BodyId
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
@@ -424,8 +426,12 @@ internal class HeldBlends(
      * was dragged; only a size set in the row moves the walls.
      */
     fun offWhereResized(body: Body, size: Double, second: Double, moved: MovedLip? = null): Outcome<Body> {
-        val near = maxOf(TOUCHING, body.fit)
-        val differing = of(body).filter { abs(it.size - size) > near || abs(it.second - second) > near }
+        // An edit may take off the file's loosest edge: its blends' sizes are still only as exact as the file has them.
+        val near by lazy { maxOf(TOUCHING, body.fit, files().maxOfOrNull { it.solid.body.fit } ?: 0.0) }
+        val differing = of(body).filter { blend ->
+            val off = maxOf(abs(blend.size - size), abs(blend.second - second))
+            off > maxOf(TOUCHING, body.fit) && off > near
+        }
         val isFull = { blend: HeldBlend ->
             definition.shape == BlendShape.FILLET && blend.faces.any { FullRounds.isFull(body, it, tolerance) }
         }
@@ -440,6 +446,37 @@ internal class HeldBlends(
         if (full.isNotEmpty()) return fullResized(body, full, rest.isNotEmpty(), size, second)
         // Taking a blend off gives the same result at every size the row tries.
         return withThoseItReaches(body, rest, size)?.let { Outcome.Done(it) } ?: resizeRest(body, rest, size)
+    }
+
+    /**
+     * Each of the volumes [was] made by [make] of what [on] holds of it, the file's blends off it; or, where that is refused,
+     * with the fillets the row holds made larger to [size] where they lie, and the faces of those with what they lie between.
+     */
+    fun madeOrGrown(
+        was: Map<BodyId, Body>,
+        on: Map<BodyId, Body>,
+        size: Double,
+        make: (BodyId, Body) -> Body,
+    ): Pair<Map<BodyId, Body>, Map<FaceName, Pair<FaceName, FaceName>>> {
+        val besides = LinkedHashMap<FaceName, Pair<FaceName, FaceName>>()
+        val made = was.mapValues { (id, body) ->
+            val off = on.getValue(id)
+            try {
+                make(id, off)
+            } catch (refused: FeatureFailure) {
+                val larger = (if (off === body) null else grown(body, size)) ?: throw refused
+                larger.also { besides += of(it).flatMap { blend -> blend.besides(it) } }
+            }
+        }
+        return made to besides
+    }
+
+    /** [body] with the file's fillets the row holds made larger where they lie, to [size] ([Rounds.grownInPlace]); null where they are not. */
+    private fun grown(body: Body, size: Double): Body? {
+        val near = maxOf(TOUCHING, body.fit)
+        val smaller = of(body).filter { abs(it.size - size) > near }.flatMapTo(LinkedHashSet()) { it.faces }
+        val sized = definition.shape == BlendShape.FILLET && smaller.isNotEmpty()
+        return if (sized) Rounds.grownInPlace(body, smaller, size, tolerance) else null
     }
 
     /**

@@ -291,20 +291,8 @@ internal class RolledRound(
     /** [length], a length across the round as it was, at the radius it is made anew at: the same where it keeps its own. */
     private fun scaled(length: Double): Double = if (size == null) length else length / radius * size
 
-    /** How far the middle is to lie from a side it lay [far] from: its radius where it is made [exact] or as a [ball] rolls, however loosely a file fitted it. */
-    private fun reached(far: Double): Double = when {
-        !exact && (section != null || ball == null) -> scaled(far)
-        far < 0.0 -> -wanted
-        else -> wanted
-    }
-
-    /** The radius of the ball that touches both faces and passes through the middle of a file's round, which its fit bends a little off. */
-    private val ball: Double? by lazy {
-        (round.surface as? BSplineSurface)?.let { surface ->
-            BallBetween(sides.first.first().surface, sides.second.first().surface, tolerance.linear)
-                .radiusThrough(middle, inward(surface), 1.0 / abs(surface.bending(middle).sharpest))
-        }
-    }
+    /** How far the middle is to lie from a side it lay [far] from: its radius where it is made [exact], however loosely a file fitted it. */
+    private fun reached(far: Double): Double = if (exact) (if (far < 0.0) -wanted else wanted) else scaled(far)
 
     private val radius: Double = when (val surface = round.surface) {
         is Sphere -> surface.radius
@@ -312,19 +300,15 @@ internal class RolledRound(
         is Cylinder -> surface.radius
         is Pipe -> surface.radius
         // A file's round written as a B-spline is rolled at the radius it bends at across its length.
-        is BSplineSurface -> section?.radius ?: ball ?: (1.0 / abs(surface.bending(middle).sharpest))
+        is BSplineSurface -> section?.radius ?: (1.0 / abs(surface.bending(middle).sharpest))
         else -> notBuilt(
             "a ${surface::class.simpleName} that runs smoothly from the face moved into a face the move parts it from is not made anew yet",
         )
     }
 
-    /** The way from the middle of a round written as [surface] to its middle line. */
-    private fun inward(surface: BSplineSurface): Vec3 =
-        surface.gradient(middle).normalized() * (if (surface.bending(middle).sharpest < 0.0) 1.0 else -1.0)
-
     /** A point of the round's middle line, and how far it lies from each of the two faces, by their own normals. */
     private val centre: Vec3 = when (val surface = round.surface) {
-        is BSplineSurface -> section?.frame?.origin ?: (middle + inward(surface) * radius)
+        is BSplineSurface -> section?.frame?.origin ?: (middle - surface.gradient(middle).normalized() / surface.bending(middle).sharpest)
         // On its own spine: an edge a file fitted along the round lies a little off it, and its middle line would too.
         is Cylinder -> surface.frame.origin + surface.frame.z * ((middle - surface.frame.origin) dot surface.frame.z)
         is Torus -> (middle - surface.frame.origin).let { offset ->
@@ -360,10 +344,23 @@ internal class RolledRound(
                 // The signed distance belongs to the original support, whose replacement may face the other way.
                 placing.surfaceOf(support).offset(if (placing.turned(support)) -reached(far) else reached(far))
             }
+            if (level(first, second, near)) {
+                notBuilt("a round whose two faces lie level where its ball touches them has none to roll between and is not made anew yet")
+            }
             val met = intersect(first, second, tolerance, regionNear(near)) as? SurfaceIntersection.Curves
                 ?: notBuilt("a round between two faces whose offsets meet in no line or circle is not made anew yet")
             met.curves.minByOrNull { it.point(it.parameter(near)).distanceTo(near) }?.let { alongRound(it, near) }
                 ?: notBuilt("the faces a round runs between leave no room for it at its radius where the move takes one of them")
+        }
+
+        /**
+         * Whether [first] and [second], the offsets of the round's two faces, face one way at [near] and lie as far from it:
+         * the ball touches both faces at one point there, and the offsets run on each other, not across.
+         */
+        private fun level(first: Surface, second: Surface, near: Vec3): Boolean {
+            val facing = first.gradient(near).normalized() to second.gradient(near).normalized()
+            return (facing.first - facing.second).length <= tolerance.angular &&
+                abs(first.signedDistance(near) - second.signedDistance(near)) <= tolerance.linear
         }
 
         /**

@@ -596,6 +596,7 @@ problem-the-sketch-bounds-no-region = Skissen begränsar ingen region
 problem-the-sketch-it-lies-in = Skissen den ligger i kunde inte placeras
 problem-the-sketch-it-lies-in-2 = Skissen den ligger i finns inte, eller håller i sin tur den
 problem-the-sketch-point-it-is = Skisspunkten den är knuten till finns inte längre
+problem-the-slab-would-part = Plattan skulle skilja ytan { $a1 } från en som den löper vidare i jämnt
 problem-the-solid-s-surface-crosses = Kroppens yta korsar sig själv här: { $a1 } och { $a2 } går genom varandra längs en ring,
 problem-the-solid-s-volume-changes = Kroppens volym ändras med { $a1 } när den flyttas { $a2 }
 problem-the-undercut-flank-of-teeth = Den underskurna flanken på { $a1 } kuggar som rotrundningen inte korsar är inte byggd än

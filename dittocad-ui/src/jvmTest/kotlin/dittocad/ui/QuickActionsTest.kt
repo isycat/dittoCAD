@@ -4,6 +4,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -35,6 +36,19 @@ class QuickActionsTest {
         onAllNodesWithTag(QUICK_LIST_FOUND)[0].assertTextEquals("Mine").performClick()
         assertEquals(listOf(Commands.FRAME_ALL, QuickLists.commandOf(1)), workspace.quickActions.commands)
         assertEquals(workspace.quickActions.commands, QuickActions(preferences).commands, "kept between runs")
+    }
+
+    @Test
+    fun thePalettesRowsStandInOnePlaceWithAndWithoutQuickActions() = uiTest {
+        val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), RunPreferences())
+        setContent { DittoScreen(workspace) }
+        workspace.paletteOpen = true
+        waitForIdle()
+        val left = { onAllNodesWithText("New document", useUnmergedTree = true)[0].fetchSemanticsNode().boundsInRoot.left }
+        val without = left()
+        workspace.quickActions.add(Commands.FRAME_ALL)
+        waitForIdle()
+        assertEquals(without, left())
     }
 
     @Test

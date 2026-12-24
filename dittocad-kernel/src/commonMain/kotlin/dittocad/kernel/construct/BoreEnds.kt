@@ -3,6 +3,7 @@ package dittocad.kernel.construct
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
@@ -81,6 +82,47 @@ internal class BoreEnds(private val open: Set<FaceName>, private val fit: Tolera
         val shifted = start < low.height || stop > high.height
         val extended = low.extended || high.extended || shifted
         return if (extended || undercut(face, shaft)) annulus(shaft, start, stop, wall) else null
+    }
+
+    fun recessed(face: Face, shaft: Cylinder, span: ClosedFloatingPointRange<Double>, wall: Double): Body? {
+        if (face.forward || face.name in open) return null
+        if (face.loops.size == 1) return slot(face, shaft, wall)
+        if (face.loops.size != 2) return null
+        val circle = face.edges.singleOrNull { it.isClosed && it.curve is Circle }
+        val floor = circle?.let { end(face, shaft, it, wall) }?.takeUnless { it.extended } ?: return null
+        return when {
+            floor.normal > 0.0 && floor.height in span.start..(span.start + wall) ->
+                annulus(shaft, floor.height - wall, span.endInclusive, wall)
+            floor.normal < 0.0 && floor.height in (span.endInclusive - wall)..span.endInclusive ->
+                annulus(shaft, span.start, floor.height + wall, wall)
+            else -> null
+        }
+    }
+
+    private fun slot(face: Face, shaft: Cylinder, wall: Double): Body? {
+        val (ends, sides) = face.edges.partition { it.curve is Circle }
+        val straight = sides.all { edge ->
+            val line = edge.curve as? Line
+            line != null && (line.direction cross shaft.frame.z).length <= fit.angular
+        }
+        if (ends.size != 2 || sides.size != 2 || !straight) return null
+        val arcs = ends.mapNotNull { floorArc(it, shaft) }
+        return if (arcs.size == ends.size) betweenFloors(face, ends, arcs, wall) else null
+    }
+
+    private fun betweenFloors(face: Face, ends: List<Edge>, arcs: List<Circle>, wall: Double): Body? {
+        val (low, high) = ends
+        val (bottom, top) = arcs
+        val rise = top.frame.origin - bottom.frame.origin
+        if (rise.length <= fit.linear || (low.midpoint + rise).distanceTo(high.midpoint) > fit.linear) return null
+        val up = rise.normalized()
+        return if (onFloor(face, low, up) && onFloor(face, high, -up)) sector(low, bottom, up, rise.length + wall, wall) else null
+    }
+
+    private fun onFloor(face: Face, edge: Edge, up: Vec3): Boolean {
+        val floor = incident(edge).singleOrNull { it !== face && it.name !in open && it.surface is Plane } ?: return false
+        val normal = floor.normalAtMiddleOf(edge)
+        return (normal cross up).length <= fit.angular && (normal dot up) > 0.0
     }
 
     private fun floorArc(edge: Edge, shaft: Cylinder): Circle? {

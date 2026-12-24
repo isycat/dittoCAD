@@ -171,4 +171,43 @@ class FullRoundResizedTest {
         assertEquals(body.faces.map { it.name }.toSet(), made.faces.map { it.name }.toSet(), "every face named as it was")
         assertNear(checkedProperties(pocketed(2.0, 3.0)).volume, checkedProperties(made).volume, what = "the volume:")
     }
+
+    /**
+     * An arm [half] each side of y 0 out along x from a boss of 20 round y, its end a half circle about x 40, with
+     * fillets of 1 along its top rim, and one of 1 inside where it springs from the boss on one side, which goes round
+     * the rim's fillet there and along the top to a hole drilled down where the two meet.
+     */
+    private fun arm(half: Double): Body {
+        val outline = Profile(
+            ProfileLoop.Path(
+                Vec2(5.0, -half),
+                listOf(
+                    Segment.LineTo(Vec2(40.0, -half)),
+                    Segment.ArcTo(Vec2(40.0, half), Vec2(40.0, 0.0), true),
+                    Segment.LineTo(Vec2(5.0, half)),
+                    Segment.LineTo(Vec2(5.0, -half)),
+                ),
+            ),
+        )
+        val arm = Solids.extrude(outline, Frame(Vec3.ZERO, Vec3.X, Vec3.Y), 8.0, "arm").orThrow()
+        val boss = Solids.cylinder(20.0, 40.0, "boss", Frame(Vec3(0.0, -20.0, 0.0), Vec3.Z, Vec3.X)).orThrow()
+        val bare = Booleans.union(boss, arm).orThrow()
+        val rim = bare.edges.filter { it.midpoint.x > 21.0 && kotlin.math.abs(it.midpoint.z - 8.0) < 1e-9 }
+        val drill = Solids.cylinder(1.5, 30.0, "drill", Frame(Vec3(18.0, 0.0, 4.0), Vec3.X, Vec3.Y)).orThrow()
+        val eased = Booleans.subtract(Blends.fillet(bare, rim, 1.0, "rim").orThrow(), drill).orThrow()
+        val root = eased.edges.filter { edge ->
+            val at = edge.midpoint
+            val out = kotlin.math.hypot(at.x, at.z)
+            kotlin.math.abs(out - 20.0) < 1e-6 && at.x > 0.0 && at.z > 1e-6 && at.z < 9.0 && at.y > 0.0 && at.y < half + 1.0
+        }
+        return Blends.fillet(eased, root, 1.0, "root").orThrow()
+    }
+
+    @Test
+    fun anArmsRoundEndTakesItsRimsFilletsAndTheOneRoundThemAlong() {
+        for (to in listOf(6.0, 4.0)) {
+            val made = resized(arm(5.0), 5.0, to)
+            assertNear(checkedProperties(arm(to)).volume, checkedProperties(made).volume, what = "the volume of an arm made $to each side:")
+        }
+    }
 }

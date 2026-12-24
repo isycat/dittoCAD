@@ -26,6 +26,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.FIT_MARGIN
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Shelled
 import dittocad.kernel.topology.Vertex
@@ -780,12 +781,15 @@ object BodyCheck {
     private fun loopsApart(face: Face, tolerance: Tolerance, before: List<Body>): Finding? {
         // A face round a torus's tube is no region of its surface's parameters: its loops lie apart where its tiles trace.
         if (face.loops.size < 2 || face.surface.isSearched || face.tiled) return null
+        // Loops lie near each other as near as the face's edges lie on it: a rim a file drew just off it is still beside a hole in it.
+        val stray = face.strays.values.filter { it <= LOOSEST_FIT }.maxOrNull() ?: 0.0
+        val beside = tolerance.copy(linear = maxOf(tolerance.linear, stray))
         val lays = face.loops.map { lazy(LazyThreadSafetyMode.NONE) { lay(it, face) } }
         val known = knownApart(face, lays, tolerance, before)
         return face.loops.indices.filterNot(known::get).firstNotNullOfOrNull { at ->
             CheckWork.loops += 1
             val loop = face.loops[at]
-            val near = face.loops.indices.filter { it != at && lays[it].value.near(lays[at].value, tolerance) }.map(face.loops::get)
+            val near = face.loops.indices.filter { it != at && lays[it].value.near(lays[at].value, beside) }.map(face.loops::get)
             val rest = Face(face.surface, face.forward, near, face.name)
             val located = { points: List<Vec3> ->
                 points.map { it to rest.locate(it, tolerance) }.filter { it.second != Containment.BOUNDARY }

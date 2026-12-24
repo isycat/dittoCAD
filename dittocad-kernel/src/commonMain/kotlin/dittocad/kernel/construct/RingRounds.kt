@@ -43,7 +43,8 @@ internal object RingRounds {
     }
 
     private fun removedNetwork(body: Body, fillets: Set<Face>, rounds: List<Round>, tolerance: Tolerance): Body? {
-        val made = Network(body, fillets, rounds.associate { it.face to it.sides }, tolerance).faces() ?: return null
+        val network = Network(body, fillets, rounds.associate { it.face to it.sides }, tolerance)
+        val made = network.faces() ?: network.touched() ?: return null
         val taken = carriedBody(body, made + fillets.associateWith { emptyList() }, emptyList())
         return taken.takeIf { BodyCheck.soundSince(it, listOf(body), tolerance) }
     }
@@ -103,6 +104,104 @@ internal object RingRounds {
                 listOf(Face(face.surface, face.forward, loops, face.name, face.origins))
             }
         }
+
+        /**
+         * The faces beside a ring of fillets that cuts in the one side of it only touch, as a groove that runs out where the
+         * ring begins: its other side meets it all the way round. That one side then runs on under the ends of the cuts to
+         * the edge the two sides share, a whole ring, and each cut closes on it in an outline of its own. Null where the
+         * ring is no such one.
+         */
+        fun touched(): Map<Face, List<Face>>? {
+            val ring = touchedRing() ?: return null
+            val cuts = whole(ring.open.map { cutFrom(it, ring) }) ?: return null
+            return closed(ring, cuts).takeIf { it.size == beside.size }
+        }
+
+        /** A ring of fillets met all round by [far], and by the [side] it is cut in along the stretches [open]. */
+        private class TouchedRing(val far: Run, val side: Face, val open: List<Run>)
+
+        private fun touchedRing(): TouchedRing? {
+            if (!plain()) return null
+            val (whole, open) = runs.filter { isSide(it.face) }.partition { it.whole }
+            val far = whole.singleOrNull() ?: return null
+            val ring = open.firstOrNull()?.let { TouchedRing(far, it.face, open) }
+            val meetsFar = { run: Run -> run.uses.all { otherSide(it, run.face) === far.face } }
+            return ring?.takeIf { open.all { it.loop === open.first().loop && meetsFar(it) } }
+        }
+
+        /** The two sides of [ring] closed on the whole edge they share, with [cuts] ended on the one they are cut in; none where they share none. */
+        private fun closed(ring: TouchedRing, cuts: List<TouchingCut>): Map<Face, List<Face>> {
+            val rim = ring.far.uses.first().edge.midpoint
+            val inner = ring(ring.side, ring.far.face, rim) ?: return emptyMap()
+            val outer = ring(ring.far.face, ring.side, rim) ?: return emptyMap()
+            val sides = mapOf(
+                ring.side to ring.side.outlined(ring.open.first().loop, listOf(Loop(inner)) + cuts.map { it.outline }),
+                ring.far.face to ring.far.face.outlined(ring.far.loop, listOf(Loop(outer))),
+            )
+            return cuts.fold(sides) { made, cut -> made + cut.walls }.mapValues { listOf(it.value) }
+        }
+
+        /** A cut in a side the fillets only touch: its [outline] on that side, and its [walls] ended there. */
+        private class TouchingCut(val outline: Loop, val walls: Map<Face, Face>)
+
+        /** The cut from the end of its stretch [run] to the start of the next one round, closed on the side of [ring] it is in. */
+        private fun cutFrom(run: Run, ring: TouchedRing): TouchingCut? {
+            val uses = run.loop.coedges
+            val starts = ring.open.mapTo(LinkedHashSet()) { it.uses.first() }
+            val kept = generateSequence(run.after) { uses[(uses.indexOf(it) + 1) % uses.size] }.takeWhile { it !in starts }.toList()
+            val walls = wallsBetween(across(kept.last(), ring.side), across(kept.first(), ring.side)) ?: return null
+            val ends = endsOf(walls, ring.side, kept.last().endVertex to kept.first().startVertex) ?: return null
+            val made = walls.withIndex().associate { (at, wall) -> wall to ended(runs.single { it.face === wall }, ends, at) }
+            return TouchingCut(Loop(kept + ends.along.mapIndexed { at, edge -> use(edge, ends.points[at]) }), made)
+        }
+
+        /**
+         * Where the walls of a cut end on the side it is in: at [points] in turn, along the edges [along] between them. Each
+         * edge two walls share that ran to the fillets ends there too: [shared] has it with the end it keeps.
+         */
+        private class CutEnds(val points: List<Vertex>, val along: List<Edge>, val shared: Map<Edge, Pair<Edge, Vertex>>)
+
+        private fun endsOf(walls: List<Face>, side: Face, outline: Pair<Vertex, Vertex>): CutEnds? {
+            val pairs = walls.zipWithNext()
+            val ending = { edge: Edge -> (edge.startVertex in known) != (edge.endVertex in known) }
+            val between = whole(pairs.map { (a, b) -> a.edges.singleOrNull { it in b.edges && ending(it) } }) ?: return null
+            val kept = between.map { if (it.startVertex in known) it.endVertex to it.startVertex else it.startVertex to it.endVertex }
+            val inner = whole(pairs.zip(kept) { (a, b), (_, reached) -> corner(a, b, side, reached.position) }) ?: return null
+            val points = listOf(outline.first) + inner + outline.second
+            val along = whole(walls.indices.map { edge(side, walls[it], points[it], points[it + 1]) })
+            val shared = whole(pairs.indices.map { edge(pairs[it].first, pairs[it].second, kept[it].first, inner[it]) })
+            return if (along == null || shared == null) {
+                null
+            } else {
+                CutEnds(points, along, between.indices.associate { between[it] to (shared[it] to kept[it].first) })
+            }
+        }
+
+        /** The wall [run] is of, the one [at] in turn, ended at [ends] instead of along the fillets. */
+        private fun ended(run: Run, ends: CutEnds, at: Int): Face {
+            val path = run.loop.coedges.mapNotNull { was ->
+                val shared = ends.shared[was.edge]
+                when {
+                    was === run.uses.first() -> use(ends.along[at], ends.points[at + 1])
+                    was in run.uses -> null
+                    shared == null -> was
+                    else -> shared.let { (edge, kept) -> Coedge(edge, (edge.startVertex === kept) == (was.startVertex === kept)) }
+                }
+            }
+            return run.face.outlined(run.loop, listOf(Loop(path)))
+        }
+
+        /** The walls of a cut along the fillets in turn, from [first] to [last]; null where they do not lead there. */
+        private fun wallsBetween(first: Face?, last: Face?): List<Face>? {
+            val walls = generateSequence(listOfNotNull(first)) { walls ->
+                val run = runs.singleOrNull { it.face === walls.lastOrNull() }?.takeIf { it.face !== last && !it.whole }
+                val next = run?.let { listOf(across(it.before, it.face), across(it.after, it.face)) }.orEmpty()
+                next.singleOrNull { it != null && it !in walls && !isSide(it) }?.let { walls + it }
+            }.last()
+            return walls.takeIf { it.isNotEmpty() && it.last() === last && it.all { wall -> runs.count { run -> run.face === wall } == 1 } }
+        }
+
+        private fun isSide(face: Face?): Boolean = sides.values.any { (a, b) -> face?.name in a || face?.name in b }
 
         /**
          * Whether every face the network closes between is a plane, a cylinder or a cone, read from the outline alone
@@ -241,6 +340,10 @@ internal object RingRounds {
         val ahead = ((e - s) % period + period) % period
         return if (ahead <= period / 2) Edge(curve, s, s + ahead, from, to) else Edge(curve, e, e + period - ahead, to, from)
     }
+
+    /** This face with [made] in the place of its outline [loop]. */
+    private fun Face.outlined(loop: Loop, made: List<Loop>): Face =
+        Face(surface, forward, loops.flatMap { if (it === loop) made else listOf(it) }, name, origins)
 
     private fun off(curve: Curve, p: Vec3) = nearest(curve, p).distanceTo(p)
 

@@ -108,7 +108,7 @@ internal class SplineFlanks(
         val axis = tip.frame.z
         val a = base.startVertex.position
         val b = base.endVertex.position
-        val across = leaving(spline, a, b, axis) ?: return null
+        val across = SplineEnd(fit).leaving(spline, a, b, axis) ?: return null
         val normal = (b - a).normalized() cross across
         val aligned = ((b - a).normalized() cross axis).length <= fit.angular
         val tangent = (normal - wall.normalAtMiddleOf(base.edge)).length <= fit.angular
@@ -126,7 +126,24 @@ internal class SplineFlanks(
         return rise / (sqrt(projection * projection + rise) + projection)
     }
 
-    private fun leaving(raw: BSplineSurface, a: Vec3, b: Vec3, axis: Vec3): Vec3? {
+    private class Flank(val base: Coedge, val wall: Face, delta: Vec3, val plane: Plane) {
+        val rails = listOf(base.startVertex, base.endVertex).map { v -> line(v, Vertex(v.position + delta)) }
+        val lift = line(rails.first().endVertex, rails.last().endVertex)
+
+        private fun line(a: Vertex, b: Vertex): Coedge {
+            val delta = b.position - a.position
+            return Coedge(Edge(Line(a.position, delta.normalized()), 0.0, delta.length, a, b), true)
+        }
+
+        fun panel(name: FaceName): Face {
+            val path = Loop(listOf(base, rails.last(), lift.reversed(), rails.first().reversed()))
+            return Face(plane, true, listOf(path), FaceName("${wall.name.value}~to~${name.value}"), wall.origins)
+        }
+    }
+}
+
+internal class SplineEnd(private val fit: Tolerance) {
+    fun leaving(raw: BSplineSurface, a: Vec3, b: Vec3, axis: Vec3): Vec3? {
         val sheet = when {
             raw.degreeV == 1 && raw.net.first().size == 2 -> raw
             raw.degreeU == 1 && raw.net.size == 2 -> raw.transposed()
@@ -154,20 +171,5 @@ internal class SplineFlanks(
         if (legs.any { it.length <= fit.linear }) return null
         val way = legs.first().normalized()
         return way.takeIf { legs.all { leg -> (leg.normalized() - way).length <= fit.angular } }
-    }
-
-    private class Flank(val base: Coedge, val wall: Face, delta: Vec3, val plane: Plane) {
-        val rails = listOf(base.startVertex, base.endVertex).map { v -> line(v, Vertex(v.position + delta)) }
-        val lift = line(rails.first().endVertex, rails.last().endVertex)
-
-        private fun line(a: Vertex, b: Vertex): Coedge {
-            val delta = b.position - a.position
-            return Coedge(Edge(Line(a.position, delta.normalized()), 0.0, delta.length, a, b), true)
-        }
-
-        fun panel(name: FaceName): Face {
-            val path = Loop(listOf(base, rails.last(), lift.reversed(), rails.first().reversed()))
-            return Face(plane, true, listOf(path), FaceName("${wall.name.value}~to~${name.value}"), wall.origins)
-        }
     }
 }

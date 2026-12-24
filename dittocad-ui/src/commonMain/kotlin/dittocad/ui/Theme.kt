@@ -12,6 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.components.LocalOuterShadows
 import com.isycat.compose.ui.TitleBarDefaults
 import dittocad.viewport.Rgb
 
@@ -84,7 +85,7 @@ fun DittoTheme(content: @Composable () -> Unit) {
     val family = TitleBarDefaults.fontFamily()
     val typography = remember(family) { Typography().inFamily(family) }
     MaterialTheme(colorScheme = DittoColorScheme, shapes = DittoShapes, typography = typography) {
-        CompositionLocalProvider(LocalContentColor provides DittoColorScheme.onSurface) {
+        CompositionLocalProvider(LocalContentColor provides DittoColorScheme.onSurface, LocalOuterShadows provides true) {
             PlatformMenus(DittoMenuColours, content)
         }
     }

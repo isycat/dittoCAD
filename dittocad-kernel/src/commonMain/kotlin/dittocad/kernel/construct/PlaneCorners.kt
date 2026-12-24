@@ -1,14 +1,17 @@
 package dittocad.kernel.construct
 
+import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.SPACE_DIMENSIONS
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Vertex
+import kotlin.math.abs
 
 internal class PlaneCorners(private val thickness: Double, private val precision: Tolerance, private val body: Body) {
     fun joins(local: List<Face>, open: Set<FaceName>, slabs: FaceSlabs, nearby: (Edge) -> List<Edge>): List<Body>? {
@@ -17,9 +20,36 @@ internal class PlaneCorners(private val thickness: Double, private val precision
         val steps = lines.mapNotNull { edge ->
             slabs.stepSides(edge, body.usesOf.getValue(edge), open)?.takeIf { reaches(edge, nearby) }?.let { edge to it }
         }.toMap()
-        return steps.map { (edge, sides) ->
+        val vertices = steps.keys.flatMap { listOf(it.startVertex, it.endVertex) }.distinct()
+        val corners = vertices.mapNotNull { corner(it, steps) }
+        return corners + steps.map { (edge, sides) ->
             slabs.stepWall(extended(edge, steps), sides) ?: return null
         }
+    }
+
+    private fun corner(v: Vertex, steps: Map<Edge, Pair<Face, Face>>): Body? {
+        val incident = body.edgesEnding(v)
+        if (incident.size != SPACE_DIMENSIONS.toInt() || !incident.all { it in steps }) return null
+        if (incident.any { continues(it, v, steps) }) return null
+        val faces = incident.flatMap { steps.getValue(it).toList() }.distinct()
+        val normals = faces.map { it.normalAt(v.position) }
+        return if (normals.size == incident.size) cell(v.position, normals) else null
+    }
+
+    // Each axis moves one wall inward by its thickness while staying on the other two planes.
+    private fun cell(at: Vec3, normals: List<Vec3>): Body? {
+        val (a, b, c) = normals
+        val determinant = a dot (b cross c)
+        if (abs(determinant) <= precision.angular || minOf(a dot b, b dot c, c dot a) < -precision.angular) return null
+        val axes = listOf(b cross c, c cross a, a cross b).map { it * (-thickness / determinant) }
+        val meet = axes.reduce(Vec3::plus)
+        if (axes.any { (meet dot it) <= precision.linear * it.length }) return null
+        val sides = axes.indices.flatMap { i ->
+            val (x, y) = axes.filterIndexed { j, _ -> i != j }
+            val top = listOf(at, at + x, at + x + y, at + y)
+            listOf(top to normals[i], top.map { it + axes[i] } to -normals[i])
+        }
+        return buildPolyhedronBody(sides, precision)?.takeIf { BodyCheck.findings(it, precision).isEmpty() }
     }
 
     private fun reaches(edge: Edge, nearby: (Edge) -> List<Edge>): Boolean = nearby(edge).any { rim ->

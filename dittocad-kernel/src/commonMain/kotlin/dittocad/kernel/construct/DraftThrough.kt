@@ -11,13 +11,17 @@ import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.interiorPoints
+import dittocad.kernel.topology.locate
 import kotlin.math.abs
 
 /**
@@ -42,6 +46,27 @@ internal class DraftThrough(private val body: Body, private val face: Face, priv
         return along(flat, targetForward)
             ?: throughCorner(flat)?.let { along(it, targetForward) }
             ?: DraftOutline(body, face, tolerance).across(flat, targetForward)
+            ?: withoutStrips()?.along(flat, targetForward)
+    }
+
+    /**
+     * This draft of the body with every strip beside the face taken off: a face that meets nothing but this one and one
+     * round face that borders both, as the flat left at the foot of a countersink a wall cuts. The round runs on across
+     * it. Null where there is none, or one does not come off.
+     */
+    private fun withoutStrips(): DraftThrough? {
+        val rounds = face.edges.mapNotNull { edge -> body.facesOn(edge).firstOrNull { it !== face } }.distinct()
+        val strips = rounds.mapNotNull { strip ->
+            strip.edges.flatMap(body::facesOn).distinct().filter { it !== face && it !== strip }.singleOrNull()
+                ?.takeIf { it in rounds && !it.forward }?.let { strip to it.surface }
+        }
+        if (strips.isEmpty()) return null
+        val cleared = strips.fold(body as Body?) { left, (strip, round) ->
+            val within = solidIn(round, grown(body.bounds, margin))?.let { Booleans.intersect(body, it, tolerance).orNull() }
+            val lumps = within?.takeIf { it.faces.isNotEmpty() }?.let { lumpsOn(it, listOf(strip), tolerance) }?.takeIf { it.isNotEmpty() }
+            lumps?.fold(left) { rest, lump -> rest?.let { Booleans.subtract(it, lump, tolerance).orNull() } }
+        }
+        return cleared?.let { it.faceCalled(face.name)?.let { left -> DraftThrough(it, left, tolerance) } }
     }
 
     /**
@@ -98,6 +123,31 @@ internal class DraftThrough(private val body: Body, private val face: Face, priv
             cutWithin(listOf(Limit.At(cone, targetForward)) + limits) { lumps -> lumps.all { besideFace(it, cone.frame) } } ?: return null
         val other = abs(MassProperties.of(made).volume - MassProperties.of(cut).volume)
         return cut.takeIf { other > tolerance.linear * margin * margin && BodyCheck.wholeSince(it, listOf(body), tolerance) }
+    }
+
+    /**
+     * [body] less what of it beside the face lies in [beyond], the solid on the outside of the surface [target] the face
+     * is drafted to, as far as the faces beside the face let it. Null where a piece runs out to the sides of [beyond]:
+     * it ends on the body's own faces and on [target] alone, or the target closes no cut off.
+     */
+    fun cutBy(beyond: Body, target: Surface): Body? {
+        val limits = face.edges.map { edge -> limitAt(edge, true) ?: return null }.filterIsInstance<Limit.At>() +
+            face.edges.filter { it.liesOn(target) }.mapNotNull(::ownSideAt)
+        val room = limits.fold(beyond as Body?) { left, limit -> left?.within(limit) } ?: return null
+        val taken = Booleans.intersect(body, room, tolerance).orNull()?.takeIf { it.faces.isNotEmpty() } ?: return null
+        val lumps = lumpsOf(taken) ?: return null
+        val held = body.faces.mapTo(LinkedHashSet()) { it.surface } + target + limits.map { it.surface }
+        if (lumps.any { lump -> lump.faces.any { it.surface !in held } }) return null
+        return lumps.fold(body as Body?) { left, lump -> left?.let { Booleans.subtract(it, lump, tolerance).orNull() } }
+    }
+
+    private fun Edge.liesOn(surface: Surface): Boolean =
+        listOf(startVertex.position, midpoint, endVertex.position).all { abs(surface.signedDistance(it)) <= tolerance.linear }
+
+    /** The side the face lies on of the flat face beside it at [edge], which the draft turns it about: past that one it cuts nothing. */
+    private fun ownSideAt(edge: Edge): Limit.At? {
+        val beside = body.facesOn(edge).firstOrNull { it !== face }?.surface as? Plane ?: return null
+        return within?.let { Limit.At(beside, beside.signedDistance(it) > 0.0) }
     }
 
     /** Whether [lump] keeps to the part of the turn about [axis] the face spans: a cut that runs on round it is no cut of this face. */
@@ -178,8 +228,43 @@ internal class DraftThrough(private val body: Body, private val face: Face, priv
         val open = Booleans.subtract(room, body, tolerance).orNull() ?: return null
         // A piece no face closes off runs out to the edge of the room it was cut from: the plane meets the body nowhere there.
         val inside = about.first
-        val lumps = lumpsOf(open)?.takeIf { lumps -> lumps.all { inside.holds(it.bounds) } }
+        val closed = { lumps: List<Body> -> lumps.all { inside.holds(it.bounds) } }
+        val lumps = lumpsOf(open)?.let { lumps -> if (closed(lumps)) lumps else flushAtMouths(lumps, limits, closed) }
         return lumps?.fold(body as Body?) { left, lump -> left?.let { Booleans.union(it, lump, tolerance).orNull() } }
+    }
+
+    /**
+     * What [lumps], filled in within [limits], leave where they run out of the body through a hole the drafted plane
+     * cuts lengthwise: as much as ends flush with the first flat face the hole opens on that has it [closed] so.
+     */
+    private fun flushAtMouths(lumps: List<Body>, limits: List<Limit.At>, closed: (List<Body>) -> Boolean): List<Body>? {
+        val flat = limits.first().surface
+        val at = within ?: return null
+        val beside = face.edges.flatMapTo(LinkedHashSet(), body::facesOn)
+        val flats = body.faces.filter { it.surface is Plane && it !in beside }.sortedBy { abs(it.surface.signedDistance(at)) }
+        return lumps.flatMap { lump ->
+            flats.asSequence().filter { opening -> opening.loops.any { cutLengthwise(it, flat, lump) } }
+                .firstNotNullOfOrNull { mouth ->
+                    lump.within(Limit.At(mouth.surface, !mouth.forward))?.let(::lumpsOf)
+                        ?.takeIf { left -> closed(left) && left.all { stopsAtRim(it, mouth, flat) } }
+                } ?: return null
+        }
+    }
+
+    /** Whether where [lump] ends at [mouth]'s plane it fills the hole there: up to the hole's rim and to [flat], and nowhere else. */
+    private fun stopsAtRim(lump: Body, mouth: Face, flat: Surface): Boolean {
+        val on = { surface: Surface, at: Vec3 -> abs(surface.signedDistance(at)) <= tolerance.linear }
+        val level = { edge: Edge -> listOf(edge.startVertex.position, edge.midpoint).all { on(mouth.surface, it) } }
+        val caps = lump.faces.filter { it.surface is Plane && it.edges.all(level) }
+        return caps.flatMap { it.edges }.all { edge ->
+            on(flat, edge.midpoint) || mouth.edges.any { it.distanceTo(edge.midpoint) <= tolerance.linear }
+        }
+    }
+
+    /** Whether [flat] crosses [rim] where [lump] reaches it. */
+    private fun cutLengthwise(rim: Loop, flat: Surface, lump: Body): Boolean = rim.coedges.map { it.edge }.any { edge ->
+        curveSurfaceContact(edge.curve, edge.start, edge.end, flat, tolerance).parameters
+            .any { lump.locate(edge.curve.point(it), tolerance) == Containment.BOUNDARY }
     }
 
     private fun Aabb.holds(other: Aabb): Boolean = listOf(other.min - min, max - other.max).all { minOf(it.x, it.y, it.z) >= 0.0 }

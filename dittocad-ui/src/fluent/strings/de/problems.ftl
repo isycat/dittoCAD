@@ -596,6 +596,7 @@ problem-the-sketch-bounds-no-region = Die Skizze begrenzt keinen Bereich
 problem-the-sketch-it-lies-in = Die Skizze, in der es liegt, konnte nicht platziert werden
 problem-the-sketch-it-lies-in-2 = Die Skizze, in der es liegt, ist nicht vorhanden oder hält es wiederum
 problem-the-sketch-point-it-is = Der Skizzenpunkt, an den es gebunden ist, ist jetzt nicht mehr vorhanden
+problem-the-slab-would-part = Die Platte würde die Fläche { $a1 } von einer trennen, in die sie glatt übergeht
 problem-the-solid-s-surface-crosses = Die Oberfläche des Volumenkörpers kreuzt sich hier selbst: { $a1 } und { $a2 } durchdringen sich entlang eines Rings,
 problem-the-solid-s-volume-changes = Das Volumen des Volumenkörpers ändert sich um { $a1 }, wenn er um { $a2 } bewegt wird
 problem-the-undercut-flank-of-teeth = Die hinterschnittene Flanke von { $a1 } Zähnen, die der Fußrundung nicht kreuzt, ist noch nicht umgesetzt

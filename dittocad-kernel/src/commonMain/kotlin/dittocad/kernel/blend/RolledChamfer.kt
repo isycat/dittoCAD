@@ -177,6 +177,6 @@ internal class RolledChamfer(private val ctx: CarriedChamferContext, private val
             val square = ((q - p) cross (r - p)).normalized();
             { x: Vec3 -> (x - p) dot square }
         }
-        sweep.buildRuledWedge(low, high, rails)?.let { it to caps }
+        sweep.ruled.between(low, high, rails)?.let { it to caps }
     }.orNull()
 }

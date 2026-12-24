@@ -4,6 +4,7 @@ import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.check.area
+import dittocad.kernel.check.closedUp
 import dittocad.kernel.diagnostics.DroppedException
 import dittocad.kernel.diagnostics.FailureException
 import dittocad.kernel.diagnostics.FailureKind
@@ -68,7 +69,7 @@ object Shells {
             val shapes = DraftShapes(body, faces, angle, neutral, tolerance)
             fastSingleFaceDraft(body, faces, angle, neutral, tolerance)?.let { return@outcomeOf shapes.checked(it) }
             shapes.checked(sayingFillets(body, faces, tolerance) { resurfaceOrFallbackDraft(body, faces, angle, neutral, tolerance) })
-        }
+        }.closedUp(body)
 
     private fun checkDraftInputs(body: Body, faces: Set<FaceName>, angle: Double) {
         if (angle < 0.0 || angle >= PI / 2) {
@@ -183,7 +184,7 @@ object Shells {
                 fail(FailureKind.INVALID_INPUT, "a face turns by less than a right angle", remedy = "turn it by fewer degrees")
             }
             Resurfacing(body, TurnMove(face, hinge, angle, tolerance), tolerance).result()
-        }
+        }.closedUp(body)
 
     /**
      * [body] with its face [face] carried by [by], its surface moved whole and unturned, as a hole moved across a plate:
@@ -631,7 +632,7 @@ private fun wentItsWay(body: Body, face: Face, by: Vec3, tolerance: Tolerance, m
             faces = listOf(face.name),
         )
     }
-    return made
+    return made.closedUp(body)
 }
 
 /**
@@ -692,13 +693,16 @@ fun Shells.shiftFaceSweptWhile(
 /**
  * [edit] made on [body] with the fillets beside [faces] taken off and laid back on the faces as it leaves them, as a
  * fillet rides along with a face that moves; null where there are none, or one runs on a B-spline face, where laying
- * it back costs far more than the edit, or where that is refused too.
+ * it back costs far more than the edit, or is a fitted face and no more, which holds no radius to lay back, or where
+ * that is refused too.
  */
 private fun filletsLaidBack(body: Body, faces: Set<FaceName>, tolerance: Tolerance, edit: (Body) -> Body): Body? {
     if (faces.none { FaceMoves.besideRounds(body, it, tolerance) }) return null
     val sharp = Rounds.sharpAround(body, faces, tolerance)
-    val laid = sharp.orNull()?.chains.orEmpty().flatten().flatMap { it.sides.first + it.sides.second + it.face }
-    if (laid.any { body.faceCalled(it)?.surface is BSplineSurface }) return null
+    val chains = sharp.orNull()?.chains.orEmpty()
+    val fitted = { name: FaceName -> body.faceCalled(name)?.surface is BSplineSurface }
+    if (chains.flatten().any { (it.sides.first + it.sides.second).any(fitted) }) return null
+    if (chains.any { chain -> chain.all { fitted(it.face) } }) return null
     return Rounds.around(body, faces, tolerance, sharp) { outcomeOf { edit(it) } }.orNull()
 }
 

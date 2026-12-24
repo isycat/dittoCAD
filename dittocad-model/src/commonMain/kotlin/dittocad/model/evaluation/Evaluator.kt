@@ -1825,8 +1825,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                     filed.values.any { it.isNotEmpty() } || (held.isEmpty() && heldIn.heldOnAnyFile()),
                 ) { bodies.movedAway(run.part, definition) }
             }
-            val results = blending.keys.associateWith { id ->
-                val body = on.getValue(id)
+            val (results, grown) = heldIn.madeOrGrown(blending.keys.associateWith(touched::getValue), on, sizeAt(null).first) { id, body ->
                 connected(id, body, blending.getValue(id), sizeAt(null).first)
                     ?: forkedBlend(definition, id, body, sizeAt) { on, its, by ->
                         kernel(definition.blendOf(on, its, by, named, tolerance))
@@ -1834,7 +1833,8 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             }
             // A file's fillets the row made at its size under the blends laid over them are made already ([HeldBlends.offWhereResized]).
             val made = results + held.filter { (id, body) -> body !== touched[id] }
-            return Computed(made.standingAs(standing), emptyList(), FeatureOutcome.Done(modified = made.keys.toList(), held = heldFaces))
+            val outcome = FeatureOutcome.Done(modified = made.keys.toList(), held = heldFaces + grown)
+            return Computed(made.standingAs(standing), emptyList(), outcome)
         }
 
         /** The other fillet rows that [feature], a fillet, is made together with where their edges meet ([joins]). */

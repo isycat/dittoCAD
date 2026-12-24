@@ -476,9 +476,7 @@ private class BooleanOperation(
     private fun settledResult(kept: List<Face>, arrangement: Arrangement, far: Set<Face>, near: List<Body>): Body {
         val (made, loosened) = settledNearChange(kept, arrangement, far, near) ?: settledWhole(kept, arrangement, far)
         val (body, since) = made
-        // A corner a coarse cut leaves looser than either solid is the cut's own doing: met as precisely as asked, it is none.
-        val strays = arrangement.looserThanBoth.isNotEmpty() || arrangement.missesPlane(body)
-        if (kind == BooleanKind.SUBTRACTION && tolerance.linear > asked.linear && strays) {
+        if (kind == BooleanKind.SUBTRACTION && tolerance.linear > asked.linear && arrangement.missesPlane(body)) {
             preciseCut(far, near)?.let { return it }
         }
         val carried = flatOnPlaneCarried(body, arrangement)

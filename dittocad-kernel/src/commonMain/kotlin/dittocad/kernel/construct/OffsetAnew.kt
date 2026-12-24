@@ -45,24 +45,28 @@ internal class OffsetAnew(private val offset: OffsetMove, private val anew: List
 
     /**
      * A smooth edge of a round made anew: along a face it runs between, where the two touch now; between two of its
-     * pieces, its section there. Any other is the offset's.
+     * pieces, or where it goes on as a round that stays, its section there. Any other is the offset's.
      */
     override fun smooth(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Curve {
-        val both = made[a.name]?.takeIf { b.name in made && !rounds.getValue(a.name).touches(b) }
-        return both?.section(edge, null)
-            ?: listOf(a to b, b to a).firstNotNullOfOrNull { (round, beside) ->
-                made[round.name]?.takeIf { rounds.getValue(round.name).touches(beside) }?.touching(edge, beside, surfaceOf(beside))
-            }
-            ?: offset.smooth(edge, a, b, start, end)
+        val (round, beside) = listOf(a to b, b to a).firstOrNull { (round, beside) -> round.name in made && rolledOn(round, beside) }
+            ?: return (made[a.name] ?: made[b.name])?.section(edge, null) ?: offset.smooth(edge, a, b, start, end)
+        return made.getValue(round.name).touching(edge, beside, surfaceOf(beside))
     }
 
     /**
      * A corner on a round made anew and a face it runs between lies on the line the two now touch along: where the edge
-     * that face has with a third that stays crosses that line, as another round's rail does, or else where [p] lay along it.
+     * that face has with a third that stays crosses that line, as another round's rail does, or else where [p] lay along it. Of
+     * two rounds there, one of them rolled along the other, the one rolled last says.
      */
-    override fun cornerCarried(faces: List<Face>, p: Vec3): Vec3? = faces.firstNotNullOfOrNull { round ->
-        faces.firstOrNull { it !== round && rounds[round.name]?.touches(it) == true }?.let { beside -> onRound(round, beside, faces, p) }
+    override fun cornerCarried(faces: List<Face>, p: Vec3): Vec3? {
+        val anew = faces.filter { it.name in rounds }
+        return anew.sortedBy { round -> anew.any { it !== round && rolledOn(it, round) } }.firstNotNullOfOrNull { round ->
+            faces.firstOrNull { it !== round && rolledOn(round, it) }?.let { beside -> onRound(round, beside, faces, p) }
+        }
     }
+
+    /** Whether [round], made anew, runs along [beside]. */
+    private fun rolledOn(round: Face, beside: Face): Boolean = rounds.getValue(round.name).touches(beside)
 
     /** The corner at [p] of [faces] where [round], made anew, touches [beside]. */
     private fun onRound(round: Face, beside: Face, faces: List<Face>, p: Vec3): Vec3 {

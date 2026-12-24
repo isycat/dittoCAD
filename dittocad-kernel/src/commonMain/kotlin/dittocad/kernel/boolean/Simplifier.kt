@@ -432,13 +432,12 @@ fun Body.withSplitEdgesJoined(tolerance: Tolerance): Body =
  * This solid with each face a file wrote in pieces round a closed surface, as a cylinder's wall in two halves, one face
  * again, answering to every piece's name, and the arcs its rims were written in joined into whole circles: the seams
  * between the pieces separate nothing, and no one picks, sees or follows them. B-spline pieces of one wall that closes
- * on itself are laid on the one surface they make together first ([splineWalls]), and join so too. Pieces on the very
- * same surface join however loosely the file drew their other edges on it.
+ * on itself are laid on the one surface they make together first ([splineWalls]), and join so too.
  */
 fun Body.withSeamsMerged(tolerance: Tolerance): Body {
     val laid = splineWalls(faces, tolerance)
     val closed = { face: Face -> face.surface.let { it is Cylinder || it is Cone || it is Sphere || it is Torus || it in laid.walls } }
-    val merged = Simplifier(tolerance, across = { a, b -> closed(a) && closed(b) }, bySurface = true).run(laid.faces)
+    val merged = Simplifier(tolerance, across = { a, b -> closed(a) && closed(b) }).run(laid.faces)
     return if (merged.size == faces.size) this else Body(merged)
 }
 

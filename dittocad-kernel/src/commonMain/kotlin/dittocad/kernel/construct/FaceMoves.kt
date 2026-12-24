@@ -4,6 +4,7 @@ import dittocad.kernel.boolean.coincident
 import dittocad.kernel.boolean.runOnReach
 import dittocad.kernel.boolean.withWallsRunOnBeside
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.check.closedUp
 import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.FailureException
 import dittocad.kernel.diagnostics.FailureKind
@@ -41,9 +42,10 @@ internal object FaceMoves {
      */
     fun moved(body: Body, face: FaceName, distance: Double, tolerance: Tolerance, ready: Ready = Ready(), going: () -> Boolean): Body {
         val made = chamfersRiding(body, face, distance, tolerance, ready, going)
-        return RoundedChamfers.ridden(body, face, tolerance, made) { sharp ->
+        val ridden = RoundedChamfers.ridden(body, face, tolerance, made) { sharp ->
             chamfersRiding(sharp, face, distance, tolerance, going = going)
-        } ?: made
+        }
+        return (ridden ?: made).closedUp(body)
     }
 
     private fun chamfersRiding(
@@ -677,7 +679,7 @@ internal object FaceMoves {
                 else -> piecesOf(body, moved, tolerance.over(body))
             }
         }
-        val rolled by lazy { if (way == null) roundsBeside(body, pieces, tolerance.over(body)) else emptyList() }
+        val rolled by lazy { if (way == null) RoundsFollowing(body, pieces, tolerance.over(body)).anew() else emptyList() }
         val foldCache = OffsetMove.FoldCache()
         return { by ->
             if (way != null && by != 0.0 && whole.size + anew.size > 1) {
@@ -694,35 +696,6 @@ internal object FaceMoves {
                 // The faces that run smoothly into the pieces are carried along with them where they meet.
                 if (by == 0.0) inner else SmoothNeighbours.around(body, inner, offset, rolled.map { it.face }.toSet(), tolerance.over(body))
             }
-        }
-    }
-
-    /**
-     * The fillets of [body] that run from [pieces] of a curved face into faces that stay, each to be rolled again at its
-     * radius between the two once the pieces are offset: a boss's foot ring, not a fillet between two of the pieces.
-     * None where one of them runs smoothly on into a face that stays besides those two, as a drafted corner's rim
-     * fillet into the rim's along the sides: rolled again, it would part from it.
-     */
-    private fun roundsBeside(body: Body, pieces: Set<FaceName>, tolerance: Tolerance): List<RoundAnew> {
-        val named = body.faces.associateBy { it.name }
-        val rounds = Rounds.withSwept(body, tolerance).filter { round ->
-            round.face !in pieces && listOf(round.sides.first, round.sides.second).count { side -> side.any { it in pieces } } == 1
-        }
-        val rolled = rounds.map { it.face }.toSet()
-        val facesOf = facesOfEdges(body)
-        val parts = rounds.any { round ->
-            val face = named.getValue(round.face)
-            face.edges.any { edge ->
-                facesOf.getValue(edge).any { other ->
-                    other !== face && other.name !in rolled && other.name !in pieces && other.name !in round.sides.first &&
-                        other.name !in round.sides.second && smoothAlong(edge, face, other, tolerance)
-                }
-            }
-        }
-        if (parts) return emptyList()
-        return rounds.map { round ->
-            val sides = round.sides.first.map(named::getValue) to round.sides.second.map(named::getValue)
-            RoundAnew.of(named.getValue(round.face), sides, tolerance)
         }
     }
 

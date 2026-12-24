@@ -174,7 +174,8 @@ class WindowContentTest {
 
     @Test
     fun theStatusLineSaysTheEvaluationTime() = uiTest {
-        setContent { DittoScreen(workspace()) }
+        val workspace = workspace()
+        setContent { DittoScreen(workspace) }
         onNodeWithTag(STATUS_LINE).assertExists()
         onNodeWithText("Evaluated in", substring = true).assertExists()
     }

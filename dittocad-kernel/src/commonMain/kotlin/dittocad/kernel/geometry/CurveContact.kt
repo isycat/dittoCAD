@@ -633,7 +633,7 @@ private fun numericRoots(curve: Curve, start: Double, end: Double, surface: Surf
             listOf(curve.point(start), curve.point(end)),
         )
     }
-    val knots = soughtAt(curve, start, end)
+    val knots = narrowed(soughtAt(curve, start, end), curve, surface, tolerance)
     val steps = knots.lastIndex
     val near = nearSpans(curve, knots, surface, tolerance)
     val values = near.flatMap { it - 1..it + 2 }.distinct().filter { it in knots.indices }.associateWith { distance(knots[it]) }
@@ -832,6 +832,45 @@ private fun rootsBetween(
         crosses -> crossing()
         else -> null
     }
+}
+
+/**
+ * [knots] with others between them where [curve] runs further from one to the next than [surface] is wide ([girth]) and
+ * may meet it on the way: each such stretch is halved until it is no longer than that, or is shown clear of the surface.
+ * Only within a B-spline's own knots: a search carried five hundred units past them made two million places there.
+ * An arc of two hundred millimetres' radius asked every few degrees went into a round of half a millimetre's and
+ * out of it between two places asked, both outside, and was said to miss it.
+ */
+private fun narrowed(knots: List<Double>, curve: Curve, surface: Surface, tolerance: Tolerance): List<Double> {
+    val girth = surface.girth ?: return knots
+    val speed = curve.speedLimit()?.takeIf { it > 0.0 } ?: return knots
+    if (knots.zipWithNext().all { (from, to) -> (to - from) * speed <= girth }) return knots
+    val made = mutableListOf(knots.first())
+    fun halve(from: Double, to: Double) {
+        stillWanted()
+        val half = (to - from) / 2 * speed
+        val middle = (from + to) / 2
+        if (2 * half > girth && surface.clearance(curve.point(middle), half + tolerance.linear) < half + tolerance.linear) {
+            halve(from, middle)
+            halve(middle, to)
+        } else {
+            made += to
+        }
+    }
+    // Past its own knots a B-spline is its end pieces run on as polynomials, off to anywhere at any speed: a stretch out
+    // there is no shape to pass through a round, and is asked as it was.
+    val own = (curve as? BSplineCurve)?.let { it.knots.first()..it.knots.last() }
+    knots.zipWithNext().forEach { (from, to) -> if (own == null || (from in own && to in own)) halve(from, to) else made += to }
+    return made
+}
+
+/** The least width a curve can pass through this surface over, in and out again: the radius of its tube; null where it has none. */
+private val Surface.girth: Double? get() = when (this) {
+    is Cylinder -> radius
+    is Sphere -> radius
+    is Torus -> minor
+    is Pipe -> radius
+    is Plane, is Cone, is Ruled, is SetbackPatch, is BSplineSurface, is OffsetSurface -> null
 }
 
 /**

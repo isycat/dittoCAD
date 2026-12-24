@@ -59,7 +59,8 @@ class VisibleTextTest {
         )
         val session = Session(part, "noise")
         val kept = session.document
-        setContent { DittoScreen(Workspace(session)) }
+        val workspace = Workspace(session)
+        setContent { DittoScreen(workspace) }
         val seen = listOf(null, extruded, point).flatMap { feature ->
             feature?.let { session.view.select(Selection.Feature(it)) }
             shown() + annotationsOf(session).map { it.text }

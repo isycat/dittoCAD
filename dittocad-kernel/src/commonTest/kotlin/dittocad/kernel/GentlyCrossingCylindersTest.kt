@@ -1,5 +1,7 @@
 package dittocad.kernel
 
+import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Meeting
 import dittocad.kernel.geometry.Touch
@@ -12,6 +14,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.test.Test
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
@@ -25,11 +28,7 @@ import kotlin.test.assertTrue
 class GentlyCrossingCylindersTest {
     @Test
     fun cylindersCrossingAtAShallowAngleMeetThroughTheirTouchingPoints() {
-        val half = SHALLOW / 2
-        val (one, other) = listOf(half to RADIUS, -half to LARGER).map { (turn, radius) ->
-            val along = Vec3(cos(turn), sin(turn), 0.0)
-            Cylinder(Frame(Vec3(0.0, 0.0, radius), along cross Vec3.Z, Vec3.Z), radius)
-        }
+        val (one, other) = cylinders()
         val region = Aabb(Vec3(-REACH, -REACH, -REACH), Vec3(REACH, REACH, REACH))
         val meeting = Meeting(one, other)
         val touch = Touch(one, other, Vec3.ZERO)
@@ -44,11 +43,28 @@ class GentlyCrossingCylindersTest {
         }
     }
 
+    /** A corner so near the touching point that the branch leaves the region within its cap is a refusal, not a fault. */
+    @Test
+    fun aBranchThatLeavesItsRegionWithinItsCapIsRefused() {
+        val (one, other) = cylinders()
+        val touch = Touch(one, other, Vec3.ZERO)
+        val region = Aabb(Vec3(-NEAR, -NEAR, -NEAR), Vec3(NEAR, NEAR, NEAR))
+        touch.directions.forEach { way ->
+            assertIs<Outcome.Failed>(outcomeOf { branchToward(Meeting(one, other), touch, way, region) })
+        }
+    }
+
+    private fun cylinders(): List<Cylinder> = listOf(SHALLOW / 2 to RADIUS, -SHALLOW / 2 to LARGER).map { (turn, radius) ->
+        val along = Vec3(cos(turn), sin(turn), 0.0)
+        Cylinder(Frame(Vec3(0.0, 0.0, radius), along cross Vec3.Z, Vec3.Z), radius)
+    }
+
     private companion object {
         const val RADIUS = 4.0
         const val LARGER = 4.5
         const val SHALLOW = 3.0 * PI / 180
         const val REACH = 5.0
+        const val NEAR = 1e-3
         const val SAMPLES = 32
         const val ON = 1e-6
     }

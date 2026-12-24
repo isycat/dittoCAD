@@ -38,7 +38,7 @@ internal class NarrowedEnds(private val ctx: CarriedChamferContext, private val 
     fun applyTo(on: Body): Body? {
         val wedge = endAt(ctx.edge.startVertex)?.let { start -> endAt(ctx.edge.endVertex)?.let { end -> wedge(start, end) } } ?: return null
         val (made, lumps) = ctx.cut(on, wedge)
-        return made.takeIf { lumps.singleOrNull()?.let(ctx::holdsEdge) == true }
+        return made.takeIf { lumps.size == 1 && ctx.allAtEdge(lumps) }
     }
 
     private fun endAt(at: Vertex): End? {
@@ -98,7 +98,7 @@ internal class NarrowedEnds(private val ctx: CarriedChamferContext, private val 
         val order = if (((chord cross sunk[2]) dot travel) < 0) listOf(1, 0, 2) else listOf(0, 1, 2)
         val (low, high) = -start.past to length + end.past
         val rails = order.map { i -> { t: Double -> point(t, i) } to { t: Double -> slope(t, i) } }
-        return sweep.buildRuledWedge(low, high, hermitesThrough(rails, low, high, fit.linear, listOf(0.0, length)))
+        return sweep.ruled.between(low, high, hermitesThrough(rails, low, high, fit.linear, listOf(0.0, length)))
     }
 
     companion object {

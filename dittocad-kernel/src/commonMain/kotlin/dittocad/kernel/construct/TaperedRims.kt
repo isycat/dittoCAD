@@ -17,6 +17,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.locate
+import dittocad.kernel.topology.spanAlong
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -79,6 +80,58 @@ internal class TaperedRims(private val open: Set<FaceName>, private val fit: Tol
             if (ends.size == walls.size) parallel(ends.first(), cone.slope) else null
         }
         return trimmed(profile, span, limits) ?: profile
+    }
+
+    fun atBore(walls: List<Face>, cone: Cone, span: ClosedFloatingPointRange<Double>, profile: List<Vec2>, wall: Double): List<Vec2>? {
+        if (walls.isEmpty() || abs(cone.slope) <= fit.angular) return null
+        if (walls.any { it.forward || it.name in open }) return null
+        val neck = if (cone.slope > 0.0) span.start else span.endInclusive
+        val heights = walls.flatMap { face ->
+            val ends = face.edges.mapNotNull { edge -> circle(edge, cone)?.let { Rim(edge, it, cone) } }
+                .filter { abs(it.height - neck) <= fit.linear }
+            if (ends.isEmpty()) return null
+            ends.map { rim -> boreHeight(face, rim, wall) ?: return null }
+        }
+        val height = heights.first()
+        val end = Limit(neck) { p -> Vec2(p.x + cone.slope * (height - p.y), height) }
+        return if (heights.all { abs(it - height) <= fit.linear }) trimmed(profile, span, listOf(end)) else null
+    }
+
+    private fun boreHeight(face: Face, rim: Rim, wall: Double): Double? {
+        val roll = neighbour(face, rim)?.takeIf { it.name !in open } ?: return null
+        if (roll.surface is Plane) return floorHeight(roll, rim, wall)
+        if (!roll.forward) return null
+        val round = roll.surface as? Torus ?: return null
+        if (round.minor > wall || !tangent(face, rim, roll)) return null
+        val edge = roll.edges.singleOrNull { edge ->
+            val arc = circle(edge, rim.cone)
+            arc != null && abs(arc.radius - (round.major - round.minor)) <= fit.linear
+        } ?: return null
+        val bore = incident(edge).singleOrNull { it !== roll && !it.forward && it.name !in open } ?: return null
+        return boreIntersection(bore, edge, rim.cone, wall)
+    }
+
+    // A polygonal socket leaves a circular segment at the narrow end of each countersink sector.
+    private fun floorHeight(seat: Face, rim: Rim, wall: Double): Double? {
+        if (seat.edges.size != 2 || seat.edges.none { it.curve is Line }) return null
+        val cone = rim.cone
+        val normal = seat.normalAtMiddleOf(rim.edge)
+        if ((normal cross cone.frame.z).length > fit.angular || (normal dot cone.frame.z) * cone.slope <= 0.0) return null
+        if (abs(cone.signedDistance(rim.edge.midpoint)) > fit.linear) return null
+        return rim.height - sign(cone.slope) * wall
+    }
+
+    // Once the round is consumed, the offset cone meets the offset cylinder at its bore radius plus the wall.
+    private fun boreIntersection(bore: Face, edge: Edge, cone: Cone, wall: Double): Double? {
+        val tube = bore.surface as? Cylinder ?: return null
+        val axis = cone.frame.z
+        val aligned = (tube.frame.z cross axis).length <= fit.angular && cone.frame.offAxis(tube.frame.origin) <= fit.linear
+        if (!aligned || abs(tube.signedDistance(edge.midpoint)) > fit.linear) return null
+        val height = (tube.radius + wall - cone.radius - wall * hypot(1.0, cone.slope)) / cone.slope
+        val bounds = bore.spanAlong(axis) ?: return null
+        val at = height + (cone.frame.origin dot axis)
+        val point = edge.midpoint + axis * (at - (edge.midpoint dot axis))
+        return height.takeIf { at in bounds && bore.locate(point, fit) != Containment.OUTSIDE }
     }
 
     private fun tangentEnd(wall: Face, cone: Cone, height: Double): Rim? {

@@ -28,7 +28,8 @@ class StartPageTest {
 
     @Test
     fun withNothingOpenedYetRecentSaysSoUnderTheAppsNameAndChoices() = uiTestV1 {
-        setContent { DittoScreen(Workspace(preferences = RunPreferences(), documentFiles = NoFiles)) }
+        val workspace = Workspace(preferences = RunPreferences(), documentFiles = NoFiles)
+        setContent { DittoScreen(workspace) }
         onNodeWithText(APP_NAME).assertExists()
         onNodeWithText(Language.spoken.partsAssembliesAndDrawingsMade()).assertExists()
         onNodeWithText(Language.spoken.recent()).assertExists()
@@ -42,7 +43,8 @@ class StartPageTest {
     @Test
     fun aFileOpenedLatelyIsACardNamedForItWithItsDirectoryUnder() = uiTestV1 {
         val preferences = RunPreferences().also { it["files.recent"] = "D:/parts/lid.$PART_EXTENSION" }
-        setContent { DittoScreen(Workspace(preferences = preferences, documentFiles = NoFiles)) }
+        val workspace = Workspace(preferences = preferences, documentFiles = NoFiles)
+        setContent { DittoScreen(workspace) }
         onNodeWithText("lid").assertExists()
         onNodeWithText("D:/parts").assertExists()
         onAllNodesWithTag(START_RECENT_EMPTY).assertCountEquals(0)

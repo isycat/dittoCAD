@@ -1,16 +1,21 @@
 package dittocad.model
 
+import dittocad.exchange.step.ImportedSolid
 import dittocad.exchange.step.StepExport
 import dittocad.exchange.step.StepSolid
 import dittocad.kernel.construct.RoundWork
+import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Coedge
+import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.interiorPoints
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
@@ -270,6 +275,39 @@ class HeldBlendsFollowedTest {
         assertTrue(now in round.sides.first + round.sides.second, "it lies beside the face as it is now called")
     }
 
+    /** [body] with one straight edge of its bottom written as a chord that strays [LOOSE] mm from its faces, as a loose file has it. */
+    private fun loosened(body: Body): Body {
+        val floor = body.faces.minBy { it.bounds.center.z }
+        val edge = floor.edges.first()
+        val points = listOf(edge.startVertex.position, edge.midpoint - floor.normalAt(edge.midpoint) * LOOSE, edge.endVertex.position)
+        val chord = Edge(BSplineCurve(1, listOf(0.0, 0.0, 0.5, 1.0, 1.0), points), 0.0, 1.0, edge.startVertex, edge.endVertex)
+        return Body(
+            body.faces.map { face ->
+                val loops = face.loops.map { loop -> Loop(loop.coedges.map { if (it.edge === edge) Coedge(chord, it.forward) else it }) }
+                Face(face.surface, face.forward, loops, face.name, face.origins)
+            },
+        )
+    }
+
+    /** A row's size is read from a loose file to that file's own fit, also once an edit has taken its loosest edge away. */
+    @Test
+    fun aChamferOfALooseFileIsNotCutAnewOnceTheLooseEdgeIsGone() {
+        val read = opened(Part().adding("block", block).first.adding("cut", BlendFeature(topEdges, "2 mm", BlendShape.CHAMFER)).first)
+        val edited = evaluated(read).solids.values.single()
+        val solid = read.features.single { it.definition is ImportedFeature }
+        val row = read.features.single { it.definition is BlendFeature }.definition as BlendFeature
+        val filed = Evaluator().files.of(read, (solid.definition as ImportedFeature).step).single()
+        val loose = ImportedSolid(filed.name, loosened(filed.body), emptyList())
+        assertTrue(loose.body.fit > LOOSE / 2, "the file's edge strays ${loose.body.fit} mm from its faces")
+        assertTrue(edited.fit < ROUNDING, "the edited solid's edges lie on theirs, ${edited.fit} mm off")
+        val held = HeldBlends(row, Tolerance.DEFAULT) { listOf(FileSolid("${solid.id.value}/", loose)) }
+
+        val rounded = held.offWhereResized(edited, 2.0 + ROUNDING, 2.0 + ROUNDING).orThrow()
+        assertTrue(rounded === edited, "a size within the file's fit is the file's")
+        val resized = held.offWhereResized(edited, 2.0 + 2 * LOOSE, 2.0 + 2 * LOOSE).orThrow()
+        assertTrue(resized !== edited, "a size beyond it is another")
+    }
+
     /** A row finds those it may share a file's blend with by the two faces its edges name, however many others its part has. */
     @Test
     fun aHeldFilletIsReadThroughNoOtherRow() {
@@ -437,5 +475,9 @@ class HeldBlendsFollowedTest {
 
         // Past this much of a direction along X, the hole's sketch is laid across Y instead.
         const val ACROSS = 0.9
+
+        // How far a loose file's edge strays from its faces, and how far a size it was read at is rounded.
+        const val LOOSE = 0.003
+        const val ROUNDING = 0.0002
     }
 }

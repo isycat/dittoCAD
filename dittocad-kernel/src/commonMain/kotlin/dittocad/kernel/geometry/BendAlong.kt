@@ -14,8 +14,8 @@ import kotlin.math.ulp
  * How the surface bends along a direction that turns by at most m from the nearest of [directions], within [reach] of
  * [p], read no finer than a bend of [wanted] asks ([BendAlong]). A plane bends along none; a cylinder or a cone along
  * its lines not at all and across them inwards, by the sine of the direction's angle off them squared; a sphere the
- * same every way; a B-spline by its pieces' bends along their axes ([SurfaceBends.along]); any other surface by as
- * much as it bends at all there, either way.
+ * same every way; a B-spline, and the offset of one, by its pieces' bends along their axes ([SurfaceBends.along]); any
+ * other surface by as much as it bends at all there, either way.
  */
 internal fun Surface.bendAlong(directions: List<Vec3>, p: Vec3, reach: Double, wanted: Double = 0.0): BendAlong = when (this) {
     is Plane -> BendAlong.Flat
@@ -23,6 +23,7 @@ internal fun Surface.bendAlong(directions: List<Vec3>, p: Vec3, reach: Double, w
     is Cone -> coneAlong(directions, p, reach) ?: BendAlong.Any(curvatureBound(p, reach))
     is Sphere -> BendAlong.Round(1.0 / radius)
     is BSplineSurface -> bends.along(directions, p, reach, wanted) ?: BendAlong.Any(curvatureBound(p, reach))
+    is OffsetSurface -> bends.along(directions, p, reach, wanted) ?: BendAlong.Any(curvatureBound(p, reach))
     else -> BendAlong.Any(curvatureBound(p, reach))
 }
 
@@ -119,6 +120,22 @@ internal sealed class BendAlong {
             for (i in 1 until pieces.size) most = maxOf(most, pieces[i].let { it.turning(it.tilt(offs[i] + m)) })
             return most
         }
+    }
+
+    /**
+     * That of a surface [apart] along the normal of the one that bends as [base], bending itself by no more than [bend] any way.
+     * The two share tangents and normals. With S the base's turn of the normal and T the offset's, T = S ∓ d S T at a
+     * distance d, so along a unit t the offset's normal turns by |T t| ≤ (1 + d |T|) |S t|, and t·T t lies within
+     * d |S t| |T t| of t·S t.
+     */
+    class Offset(private val base: BendAlong, private val apart: Double, private val bend: Double) : BendAlong() {
+        private fun strays(m: Double) = apart * base.turning(m) * turning(m) * ROUNDED
+
+        override fun low(m: Double) = maxOf(-bend, base.low(m) - strays(m))
+
+        override fun high(m: Double) = minOf(bend, base.high(m) + strays(m))
+
+        override fun turning(m: Double) = minOf(bend, base.turning(m) * (1.0 + apart * bend) * ROUNDED)
     }
 
     /** The same along the other normal. */

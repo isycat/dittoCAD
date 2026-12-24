@@ -469,6 +469,7 @@ private fun Palette(workspace: Workspace) {
         placeholder =
         list?.let { "Search ${it.name}" } ?: Language.spoken.searchCommandsElementsAndParameters(),
         quick = quick,
+        numberColumn = true,
     )
 }
 

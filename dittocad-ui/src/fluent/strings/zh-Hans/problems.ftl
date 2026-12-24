@@ -596,6 +596,7 @@ problem-the-sketch-bounds-no-region = 草图没有围成任何区域
 problem-the-sketch-it-lies-in = 它所在的草图无法放置
 problem-the-sketch-it-lies-in-2 = 它所在的草图不存在，或反过来包含它
 problem-the-sketch-point-it-is = 与它关联的草图点现已不存在
+problem-the-slab-would-part = 平板会使面{ $a1 }与其平滑延续到的面分离
 problem-the-solid-s-surface-crosses = 实体的表面在此处与自身相交：{ $a1 }与{ $a2 }沿一个环相互穿过，
 problem-the-solid-s-volume-changes = 移动{ $a2 }时，该实体的体积变化{ $a1 }
 problem-the-undercut-flank-of-teeth = { $a1 }个齿的根部圆角未越过的根切齿面尚未实现

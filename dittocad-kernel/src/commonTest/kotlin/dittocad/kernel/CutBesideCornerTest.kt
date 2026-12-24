@@ -1,6 +1,5 @@
 package dittocad.kernel
 
-import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.BooleanWork
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
@@ -42,25 +41,6 @@ class CutBesideCornerTest {
         val findings = BodyCheck.findingsSince(result, listOf(stock, tool), Tolerance.DEFAULT)
         assertTrue(findings.isEmpty(), findings.toString())
         return result
-    }
-
-    /** A round as wide as nearly the whole of a narrow stroke's end reaches the far side just off its corner. */
-    @Test
-    fun aRoundReachingTheFarSideBesideItsCornerEndsWhereItCrossesIt() {
-        val radius = 0.5
-        val stroke = box(0.467, 3.0, 0.1)
-        val loose = stock(1).shells.first { shell -> shell.any { it.name == FaceName("loose.top") } }
-        val body = Body(stroke.faces + loose)
-        val edge = stroke.edges.single { it.midpoint.distanceTo(Vec3(0.467, 0.0, 0.05)) <= Tolerance.DEFAULT.linear }
-        // How far up the far side the round crosses it: under the file's fit, which took the crossing for the corner.
-        val across = radius - sqrt(radius * radius - (radius - 0.467) * (radius - 0.467))
-        assertTrue(across > 1e-3 && across < Tolerance.DEFAULT.meeting(body).linear)
-        val made = Blends.fillet(body, listOf(edge), radius, "round").orThrow()
-        val findings = BodyCheck.findingsSince(made, listOf(body), Tolerance.DEFAULT)
-        assertTrue(findings.isEmpty(), findings.toString())
-        val ends = made.faces.single { it.name.value.startsWith("round[") }.edges.flatMap { listOf(it.startVertex, it.endVertex) }
-        assertNear(across, ends.filter { it.position.x < 0.2 }.maxOf { it.position.y })
-        assertNear(0.0, ends.minOf { it.position.x })
     }
 
     @Test

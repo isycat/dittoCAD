@@ -595,8 +595,22 @@ internal class FaceSlabs(private val thickness: Double, private val tolerance: T
         return curved + flat
     }
 
-    fun splineJoin(edge: Edge, a: Face, b: Face): Body? =
+    // A finite seam contributes a circular arc of radius thickness between the two normal offsets.
+    private fun seamWall(edge: Edge, a: Face, b: Face): Body? {
+        val section = Section(edge, listOf(a, b))
+        val first = section.direction(a.normalAt(section.at)) * -thickness
+        val second = section.direction(b.normalAt(section.at)) * -thickness
+        val half = 0.5
+        val past = (first + second) * -half
+        val loop = listOf(past to null, first to null, second to Vec2(0.0, 0.0))
+        return section.swept(loop, "join.${a.name.value}.${b.name.value}")
+    }
+
+    fun splineJoin(edge: Edge, a: Face, b: Face): Body? = if (edge.curve is Line) {
+        seamWall(edge, b, a)
+    } else {
         CornerFills(thickness, tolerance).sweptFill(edge, inward(a, edge), inward(b, edge), "join.${a.name.value}.${b.name.value}")
+    }
 
     fun stepEdges(wall: Face, incident: (Vertex) -> List<Edge>): List<Edge> {
         if (!wall.forward || wall.surface !is Cylinder) return emptyList()

@@ -126,6 +126,25 @@ private fun Corners.closedUp(vertex: Vertex, ending: Ending): Joint? {
     }
 }
 
+/**
+ * Two blends that each narrow to nothing at [vertex] ([closedUp]), as those round the mouth of a bore that touches the
+ * floor beside it: neither reaches the other, and each ends there as it would alone. Null where either does not.
+ */
+private fun Corners.closedUpBoth(vertex: Vertex, a: Ending, b: Ending): Joint? {
+    val first = closedUp(vertex, a) ?: return null
+    val second = closedUp(vertex, b) ?: return null
+    return Joint(contacts = first.contacts + second.contacts, blendEnds = first.blendEnds + second.blendEnds)
+}
+
+/** Two blends at a corner of four faces: one running on into the other, or each narrowing to nothing there. */
+internal fun Corners.passingOrClosedUp(
+    vertex: Vertex,
+    both: Pair<Ending, Ending>,
+    edges: List<Edge>,
+    facesOf: (Edge) -> List<Face>,
+): Joint? = SmoothPass(vertex, both.first, both.second, edges, facesOf, tolerance, fit).joint(::cornerName)
+    ?: closedUpBoth(vertex, both.first, both.second)
+
 /** [cutEnd] where one face meets the blend's two. */
 private fun Corners.thirdFaceEnd(vertex: Vertex, ending: Ending, turns: List<Turn>, faces: List<Face>): Joint {
     if (faces.size != CORNER_FACES || turns.size != CORNER_FACES) {

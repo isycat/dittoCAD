@@ -292,6 +292,85 @@ class TaperedRimsTest {
     }
 
     @Test
+    fun aConsumedRoundLetsTheTaperMeetTheOffsetBore() {
+        val foot = Vec2(4.0, 0.0)
+        val path = ProfileLoop.Path(
+            foot,
+            listOf(
+                Segment.LineTo(Vec2(8.0, 0.0)),
+                Segment.LineTo(Vec2(8.0, 5.15)),
+                Segment.LineTo(Vec2(5.55, 5.15)),
+                Segment.LineTo(Vec2(4.05, 3.15)),
+                Segment.ArcTo(Vec2(4.0, 3.0), Vec2(4.25, 3.0), true),
+                Segment.LineTo(foot),
+            ),
+        )
+        val frame = Frame(Vec3.ZERO, Vec3.X, Vec3.Z)
+        val axis = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
+        val full = Solids.revolve(Profile(path), frame, axis, 2 * PI, "rim").orThrow()
+        val through = box(2.0, 20.0, 8.0, Vec3(-1.0, -10.0, -1.0), "through")
+        val part = Booleans.subtract(full, through).orThrow()
+        val tapers = part.faces.filter { it.surface is Cone }
+        assertEquals(2, tapers.size)
+        val cone = tapers.first().surface as Cone
+        val heights = listOf(3.15, 5.15).map { (it - cone.frame.origin.z) * cone.frame.z.z }
+        val span = heights.min()..heights.max()
+        fun end(y: Double): List<Vec2> {
+            val r = cone.radius + cone.slope * y
+            return listOf(Vec2(r, y), Vec2(r + t * 1.25, y))
+        }
+        val outline = end(span.start) + end(span.endInclusive).asReversed()
+        val counts = listOf(10, 1000).map { count ->
+            val others = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (20.0 * it), "far$it").faces }
+            val group = Body(part.faces + others)
+            var seen = 0
+            val rims = TaperedRims(emptySet(), fit) { edge -> group.facesOn(edge).also { seen++ } }
+            val joined = assertNotNull(rims.atBore(tapers, cone, span, outline, t))
+            val join = joined.single { abs(it.x - 4.5) <= fit.linear }
+            val height = cone.frame.origin.z + join.y * cone.frame.z.z
+            assertNear(3.15 + (4.5 - 4.05 - 1.25 * t) / 0.75, height)
+            assertNear(t, join.x - 4.0)
+            assertNear(t, (join.x - 4.05 - (height - 3.15) * 0.75) / 1.25)
+            assertNull(rims.atBore(tapers, cone, span, outline, 0.125))
+            seen
+        }
+        assertTrue(counts.first() > 0)
+        assertEquals(counts.first(), counts.last())
+    }
+
+    @Test
+    fun eachSectorOfACountersinkReachesItsInsetFloor() {
+        val section = listOf(Vec2(1.0, -4.0), Vec2(9.0, -4.0), Vec2(9.0, 1.0), Vec2(6.0, 1.0), Vec2(5.0, 0.0), Vec2(1.0, 0.0))
+        val side = Frame(Vec3.ZERO, Vec3.X, Vec3.Z)
+        val axis = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
+        val dish = Solids.revolve(Profile.polygon(section), side, axis, 2 * PI, "dish").orThrow()
+        val square = box(9.0, 9.0, 4.0, Vec3(-4.5, -4.5, -2.0), "socket")
+        val part = Booleans.subtract(dish, square).orThrow()
+        val walls = part.faces.filter { it.surface is Cone }
+        assertTrue(walls.size >= 4)
+        val cone = walls.first().surface as Cone
+        val heights = listOf(0.0, 1.0).map { (it - cone.frame.origin.z) * cone.frame.z.z }
+        val span = heights.min()..heights.max()
+        fun end(y: Double): List<Vec2> {
+            val r = cone.radius + cone.slope * y
+            return listOf(Vec2(r, y), Vec2(r + t * sqrt(2.0), y))
+        }
+        val profile = end(span.start) + end(span.endInclusive).asReversed()
+        val counts = listOf(10, 1000).map { count ->
+            val others = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (20.0 * it), "far$it").faces }
+            val group = Body(part.faces + others)
+            var seen = 0
+            val rims = TaperedRims(emptySet(), fit) { edge -> group.facesOn(edge).also { seen++ } }
+            val cut = assertNotNull(rims.atBore(walls, cone, span, profile, t))
+            val join = cut.single { abs(it.x - (5.0 + t * (sqrt(2.0) - 1.0))) <= fit.linear }
+            assertNear(-t, cone.frame.origin.z + join.y * cone.frame.z.z)
+            seen
+        }
+        assertTrue(counts.first() > 0)
+        assertEquals(counts.first(), counts.last())
+    }
+
+    @Test
     fun coneAndRoundShareTheDisplacedTangentCircle() {
         val foot = Vec2(10.0, 0.0)
         val path = ProfileLoop.Path(

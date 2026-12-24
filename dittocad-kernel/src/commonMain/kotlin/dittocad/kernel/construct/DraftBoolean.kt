@@ -127,6 +127,7 @@ internal object DraftBoolean {
 
     private fun dispatchGeneral(wedge: WedgeDraft, ruledDraft: RuledDraft, target: Surface, attempt: (() -> Body?) -> Body?): Body? {
         val ruled = target as? BSplineSurface
+        attempt { ruledDraft.draftThrough() }?.let { return it }
         return if (ruled != null && ruledDraft.hasLeaningConvexPlane(ruled)) {
             attempt { ruledDraft.draftRuledSlab(ruled) }
                 ?: attempt { wedge.draftGeneralWedge() }
@@ -1296,6 +1297,18 @@ private class RuledDraft(
         return lean > fit.angular && lean < 1.0 - fit.angular
     }
 
+    /** [body] cut along the whole ruled target, run on past the face until it comes out of the body; null where it does not close so. */
+    fun draftThrough(): Body? {
+        val ruled = (target as? BSplineSurface)?.takeIf { it.degreeV == 1 && it.weights == null && it.net.first().size == 2 } ?: return null
+        val whole = { knots: List<Double>, degree: Int -> knots[degree] to knots[knots.size - degree - 1] }
+        val (u0, u1) = whole(ruled.knotsU, ruled.degreeU)
+        val (v0, v1) = whole(ruled.knotsV, ruled.degreeV)
+        val patch = UvPatch(u0, u1, v0, v1, v0, v1)
+        val (direction, leastCos) = sectorDirection(ruled, patch)?.second ?: return null
+        val slab = buildRuledSlabBody(ruled, patch, direction, face.bounds.size.length / leastCos)
+        return slab?.let { DraftThrough(body, face, fit).cutBy(it, ruled) }
+    }
+
     /**
      * One-sided draft slab for a ruled [BSplineSurface] target: extrudes the UV patch covering [face] across [face]
      * and clips by convex adjacent planar walls before uniting or subtracting from [body].
@@ -1383,7 +1396,6 @@ private class RuledDraft(
         val v1 = vMaxDom
         if (u1 - u0 <= fit.linear || v1 - v0 <= fit.linear) return emptyList()
         val sectorCounts = listOf(1, 2, 3, 4)
-        val minCosReq = 0.22
         val overlapShare = 0.0
         for (k in sectorCounts) {
             val step = (u1 - u0) / k
@@ -1391,15 +1403,16 @@ private class RuledDraft(
             val built = (0 until k).mapNotNull { i ->
                 val a = (u0 + i * step - ov).coerceIn(uMinDom, uMaxDom)
                 val b = (u0 + (i + 1) * step + ov).coerceIn(uMinDom, uMaxDom)
-                sectorDirection(ruled, UvPatch(a, b, v0, v1, vMinDom, vMaxDom), minCosReq)
+                sectorDirection(ruled, UvPatch(a, b, v0, v1, vMinDom, vMaxDom))
             }
             if (built.size == k) return built
         }
         return emptyList()
     }
 
-    private fun sectorDirection(ruled: BSplineSurface, patch: UvPatch, minCosReq: Double): Pair<UvPatch, Pair<Vec3, Double>>? {
+    private fun sectorDirection(ruled: BSplineSurface, patch: UvPatch): Pair<UvPatch, Pair<Vec3, Double>>? {
         val sampleCount = 6
+        val minCosReq = 0.22
         val vMid = (patch.v0 + patch.v1) * 0.5
         val ns = (0..sampleCount).map { i ->
             val u = patch.u0 + (patch.u1 - patch.u0) * i / sampleCount.toDouble()

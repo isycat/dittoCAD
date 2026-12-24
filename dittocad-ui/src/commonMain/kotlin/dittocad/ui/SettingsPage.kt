@@ -57,9 +57,6 @@ import com.isycat.compose.components.Dropdown
 import com.isycat.compose.components.DropdownOption
 import com.isycat.compose.components.SearchField
 import com.isycat.compose.components.bringIntoViewClearOfHints
-import com.isycat.compose.ui.AppLayout
-import com.isycat.compose.ui.AppTabItem
-import com.isycat.compose.ui.TabPlacement
 import kotlinx.coroutines.launch
 import toolkit.appshell.PreferencesPage
 

@@ -932,7 +932,7 @@ private class Session(
         tapers.bores.bottom(f, cyl, thickness)?.let { return it }
         if (!f.forward && tapers.followsCylinderSides(f)) return analytics.wallSolid(f)
         val concave = if (!f.forward && !hasOpenedCoaxial(openedFaces, f)) {
-            shoulders.concaveHoleCylWall(body, f, cyl, thickness, fit)
+            shoulders.concaveHoleCylWall(body, f, tapers.bores, thickness, fit)
                 ?: if (body.fit > LOOSEST_FIT) analytics.zExtendedCylinderWall(f, cyl, widenSector = true) else null
         } else {
             null
@@ -948,6 +948,7 @@ private class Session(
         }
         return if (f.loops.size == 1) {
             ChannelEnd(body, open, thickness, fit).tool(f, tag)
+                ?: CylinderSteps(open, thickness, fit, body::facesOn).tool(f, tag)
                 ?: clips.rims.tool(f, tag)
                 ?: OpeningPrisms(body, open, thickness, fit).extended(f, tag)
                 ?: Prisms.of(f, -thickness, tag, fit).orNull()
@@ -1484,7 +1485,8 @@ private fun clearOfTwoPlanes(pts: List<Vec3>, limits: Pair<Double, Double>, ga: 
     }
 }
 
-private fun RoundedShoulders.concaveHoleCylWall(body: Body, face: Face, cyl: Cylinder, thickness: Double, fit: Tolerance): Body? {
+private fun RoundedShoulders.concaveHoleCylWall(body: Body, face: Face, bores: BoreEnds, thickness: Double, fit: Tolerance): Body? {
+    val cyl = face.surface as Cylinder
     val samples = edgeSamples(listOf(face))
     val rawAxial = samples.takeIf { it.size >= 2 }?.let { axialExtentOf(it, cyl.frame, fit) }
     val lon = rawAxial?.let { angularSpan(samples, cyl.frame, fit) }?.takeIf { it.sweep > fit.angular }
@@ -1497,6 +1499,7 @@ private fun RoundedShoulders.concaveHoleCylWall(body: Body, face: Face, cyl: Cyl
     val ends = stops(face, cyl)
     val below = if (ends.any { abs(it - rawAxial.zMin) <= fit.linear }) 0.0 else back
     val above = if (ends.any { abs(it - rawAxial.zMax) <= fit.linear }) 0.0 else back
+    if (ends.isEmpty()) bores.recessed(face, cyl, (rawAxial.zMin - below)..(rawAxial.zMax + above), thickness)?.let { return it }
     val height = rawAxial.zMax - rawAxial.zMin + (below + above)
     val frame = Frame(cyl.frame.origin + cyl.frame.z * (rawAxial.zMin - below), cyl.frame.x, cyl.frame.y)
     return Solids.extrude(Profile.circle(cyl.radius + thickness), frame, height, "shell.ch", fit).orNull()
@@ -2176,7 +2179,8 @@ private class AnalyticWalls(
     private fun joinedProfile(faces: List<Face>, cone: Cone, forward: Boolean, axial: AxialSpan, poly: List<Vec2>): Profile {
         tapers?.interrupted(faces, cone, thickness)?.let { return it }
         val roots = if (forward) tapers?.bores?.shoulders(faces, cone, thickness, poly) else null
-        val outline = roots ?: tapers?.joined(faces, cone, axial.zMin..axial.zMax, poly)
+        val neck = if (forward) null else tapers?.atBore(faces, cone, axial.zMin..axial.zMax, poly, thickness)
+        val outline = roots ?: neck ?: tapers?.joined(faces, cone, axial.zMin..axial.zMax, poly)
         return Profile.polygon(outline ?: poly)
     }
 
