@@ -40,7 +40,7 @@ internal class RolledChamfer(private val ctx: CarriedChamferContext, private val
         }
         return made.takeIf {
             lumps.isNotEmpty() && !runsPast && ctx.leavesNoWall(it) &&
-                BodyCheck.findingsSince(it, listOf(on), fit).isEmpty()
+                BodyCheck.wholeSince(it, listOf(on), fit)
         }
     }
 

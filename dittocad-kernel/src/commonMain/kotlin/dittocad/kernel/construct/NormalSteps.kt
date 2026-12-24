@@ -1,13 +1,17 @@
 package dittocad.kernel.construct
 
 import dittocad.kernel.boolean.Simplifier
+import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.OffsetSurface
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
@@ -44,7 +48,7 @@ internal class NormalSteps(
     private fun joined(landing: Surface, uses: List<Coedge>, rails: Map<Vertex, Edge>, advance: Double): Body? {
         val sheets = (landing as? OffsetSurface)?.let { SplineSheets(it, tolerance) }
         if (sheets != null && !sheets.regular()) return null
-        val sides = uses.associateWith { use -> strip(use, rails, advance, sheets) ?: return null }
+        val sides = uses.associateWith { use -> strip(use, rails, advance, sheets) ?: ruled(use, rails, landing) ?: return null }
         val loops = face.loops.map { loop -> Loop(loop.coedges.map { sides.getValue(it).top }) }
         val cap = Face(landing, face.forward, loops, face.name, face.origins)
         val panels = sides.values.mapIndexed { index, side -> side.panel(FaceName("${face.name.value}~step$index"), rails) }
@@ -91,7 +95,21 @@ internal class NormalSteps(
             is Line -> straight(curve, a, b)
             else -> null
         } ?: return null
-        val top = Edge(rim, edge.start, edge.end, a.endVertex, b.endVertex)
+        return standing(use, Edge(rim, edge.start, edge.end, a.endVertex, b.endVertex), surface)
+    }
+
+    /** The wall over an edge that is no circle or line: along the face's normals from the edge itself up to the face offset, [landing]. */
+    private fun ruled(use: Coedge, rails: Map<Vertex, Edge>, landing: Surface): Strip? {
+        val edge = use.edge
+        val curve = edge.curve
+        if (landing is OffsetSurface || (curve !is Ellipse && curve !is BSplineCurve)) return null
+        val rim = ContactCurve(curve, landing)
+        val top = Edge(rim, edge.start, edge.end, rails.getValue(edge.startVertex).endVertex, rails.getValue(edge.endVertex).endVertex)
+        return standing(use, top, Ruled(curve, rim, edge.start..edge.end))
+    }
+
+    private fun standing(use: Coedge, top: Edge, surface: Surface): Strip {
+        val edge = use.edge
         val tangent = edge.curve.derivative((edge.start + edge.end) / 2)
         val outward = tangent cross (top.midpoint - edge.midpoint)
         val normal = surface.normal(surface.parameters(edge.midpoint))

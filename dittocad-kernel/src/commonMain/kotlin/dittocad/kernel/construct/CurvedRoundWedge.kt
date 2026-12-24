@@ -115,7 +115,7 @@ internal object CurvedRoundWedge {
     private fun finish(merged: Body, body: Body, sides: List<Face>, askedNonSphere: Set<FaceName>, fit: Tolerance): Body? {
         val named = restoreNames(merged, sides, fit)
         val clean = named.faces.none { it.name.value.startsWith(PREFIX) } && named.facesCalledAny(askedNonSphere).isEmpty()
-        return named.takeIf { clean && BodyCheck.findingsSince(it, listOf(body), fit).isEmpty() }
+        return named.takeIf { clean && BodyCheck.wholeSince(it, listOf(body), fit) }
     }
 
     private fun applyWedges(body: Body, wedges: List<Wedge>, fit: Tolerance): Body? {
@@ -1126,7 +1126,7 @@ private class TopologicalUnround(
             buildRetrimmedEdges()?.let { retrimmed ->
                 rebuildFaces(runsByFace, runPaths, retrimmed)?.let { made ->
                     val taken = carriedBody(body, made + fillets.associateWith { emptyList() }, emptyList())
-                    taken.takeIf { BodyCheck.findingsSince(it, listOf(body), fit).isEmpty() }
+                    taken.takeIf { BodyCheck.wholeSince(it, listOf(body), fit) }
                 }
             }
         }
@@ -1681,7 +1681,7 @@ private class BatchedRoundWedges(private val spec: BatchedRoundSpec) {
         val known = built.flatMap { it.walls }.distinctBy { it.name }
         val named = renameMerged(merged, known)
         val clean = named.faces.none { it.name.value.startsWith(CurvedRoundWedge.PREFIX) }
-        return named.takeIf { clean && BodyCheck.findingsSince(it, listOf(was), fit).isEmpty() }
+        return named.takeIf { clean && BodyCheck.wholeSince(it, listOf(was), fit) }
     }
 
     private fun isHardStraight(round: Round): Boolean = isHardStraightRound(bare, was, round)

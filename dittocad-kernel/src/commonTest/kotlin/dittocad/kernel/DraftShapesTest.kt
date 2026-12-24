@@ -2,6 +2,7 @@ package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.check.MassProperties
 import dittocad.kernel.construct.DraftShapes
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.diagnostics.Outcome
@@ -13,6 +14,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.transformed
 import kotlin.math.PI
+import kotlin.math.tan
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertSame
@@ -38,6 +40,19 @@ class DraftShapesTest {
     fun aBodyInMorePiecesThanItWasIsRefused() {
         val two = Booleans.union(box, box.transformed(Transform.translation(Vec3(100.0, 0.0, 0.0)))).orThrow()
         assertEquals(IN_PIECES, refusal { shapes.checked(two) })
+    }
+
+    /** Two posts under a thin bridge, the top drafted down through the bridge: both posts are left, cut at the drafted plane. */
+    @Test
+    fun aDraftThatCutsThePartApartLeavesThePieces() {
+        val bridge = Booleans.subtract(box(20.0, 10.0, 10.0, name = "bar"), box(4.0, 12.0, 9.0, Vec3(8.0, -1.0, -1.0), "gap")).orThrow()
+        val pull = Frame.fromZ(Vec3.ZERO, Vec3.X)
+        val made = listOf(PI / 9, -PI / 9).mapNotNull { Shells.draft(bridge, setOf(FaceName("bar.top")), it, pull).orNull() }
+            .single { MassProperties.of(it).volume < MassProperties.of(bridge).volume }
+        assertEquals(2, made.shells.size)
+        val fall = tan(PI / 9)
+        val left = 10.0 * ((10.0 * 8.0 - fall * 32.0) + (10.0 * 8.0 - fall * (200.0 - 72.0)))
+        assertEquals(left, MassProperties.of(made).volume, 1e-6)
     }
 
     @Test

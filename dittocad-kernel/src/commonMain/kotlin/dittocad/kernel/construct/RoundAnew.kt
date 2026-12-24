@@ -291,8 +291,20 @@ internal class RolledRound(
     /** [length], a length across the round as it was, at the radius it is made anew at: the same where it keeps its own. */
     private fun scaled(length: Double): Double = if (size == null) length else length / radius * size
 
-    /** How far the middle is to lie from a side it lay [far] from: its radius where it is made [exact], however loosely a file fitted it. */
-    private fun reached(far: Double): Double = if (exact) (if (far < 0.0) -wanted else wanted) else scaled(far)
+    /** How far the middle is to lie from a side it lay [far] from: its radius where it is made [exact] or as a [ball] rolls, however loosely a file fitted it. */
+    private fun reached(far: Double): Double = when {
+        !exact && (section != null || ball == null) -> scaled(far)
+        far < 0.0 -> -wanted
+        else -> wanted
+    }
+
+    /** The radius of the ball that touches both faces and passes through the middle of a file's round, which its fit bends a little off. */
+    private val ball: Double? by lazy {
+        (round.surface as? BSplineSurface)?.let { surface ->
+            BallBetween(sides.first.first().surface, sides.second.first().surface, tolerance.linear)
+                .radiusThrough(middle, inward(surface), 1.0 / abs(surface.bending(middle).sharpest))
+        }
+    }
 
     private val radius: Double = when (val surface = round.surface) {
         is Sphere -> surface.radius
@@ -300,15 +312,19 @@ internal class RolledRound(
         is Cylinder -> surface.radius
         is Pipe -> surface.radius
         // A file's round written as a B-spline is rolled at the radius it bends at across its length.
-        is BSplineSurface -> section?.radius ?: (1.0 / abs(surface.bending(middle).sharpest))
+        is BSplineSurface -> section?.radius ?: ball ?: (1.0 / abs(surface.bending(middle).sharpest))
         else -> notBuilt(
             "a ${surface::class.simpleName} that runs smoothly from the face moved into a face the move parts it from is not made anew yet",
         )
     }
 
+    /** The way from the middle of a round written as [surface] to its middle line. */
+    private fun inward(surface: BSplineSurface): Vec3 =
+        surface.gradient(middle).normalized() * (if (surface.bending(middle).sharpest < 0.0) 1.0 else -1.0)
+
     /** A point of the round's middle line, and how far it lies from each of the two faces, by their own normals. */
     private val centre: Vec3 = when (val surface = round.surface) {
-        is BSplineSurface -> section?.frame?.origin ?: (middle - surface.gradient(middle).normalized() / surface.bending(middle).sharpest)
+        is BSplineSurface -> section?.frame?.origin ?: (middle + inward(surface) * radius)
         // On its own spine: an edge a file fitted along the round lies a little off it, and its middle line would too.
         is Cylinder -> surface.frame.origin + surface.frame.z * ((middle - surface.frame.origin) dot surface.frame.z)
         is Torus -> (middle - surface.frame.origin).let { offset ->
@@ -383,7 +399,9 @@ internal class RolledRound(
                     Frame.fromZ(at, spine.direction),
                     wanted,
                 )
-                (was is BSplineSurface || was is Pipe || was is Sphere) && spine is Circle -> Torus(spine.frame, spine.radius, wanted)
+                (was is BSplineSurface || was is Pipe || was is Sphere) && spine is Circle ->
+                    // Its tube angle starts anew opposite the face, so none of the face's edges runs along the start.
+                    Torus(spine.frame, spine.radius, wanted).let { it.copy(seam = it.parameters(middle + gone(middle)).y - PI) }
                 // Between a flat face and a cylinder it is not square to, the middle line is an ellipse: a ball rolled
                 // along it sweeps a pipe, as a rolling-ball fillet's does.
                 // Between faces whose offsets meet in no closed form, the middle line is traced, and the ball sweeps a

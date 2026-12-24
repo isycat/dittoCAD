@@ -327,6 +327,28 @@ data class Pipe(
         return pastEnd(t)?.let { way -> end + way * maxOf((p - end) dot way, 0.0) } ?: end
     }
 
+    /** The ends of an open traced spine, each with its unit tangent out of it: none elsewhere. */
+    private val runsOn: List<Pair<Vec3, Vec3>> by lazy {
+        val open = (spine as? IntersectionCurve)?.takeIf { it.period == null } ?: return@lazy emptyList()
+        listOf(0.0, open.trace.lengths.last()).mapNotNull { t -> pastEnd(t)?.let { spine.point(t) to it } }
+    }
+
+    /**
+     * Whether the pipe is certain to keep clear of the ball of [within] about [p], told from its traced spine's chords
+     * alone: the spine keeps within its error bound of them, and past its ends to its tangents there. False where they
+     * do not tell, and where the spine is not traced: its foot from [p] is then to be found ([signedDistance]), at many
+     * times the cost.
+     */
+    internal fun clearOf(p: Vec3, within: Double): Boolean {
+        val path = (spine as? IntersectionCurve)?.takeIf { !varies } ?: return false
+        val off = path.trace.chordsDistance(p)
+        if (off + path.errorBound < radius - within) return true
+        return off - path.errorBound > radius + within && runsOn.all { (end, way) ->
+            val along = (p - end) dot way
+            along <= 0.0 || (p - end - way * along).length > radius + within
+        }
+    }
+
     /** How far [p] lies past the end of an open traced spine, along its tangent there: nothing elsewhere. */
     internal fun pastSpine(p: Vec3): Double = if (varies) {
         0.0

@@ -87,7 +87,7 @@ private class ContactMove(private val plane: ShiftMove, private val shifts: Map<
     override fun curveCarried(edge: Edge, a: Face, b: Face): Curve? =
         if (shifts[a] != null && shifts[b] != null && shifts[a] !== shifts[b]) null else move(a, b).curveCarried(edge, a, b)
 
-    override fun smooth(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Curve = move(a, b).smooth(edge, a, b, start, end)
+    override fun smooth(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Curve? = move(a, b).smooth(edge, a, b, start, end)
 
     private fun move(a: Face, b: Face): ShiftMove = shifts[a] ?: shifts[b] ?: plane
 }

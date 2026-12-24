@@ -276,7 +276,7 @@ internal fun sameRadius(a: Annotation, b: Annotation.Radius): Boolean {
  * [expression], as written: what the box holds is what the number is (owner, 2026-11-24). An expression that reads a
  * parameter follows it; a plain value typed over one that did is the feature's own, the parameter left as it is, and
  * the heads-up place says the number no longer follows it. Dragging the size's handle sets the parameter instead. Set
- * [on] a picked fillet a file made, it is the size of that one's smooth run, not of the others its element holds.
+ * [on] a picked fillet a file made, it is the size of that one's run, not of the others its element holds.
  */
 internal fun Session.setDrivenSize(feature: FeatureId, size: DrivenSize, expression: String, on: FaceKey? = null) {
     size.drive?.let { drive ->

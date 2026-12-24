@@ -3,6 +3,7 @@ package dittocad.kernel.blend
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.BSplineCurve
@@ -12,9 +13,7 @@ import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.hermitesThrough
-import dittocad.kernel.geometry.runOnPastBorders
 import dittocad.kernel.math.Frame
-import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -24,7 +23,6 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
-import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -43,13 +41,13 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
     private val tightConcaveShare = 0.05
     private val tightConvexShare = 0.1
     private val bevelConvexShare = 0.15
-    private val newtonSteps = 8
     private val bevelSamples = 8
-    private val stepMin = 1e-6
-    private val stepMax = 1e-3
     private val innerChecks = listOf(0.25, 0.5, 0.75)
     private val fullChecks = listOf(0.25, 0.5, 0.75, 1.0)
     private val linearKnots = listOf(0.0, 0.0, 1.0, 1.0)
+
+    private val turns = EdgeTurns(ctx)
+    private val setback = Setback(fit)
 
     private class CurveSpan(
         val from: Double,
@@ -72,12 +70,20 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
     private class SweepJob(
         val curve: Curve,
         val sp: CurveSpan,
-        val buildWedge: (Double, Double) -> Body?,
         val freeLow: Boolean,
         val freeHigh: Boolean,
-    )
+        private val cutWith: (Double, Double) -> WedgeCut?,
+    ) {
+        private val cuts = LinkedHashMap<Pair<Double, Double>, Outcome<WedgeCut?>>()
 
-    private class CutLumps(val tool: Body, val mine: List<Body>, val all: List<Body>)
+        /** What the wedge from [low] to [high] cuts, cut once: several ways of ending it may come to the same length. */
+        fun cut(low: Double, high: Double): WedgeCut? = cuts.getOrPut(low to high) { outcomeOf { cutWith(low, high) } }.orFail()
+    }
+
+    /** What is [made] by cutting with [tool], the [lumps] that went, and whether it is [sound]. */
+    private class WedgeCut(val tool: Body, val made: Body, val lumps: List<Body>, sound: (Body) -> Boolean) {
+        val sound: Boolean by lazy { sound(made) }
+    }
 
     private fun openSpan(curve: Curve): CurveSpan? {
         if (ctx.edge.isClosed) return null
@@ -99,8 +105,17 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
     fun applyGeneralCurve(on: Body, curve: Curve): Body? {
         if (ctx.edge.isClosed) return applyClosedCurve(on, curve)
         val sp = openSpan(curve) ?: return null
+        // The last edge of a run hides no end left standing, as one alone does: where it runs on, it is run out first.
+        return if (ctx.joints.isNotEmpty() && ctx.runsOnAtAnEnd) {
+            runOut(on, curve, sp) ?: applyOpenCurve(on, curve, sp)
+        } else {
+            applyOpenCurve(on, curve, sp) ?: runOut(on, curve, sp)
+        }
+    }
+
+    private fun applyOpenCurve(on: Body, curve: Curve, sp: CurveSpan): Body? {
         val buildWedge = generalWedgeBuilder(curve, sp) ?: return null
-        val job = SweepJob(curve, sp, buildWedge, ctx.isFree(sp.startV), ctx.isFree(sp.endV))
+        val job = sweepJob(on, curve, sp, buildWedge)
         val tryRun = { stopLow: Boolean, stopHigh: Boolean, carryConcave: Boolean ->
             outcomeOf { runGeneralMode(on, job, stopLow to stopHigh, carryConcave) }.orNull()
         }
@@ -111,7 +126,17 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
             ?: if (!ctx.convex) cleanOf(tryRun(false, false, true)) else null
         val farOn = { outcomeOf { runGeneralMode(on, job, false to false, carryFreeConcave = false, cornersFarOn = true) }.orNull() }
         // A bend swept soundly round is nearer its chamfer than the flat bevel left to try, though a sharp corner lies far on.
-        return chosen ?: applyTightGeneralCurve(on, curve, sp) ?: cleanOf(if (curve is Line) null else farOn()) ?: runOut(on, curve, sp)
+        return chosen ?: applyTightGeneralCurve(on, curve, sp) ?: cleanOf(if (curve is Line) null else farOn())
+    }
+
+    private fun sweepJob(on: Body, curve: Curve, sp: CurveSpan, buildWedge: (Double, Double) -> Body?): SweepJob {
+        val sound = { made: Body -> BodyCheck.wholeSince(made, listOf(on), fit) }
+        return SweepJob(curve, sp, ctx.isFree(sp.startV), ctx.isFree(sp.endV)) { low, high ->
+            buildWedge(low, high)?.let(ctx::ended)?.let { tool ->
+                val (made, lumps) = ctx.cut(on, tool)
+                WedgeCut(tool, made, lumps, sound)
+            }
+        }
     }
 
     /**
@@ -122,10 +147,7 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
     private fun runOut(on: Body, curve: Curve, sp: CurveSpan): Body? {
         if (ctx.isPartOfAnEdge) return null
         val ends = listOf(sp.from to sp.startV, sp.to to sp.endV).map { (at, end) ->
-            ctx.nextFrom(end)?.let { next ->
-                val own = turnAt(curve, at, sp.from, sp.to)
-                Bend.leaving(own, turnAt(next, end), size * two, abs(next.end - next.start)) ?: return null
-            }
+            ctx.nextFrom(end)?.let { next -> turns.leaving(turns.at(curve, at, sp.from, sp.to), next, end) ?: return null }
         }
         if (ends.all { it == null }) return null
         val steps = { bend: Bend?, end: Vertex, speed: Double ->
@@ -134,62 +156,94 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
         }
         val lows = steps(ends[0], sp.startV, sp.speedStart).map { sp.from - it }
         val highs = steps(ends[1], sp.endV, sp.speedEnd).map { sp.to + it }
-        // A wedge standing its whole size out of the edge folds over itself inside a round tighter than that.
-        val builds = listOf(false, true).mapNotNull { generalWedgeBuilder(curve, sp, bends = ends[0] to ends[1], tight = it) }
+        // A wedge standing its whole size out of the edge folds over itself inside a round tighter than that, and one that
+        // folds is no solid a wall could end: longer, it folds as well.
+        val rails = listOf(false, true).mapNotNull { generalRails(curve, sp, past = PastEnds(ends[0] to ends[1]), tight = it) }
+            .filter { ctx.walls.isEmpty() || it(lows.first(), highs.first())?.let(::foldsOver) == false }
+        return firstWhole(on, lows, highs, rails)
+    }
+
+    /** [on] cut by the first wedge along [rails], from one of [lows] to one of [highs], that leaves a whole solid. */
+    private fun firstWhole(
+        on: Body,
+        lows: List<Double>,
+        highs: List<Double>,
+        rails: List<(Double, Double) -> List<BSplineCurve>?>,
+    ): Body? {
+        // The lengths that left their own end standing as a wall: they leave it however far the wedge goes the other way.
+        val short = LinkedHashSet<Double>()
         return highs.flatMap { high -> lows.map { it to high } }.firstNotNullOfOrNull { (low, high) ->
-            builds.firstNotNullOfOrNull { it(low, high) }?.let { wedge -> outcomeOf { cutSingleOrIsolated(on, wedge) }.orNull() }
-                ?.takeIf { BodyCheck.findingsSince(it, listOf(on), fit).isEmpty() }
+            val wedge = if (low in short || high in short) {
+                null
+            } else {
+                rails.firstNotNullOfOrNull { along -> along(low, high)?.let { buildRuledWedge(low, high, it) } }
+            }
+            val made = wedge?.let { outcomeOf { cutAlone(on, it) }.orNull() }
+            if (made?.keepsEnd("low") == true) short += low
+            if (made?.keepsEnd("high") == true) short += high
+            made?.takeIf { ctx.leavesNoWall(it) && BodyCheck.wholeSince(it, listOf(on), fit) }
         }
+    }
+
+    /** Whether the flat end [tag] of the wedge is left standing on this body. */
+    private fun Body.keepsEnd(tag: String): Boolean = faces.any { ctx.ask.isWall(it) && FaceName("${ctx.name}.chamfer.$tag") in it.origins }
+
+    /** [on], chamfered along the edge from its end [start] to [until], with the chamfer run out past [start], where it ends in a wall. */
+    fun runOutPast(on: Body, start: Vertex, until: Double): Body? {
+        val curve = ctx.edge.curve
+        val sp = openSpan(curve) ?: return null
+        val low = start === sp.startV
+        val at = if (low) sp.from else sp.to
+        val bend = ctx.nextFrom(start)?.let { turns.leaving(turns.at(curve, at, sp.from, sp.to), it, start) }
+        val kept = CurveSpan(min(at, until), max(at, until), sp.verts, sp.speeds)
+        val rails = bend?.let { generalRails(curve, kept, null, PastEnds(if (low) it to null else null to it)) } ?: return null
+        return bend.reaches.map { it / curve.derivative(at).length }.firstNotNullOfOrNull { by ->
+            val (from, to) = if (low) at - by to at else at to at + by
+            val cut = rails(from, to)?.let { buildRuledWedge(from, to, it) }?.let { outcomeOf { ctx.cut(on, ctx.ended(it)) }.orNull() }
+            cut?.takeIf { it.second.size == 1 }?.first?.takeIf {
+                ctx.leavesNoWall(it) && BodyCheck.wholeSince(it, listOf(on), fit)
+            }
+        }
+    }
+
+    /** The wedge taken off on along the line the two faces' surfaces go on to share past a kink ([KinkedEnds]). */
+    fun pastKinks(on: Body): Body? {
+        if (ctx.kinkedEnds.isEmpty) return null
+        val curve = ctx.edge.curve
+        val sp = openSpan(curve) ?: return null
+        val past = listOf(sp.startV to sp.speedStart, sp.endV to sp.speedEnd).map { (end, speed) ->
+            (ctx.kinkedEnds.reachAt(end) ?: if (ctx.isFree(end)) size * two else 0.0) / speed
+        }
+        val bends = listOf(sp.from to sp.startV, sp.to to sp.endV).map { (at, end) ->
+            if (ctx.kinkedEnds.reachAt(end) == null) null else Bend.onwards(turns.at(curve, at, sp.from, sp.to))
+        }
+        val rails = generalRails(curve, sp, past = PastEnds(bends[0] to bends[1]))
+        val (low, high) = sp.from - past[0] to sp.to + past[1]
+        val wedge = rails?.invoke(low, high)?.let { buildRuledWedge(low, high, it) } ?: return null
+        return outcomeOf { cutSingleOrIsolated(on, ctx.kinkedEnds.kept(wedge))?.let(ctx.kinkedEnds::named) }.orNull()
+            ?.takeIf { BodyCheck.wholeSince(it, listOf(on), fit) }
+    }
+
+    /**
+     * The wedge taken off where the edge ends amid faces that go on past it: the chamfer's own face goes straight on
+     * ([PastEnds]) until those faces cut it off. It goes on as far as the corner of a square chamfer lies from its edge,
+     * the furthest a face the edge ends at can keep a piece of the wedge.
+     */
+    fun goneStraightOn(on: Body, curve: Curve): Body? {
+        if (!ctx.convex || ctx.isPartOfAnEdge) return null
+        val sp = openSpan(curve) ?: return null
+        val rails = generalRails(curve, sp, past = PastEnds(ownWays = true)) ?: return null
+        val further = { end: Vertex, speed: Double -> if (ctx.isFree(end)) size * sqrt(two) / speed else 0.0 }
+        val (low, high) = sp.from - further(sp.startV, sp.speedStart) to sp.to + further(sp.endV, sp.speedEnd)
+        val wedge = rails(low, high)?.let { buildRuledWedge(low, high, it) } ?: return null
+        return outcomeOf { cutSingleOrIsolated(on, wedge) }.orNull()
+            ?.takeIf { BodyCheck.wholeSince(it, listOf(on), fit) }
     }
 
     /** [runOut] of an edge that runs on into others at both its ends. */
     fun runOutAtBothEnds(on: Body): Body? = openSpan(ctx.edge.curve)
         ?.takeIf { ctx.nextFrom(it.startV) != null && ctx.nextFrom(it.endV) != null }
         ?.let { runOut(on, ctx.edge.curve, it) }
-
-    private fun turnAt(edge: Edge, end: Vertex): Turning =
-        turnAt(edge.curve, if (end === edge.startVertex) edge.start else edge.end, min(edge.start, edge.end), max(edge.start, edge.end))
-
-    /** How [curve] turns at [at], an end of its span from [from] to [to]. */
-    private fun turnAt(curve: Curve, at: Double, from: Double, to: Double): Turning {
-        val inward = (if (at == from) 1.0 else -1.0) * derivativeStep(to - from, curve.derivative((from + to) * half).length)
-        val along = curve.derivative(at)
-        val changed = (curve.derivative(at + inward) - along) / inward
-        val square = along dot along
-        return Turning(curve.point(at), along, (changed - along * ((changed dot along) / square)) / square)
-    }
-
-    /** Where a curve ends, which way it runs there, and its curvature there, towards the centre it turns about. */
-    private class Turning(val at: Vec3, val along: Vec3, val curvature: Vec3)
-
-    /** The circle a curve bends round at one of its ends. */
-    private class Bend private constructor(turning: Turning, parting: Double, next: Double) {
-        private val tightness = turning.curvature.length
-
-        /**
-         * How far on a wedge goes to have parted from the edge it runs on into; where that edge, [next] long, ends before
-         * then, also that much further, as the one after it may bend the same way again.
-         */
-        val reaches: List<Double> = listOfNotNull(parting, (parting + next).takeIf { next < parting && it * tightness < PI })
-        private val centre = turning.at + turning.curvature / (tightness * tightness)
-        private val axis = (turning.along cross turning.curvature).normalized()
-
-        fun carried(p: Vec3, by: Double): Vec3 = Transform.rotation(axis, by * tightness, centre).point(p)
-
-        fun direction(p: Vec3): Vec3 = (axis cross (p - centre)) * tightness
-
-        companion object {
-            /**
-             * The bend of [own], parted where it lies [apart] from [next], the edge it runs on into, [span] long in its
-             * parameter, by the difference of their curvatures; null where it runs straight, or the two bend alike and never part.
-             */
-            fun leaving(own: Turning, next: Turning, apart: Double, span: Double): Bend? {
-                val tightness = own.curvature.length
-                val parting = sqrt(2 * apart / (own.curvature - next.curvature).length)
-                return if (tightness > 0.0 && parting * tightness < PI) Bend(own, parting, span * next.along.length) else null
-            }
-        }
-    }
 
     private fun applyClosedCurve(on: Body, curve: Curve): Body? {
         val from = min(ctx.edge.start, ctx.edge.end)
@@ -218,7 +272,7 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
         val order = { s: Triple<Vec3, Vec3, Vec3> -> if (flipOrder) Triple(s.second, s.first, s.third) else s }
         val wrap = { t: Double -> from + (((t - from) % span) + span) % span }
         val evalAt = { t: Double -> order(chamferSection(curve, span, wrap(t), tight) ?: midSec) }
-        val h = span * sqrt(fit.linear / max(span * speedMid, 1.0)).coerceIn(stepMin, stepMax)
+        val h = turns.step(span, speedMid)
         val derivAt = { t: Double, pick: (Triple<Vec3, Vec3, Vec3>) -> Vec3 ->
             (pick(evalAt(t + h)) - pick(evalAt(t - h))) / (two * h)
         }
@@ -265,21 +319,20 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
         val sp = job.sp
         val low = sp.from - generalCarryStep(CarryEnd(job.freeLow, stops.first, sp.startV, sp.speedStart, sp.span), carryFreeConcave)
         val high = sp.to + generalCarryStep(CarryEnd(job.freeHigh, stops.second, sp.endV, sp.speedEnd, sp.span), carryFreeConcave)
-        val tool = job.buildWedge(low, high)?.let(ctx::ended) ?: return null
-        val (made, lumps) = ctx.cut(on, tool)
-        val mine = lumps.filter(ctx::holdsEdge)
-        if (mine.isEmpty() && lumps.isNotEmpty()) return null
+        val cut = job.cut(low, high) ?: return null
+        val mine = cut.lumps.filter(ctx::holdsEdge)
+        if (mine.isEmpty() && cut.lumps.isNotEmpty()) return null
         val ps = sampleParams(job.curve, sp, mine, pastEnds = !cornersFarOn)
         val slack = max(size, ctx.curvedEnds.reach) + max(fit.linear, ctx.body.fit)
         val pastLow = job.freeLow && !stops.first && ps.any { it < sp.from - slack / sp.speedStart }
         val pastHigh = job.freeHigh && !stops.second && ps.any { it > sp.to + slack / sp.speedEnd }
-        val done = if (mine.size == lumps.size || pastLow || pastHigh) {
-            made
+        val past = pastLow || pastHigh
+        val done = if (mine.size == cut.lumps.size || past) {
+            cut.made.takeIf { past || cut.sound }
         } else {
-            trimGeneralLump(on, job, CutLumps(tool, mine, lumps), low..high, ps)
+            trimGeneralLump(on, job, cut, low..high, ps)?.takeIf { BodyCheck.wholeSince(it, listOf(on), fit) }
         }
-        return done?.takeIf { pastLow || pastHigh || BodyCheck.findingsSince(it, listOf(on), fit).isEmpty() }
-            ?.let { RunAttempt(it, pastLow, pastHigh) }
+        return done?.let { RunAttempt(it, pastLow, pastHigh) }
     }
 
     /** Where along [curve] each corner of [lumps] lies: with [pastEnds], past the end of a curve that stops, as far on along its tangent there. */
@@ -295,16 +348,14 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
     private fun trimGeneralLump(
         on: Body,
         job: SweepJob,
-        cut: CutLumps,
+        cut: WedgeCut,
         bounds: ClosedFloatingPointRange<Double>,
         ps: List<Double>,
     ): Body? {
         val lo = max(bounds.start, ps.min() - size / job.sp.speedStart)
         val hi = min(bounds.endInclusive, ps.max() + size / job.sp.speedEnd)
-        return job.buildWedge(lo, hi)?.let(ctx::ended)?.let { trimmed ->
-            val (m2, l2) = ctx.cut(on, trimmed)
-            if (l2.all(ctx::holdsEdge)) m2 else null
-        } ?: ctx.isolatedCut(on, cut.tool, cut.mine, cut.all)
+        return job.cut(lo, hi)?.let { trimmed -> trimmed.made.takeIf { trimmed.lumps.all(ctx::holdsEdge) } }
+            ?: ctx.isolatedCut(on, cut.tool, cut.lumps.filter(ctx::holdsEdge), cut.lumps)
     }
 
     private fun generalCarryStep(end: CarryEnd, carryFreeConcave: Boolean): Double {
@@ -314,26 +365,31 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
             ctx.convex -> max(size * two / end.speed, end.span * quarter)
             wallHere -> size / end.speed
             ctx.curvedEnds.reachAt(end.vertex) > 0.0 -> ctx.curvedEnds.reachAt(end.vertex) / end.speed
+            carryFreeConcave && ctx.curvedEnds.runsInto(end.vertex) -> size / end.speed
             carryFreeConcave -> min(size / end.speed, end.span * quarter)
             else -> 0.0
         }
     }
 
-    private fun derivativeStep(span: Double, speed: Double): Double =
-        span * sqrt(fit.linear / max(span * speed, 1.0)).coerceIn(stepMin, stepMax)
+    /** The wedge between two parameters of [curve]; past an end it is carried straight on. */
+    private fun generalWedgeBuilder(curve: Curve, sp: CurveSpan): ((Double, Double) -> Body?)? =
+        generalRails(curve, sp)?.let { rails -> { low, high -> rails(low, high)?.let { buildRuledWedge(low, high, it) } } }
 
-    /** The wedge between two parameters of [curve]; past an end it is carried round that end's of [bends], or straight on without one. */
-    private fun generalWedgeBuilder(
+    /**
+     * The three rails of the wedge along [curve], from one parameter to another; past an end of [sp] they are carried on as
+     * [past] has it. None where its ends would pass through each other, as on a round it goes all but wholly about, for that
+     * wedge is no solid.
+     */
+    private fun generalRails(
         curve: Curve,
         sp: CurveSpan,
         ease: JointEase? = easeOf(curve, sp),
-        bends: Pair<Bend?, Bend?> = null to null,
+        past: PastEnds = PastEnds(),
         tight: Boolean = false,
-    ): ((Double, Double) -> Body?)? {
+    ): ((Double, Double) -> List<BSplineCurve>?)? {
         val startSec = chamferSection(curve, sp.span, sp.from, tight, ease) ?: return null
         val endSec = chamferSection(curve, sp.span, sp.to, tight, ease) ?: return null
-        val midSec = chamferSection(curve, sp.span, (sp.from + sp.to) * half, tight, ease) ?: return null
-        if (innerChecks.any { chamferSection(curve, sp.span, sp.from + sp.span * it, tight, ease) == null }) return null
+        val midSec = midSection(curve, sp, tight, ease) ?: return null
         val midDeriv = curve.derivative((sp.from + sp.to) * half)
         val flipOrder = (((midSec.second - midSec.first) cross (midSec.third - midSec.first)) dot midDeriv) < 0.0
         val order = { s: Triple<Vec3, Vec3, Vec3> -> if (flipOrder) Triple(s.second, s.first, s.third) else s }
@@ -342,25 +398,58 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
         val tangentStart = curve.derivative(sp.from)
         val tangentEnd = curve.derivative(sp.to)
         // The section [by] past an end, whose own is [last], in the curve's parameter.
-        val past = { bend: Bend?, end: Vec3, tangent: Vec3, last: Triple<Vec3, Vec3, Vec3>, by: Double ->
+        val along = { bend: Bend?, end: Vec3, tangent: Vec3, last: Triple<Vec3, Vec3, Vec3>, by: Double ->
             bend?.let { sectionPast(it, end, by * tangent.length, tight) }?.let(order)
                 ?: last.mapEach { bend?.carried(it, by * tangent.length) ?: (it + tangent * by) }
         }
+        val h = turns.step(sp.span, sp.speedMid)
+        val section = { t: Double -> chamferSection(curve, sp.span, t, tight, ease)?.let(order) }
+        val (before, after) = if (past.ownWays) {
+            (waysOn(curve, s0, sp.from, h, section) ?: return null) to (waysOn(curve, s1, sp.to, -h, section) ?: return null)
+        } else {
+            { by: Double -> along(past.bends.first, curve.point(sp.from), tangentStart, s0, by) } to
+                { by: Double -> along(past.bends.second, curve.point(sp.to), tangentEnd, s1, by) }
+        }
         val evalAt = { t: Double ->
             when {
-                t <= sp.from -> past(bends.first, curve.point(sp.from), tangentStart, s0, t - sp.from)
-                t >= sp.to -> past(bends.second, curve.point(sp.to), tangentEnd, s1, t - sp.to)
-                else -> order(chamferSection(curve, sp.span, t, tight, ease) ?: startSec)
+                t <= sp.from -> before(t - sp.from)
+                t >= sp.to -> after(t - sp.to)
+                else -> section(t) ?: s0
             }
         }
-        val h = derivativeStep(sp.span, sp.speedMid)
-        val straight = tangentStart.takeIf { bends.first == null } to tangentEnd.takeIf { bends.second == null }
+        val straight = tangentStart.takeIf { past.straightOn(past.bends.first) } to tangentEnd.takeIf { past.straightOn(past.bends.second) }
         val derivAt = { t: Double, pick: (Triple<Vec3, Vec3, Vec3>) -> Vec3 -> railSlope(t, sp, straight, h) { pick(evalAt(it)) } }
-        return { low, high ->
-            val breaks = listOf(sp.from, sp.to).filter { it > low && it < high }
-            val rails = fitThreeRails(low, high, breaks, evalAt, derivAt)
-            buildRuledWedge(low, high, rails)
-        }
+        return { low, high -> partedRails(low, high, sp, evalAt, derivAt) }
+    }
+
+    /** The three rails through [evalAt] from [low] to [high]; null where the wedge's ends would pass through each other. */
+    private fun partedRails(
+        low: Double,
+        high: Double,
+        sp: CurveSpan,
+        evalAt: (Double) -> Triple<Vec3, Vec3, Vec3>,
+        derivAt: (Double, (Triple<Vec3, Vec3, Vec3>) -> Vec3) -> Vec3,
+    ): List<BSplineCurve>? {
+        if (cross(evalAt(low).toList(), evalAt(high).toList())) return null
+        return fitThreeRails(low, high, listOf(sp.from, sp.to).filter { it > low && it < high }, evalAt, derivAt)
+    }
+
+    /**
+     * The section so far past [end], whose own is [last]: each corner goes straight on as it moves along [curve] there, read
+     * [inward] from it. Null where one goes back against the curve, which folds the wedge.
+     */
+    private fun waysOn(
+        curve: Curve,
+        last: Triple<Vec3, Vec3, Vec3>,
+        end: Double,
+        inward: Double,
+        section: (Double) -> Triple<Vec3, Vec3, Vec3>?,
+    ): ((Double) -> Triple<Vec3, Vec3, Vec3>)? {
+        val next = section(end + inward) ?: return null
+        val (a, b, c) = Triple(next.first - last.first, next.second - last.second, next.third - last.third).mapEach { it / inward }
+        val travel = curve.derivative(end)
+        if (listOf(a, b, c).any { it dot travel <= 0.0 }) return null
+        return { by -> Triple(last.first + a * by, last.second + b * by, last.third + c * by) }
     }
 
     /**
@@ -416,7 +505,7 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
         val flipOrder = (((midSec.second - midSec.first) cross (midSec.third - midSec.first)) dot midDeriv) < 0.0
         val order = { s: Triple<Vec3, Vec3, Vec3> -> if (flipOrder) Triple(s.second, s.first, s.third) else s }
         val startSec = order(rawStart)
-        val h = derivativeStep(sp.span, sp.speedMid)
+        val h = turns.step(sp.span, sp.speedMid)
         val evalAt = { t: Double -> order(chamferSection(curve, sp.span, t, tight = true, ease) ?: startSec) }
         val derivAt = { t: Double, pick: (Triple<Vec3, Vec3, Vec3>) -> Vec3 ->
             val a = max(sp.from, t - h)
@@ -427,7 +516,10 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
         return outcomeOf { cutSingleOrIsolated(on, wedge) }.orNull()
     }
 
-    private fun cutSingleOrIsolated(on: Body, wedge: Body): Body? {
+    private fun cutSingleOrIsolated(on: Body, wedge: Body): Body? = cutAlone(on, wedge)?.takeIf(ctx::leavesNoWall)
+
+    /** [on] cut by [wedge] where the edge is alone, walls the wedge leaves and all. */
+    private fun cutAlone(on: Body, wedge: Body): Body? {
         val clipped = ctx.ended(wedge)
         val (made, lumps) = ctx.cut(on, clipped)
         val mine = lumps.filter(ctx::holdsEdge)
@@ -435,7 +527,7 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
             mine.isEmpty() -> null
             mine.size == lumps.size -> made
             else -> ctx.isolatedCut(on, clipped, mine, lumps)
-        }?.takeIf(ctx::leavesNoWall)
+        }
     }
 
     /**
@@ -523,6 +615,11 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
         return JointEase(sp.from, sp.to, ends[0], ends[1]).takeIf { ends.any { it != null } }
     }
 
+    /** The section at the middle of [sp]; null where one between its ends has no shape. */
+    private fun midSection(curve: Curve, sp: CurveSpan, tight: Boolean, ease: JointEase?): Triple<Vec3, Vec3, Vec3>? =
+        chamferSection(curve, sp.span, (sp.from + sp.to) * half, tight, ease)
+            ?.takeIf { innerChecks.none { chamferSection(curve, sp.span, sp.from + sp.span * it, tight, ease) == null } }
+
     private fun chamferSection(curve: Curve, span: Double, t: Double, tight: Boolean, ease: JointEase? = null): Triple<Vec3, Vec3, Vec3>? {
         val rawT = curve.derivative(t)
         if (rawT.length * span <= fit.linear) return null
@@ -537,11 +634,14 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
         return if (intoA == null || intoB == null) {
             null
         } else {
-            val pA = offsetOnSurface(ctx.first, p, travel, intoA, ctx.d1)
-            val pB = offsetOnSurface(ctx.second, p, travel, intoB, ctx.d2)
+            val pA = setback.at(ctx.first, p, travel, intoA, ctx.d1)
+            val pB = setback.at(ctx.second, p, travel, intoB, ctx.d2)
             chamferTriangle3D(p, pA, pB, tight)
         }
     }
+
+    /** How far past the bevel's sides the wedge of an inside edge stands in the walls, the edge lying [depth] under the bevel. */
+    internal fun insideOverhang(depth: Double): Double = min(size * tightConcaveShare, depth * quarter).coerceAtLeast(fit.linear * four)
 
     private fun chamferTriangle3D(p: Vec3, pA: Vec3, pB: Vec3, tight: Boolean): Triple<Vec3, Vec3, Vec3>? {
         val chord = pB - pA
@@ -554,65 +654,13 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
         if (depth <= fit.linear) return null
         val nOut = perp / depth
         val ext = when {
-            !ctx.convex -> min(size * tightConcaveShare, depth * quarter).coerceAtLeast(fit.linear * four)
+            !ctx.convex -> insideOverhang(depth)
             tight -> max(size * tightConvexShare, fit.linear * four)
             else -> size
         }
-        return Triple(pA - dir * ext, pB + dir * ext, p + nOut * (depth + ext))
-    }
-
-    /**
-     * Point on [face]'s surface, run on past its borders ([ranOn]), at exact distance [dist] from [p] along [into] in the
-     * plane normal to [travel].
-     */
-    internal fun offsetOnSurface(face: Face, p: Vec3, travel: Vec3, into: Vec3, dist: Double): Vec3 {
-        val fallback = p + into * dist
-        if (face.surface is Plane) return fallback
-        val surface = ranOn(face, dist)
-        val solved = iterateNewtonOffset(surface, fallback, p, travel, dist) ?: return fallback
-        val errS = surface.point(surface.parameters(solved)).distanceTo(solved)
-        val errT = abs((solved - p) dot travel)
-        val errD = abs(solved.distanceTo(p) - dist)
-        val limit = fit.linear * four
-        return solved.takeIf { errS <= limit && errT <= limit && errD <= limit } ?: fallback
-    }
-
-    /**
-     * [face]'s surface, a B-spline run on past its borders ([runOnPastBorders]) as far as a point [dist] from its edge
-     * can lie past them: where the face is narrower than the chamfer's distance, the point is found on the surface carried
-     * on, as at every other point along the edge, and not on a straight line from the edge, a step between the two that the
-     * rails' fit would follow down to the smallest spans.
-     */
-    private fun ranOn(face: Face, dist: Double): Surface =
-        (face.surface as? BSplineSurface)?.runOnPastBorders(dist * two, fit) ?: face.surface
-
-    private fun iterateNewtonOffset(surface: Surface, seed: Vec3, p: Vec3, travel: Vec3, dist: Double): Vec3? {
-        var q = seed
-        repeat(newtonSteps) {
-            val next = newtonOffsetStep(surface, q, p, travel, dist) ?: return null
-            if (next.second) return next.first
-            q = next.first
-        }
-        return q
-    }
-
-    private fun newtonOffsetStep(surface: Surface, q: Vec3, p: Vec3, travel: Vec3, dist: Double): Pair<Vec3, Boolean>? {
-        val uv = surface.parameters(q)
-        val ns = surface.normal(uv)
-        val f1 = (q - surface.point(uv)) dot ns
-        val f2 = (q - p) dot travel
-        val diff = q - p
-        val r = diff.length
-        if (r <= fit.linear) return null
-        val u = diff / r
-        val f3 = r - dist
-        val c1 = travel cross u
-        val det = ns dot c1
-        return when {
-            abs(f1) <= fit.linear && abs(f2) <= fit.linear && abs(f3) <= fit.linear -> q to true
-            abs(det) <= fit.angular -> null
-            else -> (q - (c1 * f1 + (u cross ns) * f2 + (ns cross travel) * f3) / det) to false
-        }
+        // Inside a boss tighter than the chamfer is deep, the wedge's back folds over itself unless it keeps close to the edge.
+        val back = if (tight && !ctx.convex) ext else depth + ext
+        return Triple(pA - dir * ext, pB + dir * ext, p + nOut * back)
     }
 
     private fun ruledPrismSide(ca: BSplineCurve, cb: BSplineCurve, edges: List<Edge>, midU: Double, tag: String): Face {
@@ -628,7 +676,36 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
         return Face(surf, fwd, listOf(orientedLoop), faceName, setOf(faceName))
     }
 
+    /** Whether the flat triangles [a] and [b] pass through each other: a side of one through the other's inside, clear of its rim. */
+    private fun cross(a: List<Vec3>, b: List<Vec3>): Boolean = pierces(a, b) || pierces(b, a)
+
+    private fun pierces(sides: List<Vec3>, triangle: List<Vec3>): Boolean {
+        val (p, q, r) = triangle
+        val normal = ((q - p) cross (r - p)).takeIf { it.length > 0.0 }?.normalized() ?: return false
+        return sides.indices.any { i ->
+            val (from, to) = sides[i] to sides[(i + 1) % sides.size]
+            val (above, below) = ((from - p) dot normal) to ((to - p) dot normal)
+            val through = min(above, below) < -fit.linear && max(above, below) > fit.linear
+            through && (from + (to - from) * (above / (above - below))).let { at ->
+                triangle.indices.all { j ->
+                    val side = (triangle[(j + 1) % triangle.size] - triangle[j]).normalized()
+                    ((normal cross side) dot (at - triangle[j])) > fit.linear
+                }
+            }
+        }
+    }
+
+    /** Whether a side of the wedge between [rails] runs back while another runs on, as inside a round tighter than the wedge is deep. */
+    private fun foldsOver(rails: List<BSplineCurve>): Boolean {
+        val stations = rails.flatMap(BSplineCurve::knots).distinct().sorted()
+        return (stations + stations.zipWithNext { a, b -> (a + b) * half }).any { t ->
+            val runs = rails.map { it.derivative(t) }
+            runs.indices.any { (runs[it] dot runs[(it + 1) % runs.size]) <= 0.0 }
+        }
+    }
+
     internal fun buildRuledWedge(low: Double, high: Double, rails: List<BSplineCurve>): Body? {
+        if (!ctx.convex && foldsOver(rails)) return null
         val (r0, r1, r2) = rails
         val lowVerts = listOf(Vertex(r0.point(low)), Vertex(r1.point(low)), Vertex(r2.point(low)))
         val highVerts = listOf(Vertex(r0.point(high)), Vertex(r1.point(high)), Vertex(r2.point(high)))

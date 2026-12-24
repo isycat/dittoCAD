@@ -86,6 +86,24 @@ class CutterScenarioTest {
     }
 
     @Test
+    fun whetherACutTakesFromABodyIsToldByWhatItTookAlone() {
+        val evaluation = Evaluator().evaluate(document())
+        assertValidTargets(evaluation)
+        val measured = evaluation.solids.values.flatMap(Body::faces).filter { it.measured }
+        assertEquals(emptyList(), measured.map { it.name }, "no face the cut leaves is measured")
+        val taken = evaluation.targetsOf(cut)!!.decisions.associate { it.body to checkNotNull(it.overlapVolume) }
+        for ((body, solid) in evaluation.solids) {
+            val left = 40.0 * 40.0 * 20.0 - volume(solid)
+            assertEquals(left, taken.getValue(body), left * 1e-9, "$body")
+        }
+    }
+
+    private fun assertValidTargets(evaluation: Evaluation) {
+        assertTrue(evaluation.problems.isEmpty(), "problems: ${evaluation.problems}")
+        assertEquals(setOf(left, right), evaluation.targetsOf(cut)!!.targets.toSet())
+    }
+
+    @Test
     fun oneCutRemovesMaterialFromBothBlocks() {
         val evaluation = Evaluator().evaluate(document())
         assertValid(evaluation)

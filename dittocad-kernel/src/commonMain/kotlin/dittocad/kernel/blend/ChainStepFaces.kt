@@ -32,12 +32,16 @@ internal class ChainStepFaces(
 
     fun of(laid: ChainStep.Laying): List<Face> {
         val (roots, rims) = ring.roots to ring.rims
-        val before = { m: Int -> laid.joints[(m + roots.size - 1) % roots.size] }
-        val heels = roots.indices.map { m -> shortWay(ring.fills[m].contact, before(m).heel, laid.joints[m].heel) }
+        val parts = ring.parts
+        val before = { m: Int -> laid.joints[(m + parts.size - 1) % parts.size] }
+        val heels = parts.indices.map { m -> shortWay(ring.fills[m].contact, before(m).heel, laid.joints[m].heel) }
         val swaps = mutableMapOf<Edge, List<Along>>()
         roots.forEachIndexed { m, use ->
-            swaps[use.edge] = inSense(listOf(heels[m]), use.forward)
-            ring.innerSeams[m]?.let { swaps[it] = listOf(Along(shortened(it, use.endVertex, laid.joints[m].heel), true)) }
+            swaps[use.edge] = inSense(ring.partsOf(m).map { heels[it] }, use.forward)
+            ring.innerSeams[m]?.let {
+                swaps[it] =
+                    listOf(Along(shortened(it, use.endVertex, laid.joints[ring.partsOf(m).last()].heel), true))
+            }
         }
         rims.forEachIndexed { k, use ->
             swaps[use.edge] = inSense(onWall(k, laid.rounds).map { it.contact }, use.forward)
@@ -55,7 +59,13 @@ internal class ChainStepFaces(
             }
         }
         val left = laid.floors.map { Face(between.surface, between.forward, listOf(Loop(it)), between.name, between.origins) }
-        val filled = roots.indices.map { m -> filled(m, laid.tops[m], before(m) to laid.joints[m], uses(roots[m])) }
+        val filled = roots.indices.flatMap { root ->
+            numbered(
+                ring.partsOf(root).map { m ->
+                    filled(m, laid.tops[m], before(m) to laid.joints[m], uses(roots[root]).filter { it.edge === heels[m].edge })
+                },
+            )
+        }
         return kept + numbered(left) + rims.indices.flatMap { rounds(it, laid.rounds) } + filled
     }
 
@@ -81,7 +91,7 @@ internal class ChainStepFaces(
     )
 
     /**
-     * The round of concave edge [m]: its [tops], the join it [ends] at second, its contact beyond that edge, [back] in
+     * Part [m] of the concave edges' rounds: its [tops], the join it [ends] at second, its contact beyond that edge, [back] in
      * the sense that edge ran in the step's face, and the join it ends at first.
      */
     private fun filled(m: Int, tops: List<Along>, ends: Pair<ChainStep.Joint, ChainStep.Joint>, back: List<Coedge>): Face {
@@ -94,6 +104,6 @@ internal class ChainStepFaces(
         val on = back.first().edge.midpoint
         val centre = fill.path.point(fill.path.parameter(on))
         val forward = (fill.surface.normal(fill.surface.parameters(on)) dot (centre - on)) > 0.0
-        return Face(fill.surface, forward, listOf(Loop(loop)), FaceName(called(between, ring.inners[m])))
+        return Face(fill.surface, forward, listOf(Loop(loop)), FaceName(called(between, ring.inners[ring.parts[m].root])))
     }
 }

@@ -21,7 +21,8 @@ import kotlin.test.assertTrue
  * are not held against it again where it comes nowhere near them; the faces beside those the move carries are found
  * along them; and the moved body is the plate's with the faces the move made in place of those it replaced, what the
  * plate had looked up carried. Counted in edges sought through faces, points looked at along them, loops held against
- * others, faces asked whether they are carried, and faces made: the same however many holes.
+ * others, edges asked whether their faces turn back on each other, faces asked whether they are carried, and faces made:
+ * the same however many holes.
  */
 class MovedWallCheckWorkTest {
     @Test
@@ -34,6 +35,7 @@ class MovedWallCheckWorkTest {
             val pierced = CheckWork.pierced
             val sides = CheckWork.sides
             val loops = CheckWork.loops
+            val folds = CheckWork.folds
             val rings = MoveWork.secondRingsAsked
             val moved = Shells.moveFace(plate, wall, OUT).orThrow()
             val made = moved.descent?.added.orEmpty()
@@ -43,6 +45,7 @@ class MovedWallCheckWorkTest {
                 CheckWork.pierced - pierced,
                 CheckWork.sides - sides,
                 CheckWork.loops - loops,
+                CheckWork.folds - folds,
                 MoveWork.secondRingsAsked - rings,
                 made.size.toLong(),
             )

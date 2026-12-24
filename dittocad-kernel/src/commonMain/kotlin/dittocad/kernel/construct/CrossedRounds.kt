@@ -166,7 +166,7 @@ internal class CrossedRounds(
     /** The line [one] and [other] run into each other along at [edge], where the move leaves them. */
     private fun line(edge: Edge, one: Face, other: Face): Curve {
         val stays = listOf(one, other).all { move.madeOf(it) == null }
-        return if (stays) edge.curve else move.smooth(edge, one, other, edge.startVertex.position, edge.endVertex.position)
+        return if (stays) edge.curve else move.smooth(edge, one, other, edge.startVertex.position, edge.endVertex.position) ?: edge.curve
     }
 
     private fun called(name: FaceName): Face = checkNotNull(body.facesCalled(name).lastOrNull()) { "a round's side is a face" }

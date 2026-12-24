@@ -44,7 +44,7 @@ import kotlin.math.abs
  * still join again, and a face that answers to none of them joins the face it lies on.
  *
  * Faces lie on one surface where their edges measure so. [bySurface], those whose surface is the very same do too,
- * however loosely a file drew their edges on it: for a face carried on along a wall, given that wall's surface.
+ * run on past its borders or not, however loosely a file drew their edges on it: for a face carried on along a wall, given that wall's surface.
  */
 internal class Simplifier(
     private val tolerance: Tolerance,
@@ -91,7 +91,7 @@ internal class Simplifier(
     private fun apart(one: Set<FaceName>, other: Set<FaceName>): Boolean =
         one.isNotEmpty() && other.isNotEmpty() && one.none { it in other }
 
-    private fun onOneSurface(a: Face, b: Face): Boolean = (bySurface && a.surface == b.surface) || coincident(a, b, tolerance)
+    private fun onOneSurface(a: Face, b: Face): Boolean = (bySurface && oneSurface(a.surface, b.surface)) || coincident(a, b, tolerance)
 
     private fun sameSide(a: Face, b: Face, edge: Edge): Boolean =
         onOneSurface(a, b) && (a.normalAtMiddleOf(edge) dot b.normalAtMiddleOf(edge)) > 0.0
@@ -432,12 +432,13 @@ fun Body.withSplitEdgesJoined(tolerance: Tolerance): Body =
  * This solid with each face a file wrote in pieces round a closed surface, as a cylinder's wall in two halves, one face
  * again, answering to every piece's name, and the arcs its rims were written in joined into whole circles: the seams
  * between the pieces separate nothing, and no one picks, sees or follows them. B-spline pieces of one wall that closes
- * on itself are laid on the one surface they make together first ([splineWalls]), and join so too.
+ * on itself are laid on the one surface they make together first ([splineWalls]), and join so too. Pieces on the very
+ * same surface join however loosely the file drew their other edges on it.
  */
 fun Body.withSeamsMerged(tolerance: Tolerance): Body {
     val laid = splineWalls(faces, tolerance)
     val closed = { face: Face -> face.surface.let { it is Cylinder || it is Cone || it is Sphere || it is Torus || it in laid.walls } }
-    val merged = Simplifier(tolerance, across = { a, b -> closed(a) && closed(b) }).run(laid.faces)
+    val merged = Simplifier(tolerance, across = { a, b -> closed(a) && closed(b) }, bySurface = true).run(laid.faces)
     return if (merged.size == faces.size) this else Body(merged)
 }
 

@@ -115,7 +115,7 @@ internal class CarriedRevolvedRing(private val ball: RollingBall, private val bl
                 }
             } + blend,
         )
-        return rebuilt.takeIf { BodyCheck.findingsSince(it, listOf(on), tolerance).isEmpty() }
+        return rebuilt.takeIf { BodyCheck.wholeSince(it, listOf(on), tolerance) }
     }
 
     private fun revolvedOverNarrow(on: Body, keptFace: Face, keptContact: Edge, narrowFace: Face, missedContact: Edge): Body? {
@@ -139,7 +139,7 @@ internal class CarriedRevolvedRing(private val ball: RollingBall, private val bl
                 }
             } + blend,
         )
-        return rebuilt.takeIf { BodyCheck.findingsSince(it, listOf(on), tolerance).isEmpty() }
+        return rebuilt.takeIf { BodyCheck.wholeSince(it, listOf(on), tolerance) }
     }
 
     private fun revolvedCapCircle(torus: Torus, capFace: Face, farEdge: Edge, missedContact: Edge): Circle? =

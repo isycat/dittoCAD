@@ -62,7 +62,7 @@ internal class CornerFills(private val thickness: Double, private val tolerance:
     }
 
     /** Direct 3- or 4-rail ruled [BSplineSurface] corner wedge marched along [e] by 3x3 Newton when tracing fails. */
-    private fun sweptFill(e: Edge, a: Side, b: Side, name: String): Body? {
+    fun sweptFill(e: Edge, a: Side, b: Side, name: String): Body? {
         if (e.isClosed || (a.bottom == null && b.bottom == null)) return null
         val from = min(e.start, e.end)
         val to = max(e.start, e.end)

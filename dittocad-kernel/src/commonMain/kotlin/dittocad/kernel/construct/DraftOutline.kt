@@ -83,7 +83,7 @@ internal class DraftOutline(
         val behind = marks.filter { flat.signedDistance(it) * way < -tolerance.linear }
         val cut = if (before.isEmpty()) body else cutAway(flat, forward, before)
         val made = if (behind.isEmpty() || cut == null) cut else filledIn(cut, flat, forward, behind)
-        made?.takeIf { it !== body && BodyCheck.findingsSince(it, listOf(body), tolerance).isEmpty() }
+        made?.takeIf { it !== body && BodyCheck.wholeSince(it, listOf(body), tolerance) }
     } catch (_: NotMade) {
         null
     }

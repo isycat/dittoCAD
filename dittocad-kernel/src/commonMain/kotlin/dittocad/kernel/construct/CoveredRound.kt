@@ -121,8 +121,11 @@ internal class CoveredRound(private val wall: Double, private val fit: Tolerance
         val other = neighbours(edge).singleOrNull { it !== face } ?: return false
         val parallel = when (val surface = other.surface) {
             is Plane -> face.surface is Cylinder || (surface.frame.z cross axis).length <= fit.angular
-            is Cylinder -> face.surface is Torus && (surface.frame.z cross axis).length <= fit.angular &&
-                ((surface.frame.origin - (face.surface as Torus).frame.origin) cross axis).length <= fit.linear
+            is Cylinder -> (surface.frame.z cross axis).length <= fit.angular && when (val round = face.surface) {
+                is Cylinder -> true
+                is Torus -> ((surface.frame.origin - round.frame.origin) cross axis).length <= fit.linear
+                else -> false
+            }
             else -> false
         }
         val p = edge.midpoint

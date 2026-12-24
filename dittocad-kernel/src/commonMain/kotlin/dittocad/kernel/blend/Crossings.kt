@@ -7,6 +7,7 @@ import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.NormalFoot
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
@@ -14,6 +15,8 @@ import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Face
 
 /**
  * Where two curves on one face cross nearest [near]: in closed form for two lines, else by Gauss–Newton on both
@@ -39,6 +42,29 @@ internal fun crossingNear(first: Curve, second: Curve, near: Vec3, tolerance: To
 }
 
 private const val CROSSING_STEPS = 40
+
+/**
+ * How far past the ends of [edge] a fillet of [radius] between the two [faces] may meet the fillet of the edge beside
+ * it: where a face turns back round its corner, as at the bottom of a V groove's end, the two contacts lie on either side
+ * of the corner and cross beyond it, the further on the narrower the V, though no further than the face reaches.
+ */
+internal fun pastSharpCorners(edge: Edge, faces: Pair<Face, Face>, radius: Double, tolerance: Tolerance): Double =
+    faces.toList().maxOf { face ->
+        val other = if (face === faces.first) faces.second else faces.first
+        val corners = face.loops.flatMap { loop -> loop.coedges.zip(loop.coedges.drop(1) + loop.coedges.first()) }
+            .filter { (into, out) -> (into.edge === edge) != (out.edge === edge) }
+        corners.maxOfOrNull { (into, out) ->
+            val (at, normal) = into.endVertex.position.let { it to face.normalAt(it) }
+            val back = into.edge.curve.derivative(into.endParameter).normalized() * if (into.forward) -1.0 else 1.0
+            val ahead = out.edge.curve.derivative(out.startParameter).normalized() * if (out.forward) 1.0 else -1.0
+            val turnsBack = ((ahead cross back) dot normal) < -tolerance.angular
+            val setback = radius * halfTangent(normal, other.normalAt(at))
+            if (turnsBack) minOf(setback / halfTangent(back, ahead), face.bounds.size.length) else 0.0
+        } ?: 0.0
+    }
+
+/** The tangent of half the angle between the unit vectors [a] and [b]. */
+private fun halfTangent(a: Vec3, b: Vec3): Double = (a cross b).length / (1.0 + (a dot b))
 
 /**
  * The branch of the curve where two surfaces cross that runs from [from] to [to], both on both, found in a box about the
@@ -68,6 +94,8 @@ internal fun crossingSpan(curve: Curve, near: Vec3, size: Double): Pair<Double, 
     val spine = (curve as? ContactCurve)?.spine
     val span = (spine as? ConicalSpiral)?.span ?: (spine as? IntersectionCurve)?.let { 0.0..it.trace.lengths.last() }
         ?: (spine as? TouchingBranch)?.let { 0.0..it.span }
+        // A chamfer's cut runs by its edge's own parameter, and no further past its ends than its face is carried.
+        ?: (curve as? NormalFoot)?.takeIf { it.edge !is Line }?.open
     return curve.period?.let { around - it / 2 to around + it / 2 }
         ?: span?.let { maxOf(it.start, reach.first) to minOf(it.endInclusive, reach.second) }
         ?: reach

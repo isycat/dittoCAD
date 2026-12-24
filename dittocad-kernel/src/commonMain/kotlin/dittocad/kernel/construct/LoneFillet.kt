@@ -34,6 +34,7 @@ import kotlin.math.abs
 internal class LoneFillet(private val body: Body, private val rounds: Map<FaceName, Round>, asked: Tolerance) {
     private val tolerance = asked.over(body)
     private val borders = RoundBorders(tolerance)
+    private val edgeRuns = EdgeRuns(body, tolerance)
     private val meeting: Map<Vertex, List<Edge>> by lazy {
         val at = LinkedHashMap<Vertex, MutableList<Edge>>()
         body.faces.flatMap { it.edges }.distinct().forEach { edge ->
@@ -104,7 +105,7 @@ internal class LoneFillet(private val body: Body, private val rounds: Map<FaceNa
         fun found(): Boolean {
             runs[2].zipWithNext().filter { (one, next) -> outside[one] !== outside[next] }.forEach { (one, next) ->
                 val edge = spoke(one.endVertex, outside.getValue(next)) ?: return false
-                val at = nearest(edge.curve, a.surface, one.endVertex.position) ?: return false
+                val at = edgeRuns.nearest(edge.curve, a.surface, one.endVertex.position) ?: return false
                 joints += Ran(edge, one.endVertex, Vertex(at))
             }
             return true
@@ -119,7 +120,7 @@ internal class LoneFillet(private val body: Body, private val rounds: Map<FaceNa
                 listOf(a, side).forEach { added.getOrPut(it) { ArrayList() } += edge }
             }
             ways.flatMap { it.cuts }.forEach { cut ->
-                val curve = borders.crossing(cut.face.surface, cut.side.surface, cut.from, cut.to) ?: unmet()
+                val curve = cut.along ?: borders.crossing(cut.face.surface, cut.side.surface, cut.from, cut.to) ?: unmet()
                 val edge = borders.between(curve, cut.from, cut.to)?.edge ?: unmet()
                 listOf(cut.face, cut.side).forEach { added.getOrPut(it) { ArrayList() } += edge }
             }
@@ -149,14 +150,14 @@ internal class LoneFillet(private val body: Body, private val rounds: Map<FaceNa
 
         private fun rebuilt(added: Map<Face, List<Edge>>, moves: List<Ran>, dropped: Set<Edge>, gone: Set<Face>): Body {
             val ran = LinkedHashMap<Edge, Edge>()
-            moves.forEach { move -> ran[move.edge] = ended(ran[move.edge] ?: move.edge, move.from, move.to) ?: unmet() }
+            moves.forEach { move -> ran[move.edge] = edgeRuns.ended(ran[move.edge] ?: move.edge, move.from, move.to) ?: unmet() }
             val faces = body.faces.filter { it !in gone }.map { face ->
                 val (kept, changed) = face.loops.partition { loop -> loop.coedges.none { it.edge in dropped || it.edge in ran } }
                 if (changed.isEmpty()) return@map face
                 val spare = added[face].orEmpty().toMutableList()
                 val loops = changed.map { loop ->
                     val uses = loop.coedges.filter { it.edge !in dropped }.map { Coedge(ran[it.edge] ?: it.edge, it.forward) }
-                    joined(uses, spare) ?: unmet()
+                    edgeRuns.joined(uses, spare) ?: unmet()
                 }
                 face.withLoops(if (face.loops.first() in changed) loops + kept else kept + loops)
             }
@@ -164,29 +165,13 @@ internal class LoneFillet(private val body: Body, private val rounds: Map<FaceNa
         }
     }
 
-    /** The loop [uses] make in their order, each gap between one and the next closed with edges of [spare], taken from it. */
-    private fun joined(uses: List<Coedge>, spare: MutableList<Edge>): Loop? {
-        if (uses.isEmpty()) return null
-        val loop = ArrayList<Coedge>()
-        uses.forEachIndexed { i, use ->
-            loop += use
-            val next = uses[(i + 1) % uses.size].startVertex
-            while (loop.last().endVertex !== next) {
-                val at = loop.last().endVertex
-                val edge = spare.firstOrNull { it.startVertex === at || it.endVertex === at }?.also(spare::remove) ?: return null
-                loop += Coedge(edge, edge.startVertex === at)
-            }
-        }
-        return Loop(loop)
-    }
-
     private class Corner(val side: Face, val at: Vertex, val spoke: Edge?)
 
     /** [edge], its end [from] taken to [to] along its curve. */
     private class Ran(val edge: Edge, val from: Vertex, val to: Vertex)
 
-    /** The edge [face], beside the faces taken off, and [side] meet in from [from] to [to]. */
-    private class Cut(val face: Face, val side: Face, val from: Vertex, val to: Vertex)
+    /** The edge [face], beside the faces taken off, and [side] meet in from [from] to [to], [along] the curve known for it. */
+    private class Cut(val face: Face, val side: Face, val from: Vertex, val to: Vertex, val along: Curve? = null)
 
     /** One way the edge the sides meet in can end: at [tip], the faces round it cut or run on to close there. */
     private class Ending(val tip: Vertex) {
@@ -201,7 +186,29 @@ internal class LoneFillet(private val body: Body, private val rounds: Map<FaceNa
     /** The end on [face], entered over the edge [over] from the corner at [a] to the one at [b]. */
     private inner class End(val over: Coedge, val face: Face, private val a: Corner, private val b: Corner, private val rails: Set<Edge>) {
         /** How the edge the sides meet in ends here; null where it passes the whole of [face]. */
-        val way: Ending? by lazy { stopped() ?: ballOff() }
+        val way: Ending? by lazy { grazed() ?: stopped() ?: ballOff() }
+
+        /**
+         * A fillet so shallow that the edge its sides meet in passes its own end edge no further off than the faces fit:
+         * that end edge parts there, a piece of it to each side, and [face] stays as it is.
+         */
+        private fun grazed(): Ending? {
+            val arc = over.edge
+            val passing = seams().firstOrNull { seam ->
+                seam.point(seam.parameter(arc.midpoint)).distanceTo(arc.midpoint) <= tolerance.linear
+            } ?: return null
+            val near = passing.point(passing.parameter(arc.midpoint))
+            return Ending(Vertex(arc.curve.point(arc.curve.parameter(near)))).apply {
+                cuts += Cut(face, a.side, a.at, tip, arc.curve)
+                cuts += Cut(face, b.side, tip, b.at, arc.curve)
+            }
+        }
+
+        /** The curves the two sides meet in near this end. */
+        private fun seams(): List<Curve> {
+            val box = Aabb.of(listOf(a.at.position, b.at.position)).grown(body.bounds.size.length)
+            return (intersect(a.side.surface, b.side.surface, tolerance, box) as? SurfaceIntersection.Curves)?.curves.orEmpty()
+        }
 
         private fun stopped(): Ending? {
             val stops = listOfNotNull(stop(a, b.side), stop(b, a.side))
@@ -224,9 +231,7 @@ internal class LoneFillet(private val body: Body, private val rounds: Map<FaceNa
 
         /** The sides leave the rails of [face] at both corners: the edge they meet in ends where it crosses the face itself. */
         private fun crossed(): Ending? {
-            val box = Aabb.of(listOf(a.at.position, b.at.position)).grown(body.bounds.size.length)
-            val seams = (intersect(a.side.surface, b.side.surface, tolerance, box) as? SurfaceIntersection.Curves)?.curves ?: return null
-            val found = seams.flatMap { contacts(it, face.surface, a.at.position) }
+            val found = seams().flatMap { edgeRuns.contacts(it, face.surface, a.at.position) }
             val near = found.minOfOrNull { it.distanceTo(a.at.position) } ?: return null
             // Of two as near, the one towards the face's far end: the face is cut back.
             val far =
@@ -302,7 +307,7 @@ internal class LoneFillet(private val body: Body, private val rounds: Map<FaceNa
             return Ending(Vertex(first.point)).apply {
                 // From there on to the edge between the two, on the stretch of the later one's rail towards the corner.
                 val met = later.point.distanceTo(first.point) <= tolerance.linear
-                val turn = if (met) tip else Vertex(nearest(later.rail.curve, first.fillet.surface, later.point) ?: unmet())
+                val turn = if (met) tip else Vertex(edgeRuns.nearest(later.rail.curve, first.fillet.surface, later.point) ?: unmet())
                 ran += Ran(first.rail, first.corner.at, tip)
                 ran += Ran(later.rail, later.corner.at, turn)
                 under.forEach { ran += Ran(it, foot, heel) }
@@ -348,7 +353,7 @@ internal class LoneFillet(private val body: Body, private val rounds: Map<FaceNa
         val way = if (edge.startVertex === at) 1.0 else -1.0
         val start = if (edge.startVertex === at) edge.start else edge.end
         val length = edge.end - edge.start
-        val found = contacts(edge.curve, onto.surface, at.position).map { it to (along(edge, at, it) - start) * way }
+        val found = edgeRuns.contacts(edge.curve, onto.surface, at.position).map { it to (edgeRuns.along(edge, at, it) - start) * way }
         val ahead = found.filter { it.second > 0.0 }.minByOrNull { it.second }
         val back = found.filter { it.second <= 0.0 }.maxByOrNull { it.second }
         val cut = when {
@@ -359,33 +364,5 @@ internal class LoneFillet(private val body: Body, private val rounds: Map<FaceNa
         }
         val reach = (if (cut) ahead else back) ?: return null
         return Reach(reach.first, cut, cut && reach.second >= length)
-    }
-
-    /** The parameter of [point] on the curve of [edge], on the turn nearest its end [at]. */
-    private fun along(edge: Edge, at: Vertex, point: Vec3): Double {
-        val from = if (edge.startVertex === at) edge.start else edge.end
-        val raw = edge.curve.parameter(point)
-        val period = edge.curve.period ?: return raw
-        return from + wrapped(raw - from, -period / 2, period)
-    }
-
-    private fun ended(edge: Edge, at: Vertex, to: Vertex): Edge? {
-        val t = along(edge, at, to.position)
-        return if (edge.startVertex === at) {
-            if (t < edge.end) Edge(edge.curve, t, edge.end, to, edge.endVertex) else null
-        } else {
-            if (t > edge.start) Edge(edge.curve, edge.start, t, edge.startVertex, to) else null
-        }
-    }
-
-    private fun nearest(curve: Curve, surface: Surface, at: Vec3): Vec3? = contacts(curve, surface, at).minByOrNull { it.distanceTo(at) }
-
-    private fun contacts(curve: Curve, surface: Surface, at: Vec3): List<Vec3> {
-        val from = curve.parameter(at)
-        val reach = curve.period?.let { it / 2 } ?: body.bounds.size.length
-        val (start, end) = if (curve is BSplineCurve) curve.from to curve.to else (from - reach) to (from + reach)
-        return curveSurfaceContact(curve, start, end, surface, tolerance).takeIf {
-            !it.liesOnSurface
-        }?.parameters?.map(curve::point).orEmpty()
     }
 }

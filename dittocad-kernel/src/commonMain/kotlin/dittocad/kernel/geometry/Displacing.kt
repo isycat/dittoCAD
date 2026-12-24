@@ -824,11 +824,40 @@ private fun BSplineCurve.followedAsIs(
             moves.zipWithNext { a, b -> (a.first + b.first) * HALF }
                 .filter { t -> moved.point(t).distanceTo(point(t) + move(t)) > within * HALF }
         }
-        if (missed.isEmpty()) return moved
+        if (missed.isEmpty() || jumpOf(moves, move, within) != null) return moved.takeIf { missed.isEmpty() }
         // The pieces a missed point lies in or at the end of, and the piece either side of each.
         val holding = pieces.indices.filter { i -> missed.any { it >= pieces[i].first && it <= pieces[i].second } }
         val halved = holding.flatMap { listOf(it - 1, it, it + 1) }.distinct().filter { it in pieces.indices }
         finer = finer.withKnots(halved.sorted().map { (pieces[it].first + pieces[it].second) * HALF })
+    }
+    return null
+}
+
+/** Where over [from] to [to] a curve cannot follow [move] within [within], as the move jumps there; null where no jump is found. */
+internal fun jumpOf(from: Double, to: Double, within: Double, move: (Double) -> Vec3): Double? =
+    jumpOf((0..SAMPLES).map { from + (to - from) * it / SAMPLES }.map { it to move(it) }, move, within)
+
+/**
+ * Where [move] jumps between two of the points it was asked at, [moves], by more than a curve [within] of it on both
+ * sides can turn: no pieces however short follow it there. Sought wherever it changes more than it does either side,
+ * halved down to a rounding.
+ */
+private fun jumpOf(moves: List<Pair<Double, Vec3>>, move: (Double) -> Vec3, within: Double): Double? {
+    val steps = moves.zipWithNext()
+    val changes = steps.map { (a, b) -> a.second.distanceTo(b.second) }
+    val beside = listOf(0.0) + changes + 0.0
+    val steepest = steps.indices.filter { changes[it] > beside[it] && changes[it] >= beside[it + 2] }.sortedByDescending { changes[it] }
+    return steepest.firstNotNullOfOrNull { jumpWithin(steps[it].first, steps[it].second, move, within) }
+}
+
+/** The jump of [move] between [before] and [after], in whichever half it changes more in; null where it is only steep. */
+private fun jumpWithin(before: Pair<Double, Vec3>, after: Pair<Double, Vec3>, move: (Double) -> Vec3, within: Double): Double? {
+    var (a, b) = before to after
+    while (a.second.distanceTo(b.second) > within + within) {
+        val t = (a.first + b.first) * HALF
+        if (t <= a.first || t >= b.first) return a.first
+        val middle = t to move(t)
+        if (a.second.distanceTo(middle.second) > middle.second.distanceTo(b.second)) b = middle else a = middle
     }
     return null
 }

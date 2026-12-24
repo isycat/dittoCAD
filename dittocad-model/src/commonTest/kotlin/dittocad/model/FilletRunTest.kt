@@ -37,7 +37,7 @@ import kotlin.test.assertTrue
 
 /**
  * One Fillet element that holds several of a file's fillets, as one of a chain round a corner does, or one of a document
- * saved when a file's fillets of one size were one element: sizing one of them sizes its smooth run alone, which is a
+ * saved when a file's fillets of one size were one element: sizing one of them sizes the run it lies in end to end alone, which is a
  * Fillet element of its own from then on, the others staying where they were at their size.
  */
 class FilletRunTest {
@@ -81,7 +81,7 @@ class FilletRunTest {
         evaluation.solids.values.single().faces.filter { it.surface is Cylinder }.mapTo(HashSet()) { owner(evaluation, it.name) }
     }
 
-    /** [part] with the smooth run of [face] made [size]. */
+    /** [part] with the run of [face] made [size]. */
     private fun sized(part: Part, face: FaceName, size: String): Part {
         val before = evaluated(part)
         val run = assertNotNull(before.filletRunOf(before.solids.values.single().faces.single { it.name == face }), "$face runs on alone")
@@ -117,6 +117,17 @@ class FilletRunTest {
         val others = body.faces.filter { it.surface is Cylinder }.map(::radius).filter { abs(it - 4.0) > 1e-9 }
         assertEquals(listOf(3.0, 3.0), others, "the top's fillets keep their size")
         assertEquals(2, owners(after).size, "the run has an element of its own")
+    }
+
+    @Test
+    fun filletsMeetingInAMitreAreSizedAsOneRun() {
+        val part = opened(listOf(EdgeReference(sides[0], top), EdgeReference(sides[1], top), EdgeReference(sides[2], sides[3])))
+        val picked = body(part).faces.first { face -> (face.surface as? Cylinder)?.let { abs(it.frame.z.z) < 0.5 } == true }
+
+        val after = body(sized(part, picked.name, "4 mm"))
+
+        assertEquals(listOf(3.0), upright(after).map(::radius), "the fillet away from them keeps its size")
+        assertEquals(listOf(3.0, 4.0, 4.0), after.faces.filter { it.surface is Cylinder }.map(::radius).sorted())
     }
 
     @Test

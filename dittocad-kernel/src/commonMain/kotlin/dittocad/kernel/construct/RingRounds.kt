@@ -33,7 +33,10 @@ internal object RingRounds {
      * [body] with the fillets [closing] taken off, each of [rounds] naming the faces either side of one; null where
      * a face cannot be carried to where its neighbours meet, or what is left is not sound.
      */
-    fun removed(body: Body, closing: Set<FaceName>, rounds: List<Round>, tolerance: Tolerance): Body? {
+    fun removed(body: Body, closing: Set<FaceName>, rounds: List<Round>, tolerance: Tolerance): Body? =
+        ordinary(body, closing, rounds, tolerance) ?: BetweenRings(body, tolerance).removed(body.facesCalledAny(closing).toSet())
+
+    private fun ordinary(body: Body, closing: Set<FaceName>, rounds: List<Round>, tolerance: Tolerance): Body? {
         val fillets = body.facesCalledAny(closing).toSet()
         if (fillets.isEmpty()) return null
         return removeRolledRim(body, closing, rounds, tolerance) ?: removedNetwork(body, fillets, rounds, tolerance)

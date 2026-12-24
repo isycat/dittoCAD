@@ -1,6 +1,8 @@
 package dittocad.model.evaluation
 
 import dittocad.kernel.construct.Heals
+import dittocad.kernel.construct.Rounds
+import dittocad.kernel.construct.endToEndRun
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.topology.Body
@@ -33,15 +35,18 @@ internal fun Part.deletedFaces(
             ),
         )
     }
-    return deleting.mapValues { (id, faces) ->
-        when (val healed = Heals.deleteFaces(bodies.getValue(id), faces, tolerance)) {
+    return deleting.mapValues { (id, picked) ->
+        // A fillet goes with the pieces it is one fillet with end to end, and no further along its chain.
+        val body = bodies.getValue(id)
+        val run = picked.flatMapTo(LinkedHashSet()) { Rounds.endToEndRun(body, it, tolerance) + it }
+        when (val healed = Heals.deleteFaces(body, picked, tolerance, alone = run)) {
             is Outcome.Done -> healed.value
             is Outcome.Failed -> {
-                val whole = Heals.wholeOf(bodies.getValue(id), faces, tolerance).orEmpty()
-                val with = "delete them with the ${(whole - faces).size} faces they go with"
+                val whole = Heals.wholeOf(body, picked, tolerance).orEmpty()
+                val with = "delete them with the ${(whole - picked).size} faces they go with"
                 refuse(
                     Problem(
-                        "${faces.joinToString { it.value }} cannot be deleted: ${healed.failure.said}",
+                        "${picked.joinToString { it.value }} cannot be deleted: ${healed.failure.said}",
                         at = healed.failure.at,
                         faces = healed.failure.faces,
                         remedy = if (whole.isEmpty()) NOTHING_TO_GO_WITH else with,

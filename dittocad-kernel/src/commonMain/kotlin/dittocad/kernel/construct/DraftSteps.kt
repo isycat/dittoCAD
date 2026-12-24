@@ -37,7 +37,7 @@ internal class DraftSteps(private val body: Body, private val tolerance: Toleran
      */
     fun followed(made: Body, laidBack: () -> Body?): Body? = try {
         laidBack()?.takeIf {
-            it.creasesSince(body).size <= made.creasesSince(body).size && BodyCheck.findingsSince(it, listOf(body), tolerance).isEmpty()
+            it.creasesSince(body).size <= made.creasesSince(body).size && BodyCheck.wholeSince(it, listOf(body), tolerance)
         }
     } catch (dropped: DroppedException) {
         throw dropped

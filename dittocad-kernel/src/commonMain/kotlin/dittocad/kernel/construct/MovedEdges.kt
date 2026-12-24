@@ -80,3 +80,23 @@ internal class MovedEdges(
 }
 
 fun movedRims(before: Body, after: Body, source: Face, moved: Face) = MovedEdges(before, after).paths(source, moved)
+
+/**
+ * The edges [source] shared with a wall it no longer meets once [moved], though the wall stands: where one face lay past
+ * both ends of such an edge, as the ball a neck's rounding runs into, that face came through between the two ([EdgeMerges]),
+ * and the edge it meets [moved] on took the old one's place.
+ */
+fun rimsPast(before: Body, after: Body, source: Face, moved: Face): Map<FaceName, List<MovedEdge>> {
+    val now = moved.edges.groupBy { edge -> after.facesOn(edge).singleOrNull { it !== moved } }
+    val met = now.keys.filterNotNull().flatMapTo(LinkedHashSet()) { it.origins }
+    return source.edges.mapNotNull { edge ->
+        val wall = before.facesOn(edge).singleOrNull { it !== source } ?: return@mapNotNull null
+        if (edge.isClosed || wall.origins.any { it in met } || after.facesAnswering(wall.name).isEmpty()) return@mapNotNull null
+        val past = listOf(edge.startVertex, edge.endVertex).map { end ->
+            before.facesAt[end].orEmpty().singleOrNull { it !== source && it !== wall }
+        }
+        val through = past.first()?.takeIf { it === past.last() } ?: return@mapNotNull null
+        val edges = now.filterKeys { face -> face != null && through.origins.any { it in face.origins } }.values.flatten()
+        edges.minByOrNull { it.distanceTo(edge.midpoint) }?.let { wall.name to MovedEdge(edge, it) }
+    }.groupBy({ it.first }, { it.second })
+}

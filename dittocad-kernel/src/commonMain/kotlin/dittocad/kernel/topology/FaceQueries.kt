@@ -298,9 +298,9 @@ internal fun Face.holds(p: Vec3, tolerance: Tolerance): Boolean {
     val cut = if (surface is Torus) tubeCut?.across else null
     val height = if (cut == null) scan.height(p) else wrapped(scan.height(p), cut, TWO_PI)
     // A cone's scan is one of its lines, which ends at its apex: the edges are counted the way it runs on without end.
-    val apex = (surface as? Cone)?.ends()?.singleOrNull()?.let { scan.height(it.point) }
+    val apex = (surface as? Cone)?.ends()?.singleOrNull()
     // A sphere's scan is a meridian, which ends at both poles: the edges are counted towards the one the face does not hold.
-    val up = if (surface is Sphere) heldPole()?.highest != true else apex == null || apex < height
+    val up = if (surface is Sphere) heldPole()?.highest != true else apex == null || scan.runsUpFrom(apex, height, tolerance)
     val beyond = edgeTree.where { !scan.clears(it, tolerance.linear) }.sumOf { at ->
         EdgesWeighed.count++
         edges[at].crossings(scan).count {
@@ -309,6 +309,12 @@ internal fun Face.holds(p: Vec3, tolerance: Tolerance): Boolean {
         }
     }
     return beyond % 2 == 1
+}
+
+/** Whether a cone's line runs up from [apex] past a point at [height] of it; at the apex itself, whether the cone opens upward. */
+private fun Scan.runsUpFrom(apex: Closing, height: Double, tolerance: Tolerance): Boolean {
+    val above = height - height(apex.point)
+    return if (abs(above) <= tolerance.linear) apex.highest == false else above > 0.0
 }
 
 private fun Face.holdsOnSpline(p: Vec3, base: BSplineSurface, tolerance: Tolerance): Boolean {

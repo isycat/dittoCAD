@@ -1,6 +1,7 @@
 package dittocad.kernel.geometry
 
-import dittocad.kernel.diagnostics.tried
+import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
@@ -9,43 +10,72 @@ import kotlin.math.abs
  * Where [a] and [b] meet within [region], as [intersect] finds it, where the one curve wanted runs through every point
  * of [through], as a blend's cap does through its two ends. Every pair is met as [intersect] meets it, in closed form
  * where it has one; a pair that would be traced is followed from the first point alone, with no search of the region
- * for every branch ([branchThrough]). A branch that cannot be followed, as one lost on the way, is searched for.
+ * for every branch ([branchThrough]). A branch that cannot be followed, as one lost on the way, is searched for, unless
+ * [missed], told whether it was lost, gives what to take instead or fails.
  */
-internal fun meetingThrough(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb, through: List<Vec3>): SurfaceIntersection {
+internal fun meetingThrough(
+    a: Surface,
+    b: Surface,
+    tolerance: Tolerance,
+    region: Aabb,
+    through: List<Vec3>,
+    missed: ((lost: Boolean) -> SurfaceIntersection.Curves?)? = null,
+): SurfaceIntersection {
     val whole = Meet(a, b, tolerance, region, null)
     remembered(whole)?.let { return it }
-    val key = Through(through)
+    val key = Through(through, missed != null)
     val followed = TracingWork.followedThrough
-    return intersect(Meet(a, b, tolerance, region, null, key), Wanted(key, { false }, through = through)) { true }.also {
-        // Not followed, it is the whole meeting, as asked of the region alone.
-        if (TracingWork.followedThrough == followed) remember(whole, it)
+    var instead = false
+    val otherwise = { lost: Boolean ->
+        instead = missed != null
+        missed?.invoke(lost).also { if (it == null) instead = false }
+    }
+    return intersect(
+        Meet(a, b, tolerance, region, null, key),
+        Wanted(key, {
+            false
+        }, through = through, missed = otherwise),
+    ) { true }.also {
+        // Not followed, nor anything taken instead, it is the whole meeting, as asked of the region alone.
+        if (TracingWork.followedThrough == followed && !instead) remember(whole, it)
     }
 }
 
-/** The points a curve wanted runs through, as a value: a meeting asked through them is not the one asked of its whole region. */
-private data class Through(val points: List<Vec3>)
+/**
+ * The points a curve wanted runs through, as a value: a meeting asked through them is not the one asked of its whole
+ * region, nor one that may take something [instead] of it.
+ */
+private data class Through(val points: List<Vec3>, val instead: Boolean)
 
 /**
  * The branch where [a] and [b] meet that runs through every point of [through], followed through [region] from the
  * first. Null where the two do not cross at each point and all along the branch, or the branch followed misses a point:
  * the region is then searched. Between two ends where the surfaces cross steeply at one only ([towardShallowEnd]) the
- * branch is followed from that one.
+ * branch is followed from that one. [onLost] is told where the branch from one of the points was lost on the way.
  */
-internal fun branchThrough(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb, through: List<Vec3>): SurfaceIntersection.Curves? {
+internal fun branchThrough(
+    a: Surface,
+    b: Surface,
+    tolerance: Tolerance,
+    region: Aabb,
+    through: List<Vec3>,
+    onLost: () -> Unit = {},
+): SurfaceIntersection.Curves? {
+    val followed = { follow: () -> IntersectionCurve? -> outcomeOf(follow).also { if (it is Outcome.Failed) onLost() }.orNull() }
     val meeting = Meeting(a, b)
     val crossing = { p: Vec3 -> meeting.unitSine(p) >= CROSSING }
     val steep = through.filter(crossing)
     // Followed as far past a border as the points it runs through lie, as a cap's end on a face's surface carried on past it.
     val past = through.maxOfOrNull { maxOf(a.beyond(it), b.beyond(it)) } ?: 0.0
     val branch = if (steep.size == through.size) {
-        through.firstOrNull()?.let { tried { branchNear(a, b, it, region, past = past) } }?.takeIf { found ->
+        through.firstOrNull()?.let { followed { branchNear(a, b, it, region, past = past) } }?.takeIf { found ->
             // A branch along which the two come to touch is told apart from the crossing ones only by a search.
             through.all { found.trace.passes(it, found.errorBound + tolerance.linear) } && found.trace.points.all(crossing)
         }
     } else {
         val shallow = through.singleOrNull { !crossing(it) }
         steep.singleOrNull()?.takeIf { through.size == 2 && shallow != null }?.let {
-            tried { towardShallowEnd(meeting, it, checkNotNull(shallow), tolerance, past) }
+            followed { towardShallowEnd(meeting, it, checkNotNull(shallow), tolerance, past) }
         }
     } ?: return null
     TracingWork.followedThrough++
@@ -53,7 +83,7 @@ internal fun branchThrough(a: Surface, b: Surface, tolerance: Tolerance, region:
 }
 
 /** The sine of the angle the unit normals of the meeting's surfaces make at [p]. */
-private fun Meeting.unitSine(p: Vec3): Double = (first.gradient(p).normalized() cross second.gradient(p).normalized()).length
+internal fun Meeting.unitSine(p: Vec3): Double = (first.gradient(p).normalized() cross second.gradient(p).normalized()).length
 
 /**
  * The branch from [from], where the surfaces cross steeply, to [to], where they cross at a shallow angle, as a blend's

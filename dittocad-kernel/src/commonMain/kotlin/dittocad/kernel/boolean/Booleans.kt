@@ -138,13 +138,21 @@ object Booleans {
      * by the tool's faces that parted it from the rest, its faces of the target answering to their names. Both come of
      * the one arrangement of the two solids: asking what a cut takes costs no second Boolean.
      */
-    internal fun subtractSeeingTaken(
+    fun subtractSeeingTaken(
         target: Body,
         tool: Body,
         tolerance: Tolerance = Tolerance.DEFAULT,
         apart: Set<FaceName> = emptySet(),
     ): Outcome<Pair<Body, List<Body>>> = outcomeOf {
-        val cut = BooleanOperation(BooleanKind.SUBTRACTION, target, tool, tolerance.meeting(target, tool), tolerance, apart = apart)
+        val cut = BooleanOperation(
+            BooleanKind.SUBTRACTION,
+            target,
+            tool,
+            tolerance.meeting(target, tool),
+            tolerance,
+            apart = apart,
+            collectTaken = true,
+        )
         cut.run() to cut.taken
     }
 
@@ -212,6 +220,7 @@ internal fun subtractSeeingTakenLocally(
         tolerance.meeting(target, tool),
         tolerance,
         localTolerance = true,
+        collectTaken = true,
     )
     cut.run() to cut.taken
 }
@@ -248,6 +257,11 @@ internal object BooleanWork {
     /** How many vertices' distances off a face's surface were worked out, to tell where curves stop ([Arrangement]). */
     @Volatile
     var vertexOffs = 0L
+        internal set
+
+    // Faces grouped by shared edges to return the material removed by a cut.
+    @Volatile
+    var takenFaces = 0L
         internal set
 
     fun sought() {
@@ -340,10 +354,11 @@ private class BooleanOperation(
     private val localFit: Double = maxOf(target.fit, tool.fit),
     /** Whether the passes after the arrangement go over the faces changed alone where far faces stand ([settledNearChange]). */
     private val settlingNearChange: Boolean = true,
+    private val collectTaken: Boolean = false,
 ) {
     private val near = near?.takeIf { it.within >= farReach(tolerance, target, tool) }
 
-    /** What the tool holds of the target, lump by lump, each closed by the tool's faces within the target. Known once [run]. */
+    // Only requested cuts keep lumps, each closed by the tool's faces inside the target.
     var taken: List<Body> = emptyList()
         private set
 
@@ -378,6 +393,7 @@ private class BooleanOperation(
             near,
             localTolerance = false,
             localFit = maxOf(nearTarget.fit, nearTool.fit),
+            collectTaken = collectTaken,
         )
         return outcomeOf { inner.made(far, nearTarget, nearTool) }.orNull()?.also { taken = inner.taken }
     }
@@ -407,13 +423,12 @@ private class BooleanOperation(
         // Each solid's pieces are placed in the whole of the other: where none of its faces is far, as it was cut in tiles.
         val wholeTarget = if (nearTarget === target) cutTarget else target
         val wholeTool = if (nearTool === tool) cutTool else tool
-        val targetSides = sides(targetPieces.map { it.first }, wholeTarget, wholeTool, arrangement)
-        val toolSides = sides(toolPieces.map { it.first }, wholeTool, wholeTarget, arrangement)
-        val takenTarget = { piece: Face -> targetSides[piece].let { it == Side.INSIDE || it == Side.SHARED_SAME } }
-        val within = targetPieces.map { it.first }.filter(takenTarget) +
-            toolPieces.map { it.first }.filter { toolSides.getValue(it) == Side.INSIDE }
-        taken = Body(within).shells.filter { lump -> lump.any(takenTarget) }.map(::Body)
-        val thin = slivers(targetPieces.map { it.first }) + slivers(toolPieces.map { it.first })
+        val targetFaces = targetPieces.map { it.first }
+        val toolFaces = toolPieces.map { it.first }
+        val targetSides = sides(targetFaces, wholeTarget, wholeTool, arrangement)
+        val toolSides = sides(toolFaces, wholeTool, wholeTarget, arrangement)
+        if (collectTaken) taken = takenBodies(targetFaces, targetSides, toolFaces, toolSides)
+        val thin = slivers(targetFaces) + slivers(toolFaces)
         val keptNear = targetPieces.filter { (piece, _) -> piece !in thin && keepsTargetFace(targetSides.getValue(piece)) }
         val fromTarget = carried(nearTarget, target, keptNear, far, keepsTargetFace(Side.OUTSIDE))
         val keptTool = toolPieces.mapNotNull { (piece, parent) ->
@@ -428,6 +443,20 @@ private class BooleanOperation(
             kept.isEmpty() -> Body.EMPTY
             else -> settledResult(kept, arrangement, far, listOf(nearTarget, nearTool))
         }
+    }
+
+    private fun takenBodies(
+        targetFaces: List<Face>,
+        targetSides: Map<Face, Side>,
+        toolFaces: List<Face>,
+        toolSides: Map<Face, Side>,
+    ): List<Body> {
+        val takenTarget = { piece: Face -> targetSides[piece].let { it == Side.INSIDE || it == Side.SHARED_SAME } }
+        val fromTarget = targetFaces.filter(takenTarget)
+        if (fromTarget.isEmpty()) return emptyList()
+        val within = fromTarget + toolFaces.filter { toolSides.getValue(it) == Side.INSIDE }
+        BooleanWork.takenFaces += within.size
+        return Body(within).shells.filter { lump -> lump.any(takenTarget) }.map(::Body)
     }
 
     /** Whether the arrangement parted an edge [near], the faces of [whole] not [far], shares with a far one. */
@@ -447,7 +476,9 @@ private class BooleanOperation(
     private fun settledResult(kept: List<Face>, arrangement: Arrangement, far: Set<Face>, near: List<Body>): Body {
         val (made, loosened) = settledNearChange(kept, arrangement, far, near) ?: settledWhole(kept, arrangement, far)
         val (body, since) = made
-        if (kind == BooleanKind.SUBTRACTION && tolerance.linear > asked.linear && arrangement.missesPlane(body)) {
+        // A corner a coarse cut leaves looser than either solid is the cut's own doing: met as precisely as asked, it is none.
+        val strays = arrangement.looserThanBoth.isNotEmpty() || arrangement.missesPlane(body)
+        if (kind == BooleanKind.SUBTRACTION && tolerance.linear > asked.linear && strays) {
             preciseCut(far, near)?.let { return it }
         }
         val carried = flatOnPlaneCarried(body, arrangement)
@@ -477,6 +508,7 @@ private class BooleanOperation(
             split,
             near,
             settlingNearChange = settlingNearChange,
+            collectTaken = collectTaken,
         )
         return outcomeOf { tight.made(far, pieces.first(), pieces.last()) }.orNull()?.also { taken = tight.taken }
     }

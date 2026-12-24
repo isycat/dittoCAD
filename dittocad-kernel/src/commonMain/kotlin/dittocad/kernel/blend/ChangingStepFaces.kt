@@ -42,7 +42,7 @@ internal class ChangingStepFaces(
     private fun end(stop: Stop, open: Open): End {
         val at = crossing(fill.contact, fill.contact.parameter(open.root.vertex.position), open.face.surface, tolerance) ?: refuse()
         val heel = Vertex(fill.contact.point(at))
-        val beyond = ending(fill.surface, open.face, stop.rest, heel, tolerance) ?: refuse()
+        val beyond = ending(fill.surface, open.face.surface, stop.rest, heel, tolerance) ?: refuse()
         val floor = if (stop.rest !== stop.touch) shortWay(open.edge.curve, stop.touch, stop.rest) else null
         val swaps = mapOf(
             open.rim.edge to listOf(Along(shortened(open.rim.edge, open.rim.vertex, stop.foot), true)),

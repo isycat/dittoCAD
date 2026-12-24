@@ -2,6 +2,7 @@ package dittocad.kernel.construct
 
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
@@ -62,6 +63,7 @@ internal class BallSlots(private val open: Set<FaceName>, private val fit: Toler
     }
 
     fun wall(body: Body, face: Face, thickness: Double): Pair<List<Face>, Body>? {
+        if (open.isEmpty() && (face.surface is Cone || face.surface is Sphere)) return BallEnd(body, thickness, fit).wall(face)
         val cylinder = face.surface as? Cylinder ?: return null
         val ends = ends(face, cylinder, thickness) ?: return null
         val ball = body.facesBeside(face).singleOrNull { it.surface is Sphere } ?: return null

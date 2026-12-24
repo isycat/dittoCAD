@@ -139,6 +139,32 @@ class RoundsAcrossAnUnevenRingTest {
     }
 
     @Test
+    fun aRoundWiderThanTheShoulderAllRoundIsHeldByItsRim() {
+        // The shoulder is nowhere wider than 2 mm: the inner round's ball passes through its rim, straight side and corner by turns.
+        listOf(1.5 to 2.2, 2.2 to 2.2, 1.0 to 3.0, 3.0 to 3.0, 2.0 to 5.0).forEach { (round, fill) ->
+            val said = "$round and $fill"
+            val body = made(round, fill).orThrow()
+            assertEquals(emptyList(), BodyCheck.findings(body), "$said: a sound solid")
+            assertTrue(body.faces.none { it.name.value.startsWith("base.top") }, "$said: nothing of the shoulder is left")
+            val rounds = body.faces.filter { it.name.value.startsWith("fillet") }
+            body.edges.filter { edge -> body.facesOn(edge).any { it in rounds } }.forEach { edge ->
+                val (a, b) = body.facesOn(edge)
+                val at = edge.midpoint
+                assertTrue((a.normalAt(at) cross b.normalAt(at)).length < ON, "$said: smooth from ${a.name} to ${b.name}")
+            }
+            val held = rounds.filter { ("boss" in it.name.value || "inside" in it.name.value) && it.surface is Pipe }
+            assertTrue(held.isNotEmpty(), "$said: the inner round swept along the rim")
+            held.forEach { face ->
+                val pipe = face.surface as Pipe
+                face.edges.map { pipe.spine.point(pipe.spine.parameter(it.midpoint)) }.forEach { centre ->
+                    assertEquals(fill, chains.first.minOf { it.distanceTo(centre) }, ON, "$said: the ball passes through the rim")
+                }
+            }
+            assertTrue(abs(meshVolume(body) / body.properties.volume - 1) < MESHED, "$said: its mesh faces outward all over")
+        }
+    }
+
+    @Test
     fun aRoundTooLargeForTheBasesCornersIsRefused() {
         // The base's corners turn at 4 mm.
         val made = made(3.5, 1.5)

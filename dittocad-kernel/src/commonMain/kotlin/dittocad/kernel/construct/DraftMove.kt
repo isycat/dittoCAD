@@ -422,3 +422,15 @@ internal fun Body.roundsCarried(drafted: Set<FaceName>, pull: Vec3, tolerance: T
     } while (more.isNotEmpty())
     return carried
 }
+
+/** The cylinders about [pull] of this body that [face] runs into smoothly along a straight edge. */
+internal fun Body.roundsBeside(face: FaceName, pull: Vec3, tolerance: Tolerance): Set<FaceName> = facesCalled(face).flatMap { drafted ->
+    drafted.edges.filter { it.curve is Line }.flatMap { edge ->
+        facesOn(edge).filter { round ->
+            val cylinder = round.surface as? Cylinder
+            val (a, b) = round.surface.gradient(edge.midpoint).normalized() to drafted.surface.gradient(edge.midpoint).normalized()
+            round !== drafted && cylinder != null && (cylinder.frame.z cross pull).length <= tolerance.angular &&
+                (a cross b).length <= tolerance.angular
+        }
+    }
+}.mapTo(LinkedHashSet()) { it.name }

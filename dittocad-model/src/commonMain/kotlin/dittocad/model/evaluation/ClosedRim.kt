@@ -10,6 +10,7 @@ import dittocad.kernel.construct.SectorSupport
 import dittocad.kernel.construct.changedRims
 import dittocad.kernel.construct.grooveContacts
 import dittocad.kernel.construct.movedRims
+import dittocad.kernel.construct.rimsPast
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
@@ -24,6 +25,7 @@ import dittocad.model.document.BodyId
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.FaceLocation
 import dittocad.model.document.FaceMoveFeature
+import kotlin.math.min
 
 internal data class RimPaths(
     val continued: Map<FaceName, List<FaceName>> = emptyMap(),
@@ -64,7 +66,7 @@ internal data class ClosedRim(
 
     fun continuedOn(body: Body, id: BodyId, definition: BlendFeature): List<Edge>? {
         val sides = filletWalls(id, definition) ?: return null
-        val each = sides.map { (edge, side) -> carriedTo(body, edge, side) ?: between(body, side).takeIf { edge.near == null } }
+        val each = sides.map { (edge, side) -> carriedTo(body, edge, side) ?: between(body, edge, side) }
         return each.filterNotNull().takeIf { it.size == each.size }?.flatten()?.distinct()
     }
 
@@ -75,11 +77,17 @@ internal data class ClosedRim(
         return named.map { it.top }
     }
 
-    private fun between(body: Body, side: FaceName): List<Edge>? {
+    /** The edges that took the place of the ones [reference] names: all of them, or the piece of a notched rim nearest its point. */
+    private fun between(body: Body, reference: EdgeReference, side: FaceName): List<Edge>? {
         val next = paths.continued[side]?.takeIf { it.isNotEmpty() } ?: return null
         val groups = next.map { Blends.edgesBetween(body, side, it) }
         if (groups.any { it.isEmpty() }) return null
-        return groups.flatten().distinct()
+        val edges = groups.flatten().distinct()
+        val near = reference.near?.let { (x, y, z) -> Vec3(x, y, z) } ?: return edges
+        // The closed face left the piece's place across it, so the point still lies beside the piece, not past its end.
+        val piece = edges.minBy { it.distanceTo(near) }
+        val ends = min(near.distanceTo(piece.startVertex.position), near.distanceTo(piece.endVertex.position))
+        return listOf(piece).takeIf { next.size == 1 && (piece.isClosed || piece.distanceTo(near) < ends) }
     }
 
     private fun picked(id: BodyId, definition: BlendFeature) = (definition.on.isEmpty() || id in definition.on) &&
@@ -191,6 +199,7 @@ private fun Volume.carriedAlong(
         for ((wall, edges) in movedRims(before, solid, picked, now)) {
             paths[wall] = (paths[wall].orEmpty() + edges).distinct()
         }
+        for ((wall, edges) in rimsPast(before, solid, picked, now)) paths.getOrPut(wall) { edges }
     }
     val goneWalls = LinkedHashSet<FaceName>()
     for (wall in before.facesBeside(picked)) {

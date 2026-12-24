@@ -232,8 +232,43 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
      * Past a side, the foot is that of the offset carried on straight across the side, as [signedDistance] measures it,
      * and stepping settles it as nearly there: the distance moves with it at first order past a side, and a foot left
      * off by the linear tolerance kept a walk's Newton steps from settling there.
+     *
+     * Where the base bends more sharply than the offset is far, the offset folds back on itself, and whole steps may
+     * bounce between the same places for ever: the last of them was then said to be the foot, as much as a third of a
+     * millimetre from it, at no distance. There the steps go down the distance instead ([descended]).
      */
-    private fun refined(start: Vec2, p: Vec3): Vec2 {
+    private fun refined(start: Vec2, p: Vec3): Vec2 = settled(start, p) { last ->
+        val lower = descended(last, p)
+        settled(lower, p) { lower }
+    }
+
+    /** Where steps down the distance to [p] lead from [start], until none leads lower ([lowered]). */
+    private fun descended(start: Vec2, p: Vec3): Vec2 = generateSequence(start) { lowered(it, p) }.last()
+
+    /**
+     * The Gauss–Newton step from [uv] towards the foot of [p], halved until it brings the offset's point nearer to [p]:
+     * null where none that moves it by more than the linear tolerance does, or the step is held at a side.
+     */
+    private fun lowered(uv: Vec2, p: Vec3): Vec2? {
+        stepped.add()
+        val frame = evaluated(uv)
+        val toFoot = p - frame.point
+        val a = frame.du dot frame.du
+        val b = frame.du dot frame.dv
+        val c = frame.dv dot frame.dv
+        val determinant = a * c - b * b
+        val r = toFoot dot frame.du
+        val s = toFoot dot frame.dv
+        val whole = Vec2(uv.x + (c * r - b * s) / determinant, uv.y + (a * s - b * r) / determinant)
+        if (determinant <= 0.0 || heldAt(uv, whole.x, whole.y) != Held.NONE) return null
+        return generateSequence(whole) { Vec2((uv.x + it.x) / 2, (uv.y + it.y) / 2) }
+            .map { heldUv(it.x, it.y) }
+            .takeWhile { evaluated(it).point.distanceTo(frame.point) > Tolerance.DEFAULT.linear }
+            .firstOrNull { evaluated(it).point.distanceTo(p) < toFoot.length }
+    }
+
+    /** The parameters whole steps from [start] settle on ([refined]), or what [unsettled] makes of the last where they do not. */
+    private inline fun settled(start: Vec2, p: Vec3, unsettled: (Vec2) -> Vec2): Vec2 {
         var uv = start
         var kept = start
         var before = Double.POSITIVE_INFINITY
@@ -280,7 +315,7 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
             if (next == uv) return uv
             uv = next
         }
-        return uv
+        return unsettled(uv)
     }
 
     private fun Held.alongSide(kept: Vec2, uv: Vec2, toU: Double, toV: Double, last: Double): Vec2 = when {

@@ -153,6 +153,8 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemABoundarySegmentOfA() },
     "a boundary segment of a mesh was not recovered within {} edge flips" to
         { s, a -> s.problemABoundarySegmentOfA2(a[0]) },
+    "a chamfer beside the face does not keep its width" to
+        { s, a -> s.problemAChamferBesideTheFace() },
     "a chamfer facet's corners do not lie in one plane" to
         { s, a -> s.problemAChamferFacetSCorners() },
     "a chamfer of no distance removes nothing" to
@@ -1102,6 +1104,8 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemTheCountIsNotA(a[0], a[1]) },
     "the count across '{}' is not a whole number from 1 to {}" to
         { s, a -> s.problemTheCountAcrossIsNot(a[0], a[1]) },
+    "the curve two surfaces meet along between two known ends was lost on the way" to
+        { s, a -> s.problemTheCurveTwoSurfacesMeet() },
     "the curve where two surfaces cross at {} was lost: " to
         { s, a -> s.problemTheCurveWhereTwoSurfaces(a[0]) },
     "the curve where two surfaces cross was lost: the steps following it ran off to no number" to

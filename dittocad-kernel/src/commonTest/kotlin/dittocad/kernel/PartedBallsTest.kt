@@ -1,10 +1,15 @@
 package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
+import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.construct.RoundWork
 import dittocad.kernel.construct.Rounds
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import kotlin.math.abs
@@ -66,7 +71,45 @@ class PartedBallsTest {
         assertNear(expected, checkedProperties(resized(listOf(Vec3.Z), LARGER)).volume)
     }
 
+    /** A block cut in beside its wall x = 0 by a quarter pipe that runs on smoothly into a flat wall, as a round between two walls does. */
+    private val hollowed = run {
+        val stock = box(SIDE, SIDE + DEPTH, SIDE, Vec3(0.0, -DEPTH, 0.0), "stock")
+        val pipe = cylinder(HOLLOW, SIDE, name = "pipe")
+        val slot = box(HOLLOW, DEPTH, SIDE, Vec3(0.0, -DEPTH, 0.0), "slot")
+        listOf(pipe, slot).fold(stock) { left, cut -> Booleans.subtract(left, cut).orThrow() }
+    }
+
+    private fun Body.top(wall: (Face) -> Boolean) = edges.filter { edge ->
+        edge.curve.point(edge.start).z > SIDE - NEAR && edge.curve.point(edge.end).z > SIDE - NEAR && facesOn(edge).any(wall)
+    }
+
+    /** The top edges of the hollow and the flat wall it runs on into, one after the other. */
+    private fun Body.run() = top { it.surface is Cylinder || (it.surface is Plane && it.name.value.startsWith("slot") && it.isUpright()) }
+
+    private fun Face.isUpright() = bounds.max.x - bounds.min.x < NEAR
+
+    /** The upright edge and the top one of the wall x = 0. */
+    private fun Body.wallEdges(): List<Edge> {
+        val wall = faces.single { it.surface is Plane && it.bounds.max.x < NEAR }
+        return wall.edges.filter { edge -> edge in top { it === wall } || facesOn(edge).any { it.surface is Cylinder } }
+    }
+
+    @Test
+    fun aLargerRunAlongAHollowHasTheOtherTwoRunRoundIt() {
+        val rounded = Blends.fillet(hollowed, hollowed.run() + hollowed.wallEdges(), RADIUS, "corner").orThrow()
+        val run = rounded.faces.single { it.surface is Torus }
+        val on = rounded.facesBeside(run).single { (it.surface as? Cylinder)?.radius == RADIUS }
+        val inPlace = RoundWork.inPlace
+        val made = Rounds.resize(rounded, setOf(run.name, on.name), LARGER, alone = true).orThrow()
+        assertEquals(1L, RoundWork.inPlace - inPlace, "resized in place")
+        val first = Blends.fillet(hollowed, hollowed.run(), LARGER, "large").orThrow()
+        val afresh = Blends.fillet(first, first.wallEdges(), RADIUS, "small", chain = true).orThrow()
+        assertNear(checkedProperties(afresh).volume, checkedProperties(made).volume)
+    }
+
     private companion object {
+        const val HOLLOW = 4.0
+        const val DEPTH = 10.0
         const val SIDE = 20.0
         const val RADIUS = 1.0
         const val SMALLER = 0.6

@@ -2,10 +2,10 @@ package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
-import dittocad.kernel.construct.FaceMoves
 import dittocad.kernel.construct.PathPiece
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Shells
+import dittocad.kernel.construct.Slots
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.construct.SweepPath
 import dittocad.kernel.geometry.Cylinder
@@ -106,7 +106,7 @@ class BentTubeMoveTest {
         val wall = body.faces.single { it.name == FaceName("hole.side0") }
         val rim = body.faces.single { it.surface is Torus }
         val edge = wall.edges.single { it in rim.edges }
-        assertFalse(FaceMoves.tube(edge, wall, rim, Tolerance.DEFAULT), "the rim's edge is no section of a tube")
+        assertFalse(Slots.tube(edge, wall, rim, Tolerance.DEFAULT), "the rim's edge is no section of a tube")
         listOf(0.5, -0.5).forEach { by ->
             val moved = Shells.moveFace(body, wall.name, by).orThrow()
             assertNear(checkedProperties(rimmed(BORE - by)).volume, checkedProperties(moved).volume, what = "moved $by:")

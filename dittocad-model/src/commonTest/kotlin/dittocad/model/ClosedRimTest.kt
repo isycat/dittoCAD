@@ -3,13 +3,17 @@ package dittocad.model
 import dittocad.exchange.step.StepExport
 import dittocad.exchange.step.StepSolid
 import dittocad.kernel.blend.Blends
+import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.construct.MovedEdge
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.FaceName
@@ -34,6 +38,8 @@ import dittocad.model.evaluation.pressingOrPulling
 import dittocad.model.exchange.StepDocuments
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -139,6 +145,54 @@ class ClosedRimTest {
         val rounded = radius * radius * (1 - PI / 4) * length
         assertEquals(volume(pulled(part, gone)) - rounded, volume(pulled(round, gone)), 1e-6)
         assertEquals(volume(round), volume(pulled(round, 0.0)), 1e-9)
+    }
+
+    /** A shaft with a bevelled rim, read from a file: three notches shallower than the bevel part its edge with the shaft. */
+    private fun notchedShaftFile(leg: Double): Part {
+        val height = 6.0
+        val radius = 15.0
+        val raw = Solids.cylinder(radius, height, "shaft").orThrow()
+        val rim = raw.edges.filter { it.curve is Circle && abs(it.midpoint.z - height) < Tolerance.DEFAULT.linear }
+        val bevelled = Blends.chamfer(raw, rim, leg, "bevel").orThrow()
+        val notched = listOf(0.0, 1.0, 3.0).foldIndexed(bevelled) { i, body, angle ->
+            val out = Vec3(cos(angle), sin(angle), 0.0)
+            val along = Vec3(-sin(angle), cos(angle), 0.0)
+            val at = Frame(out * (radius - leg / 2) - along + Vec3(0.0, 0.0, 2.0), out, along)
+            Booleans.subtract(body, Solids.box(Vec3(1.0, 2.0, height), "notch$i", at).orThrow()).orThrow()
+        }
+        val file = StepExport.write("shaft", listOf(StepSolid("shaft", notched)), "")
+        return StepDocuments.read(file, "shaft.step", asDocument = false).document.parts.single()
+    }
+
+    @Test
+    fun aFilletOnOnePieceOfANotchedRimFollowsThatPieceWhenTheBevelCloses() {
+        val leg = 0.5
+        val part = notchedShaftFile(leg)
+        val evaluator = Evaluator()
+        val body = evaluator.evaluate(part).bodies.values.single().laidOut()
+        val bevel = body.faces.single { it.surface is Cone }
+        val shaft = body.faces.single { it.surface is Cylinder }
+        val pieces = Blends.edgesBetween(body, bevel.name, shaft.name)
+        assertEquals(3, pieces.size)
+        fun pulled(from: Part): Double {
+            val result = evaluator.evaluate(from.pressingOrPulling(bevel.name, "$leg mm").first)
+            assertTrue(result.problems.isEmpty(), result.problems.joinToString { it.message })
+            val solid = result.bodies.values.single().laidOut()
+            assertTrue(BodyCheck.findings(solid).isEmpty())
+            assertTrue(solid.faces.none { it.surface is Cone })
+            return MassProperties.of(solid).volume
+        }
+        val plain = pulled(part)
+        fun taken(near: List<Double>?): Double {
+            val edge = EdgeReference(FaceReference(bevel.name.value), FaceReference(shaft.name.value), near)
+            return plain - pulled(part.adding("round", BlendFeature(listOf(edge), "0.4 mm")).first)
+        }
+        val whole = taken(null)
+        val turns = pieces.map { it.end - it.start }
+        val each = pieces.map { piece -> taken(piece.midpoint.let { listOf(it.x, it.y, it.z) }) }
+        // The whole rim's fillet also runs over the notches, so the pieces take a little less.
+        assertTrue(each.sum() < whole)
+        each.zip(turns).forEach { (one, turn) -> assertEquals(turn / turns.sum(), one / whole, 0.01) }
     }
 
     @Test

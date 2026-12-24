@@ -1,27 +1,17 @@
 package dittocad.kernel.blend
 
 import dittocad.kernel.boolean.Booleans
-import dittocad.kernel.construct.Axis2
-import dittocad.kernel.construct.Profile
-import dittocad.kernel.construct.ProfileLoop
-import dittocad.kernel.construct.Segment
-import dittocad.kernel.construct.Solids
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.geometry.BSplineSurface
-import dittocad.kernel.geometry.Cone
-import dittocad.kernel.geometry.Cylinder
-import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.runOnPastBorders
-import dittocad.kernel.math.Frame
-import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Vertex
-import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.sqrt
 
 /**
@@ -32,41 +22,96 @@ import kotlin.math.sqrt
 internal class CurvedEnds(private val ctx: CarriedChamferContext) {
     private val fit = ctx.fit
 
+    /** The edge's length and the chamfer's size: a face further past an end across the chamfer runs beside the edge. */
+    private val beside = ctx.edge.startVertex.position.distanceTo(ctx.edge.endVertex.position) + ctx.size
+
     /** An end's face, and how squarely it faces out along the edge there: 1 square to it. */
-    private class End(val face: Face, val at: Vertex, val out: Vec3) {
-        val facing: Double = face.normalAt(at.position) dot out
+    private inner class End(val face: Face, val at: Vertex, val out: Vec3) {
+        private val normal = face.normalAt(at.position)
+        val facing: Double = normal dot out
+
+        /** How far past the end a face leaning as this does there can run across the chamfer, and the chamfer's size over. */
+        val past: Double by lazy { ctx.size + ctx.size * sqrt(1.0 - facing * facing) / facing }
+
+        /** How far what is added is carried past the end. */
+        val reach: Double get() = if (past <= beside) past else pastSides
+
+        /** As [past], to where the face meets the chamfer's own sides, each running along one of the edge's faces, out over the other. */
+        val pastSides: Double by lazy {
+            val (first, second) = listOf(ctx.first, ctx.second).map { it.normalAt(at.position) }
+            val leans = listOf(first to second, second to first).map { (on, over) ->
+                val side = (on cross out).normalized()
+                (normal dot side) * (if ((side dot over) < 0.0) -1.0 else 1.0)
+            }
+            ctx.size + ctx.size * maxOf(0.0, -leans.min()) / facing
+        }
+    }
+
+    /** The edge's free ends, and the way out along it at each. */
+    private val ways: List<Pair<Vertex, Vec3>> by lazy {
+        val edge = ctx.edge
+        val ahead = if (edge.end >= edge.start) 1.0 else -1.0
+        listOf(edge.startVertex to edge.curve.derivative(edge.start) * -ahead, edge.endVertex to edge.curve.derivative(edge.end) * ahead)
+            .filter { (vertex, _) -> vertex !in ctx.joints }.map { (vertex, out) -> vertex to out.normalized() }
+    }
+
+    /** The faces round an end of the edge but its own two. */
+    private fun facesBeside(vertex: Vertex): List<Face> =
+        ctx.body.facesAt[vertex].orEmpty().filter { it !== ctx.first && it !== ctx.second }
+
+    /** Whether the edge runs into a face at [vertex], as into a pocket's next wall, and what is added can sink into the body there. */
+    fun runsInto(vertex: Vertex): Boolean = ways.any { (at, out) ->
+        at === vertex && facesBeside(at).let { beside ->
+            beside.isNotEmpty() && beside.all { (it.normalAt(at.position) dot out) < -fit.angular }
+        }
     }
 
     private val ends: List<End> by lazy {
         if (ctx.convex || ctx.edge.isClosed) return@lazy emptyList()
-        val edge = ctx.edge
-        val ahead = if (edge.end >= edge.start) 1.0 else -1.0
-        listOf(edge.startVertex to edge.curve.derivative(edge.start) * -ahead, edge.endVertex to edge.curve.derivative(edge.end) * ahead)
-            .filter { (vertex, _) -> vertex !in ctx.joints }
-            .flatMap { (vertex, out) ->
-                ctx.body.facesAt[vertex].orEmpty().filter { it !== ctx.first && it !== ctx.second && isWhole(it.surface) }
-                    .map { End(it, vertex, out.normalized()) }
-            }.filter {
-                it.facing > fit.angular && past(it) <= edge.startVertex.position.distanceTo(edge.endVertex.position) + ctx.size &&
-                    holdsEdge(it.face)
+        ways.flatMap { (vertex, out) ->
+            val facing = facesBeside(vertex).filter { isWhole(it.surface) }.map { End(it, vertex, out) }
+                .filter { it.facing > fit.angular && holdsEdge(it.face) }
+            // An edge too short to tell a face it ends on from one beside it ends on the one it faces most, where its sides reach that.
+            val most = facing.maxByOrNull(End::facing)?.takeIf { it.pastSides <= beside }
+            facing.filter { it.past <= beside }.ifEmpty { listOfNotNull(most) }
+        }
+    }
+
+    /**
+     * The faces past an end's own that the chamfer reaches, as a countersink's round the corner of a socket: where the
+     * end's face is narrower along one of the edge's two than the chamfer is. One that meets the edge itself is an end's own.
+     */
+    private val beyond: List<Face> by lazy {
+        if (ctx.convex || ctx.edge.isClosed) return@lazy emptyList()
+        ways.flatMap { (vertex, out) ->
+            facesBeside(vertex).filter { abs(it.normalAt(vertex.position) dot out) > fit.angular }.flatMap { end ->
+                listOf(ctx.first to ctx.d1, ctx.second to ctx.d2).mapNotNull { (side, distance) -> pastNarrow(end, vertex, side, distance) }
             }
+        }
+    }
+
+    private fun pastNarrow(end: Face, at: Vertex, side: Face, distance: Double): Face? {
+        val between = side.edges.singleOrNull { it in end.edges && (it.startVertex === at || it.endVertex === at) } ?: return null
+        val far = if (between.startVertex === at) between.endVertex else between.startVertex
+        if (far.position.distanceTo(at.position) >= distance) return null
+        val next = side.edges.singleOrNull { it !== between && (it.startVertex === far || it.endVertex === far) } ?: return null
+        return ctx.body.facesOn(next).singleOrNull { it !== side }
+            ?.takeIf { past -> WholeRound.stands(past.surface) && holdsEdge(past) && ways.none { (end, _) -> past in facesBeside(end) } }
     }
 
     /** How far past the edge's ends what is added is carried to reach these faces all across the chamfer: 0 where none is. */
     val reach: Double by lazy { ends.maxOfOrNull { reachAt(it.at) } ?: 0.0 }
 
     /** As [reach], past the edge's end at [vertex] alone. */
-    fun reachAt(vertex: Vertex): Double = ends.filter { it.at === vertex }
-        .maxOfOrNull(::past) ?: 0.0
-
-    /** How far past [end] a face leaning as it does there can run across the chamfer, and the chamfer's size over; further than the edge is long, it runs beside it. */
-    private fun past(end: End): Double = ctx.size + ctx.size * sqrt(1.0 - end.facing * end.facing) / end.facing
+    fun reachAt(vertex: Vertex): Double = ends.filter { it.at === vertex }.maxOfOrNull { it.reach } ?: 0.0
 
     /** [tool] kept to the body's side of each end's face. */
     fun kept(tool: Body): Body {
         val (drawn, exact) = ends.partition { it.face.surface is BSplineSurface }
-        val inside = exact.map(End::face).distinct().fold(tool) { left, face ->
-            val whole = whole(face.surface, left)
+        val inside = (exact.map(End::face) + beyond).fold(emptyList<Face>()) { kept, face ->
+            if (kept.any { it.surface.coincidesWith(face.surface, fit, ctx.edge.midpoint) }) kept else kept + face
+        }.fold(tool) { left, face ->
+            val whole = WholeRound.solid(face.surface, left, "${ctx.name}.past", fit)
             (if (face.forward) Booleans.intersect(left, whole, fit) else Booleans.subtract(left, whole, fit)).orFail()
         }
         return if (drawn.isEmpty()) inside else keptBehind(drawn, inside)
@@ -109,49 +154,5 @@ internal class CurvedEnds(private val ctx: CarriedChamferContext) {
         face.surface.signedDistance(it) * (if (face.forward) 1.0 else -1.0) <= maxOf(fit.linear, ctx.body.fit)
     }
 
-    private fun isWhole(surface: Surface): Boolean =
-        surface is Cylinder || surface is Cone || surface is Sphere || surface is BSplineSurface
-
-    /** The solid inside [surface], as far as [held] reaches. */
-    private fun whole(surface: Surface, held: Body): Body {
-        val name = "${ctx.name}.past"
-        val from = { origin: Vec3 -> held.bounds.size.length + (held.bounds.center - origin).length }
-        return when (surface) {
-            is Cylinder -> from(surface.frame.origin).let { reach ->
-                Solids.cylinder(
-                    surface.radius,
-                    2 * reach,
-                    name,
-                    Frame.fromZ(surface.frame.origin - surface.frame.z * reach, surface.frame.z),
-                    fit,
-                )
-            }
-            is Cone -> Solids.revolve(coneOutline(surface, from(surface.frame.origin)), upright(surface.frame), UPRIGHT, 2 * PI, name, fit)
-            is Sphere -> Solids.revolve(ballOutline(surface.radius), upright(surface.frame), UPRIGHT, 2 * PI, name, fit)
-            else -> error("no solid stands inside ${surface::class.simpleName}")
-        }.orFail()
-    }
-
-    /** The frame a half section is drawn in, its y along [frame]'s z. */
-    private fun upright(frame: Frame) = Frame(frame.origin, frame.x, frame.z)
-
-    private fun ballOutline(radius: Double) = Profile(
-        ProfileLoop.Path(
-            Vec2(0.0, -radius),
-            listOf(Segment.ArcTo(Vec2(0.0, radius), Vec2(0.0, 0.0), counterclockwise = true), Segment.LineTo(Vec2(0.0, -radius))),
-        ),
-    )
-
-    /** Half the cone's section from [reach] below its frame to [reach] above, short of its apex. */
-    private fun coneOutline(cone: Cone, reach: Double): Profile {
-        val apex = -cone.radius / cone.slope
-        val low = if (cone.slope > 0.0) maxOf(-reach, apex) else -reach
-        val high = if (cone.slope < 0.0) minOf(reach, apex) else reach
-        val rims = listOf(low, high).map { Vec2(cone.radius + cone.slope * it, it) }.filter { it.x > fit.linear }
-        return Profile.polygon(listOf(Vec2(0.0, low)) + rims + Vec2(0.0, high))
-    }
-
-    private companion object {
-        val UPRIGHT = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
-    }
+    private fun isWhole(surface: Surface): Boolean = WholeRound.stands(surface) || surface is BSplineSurface
 }

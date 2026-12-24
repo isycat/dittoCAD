@@ -10,11 +10,13 @@ import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.construct.boundsHollow
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -486,6 +488,21 @@ class ShellTest {
                 ),
             ),
         )
+    }
+
+    @Test
+    fun tiltedSidesSupportTheSplineCornersOfAConvexLoft() {
+        val sections = listOf(
+            LoftSection.Planar(roundedRectProfile(12.0, 10.0, 0.8), Frame.WORLD),
+            LoftSection.Planar(roundedRectProfile(9.0, 7.0, 0.8), Frame(Vec3(0.0, 0.0, 16.0), Vec3.X, Vec3.Y)),
+        )
+        val loft = Solids.loft(sections, "tilt").orThrow()
+        val sides = loft.faces.filter { it.surface is Plane && it.bounds.size.z > Tolerance.DEFAULT.linear }
+        assertEquals(4, sides.size)
+        assertTrue(loft.faces.any { it.surface is BSplineSurface })
+        for (side in sides) {
+            assertTrue(side.boundsHollow(loft.faceTree, Tolerance.DEFAULT, loft.faces::get))
+        }
     }
 
     /** A tapered loft with smooth BSpline corner blends shells cleanly both closed and opened at its top. */

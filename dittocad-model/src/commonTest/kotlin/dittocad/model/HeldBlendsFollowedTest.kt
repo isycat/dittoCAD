@@ -30,6 +30,9 @@ import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.FileSolid
 import dittocad.model.evaluation.HeldBlends
+import dittocad.model.evaluation.SizedRow
+import dittocad.model.evaluation.SizedRows
+import dittocad.model.evaluation.SizedRowsWork
 import dittocad.model.evaluation.heldBlendsOf
 import dittocad.model.evaluation.pressingOrPulling
 import dittocad.model.exchange.StepDocuments
@@ -265,6 +268,29 @@ class HeldBlendsFollowedTest {
         assertTrue(round.faces.all { name -> renamed.faces.single { it.name == name }.surface is Cylinder })
         assertEquals(3.0, round.size, 1e-9)
         assertTrue(now in round.sides.first + round.sides.second, "it lies beside the face as it is now called")
+    }
+
+    /** A row finds those it may share a file's blend with by the two faces its edges name, however many others its part has. */
+    @Test
+    fun aHeldFilletIsReadThroughNoOtherRow() {
+        val read = opened(Part().adding("block", block).first.adding("round", BlendFeature(topEdges, "3 mm")).first)
+        val body = evaluated(read).solids.values.single()
+        val solid = read.features.single { it.definition is ImportedFeature }
+        val row = read.features.single { it.definition is BlendFeature }.definition as BlendFeature
+        val scope = "${solid.id.value}/"
+        val file = FileSolid(scope, Evaluator().files.of(read, (solid.definition as ImportedFeature).step).single())
+        val found = listOf(3, 300).map { others ->
+            val elsewhere = (1..others).map { at ->
+                val edge = EdgeReference(FaceReference("${scope}wall$at"), FaceReference("${scope}floor$at"))
+                SizedRow(BlendFeature(listOf(edge), "3 mm"), 3.0)
+            }
+            val before = SizedRowsWork.found
+            val held = HeldBlends(row, Tolerance.DEFAULT, SizedRows(elsewhere + SizedRow(row, 3.0))) { listOf(file) }.of(body)
+            assertEquals(HeldBlends(row, Tolerance.DEFAULT) { listOf(file) }.of(body).map { it.faces }, held.map { it.faces })
+            SizedRowsWork.found - before
+        }
+        assertTrue(found.first() > 0)
+        assertEquals(found.first(), found.last(), "rows gone through among few and among many")
     }
 
     /**

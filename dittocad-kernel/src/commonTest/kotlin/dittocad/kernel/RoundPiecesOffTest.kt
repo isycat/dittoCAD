@@ -1,6 +1,7 @@
 package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
+import dittocad.kernel.construct.Heals
 import dittocad.kernel.construct.RoundPieces
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.math.Vec3
@@ -45,6 +46,16 @@ class RoundPiecesOffTest {
         val left = RoundPieces.off(rounded, fillets.take(2).mapTo(LinkedHashSet()) { it.name }).orThrow()
         assertEquals(rounded.faces.size - 3, left.faces.size)
         assertEquals(volumeWith(corner.take(1)), checkedProperties(left).volume, EXACT)
+    }
+
+    /** A face delete takes a fillet with the whole chain it runs on into, or alone where that is asked. */
+    @Test
+    fun aDeleteTakesOneFilletAloneOnlyWhereAsked() {
+        val fillet = rounded.faces.first { it.name.value.startsWith("f") && it.surface is Cylinder }
+        val alone = Heals.deleteFaces(rounded, setOf(fillet.name), alone = setOf(fillet.name)).orThrow()
+        assertEquals(volumeWith(corner.take(2)), checkedProperties(alone).volume, EXACT)
+        val chain = Heals.deleteFaces(rounded, setOf(fillet.name)).orThrow()
+        assertEquals(checkedProperties(block).volume, checkedProperties(chain).volume, EXACT)
     }
 
     private companion object {

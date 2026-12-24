@@ -29,6 +29,11 @@ import kotlin.test.assertIs
 class DraftBesideSmoothFacesTest {
     private val slope = tan(3 * PI / 180)
 
+    /** Half of what the drafted end's cone holds over the cylinder it replaces, over the plate's [HEIGHT]. */
+    private val halfRing = (RADIUS + slope * HEIGHT).let { wide ->
+        PI / 2 * HEIGHT * ((RADIUS * RADIUS + RADIUS * wide + wide * wide) / 3 - RADIUS * RADIUS)
+    }
+
     /** A plate [height] thick with a slot in from the side y = 0, ending in half a circle about (0, -12). */
     private fun slotted(height: Double): Body {
         val path = ProfileLoop.Path(
@@ -62,11 +67,23 @@ class DraftBesideSmoothFacesTest {
 
     @Test
     fun theSidesOfASlotStayWholeBesideItsDraftedEnd() {
-        val height = 4.0
-        val wide = RADIUS + slope * height
-        // Half of what a cone from one radius to the other holds over the cylinder it replaces.
-        val taken = PI / 2 * height * ((RADIUS * RADIUS + RADIUS * wide + wide * wide) / 3 - RADIUS * RADIUS)
-        assertStepped(slotted(height), taken, 1e-6)
+        assertStepped(slotted(HEIGHT), halfRing, 1e-6)
+    }
+
+    /** One flat side drafted alone takes the round end along: the two still meet, and the step stands past the round. */
+    @Test
+    fun aSideOfASlotTakesTheRoundEndItRunsIntoAlong() {
+        val body = slotted(HEIGHT)
+        val end = body.faces.single { it.surface is Cylinder }
+        val side = body.faces.first { face ->
+            (face.surface as? Plane)?.frame?.z?.z == 0.0 && face.edges.any { it in end.edges }
+        }
+        val drafted = Shells.draft(body, setOf(side.name), 3 * PI / 180, Frame.WORLD).orThrow()
+        val taken = halfRing - CENTRE * slope * HEIGHT * HEIGHT / 2
+        assertNear(taken, checkedProperties(body).volume - checkedProperties(drafted).volume, 1e-6, "the wedge and half ring cut away:")
+        assertEquals(0, drafted.creasesSince(body).size, "no shallow crease")
+        assertEquals(body.faces.size + 1, drafted.faces.size, "one wall added, past the round, and no other face")
+        assertIs<Cone>(drafted.faceNamed(end.name)?.surface, "the round drafted too, under its own name")
     }
 
     @Test
@@ -90,6 +107,7 @@ class DraftBesideSmoothFacesTest {
 
     private companion object {
         const val RADIUS = 10.0
+        const val HEIGHT = 4.0
         const val CENTRE = -12.0
         const val LEAN = 0.1
     }

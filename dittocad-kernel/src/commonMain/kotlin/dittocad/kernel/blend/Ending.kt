@@ -10,6 +10,7 @@ import dittocad.kernel.diagnostics.tried
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.IntersectionCurve
+import dittocad.kernel.geometry.Meeting
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Ruled
@@ -25,12 +26,14 @@ import dittocad.kernel.geometry.curveSurfaceNearest
 import dittocad.kernel.geometry.gradient
 import dittocad.kernel.geometry.meetingThrough
 import dittocad.kernel.geometry.openedAtItsTouch
+import dittocad.kernel.geometry.unitSine
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.locate
 import dittocad.numbers.Message
@@ -156,18 +159,31 @@ private fun Corners.endedOn(vertex: Vertex, ending: Ending, turns: List<Turn>, z
     val near = vertex.position
     val (across, ends) = endsOn(z, vertex, ending, onward?.first?.let { it to between(it, z) }, onward?.second)
     overCrease(vertex, ending, turns, z, ends)?.let { return it }
-    val cap = along(
-        across ?: capCurve(ending, z, ends.getValue(ending.first).position to ends.getValue(ending.second).position, tolerance),
-        ends.getValue(ending.first),
-        ends.getValue(ending.second),
-        near,
-    )
+    val (atFirst, atSecond) = ends.getValue(ending.first) to ends.getValue(ending.second)
+    val curve = across ?: capCurve(ending, z, atFirst.position to atSecond.position, tolerance)
+    val before = runOnTo(curve, ending.contactOn(ending.first), atFirst, near)
+    val after = runOnTo(curve, ending.contactOn(ending.second), atSecond, near)
+    val section = along(curve, before?.second ?: atFirst, after?.second ?: atSecond, near)
+    val cap = listOfNotNull(before?.first, section, after?.first)
     return Joint(
-        ends = mapOf(between(ending.first, z) to ends.getValue(ending.first), between(ending.second, z) to ends.getValue(ending.second)),
+        ends = mapOf(between(ending.first, z) to atFirst, between(ending.second, z) to atSecond),
         contacts = ends.mapKeys { (face, _) -> ending.edge to face },
-        links = mapOf(z to listOf(cap)),
-        blendEnds = mapOf(ending.edge to listOf(cap)),
+        links = mapOf(z to cap),
+        blendEnds = mapOf(ending.edge to cap),
     )
+}
+
+/**
+ * The stretch of [contact], a blend's, from its [end] on to where [cut], the blend's cut by the face it ends on, sets
+ * out, and the vertex there; null where the cut passes the end. A file's corner between two faces that touch along a
+ * line may stand off that line, along them, by far more than it lies off either: the contact ends on the file's edge
+ * and the cut sets out from the line, and between the two the contact lies on both faces.
+ */
+private fun runOnTo(cut: Curve, contact: Curve, end: Vertex, near: Vec3): Pair<Edge, Vertex>? {
+    val sets = cut.point(cut.parameter(end.position))
+    val passes = contact.point(contact.parameter(sets)).distanceTo(sets) <= Tolerance.DEFAULT.linear
+    if (!passes || sets.distanceTo(end.position) <= LOOSEST_FIT) return null
+    return Vertex(sets).let { along(contact, end, it, near) to it }
 }
 
 private fun Corners.smoothFallback(vertex: Vertex, ending: Ending, turns: List<Turn>, faces: List<Face>, z: Face): Joint? =
@@ -293,8 +309,11 @@ private fun Corners.overCreaseJoint(vertex: Vertex, ending: Ending, z: Face, cre
     // The contact on f may cross w's surface round past w too: the end is where it crosses on their edge h.
     val onF = tried { crossings(ending.contactOn(f), w.surface, far.position, ending.size, tolerance) }
         ?.filter { crease.h.distanceTo(it) <= fit.linear }?.minByOrNull { it.distanceTo(far.position) }?.takeIf(fits)
-    val onK = tried { crossingNear(crease.k.curve, ending.surface, far.position, ending.size, tolerance) }
-        ?.takeIf(fits)
+    // A file's edge ends at the corner where its faces go on to meet past it: opened, the crease is their meeting there.
+    val onK = tried { crossingNear(crease.k.curve, ending.surface, far.position, ending.size, tolerance) }?.takeIf(fits) ?: tried {
+        val meeting = sectionNear(z.surface, w.surface, far.position, ending.size, tolerance, listOf(far.position))
+        crossingNear(meeting, ending.surface, far.position, ending.size, tolerance)
+    }?.takeIf(fits)
     if (onF == null || onK == null) return null
     val other = if (f === ending.first) ending.second else ending.first
     val (atF, atK) = Vertex(onF) to Vertex(onK)
@@ -613,7 +632,7 @@ internal fun crossingNear(curve: Curve, surface: Surface, near: Vec3, size: Doub
         ?: failShort(NOT_REACHING, shortOf(curve, surface, near, size, tolerance), listOf(near))
 
 /** A failure where a blend's contact falls short of the face it must reach at a corner. */
-private const val NOT_REACHING = "a blend's contact does not reach the face at its corner"
+internal const val NOT_REACHING = "a blend's contact does not reach the face at its corner"
 
 /**
  * How far [curve], a blend's contact, stays from [surface] where it passes nearest it within the reach a crossing is
@@ -638,7 +657,7 @@ internal fun crossings(curve: Curve, surface: Surface, near: Vec3, size: Double,
  * every point of [through]: the ends an edge is about to be laid between. Where the surfaces touch, as two fillets of
  * one face do where their contacts cross, several branches leave the touching point, and only the one that runs on to
  * the other end is the curve between the two; the nearest to one end alone may be any of them. Where only [followed]
- * from the first end, no region is searched for it when following misses.
+ * from the first end, no region is searched for it when following misses; else only where nothing else tells ([withoutSearch]).
  */
 internal fun sectionNear(
     surface: Surface,
@@ -656,7 +675,7 @@ internal fun sectionNear(
     val meeting = if (followed) {
         branchThrough(surface, other, tolerance, reach, through)
     } else {
-        meetingThrough(surface, other, tolerance, reach, through)
+        meetingThrough(surface, other, tolerance, reach, through) { lost -> withoutSearch(surface, other, through, lost, tolerance) }
     }
     val off = { curve: Curve -> through.maxOf { curve.point(curve.parameter(it)).distanceTo(it) } }
     return (meeting as? SurfaceIntersection.Curves)?.curves?.minByOrNull(off)
@@ -668,7 +687,37 @@ internal fun sectionNear(
         )
 }
 
-/** Section across a [Pipe] between two known points where surface-surface intersection fails to trace it. */
+/**
+ * The cap the surface of a third face cuts across a blend's surface, the two of [meeting] in that order, between the
+ * [ends] of the blend's two contacts, near [near]. A third face that touches the blend's surface where both contacts end
+ * runs on from the two faces as the blend does, as a round the edge already has: it cuts no cap across the blend, and
+ * none is searched for.
+ */
+internal fun capAcross(meeting: Meeting, near: Vec3, size: Double, tolerance: Tolerance, ends: List<Vec3>): Curve {
+    if (ends.all { meeting.unitSine(it) <= tolerance.angular }) {
+        fail(FailureKind.UNSUPPORTED_GEOMETRY, "a blend surface does not cross the face at its corner", listOf(near))
+    }
+    return sectionNear(meeting.first, meeting.second, near, size, tolerance, ends)
+}
+
+/**
+ * What is taken of the section between two known ends, [through], where the branch through them cannot be followed: across
+ * a [Pipe] it is drawn, where that holds ([pipeSection]). One [lost] on the way from an end it runs through is none, as a
+ * search of the region follows what it finds by the same steps, and this fails. Null where the region is to be searched.
+ */
+private fun withoutSearch(
+    surface: Surface,
+    other: Surface,
+    through: List<Vec3>,
+    lost: Boolean,
+    tolerance: Tolerance,
+): SurfaceIntersection.Curves? {
+    pipeFallback(surface, other, through, tolerance)?.let { return SurfaceIntersection.Curves(listOf(it)) }
+    if (!lost || through.size != 2) return null
+    fail(FailureKind.UNSUPPORTED_GEOMETRY, "the curve two surfaces meet along between two known ends was lost on the way", through)
+}
+
+/** Section across a [Pipe] between two known points, where the branch through them cannot be followed. */
 private fun pipeFallback(surface: Surface, other: Surface, through: List<Vec3>, tolerance: Tolerance): SectionAcross? {
     val (pipe, cutter) = when {
         through.size != 2 -> null

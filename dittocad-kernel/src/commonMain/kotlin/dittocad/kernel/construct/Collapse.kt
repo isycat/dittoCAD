@@ -857,7 +857,7 @@ private fun stretchesOf(loop: List<Coedge>, along: List<Coedge>): List<EndStretc
 }
 
 /** Whether [face], closing up, runs smoothly along [edge] into a face that stays, as [facesOf] tells them. */
-private fun smoothInto(facesOf: Map<Edge, List<Face>>, closing: Set<Face>, face: Face, edge: Edge): Boolean {
+internal fun smoothInto(facesOf: Map<Edge, List<Face>>, closing: Set<Face>, face: Face, edge: Edge): Boolean {
     val other = facesOf.getValue(edge).firstOrNull { it !== face } ?: return false
     val at = edge.midpoint
     return other !in closing && face.normalAt(at).distanceTo(other.normalAt(at)) <= Collapse.SMOOTH

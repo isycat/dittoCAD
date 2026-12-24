@@ -1,7 +1,9 @@
 package dittocad.kernel
 
+import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.construct.Axis2
 import dittocad.kernel.construct.FullRounds
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
@@ -107,5 +109,66 @@ class FullRoundResizedTest {
     fun aLeaningRibsFullRoundMadeSmallerThinsTheRib() {
         val made = resized(rib(2.5), 2.5, 1.5)
         assertNear(checkedProperties(rib(1.5)).volume, checkedProperties(made).volume, what = "the volume:")
+    }
+
+    /** A plate of [half] each side of z 0, 20 by 15 past its corner at x and y 0, its two edges there round, a ball where they meet. */
+    private fun cornered(half: Double): Body {
+        val plate = box(20.0, 15.0, 2.0 * half, Vec3(0.0, 0.0, -half), "plate")
+        val low = Solids.cylinder(half, 20.0, "low", Frame(Vec3.ZERO, Vec3.Y, Vec3.Z)).orThrow()
+        val left = Solids.cylinder(half, 15.0, "left", Frame(Vec3.ZERO, Vec3.Z, Vec3.X)).orThrow()
+        val quarter = Profile(
+            ProfileLoop.Path(
+                Vec2(0.0, -half),
+                listOf(Segment.ArcTo(Vec2(0.0, half), Vec2(0.0, 0.0), true), Segment.LineTo(Vec2(0.0, -half))),
+            ),
+        )
+        val ball = Solids.revolve(quarter, Frame.WORLD, Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0)), 2.0 * PI, "ball").orThrow()
+        return listOf(low, left, ball).fold(plate) { made, tool -> Booleans.union(made, tool).orThrow() }
+    }
+
+    @Test
+    fun theBallBetweenTwoFullRoundsMovesWithThem() {
+        val body = cornered(2.5)
+        val round = body.faces.first { it.surface is Cylinder }
+        assertTrue(FullRounds.isFull(body, round.name), "a full round")
+        val made = Rounds.resize(body, setOf(round.name), 2.0).orThrow()
+        assertEquals(body.faces.map { it.name }.toSet(), made.faces.map { it.name }.toSet(), "every face named as it was")
+        assertNear(checkedProperties(cornered(2.0)).volume, checkedProperties(made).volume, what = "the volume:")
+    }
+
+    /** A pocket 1 deep and twice [half] wide in a plate whose edge at x 40 is rounded at 4: its end about x 36 less [from]. */
+    private fun pocketed(half: Double, from: Double): Body {
+        val plate = box(40.0, 30.0, 10.0, Vec3(0.0, -15.0, -10.0), "plate")
+        val edge = plate.edges.single { it.midpoint.distanceTo(Vec3(40.0, 0.0, 0.0)) < 1e-9 }
+        val rounded = Blends.fillet(plate, listOf(edge), 4.0, "round").orThrow()
+        val outline = Profile(
+            ProfileLoop.Path(
+                Vec2(10.0, -half),
+                listOf(
+                    Segment.LineTo(Vec2(36.0 - from, -half)),
+                    Segment.ArcTo(Vec2(36.0 - from, half), Vec2(36.0 - from, 0.0), true),
+                    Segment.LineTo(Vec2(10.0, half)),
+                    Segment.ArcTo(Vec2(10.0, -half), Vec2(10.0, 0.0), true),
+                ),
+            ),
+        )
+        val slot = Solids.extrude(outline, Frame(Vec3(0.0, 0.0, -1.0), Vec3.X, Vec3.Y), 2.0, "slot").orThrow()
+        return Booleans.subtract(rounded, slot).orThrow()
+    }
+
+    @Test
+    fun aSlotThatTouchesARoundInAPointComesAwayFromItMadeNarrower() {
+        val body = pocketed(3.0, 3.0)
+        val round = body.faces.first { (it.surface as? Cylinder)?.radius == 3.0 }
+        assertTrue(FullRounds.isFull(body, round.name), "a full round")
+        val touched = body.edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinct().filter {
+            it.position.distanceTo(Vec3(36.0, 0.0, 0.0)) <
+                1e-6
+        }
+        assertEquals(4, body.edges.count { it.startVertex in touched || it.endVertex in touched }, "the two borders meet in one corner")
+        val made = Rounds.resize(body, setOf(round.name), 2.0).orThrow()
+        assertEquals(emptyList(), BodyCheck.findingsSince(made, listOf(body), Tolerance.DEFAULT.over(body)), "sound")
+        assertEquals(body.faces.map { it.name }.toSet(), made.faces.map { it.name }.toSet(), "every face named as it was")
+        assertNear(checkedProperties(pocketed(2.0, 3.0)).volume, checkedProperties(made).volume, what = "the volume:")
     }
 }

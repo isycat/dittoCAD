@@ -34,7 +34,9 @@ internal fun Body.continuation(edge: Edge, vertex: Vertex, smooth: Double): Edge
     val out = leaving(edge, vertex)
     val sides = facesOn(edge)
     return edgesEnding(vertex).filter {
-        it !== edge && !it.isClosed && runsOn(out, leaving(it, vertex), smooth) && continues(sides, facesOn(it), vertex, smooth)
+        val on = leaving(it, vertex)
+        val smoothly = runsOn(out, on, smooth) && continues(sides, facesOn(it), vertex, smooth)
+        it !== edge && !it.isClosed && (smoothly || ((out dot on) < 0.0 && splitAt(edge, it, vertex)))
     }.singleOrNull()
 }
 

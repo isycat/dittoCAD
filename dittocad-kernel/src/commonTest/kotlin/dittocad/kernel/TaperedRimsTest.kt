@@ -79,6 +79,40 @@ class TaperedRimsTest {
     }
 
     @Test
+    fun anOutsideTaperReachesTheOffsetShoulder() {
+        val section = listOf(Vec2(1.0, -4.0), Vec2(3.0, -4.0), Vec2(4.0, 0.0), Vec2(7.0, 0.0), Vec2(7.0, 3.0), Vec2(1.0, 3.0))
+        val side = Frame(Vec3.ZERO, Vec3.X, Vec3.Z)
+        val axis = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
+        val part = Solids.revolve(Profile.polygon(section), side, axis, 2 * PI, "hub").orThrow()
+        val taper = part.faces.single { it.surface is Cone }
+        val cone = taper.surface as Cone
+        val shoulder = part.faces.single { it.surface is Plane && abs(it.bounds.min.z) <= fit.linear }
+        val low = (Vec3.Z * -4.0 - cone.frame.origin) dot cone.frame.z
+        val high = (Vec3.ZERO - cone.frame.origin) dot cone.frame.z
+        val span = minOf(low, high)..maxOf(low, high)
+        val scale = sqrt(1.0 + cone.slope * cone.slope)
+        val expected = 4.0 - t / (scale + abs(cone.slope))
+        fun end(y: Double): List<Vec2> {
+            val r = cone.radius + cone.slope * y
+            return listOf(Vec2(r - t * scale, y), Vec2(r, y))
+        }
+        val outline = end(span.start) + end(span.endInclusive).asReversed()
+        val counts = listOf(10, 1000).map { count ->
+            val far = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (10.0 + it * 2.0), "box$it").faces }
+            val group = Body(part.faces + far)
+            var seen = 0
+            val rims = TaperedRims(emptySet(), fit) { group.facesOn(it).also { seen++ } }
+            val result = rims.joined(taper, span, outline, t)
+            val moved = result.single { abs(it.x - expected) < fit.linear }
+            assertNear(t, cone.frame.origin.z + moved.y * cone.frame.z.z)
+            val opened = TaperedRims(setOf(shoulder.name), fit, group::facesOn)
+            assertEquals(outline, opened.joined(taper, span, outline, t))
+            seen
+        }
+        assertEquals(listOf(2, 2), counts)
+    }
+
+    @Test
     fun aRecessMeetsItsFloorWhereBothOffsetsMeet() {
         val section = listOf(Vec2(4.0, -5.0), Vec2(39.0, -5.0), Vec2(39.0, 4.0), Vec2(36.0, 4.0), Vec2(12.0, 0.0), Vec2(4.0, 0.0))
         val side = Frame(Vec3.ZERO, Vec3.X, Vec3.Z)
@@ -168,10 +202,57 @@ class TaperedRimsTest {
     }
 
     @Test
+    fun aClosedBevelExtendsToTheDisplacedShaftEvenWithNoOpenedFace() {
+        val section = listOf(Vec2(6.0, 0.0), Vec2(10.0, 0.0), Vec2(10.0, 8.0), Vec2(6.5, 8.0), Vec2(6.0, 7.5))
+        val side = Frame(Vec3.ZERO, Vec3.X, Vec3.Z)
+        val axis = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
+        val bore = Solids.revolve(Profile.polygon(section), side, axis, PI, "inside").orThrow()
+        val step = box(12.0, 12.0, 1.0, Vec3(0.0, -1.0, 7.5), "step")
+        val interrupted = Booleans.subtract(ring(1.0, PI), step).orThrow()
+        for (part in listOf(ring(1.0, 2 * PI), bore, interrupted)) {
+            val bevel = part.faces.single { it.surface is Cone }
+            val cone = bevel.surface as Cone
+            val h = (Vec3.Z * 7.5 - cone.frame.origin) dot cone.frame.z
+            val span = h..(h + 0.5)
+            val shift = t * sqrt(2.0)
+            fun end(y: Double): List<Vec2> {
+                val r = cone.radius + cone.slope * y
+                return if (bevel.forward) listOf(Vec2(r - shift, y), Vec2(r, y)) else listOf(Vec2(r, y), Vec2(r + shift, y))
+            }
+            val outline = end(span.start) + end(span.endInclusive).asReversed()
+            if (!bevel.forward) {
+                val shaft = part.faces.single { !it.forward && it.surface is Cylinder }
+                val opened = TaperedRims(setOf(shaft.name), fit, part::facesOn)
+                assertEquals(outline, opened.joined(bevel, span, outline, t))
+            }
+            val counts = listOf(10, 1000).map { count ->
+                val boxes = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (100.0 * it), "box$it").faces }
+                val body = Body(part.faces + boxes)
+                var seen = 0
+                val rims = TaperedRims(emptySet(), fit) { edge ->
+                    seen++
+                    body.facesOn(edge)
+                }
+                val point = rims.joined(bevel, span, outline, t).minBy { it.y }
+                assertNear(7.5 - t * (sqrt(2.0) - 1.0), cone.frame.origin.z + point.y * cone.frame.z.z)
+                assertNear(if (bevel.forward) 10.0 - t else 6.0 + t, point.x)
+                seen
+            }
+            assertEquals(listOf(2, 2), counts)
+        }
+    }
+
+    @Test
     fun aShortShaftEndsBeforeTheOffsetCrossing() {
         val part = ring(1.0, PI, 7.4)
         val bevel = part.faces.single { it.surface is Cone }
-        assertNull(TaperedRims(emptySet(), fit, part::facesOn).section(bevel, t))
+        val rims = TaperedRims(emptySet(), fit, part::facesOn)
+        assertNull(rims.section(bevel, t))
+        val cone = bevel.surface as Cone
+        val h = (Vec3.Z * 7.5 - cone.frame.origin) dot cone.frame.z
+        val shift = t * sqrt(2.0)
+        val outline = listOf(Vec2(10.0 - shift, h), Vec2(10.0, h), Vec2(9.5, h + t), Vec2(9.5 - shift, h + t))
+        assertEquals(outline, rims.joined(bevel, h..(h + t), outline, t))
     }
 
     @Test
@@ -229,9 +310,15 @@ class TaperedRimsTest {
         val full = Solids.revolve(Profile(path), side, axis, 2 * PI, "rim").orThrow()
         val slot = box(18.0, 30.0, 4.0, Vec3(-9.0, -15.0, 3.0), "slot")
         val split = Booleans.subtract(full, slot).orThrow()
+        val through = box(18.0, 30.0, 8.0, Vec3(-9.0, -15.0, -1.0), "through")
+        val sectors = Booleans.subtract(full, through).orThrow()
         assertEquals(2, split.faces.count { it.surface is Torus })
-        for (part in listOf(half, full, split)) {
-            val taper = part.faces.single { it.surface is Cone }
+        assertEquals(2, sectors.faces.count { it.surface is Cone })
+        val tail = Solids.extrude(Profile(path), side, t, "tail").orThrow()
+        val continued = Booleans.union(half, tail).orThrow()
+        for (part in listOf(half, full, split, sectors, continued)) {
+            val tapers = part.faces.filter { it.surface is Cone }
+            val taper = tapers.first()
             val rounds = part.faces.filter { it.surface is Torus }
             val cone = taper.surface as Cone
             val ends = taper.edges.mapNotNull { it.curve as? Circle }.map { (it.frame.origin - cone.frame.origin) dot cone.frame.z }
@@ -246,16 +333,27 @@ class TaperedRimsTest {
                 val body = Body(part.faces + boxes)
                 var seen = 0
                 val rims = TaperedRims(emptySet(), fit) { edge -> body.facesOn(edge).also { seen++ } }
-                val points = rims.joined(taper, span, outline, t)
+                fun joined(at: TaperedRims) = if (tapers.size == 1) {
+                    at.joined(taper, span, outline, t)
+                } else {
+                    at.joined(tapers, cone, span, outline)
+                }
+                val points = joined(rims)
                 val join = points.single { abs(it.x - (13.0 - t * 4 / 5)) < fit.linear }
                 assertNear(4.0 + t * 3 / 5, cone.frame.origin.z + join.y * cone.frame.z.z)
                 for (round in rounds) {
                     val opened = TaperedRims(setOf(round.name), fit, body::facesOn)
-                    assertEquals(outline, opened.joined(taper, span, outline, t))
+                    assertEquals(if (part === continued) points else outline, joined(opened))
+                    if (part === continued) {
+                        val roll = part.faces.single { (it.surface as? Cylinder)?.radius?.let { r -> abs(r - 2.5) <= fit.linear } == true }
+                        val both = TaperedRims(setOf(round.name, roll.name), fit, body::facesOn)
+                        assertEquals(outline, joined(both))
+                    }
                 }
                 seen
             }
-            assertEquals(listOf(1 + rounds.size, 1 + rounds.size), counts)
+            val expected = tapers.size + rounds.size
+            assertEquals(listOf(expected, expected), counts)
         }
     }
 

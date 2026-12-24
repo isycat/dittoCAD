@@ -15,6 +15,7 @@ import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Ellipse
+import dittocad.kernel.geometry.FacePair
 import dittocad.kernel.geometry.FaceSide
 import dittocad.kernel.geometry.Follow
 import dittocad.kernel.geometry.IntersectionCurve
@@ -305,7 +306,7 @@ internal class Arrangement(
         tolerance,
         overlap(face.extent, other.extent),
         maxOf(reachPast(face), reachPast(other)),
-        (FaceValue(face) to FaceValue(other)).takeIf { face.surface.isSearched || other.surface.isSearched },
+        FacePair(FaceValue(face), FaceValue(other)).takeIf { face.surface.isSearched || other.surface.isSearched },
     )
 
     /**
@@ -1421,6 +1422,9 @@ internal fun coincident(a: Face, b: Face, tolerance: Tolerance): Boolean {
         bPoints.all { abs(onA.signedDistance(it)) <= tolerance.linear }
 }
 
+/** Whether [a] and [b] are the very same surface, either of them run on past its borders or not. */
+internal fun oneSurface(a: Surface, b: Surface): Boolean = a == b || wider(a, b) != null
+
 /** Of two surfaces one of which is the other run on past its borders, that one; null where neither is. */
 private fun wider(a: Surface, b: Surface): Surface? = when {
     a is BSplineSurface && b is BSplineSurface && a.runsOn(b) && a.ranOnFrom == b -> a
@@ -1565,6 +1569,8 @@ private class TangentContacts(private val edgeFaces: Map<Edge, List<Face>>, priv
 
     fun fallbackCrossing(face: Face, other: Face, vertices: () -> List<Vertex>): SurfaceIntersection.Curves? = crossingSide(face, other)
         ?: crossingSide(other, face)
+        ?: sweptBoundary(face, other)
+        ?: sweptBoundary(other, face)
         ?: disjointRuled(face, other, vertices)
         ?: disjointRuled(other, face, vertices)
 

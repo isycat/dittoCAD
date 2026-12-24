@@ -3,6 +3,7 @@ package dittocad.kernel.blend
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
@@ -53,6 +54,11 @@ internal class OverRoll(
     private val tolerance: Tolerance,
     /** How far past the rim's ends, along it, a path fitted to it is worked out on the rim's curve run on, not carried on from its ends. */
     private val past: Double = 0.0,
+    /**
+     * Where the ball need not roll all along the rim: a place it rolls beside, its path then worked out from there only
+     * as far as a ball rolls, or the two places its path runs between, which it then comes to exactly.
+     */
+    private val beside: List<Vec3> = emptyList(),
 ) {
     val floor: Face = over.floor
     val wall: Face = over.wall
@@ -62,17 +68,25 @@ internal class OverRoll(
 
     private val middle = edge.curve.point((edge.start + edge.end) / 2)
 
+    /** The rim's parameters at the places [beside] which the ball is known to roll. */
+    private val known = beside.map(rim::parameterOf)
+
     /**
      * The centre of the ball through the rim's middle that touches the floor, on the side of the floor's tangent plane
      * the body is not, the one out from the wall's side the body is not: the other's ball would cut into the wall.
      */
-    val nearCentre: Vec3 = centreThrough(rim.midpoint, rim.curve.derivative((rim.start + rim.end) / 2))
+    val nearCentre: Vec3 = (known.takeIf { it.isNotEmpty() }?.average() ?: ((rim.start + rim.end) / 2)).let {
+        centreThrough(rim.curve.point(it), rim.curve.derivative(it))
+    }
 
     private fun centreThrough(q: Vec3, along: Vec3): Vec3 {
         val d = along.normalized()
         val foot = floor.surface.point(floor.surface.parameters(q))
         val n = floor.normalAt(foot)
-        val u = (n - d * (n dot d)).normalized()
+        // A rim that runs straight at the floor there has no ball through it that touches the floor.
+        val across = n - d * (n dot d)
+        if (across.length <= tolerance.angular) noRoll("its ball cannot touch the floor and pass through the rim", q)
+        val u = across.normalized()
         val w = d cross u
         // Centres q + r(cos θ u + sin θ w) a radius off the floor's tangent plane: n·u cos θ + n·w sin θ = 1 - n·(q - foot) / r.
         val (a, b) = (n dot u) to (n dot w)
@@ -101,8 +115,12 @@ internal class OverRoll(
     /** The ball's centre path: as far as its radius from the floor and from the rim, the branch through [nearCentre]. */
     val path: Curve = run {
         val straight = (rim.curve as? Line)?.takeIf { edge.curve is Line && floor.surface is Plane }
+        // Along a spline rim no path is closed form: where it runs only part of the way it is fitted there at once.
+        val part = if (known.isNotEmpty() && rim.curve is BSplineCurve) fittedPath() else null
         if (straight != null && abs(floor.normalAt(middle) dot straight.direction) <= tolerance.angular) {
             Line(nearCentre, straight.direction)
+        } else if (part != null) {
+            part
         } else {
             // Every centre lies a radius from a point of the rim.
             val region = Aabb(rim.bounds.min, rim.bounds.max).grown(size)
@@ -122,6 +140,13 @@ internal class OverRoll(
      */
     private fun pastEnd(end: Double, way: Double, rolls: (Double) -> Boolean): Double {
         val speed = rim.curve.derivative(end).length
+        val from = known.singleOrNull()
+        // A ball known to roll at one place need not roll as far as the rim's end, and may roll there again beyond where
+        // it does not: the furthest it rolls of the way there, half the way, a quarter and so on down, with every nearer one.
+        if (from != null) {
+            val ways = generateSequence(end - from) { it / 2 }.takeWhile { abs(it) * speed > tolerance.linear }.toList()
+            return ways.reversed().takeWhile { rolls(from + it) }.lastOrNull()?.let { from + it } ?: from
+        }
         return generateSequence(way * past / speed) { it / 2 }.takeWhile { abs(it) * speed > tolerance.linear }
             .firstOrNull { rolls(end + it) }?.let { end + it } ?: end
     }
@@ -158,7 +183,8 @@ internal class OverRoll(
             c to (dir * scale)
         }
         val rolls = { t: Double -> outcomeOf { stateAt(t) }.orNull() != null }
-        val (low, high) = pastEnd(minOf(rim.start, rim.end), -1.0, rolls) to pastEnd(maxOf(rim.start, rim.end), 1.0, rolls)
+        val (low, high) = known.takeIf { it.size > 1 }?.let { it.min() to it.max() }
+            ?: (pastEnd(minOf(rim.start, rim.end), -1.0, rolls) to pastEnd(maxOf(rim.start, rim.end), 1.0, rolls))
         val spline = hermiteThrough({ stateAt(it).first }, { stateAt(it).second }, low, high, tolerance.linear)
         val (s0, v0) = stateAt(low)
         val (s1, v1) = stateAt(high)
@@ -186,7 +212,7 @@ internal class OverRoll(
         val innerKnots = spline.knots.subList(spline.degree + 1, spline.knots.size - spline.degree - 1)
         val newKnots = List(spline.degree + 1) { t0 } + List(spline.degree) { low } + innerKnots +
             List(spline.degree) { high } + List(spline.degree + 1) { t1 }
-        dittocad.kernel.geometry.BSplineCurve(spline.degree, newKnots, beforePts + spline.points + afterPts)
+        BSplineCurve(spline.degree, newKnots, beforePts + spline.points + afterPts)
     }.orNull()
 
     val floorContact: Curve = footOf(path, floor.surface, tolerance)

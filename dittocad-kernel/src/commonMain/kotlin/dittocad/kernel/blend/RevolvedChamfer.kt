@@ -25,10 +25,10 @@ import kotlin.math.abs
 
 /**
  * A chamfer round a circle where both its faces turn about the circle's axis (a flat face square to it, a cylinder or a
- * cone about it), and its cut runs past the end of one of them: the face is a ring narrower than the chamfer. Every
+ * cone about it), and its cut runs past the end of one of them or of both: the face is a ring narrower than the chamfer. Every
  * section through the axis is the same, so the chamfer is that section's cut turned a whole turn about the axis and taken
  * from the solid, or added to it in an inside corner: it runs on past the narrow ring, and
- * stops at the face beyond the ring where it would run into the solid there or out of it.
+ * stops at the face beyond a ring where it would run into the solid there or out of it.
  */
 internal object RevolvedChamfer {
     /** [body] with [edge] chamfered [distance] either side as one turned cut or fill, or null where the edge is not such a ring's. */
@@ -36,9 +36,10 @@ internal object RevolvedChamfer {
         val circle = (edge.curve as? Circle)?.takeIf { edge.isClosed } ?: return null
         val band = bandOf(body, edge, distance, name, tolerance) ?: return null
         val (onFirst, onSecond) = listOf(band.first, band.second).map { band.contactOn(it).point(edge.start) }
-        val beyond = listOf(band.first to onFirst, band.second to onSecond)
-            .singleOrNull { (face, at) -> face.locate(at, tolerance) == Containment.OUTSIDE }
-            ?.let { (strip, _) -> beyondOf(body, strip, edge, tolerance) } ?: return null
+        val strips = listOf(band.first to onFirst, band.second to onSecond)
+            .filter { (face, at) -> face.locate(at, tolerance) == Containment.OUTSIDE }
+        val beyond = strips.mapNotNull { (strip, _) -> beyondOf(body, strip, edge, tolerance) }
+        if (beyond.isEmpty() || beyond.size < strips.size) return null
         val corner = circle.point(edge.start)
         val section = Frame(circle.frame.origin, (corner - circle.frame.origin).normalized(), circle.frame.z)
         val drawn = { p: Vec3 -> (p - section.origin).let { Vec2(it dot section.x, it dot section.y) } }
@@ -46,7 +47,8 @@ internal object RevolvedChamfer {
         // What runs past the ring stops at the face beyond it: taken away, where the ring's far rim is a valley, the cut
         // reaching into the solid past it there; filled in, where the rim is a ridge, the fill reaching out of the solid.
         // The other way the face beyond bounds nothing the cut or fill reaches.
-        val outline = if (ridge(body, beyond.second) != band.convex) within(drawnCut, beyond, section, inside = !band.convex) else drawnCut
+        val outline = beyond.filter { ridge(body, it.second) != band.convex }
+            .fold(drawnCut) { cut, past -> within(cut, past, section, inside = !band.convex) }
         return turned(body, Section(outline, section, onFirst), band, tolerance)
     }
 

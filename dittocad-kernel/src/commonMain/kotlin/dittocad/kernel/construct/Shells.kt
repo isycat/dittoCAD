@@ -90,14 +90,7 @@ object Shells {
 
     private fun resurfaceOrFallbackDraft(body: Body, faces: Set<FaceName>, angle: Double, neutral: Frame, tolerance: Tolerance): Body {
         val drafted = faces + body.roundsCarried(faces, neutral.z, tolerance)
-        val direct = runCatching {
-            Resurfacing(body, DraftMove(drafted, angle, neutral, tolerance), tolerance).result().also { made ->
-                if (faces.any { made.bowsBack(body, it, tolerance) }) {
-                    val said = "where two faces' offsets meet near an edge was not found"
-                    fail(FailureKind.UNSUPPORTED_GEOMETRY, said, faces = faces.toList())
-                }
-            }
-        }
+        val direct = stretchedDraft(body, faces, drafted, DraftMove(drafted, angle, neutral, tolerance), tolerance)
         direct.getOrNull()?.let { stretched ->
             val fit = tolerance.over(body)
             val made = faces.singleOrNull()?.let { DraftBoolean.ranOn(body, it, stretched, DraftMove(setOf(it), angle, neutral, fit), fit) }
@@ -113,8 +106,54 @@ object Shells {
         val error = checkNotNull(direct.exceptionOrNull())
         rethrowIfFatal(error)
         return withFilletsLaidBack(body, faces, angle, neutral, tolerance)
-            ?: faces.singleOrNull()?.let { DraftBoolean.draftedOrNull(body, it, angle, neutral, tolerance) }
+            ?: faces.singleOrNull()?.let {
+                withRoundsBeside(body, it, angle, neutral, tolerance) ?: DraftBoolean.draftedOrNull(body, it, angle, neutral, tolerance)
+            }
             ?: throw error
+    }
+
+    /**
+     * [body] with its [face] drafted together with each round about the pull it runs smoothly into ([roundsBeside]), so the
+     * step the draft leaves stands past the round, not between the two; null where there is no such round, or where one
+     * cannot be drafted so without cutting the body apart.
+     */
+    private fun withRoundsBeside(body: Body, face: FaceName, angle: Double, neutral: Frame, tolerance: Tolerance): Body? {
+        val rounds = body.roundsBeside(face, neutral.z, tolerance).ifEmpty { return null }
+        val squared = DraftBoolean.draftedOrNull(body, face, angle, neutral, tolerance, rounds)
+        return rounds.fold(squared) { left, round ->
+            left?.let { DraftBoolean.draftedOrNull(it, round, angle, neutral, tolerance) }
+                ?.takeIf { it.shells.size <= body.shells.size && it.meet(face, round) }
+        }
+    }
+
+    private fun Body.meet(face: FaceName, round: FaceName): Boolean =
+        facesAnswering(face).any { one -> one.edges.any { edge -> facesOn(edge).any { round in it.origins || it.name == round } } }
+
+    /**
+     * [body] with its faces moved as [plain] drafts [faces] and the rounds carried with them, [drafted] in all, each face
+     * beside them stretched to meet them, or why not. Where that fails, a wall the file writes as a B-spline, beside a
+     * drafted face, runs on as the wall it stands for ([WallsRunOn]); what is said of a draft neither makes is the first.
+     */
+    private fun stretchedDraft(
+        body: Body,
+        faces: Set<FaceName>,
+        drafted: Set<FaceName>,
+        plain: DraftMove,
+        tolerance: Tolerance,
+    ): Result<Body> {
+        val stretched = { move: SurfaceMove ->
+            runCatching {
+                Resurfacing(body, move, tolerance).result().also { made ->
+                    if (faces.any { made.bowsBack(body, it, tolerance) }) {
+                        val said = "where two faces' offsets meet near an edge was not found"
+                        fail(FailureKind.UNSUPPORTED_GEOMETRY, said, faces = faces.toList())
+                    }
+                }
+            }.onFailure(::rethrowIfFatal)
+        }
+        val first = stretched(plain)
+        if (first.isSuccess) return first
+        return WallsRunOn.of(body, drafted, plain)?.let(stretched)?.takeIf { it.isSuccess } ?: first
     }
 
     /** The draft of [body] with the fillets beside [faces] taken off for it and laid back, following them; null where none is. */
@@ -226,15 +265,6 @@ object Shells {
         if (missing.isNotEmpty()) {
             fail(FailureKind.INVALID_INPUT, "the faces ${missing.joinToString()} to open are not faces of the body")
         }
-        val picked = open.singleOrNull()?.let { body.facesCalled(it).singleOrNull() }
-        if (picked != null && CoveredRound(thickness, tolerance, body::facesOn).covers(picked)) {
-            fail(
-                FailureKind.INVALID_INPUT,
-                "the walls on both sides of ${picked.name} cover the opening",
-                faces = listOf(picked.name),
-                remedy = "use thinner walls or open an adjoining face",
-            )
-        }
     }
 
     private fun hollowSection(body: Body, open: Set<FaceName>, thickness: Double, name: String, tolerance: Tolerance): Body? {
@@ -266,24 +296,35 @@ object Shells {
      */
     fun shell(body: Body, thickness: Double, open: Set<FaceName>, name: String, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> {
         val valid = outcomeOf { checkOpening(body, thickness, open, tolerance) }
-        if (valid is Outcome.Failed) {
-            val picked = open.singleOrNull()?.let { body.facesCalled(it).singleOrNull() }
-            val made = if (picked != null && thickness > tolerance.linear) {
-                outcomeOf {
-                    CoveredSector(body, tolerance).cut(picked, thickness, name)
-                        ?: BoreRecess(thickness, tolerance.over(body), body::facesOn).cut(picked, name) {
-                            shell(body, thickness, emptySet(), name, tolerance).orNull()
-                        }
-                }.orNull()
-            } else {
-                null
-            }
-            return made?.let { Outcome.Done(it) } ?: valid
+        if (valid is Outcome.Failed) return valid
+        val picked = open.singleOrNull()?.let { body.facesCalled(it).singleOrNull() }
+        if (picked != null && CoveredRound(thickness, tolerance, body::facesOn).covers(picked)) {
+            return coveredShell(body, thickness, picked, name, tolerance)
         }
         val tryDeMorganFirst = shouldTryDeMorganFirst(body, thickness)
         val fast = if (tryDeMorganFirst) fastDeMorganShell(body, thickness, open, name, tolerance) else null
         val made = fast?.let { Outcome.Done(it) } ?: standardShell(body, thickness, open, name, tolerance, !tryDeMorganFirst)
         return if (made is Outcome.Failed && filledByWalls(body, thickness, open, tolerance)) Outcome.Done(body) else made
+    }
+
+    private fun coveredShell(body: Body, thickness: Double, picked: Face, name: String, tolerance: Tolerance): Outcome<Body> = outcomeOf {
+        val closed by lazy(LazyThreadSafetyMode.NONE) { shell(body, thickness, emptySet(), name, tolerance) }
+        val sector = CoveredSector(body, tolerance).cut(picked, thickness, name)
+        val bore = BoreRecess(thickness, tolerance.over(body), body::facesOn)
+        sector ?: bore.cut(picked, name) { closed.orNull() }
+            ?: made(closed).takeIf {
+                if (it === body) {
+                    filledByWalls(body, thickness, setOf(picked.name), tolerance)
+                } else {
+                    it.faces.size > body.faces.size && it.faceCalled(picked.name) != null
+                }
+            }
+            ?: fail(
+                FailureKind.INVALID_INPUT,
+                "the walls on both sides of ${picked.name} cover the opening",
+                faces = listOf(picked.name),
+                remedy = "use thinner walls or open an adjoining face",
+            )
     }
 
     private fun filledByWalls(body: Body, thickness: Double, open: Set<FaceName>, tolerance: Tolerance): Boolean = outcomeOf {
@@ -740,17 +781,26 @@ private fun unroundedShift(body: Body, face: FaceName, by: Vec3, tolerance: Tole
 /**
  * [face] of [body], flat, carried [by] along its normal with the fillets beside it taken off, it moved sharp by the slab
  * it sweeps ([slabShifted]), and they put back round it, held to what the move can make ([heldToBody]). Null where
- * that is not made.
+ * that is not made, or where the face still runs on smoothly into one beside it with those fillets off, as a chamfer does
+ * into its next stretch: a wall would stand there while the fillets went along, so the face goes by itself, walls all round it.
  */
 private fun unroundedSlab(body: Body, face: FaceName, by: Vec3, tolerance: Tolerance): Body? {
     if (body.faceCalled(face)?.surface !is Plane) return null
     val made = Rounds.around(body, setOf(face), tolerance, riding = true) { sharp ->
         outcomeOf {
             val shifted = sharp.faceCalled(face) ?: fail(FailureKind.INVALID_INPUT, "the face $face is not there with its fillets off")
+            if (runsOnSmoothly(sharp, shifted, tolerance)) {
+                fail(FailureKind.UNSUPPORTED_GEOMETRY, "the slab would part the face $face from one it runs on into smoothly")
+            }
             slabShifted(sharp, shifted, by, tolerance) ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, "the face $face is not moved by its slab")
         }
     }.orNull() ?: return null
     return heldToBody(made, body, face, by, tolerance)?.takeIf { BodyCheck.soundSince(it, listOf(body), tolerance) }
+}
+
+/** Whether [face] of [body] runs on smoothly into a face beside it. */
+private fun runsOnSmoothly(body: Body, face: Face, tolerance: Tolerance): Boolean = face.edges.any { edge ->
+    body.facesOn(edge).any { it !== face && smoothAlong(edge, face, it, tolerance) }
 }
 
 // A face carried across its body goes a tenth of its own size at a time.

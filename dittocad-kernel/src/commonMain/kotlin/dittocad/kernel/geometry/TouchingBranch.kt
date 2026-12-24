@@ -411,9 +411,17 @@ class TouchingBranch internal constructor(
      * Whether the branch passes within [radius] of [p]. Its traced part is asked first, and a cap only for a point it
      * reaches: each seed of a pipe's crossing asked every cap for its nearest point, steps of steps on the pipe's spine.
      */
-    internal fun passesWithin(p: Vec3, radius: Double): Boolean {
-        val onTail = tail.point(tail.parameter(p)).distanceTo(p) <= radius
-        return onTail || start.passesWithin(p, radius) || end?.passesWithin(p, radius) == true
+    internal fun passesWithin(p: Vec3, radius: Double): Boolean =
+        tailWithin(p, radius) || start.passesWithin(p, radius) || end?.passesWithin(p, radius) == true
+
+    // The traced part lies within its error bound of its chords: its nearest point is sought only where they leave it open.
+    private fun tailWithin(p: Vec3, radius: Double): Boolean {
+        val off = tail.trace.chordsDistance(p)
+        return when {
+            off + tail.errorBound <= radius -> true
+            off - tail.errorBound > radius -> false
+            else -> tail.point(tail.parameter(p)).distanceTo(p) <= radius
+        }
     }
 
     /**
@@ -628,20 +636,33 @@ internal fun touchingBranches(meeting: Meeting, touches: List<Touch>, region: Aa
 
 private const val REACH_IN_CAPS = 1.5
 
-/** The branch leaving [touch] along the way out nearest [toward], traced until it leaves [region]. */
-internal fun branchToward(meeting: Meeting, touch: Touch, toward: Vec3, region: Aabb): TouchingBranch {
+/**
+ * The branch leaving [touch] along the way out nearest [toward], traced until it leaves [region] or has passed [to]: past
+ * its end, the seam of two fillets on a narrow corner comes to where their tubes touch again on the far side.
+ */
+internal fun branchToward(meeting: Meeting, touch: Touch, toward: Vec3, region: Aabb, to: Vec3? = null): TouchingBranch {
     val way = touch.directions.maxByOrNull { it dot toward }
         ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, "two surfaces that touch at a point meet nowhere else near it", listOf(touch.point))
     val start = capOf(meeting, touch, way, region)
     val reach = start.length * REACH_IN_CAPS
     // The walk ends where it leaves the region or comes back round to the touching point it left.
     var away = false
-    val (points, bends) = Marcher(meeting, region).walkOut(start.point(start.length), start.derivative(start.length).normalized()) { p ->
+    var last = start.point(start.length)
+    val (points, bends) = Marcher(meeting, region).walkOut(last, start.derivative(start.length).normalized()) { p ->
         away = away || p.distanceTo(touch.point) >= reach
-        away && p.distanceTo(touch.point) < reach
+        val passed = to != null && passes(last, p, to)
+        last = p
+        passed || (away && p.distanceTo(touch.point) < reach)
     }
     val tail = IntersectionCurve(meeting.first, meeting.second, Trace(points, meeting.tangents(points, false), false, bends))
     return TouchingBranch(meeting.first, meeting.second, start, tail, null)
+}
+
+/** Whether the step from [from] to [to] passes [point]: abreast of it, no further off than the step is long. */
+private fun passes(from: Vec3, to: Vec3, point: Vec3): Boolean {
+    val step = to - from
+    val along = (point - from) dot step
+    return along >= 0.0 && along < (step dot step) && point.distanceTo(from) <= 2 * step.length
 }
 
 /** A slot of 2^[bits] for a key's [hash], from the high bits of its product with the golden ratio: round numbers' hashes share their low bits. */

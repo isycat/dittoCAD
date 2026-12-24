@@ -72,10 +72,20 @@ fun Surface.signedDistance(x: Double, y: Double, z: Double): Double = when (this
 
 /**
  * Whether this surface carried along [way] lies where it lay near [at], a point of it: a plane along itself, a
- * cylinder along its axis.
+ * cylinder along its axis. A flat or round one is asked at its own point nearest [at], the middle of an edge a file may
+ * draw off it by more than the tolerance. A ruled one does where both its curves are straight that way, as those of a
+ * chamfer between a wall and a shaft's round.
  */
-fun Surface.runsAlong(way: Vec3, tolerance: Tolerance, at: Vec3): Boolean =
-    coincidesWith(transformed(Transform.translation(way)), tolerance, at)
+fun Surface.runsAlong(way: Vec3, tolerance: Tolerance, at: Vec3): Boolean {
+    if (this is Ruled) {
+        val u = parameters(at).x
+        return listOf(first, second).all { curve ->
+            listOf(way / 2.0, way).map { curve.point(u) + it }.all { curve.point(curve.parameter(it)).distanceTo(it) <= tolerance.linear }
+        }
+    }
+    val on = if (this is Plane || this is Cylinder) point(parameters(at)) else at
+    return coincidesWith(transformed(Transform.translation(way)), tolerance, on)
+}
 
 /**
  * Whether the surface is flat: a plane, or a B-spline whose control points all lie in one plane within [tolerance], as

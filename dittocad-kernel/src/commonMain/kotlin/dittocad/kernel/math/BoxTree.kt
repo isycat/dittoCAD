@@ -21,6 +21,11 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
         val most: Double
 
         fun anyOverlapping(box: Aabb, margin: Double): Boolean
+
+        fun anyWhere(near: (Aabb) -> Boolean, hit: IndexTest): Boolean = near(box) && when (this) {
+            is Split -> low.anyWhere(near, hit) || high.anyWhere(near, hit)
+            is Leaf -> indices.indices.any { near(boxAt(corners, it)) && hit.of(indices[it]) }
+        }
     }
 
     /** A leaf of boxes [indices] names, their corners read into [corners] in the same order, least then most, number by number. */
@@ -485,10 +490,6 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
     }
 
     /** The box [k] of a leaf's [corners]. */
-    private fun boxAt(corners: DoubleArray, k: Int): Aabb = (k * CORNER_NUMBERS).let { at ->
-        Aabb(Vec3(corners[at], corners[at + 1], corners[at + 2]), Vec3(corners[at + MOST], corners[at + MOST + 1], corners[at + MOST + 2]))
-    }
-
     private fun visitHolding(node: Node, point: Vec3, margin: Double, hits: Hits) {
         if (!node.box.contains(point, margin)) return
         when (node) {
@@ -553,6 +554,11 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
     }
 
     private companion object {
+        private fun boxAt(corners: DoubleArray, k: Int): Aabb = (k * CORNER_NUMBERS).let { at ->
+            val high = at + MOST
+            Aabb(Vec3(corners[at], corners[at + 1], corners[at + 2]), Vec3(corners[high], corners[high + 1], corners[high + 2]))
+        }
+
         /** The most boxes a leaf holds, tested one by one. */
         const val LEAF_SIZE = 8
 

@@ -496,6 +496,7 @@ private class Cover(
     var filtered = false
     private val walks = Marcher(meeting, region)
     private val tubes = TubePair.of(a, b)
+    private val pipes = listOf(a, b).filterIsInstance<Pipe>()
 
     /** Where two tubes' spines keep too far apart for them to meet, found once for the region. */
     private val spacing by lazy { tubes?.spacing(region, smallest) }
@@ -1139,7 +1140,8 @@ private class Cover(
         count(box.center)
         val centre = box.center
         val radius = box.size.length / 2
-        val toA = a.signedDistance(centre)
+        // Nor either where a tube's stored path tells that it lies clear.
+        val toA = if (pipes.any { it.clearOf(centre, radius) }) Double.POSITIVE_INFINITY else a.signedDistance(centre)
         // The second surface is not asked where the first lies clear of the cell already.
         val toB = if (abs(toA) > radius) Double.POSITIVE_INFINITY else b.signedDistance(centre)
         if (abs(toA) > radius || abs(toB) > radius) return emptyList()

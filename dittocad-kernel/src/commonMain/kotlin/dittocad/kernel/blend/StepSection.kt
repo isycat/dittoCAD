@@ -60,6 +60,49 @@ internal class StepSection(val width: Double, val solid: Double, val open: Doubl
         return reach(start - concave, down, round + fill)?.let { (start + down * it) to concave }
     }
 
+    /**
+     * The section of the rounds from the face beyond the concave edge down to the one beyond the convex edge, each point
+     * across from the concave edge and up from the step's face: where the concave edge's round, centred [concave],
+     * leaves its face at the [top], where the convex edge's, centred [convex], comes to its own at the [bottom], and
+     * between them the place the rounds [touch], or else where each [rest]s on the step's face.
+     */
+    inner class Laid(val concave: Vec2, val convex: Vec2, private val fill: Double, private val round: Double, val touch: Vec2?) {
+        val top: Vec2 = concave - off * fill
+        val bottom: Vec2 = convex - within * round
+        val rest: Pair<Vec2, Vec2> = Vec2(concave.x, 0.0) to Vec2(convex.x, 0.0)
+
+        /** How far across the section is at [height], on its [part]: the wall, the concave round, the face, the convex round, the face beyond. */
+        fun reach(part: Int, height: Double): Double = when (part) {
+            0 -> height * up.x / up.y
+            1 -> concave.x - half(fill, height - concave.y)
+            2 + 1 -> convex.x + half(round, height - convex.y)
+            2 -> width
+            else -> width + height * down.x / down.y
+        }
+
+        private fun half(radius: Double, off: Double): Double = sqrt(maxOf(0.0, radius * radius - off * off))
+    }
+
+    /**
+     * The rounds of [round] and [fill] as laid along a side that is carried on round a sharp corner. Where they have
+     * no room side by side the convex edge's round is the ordinary one where it has room on the step's face, and the
+     * concave edge's is laid on it, touching the face beyond its own edge; elsewhere as [centres] has them. Null where
+     * they do not come together.
+     */
+    fun carried(round: Double, fill: Double, slack: Double): Laid? {
+        val back = round / tan(solid / 2)
+        val ordinary = Vec2(width - back, -round)
+        if (!pass(round, fill, -slack)) return Laid(Vec2(fill / tan(open / 2), fill), ordinary, fill, round, null)
+        val centres = if (back <= width + slack) {
+            reach(off * fill - ordinary, up, round + fill)?.let { ordinary to up * it + off * fill }
+        } else {
+            centres(round, fill)
+        }
+        return centres?.let { (convex, concave) ->
+            Laid(concave, convex, fill, round, concave + (convex - concave) * (fill / (round + fill)))
+        }
+    }
+
     companion object {
         /**
          * The section of a step across [between] from [from], on its convex edge beside [outer], to [to], on its concave

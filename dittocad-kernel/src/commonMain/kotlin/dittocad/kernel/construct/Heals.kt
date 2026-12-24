@@ -22,8 +22,24 @@ import dittocad.kernel.topology.over
  * not one (regression case 425).
  */
 object Heals {
-    fun deleteFaces(body: Body, faces: Set<FaceName>, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
-        deleted(body, faces, tolerance, roundsOf(body, tolerance))
+    /**
+     * [body] without [faces]. Fillets among them come off with the chains they run on into. Where the fillets [alone]
+     * are named, [faces] and the pieces that go with them, those come off first as they are, the rest of their chains left
+     * as they lie ([Rounds.offAlone]); where they do not come off so, [faces] do as if none were named.
+     */
+    fun deleteFaces(
+        body: Body,
+        faces: Set<FaceName>,
+        tolerance: Tolerance = Tolerance.DEFAULT,
+        alone: Set<FaceName> = emptySet(),
+    ): Outcome<Body> {
+        val rounds = roundsOf(body, tolerance)
+        val fillets = alone.takeIf { it.isNotEmpty() && it.all { face -> rounds.value[face] == face } }
+        // A whole chain comes off as chains do.
+        val named = fillets?.takeIf { it.any { face -> Rounds.roundOf(body, face, tolerance)?.chain?.let(it::containsAll) == false } }
+        val off = named?.let { outcomeOf { refusingFaults(it.toList(), FAULT) { Rounds.offAlone(body, it, tolerance) } }.orNull() }
+        return off?.let { Outcome.Done(it) } ?: deleted(body, faces, tolerance, rounds)
+    }
 
     /**
      * [body] without [faces], none of them a fillet's, the faces round them run on until they meet; null where they close
@@ -188,6 +204,7 @@ object Heals {
     private fun closed(body: Body, faces: Set<FaceName>, tolerance: Tolerance, worked: Tolerance): Body {
         val taken = body.faces.filterTo(LinkedHashSet()) { it.name in faces }
         val tries = (sequenceOf(emptySet<Edge>()) + Strips.railsOf(body, taken).asSequence()).map { rails ->
+            MoveWork.closings += 1
             outcomeOf {
                 val made = Resurfacing(body, Unrounding(faces, rails), tolerance).result()
                 if (!BodyCheck.soundSince(made, listOf(body), worked)) {
@@ -196,7 +213,9 @@ object Heals {
                 made
             }
         }
-        return tries.firstOrNull { it is Outcome.Done }?.orFail() ?: tries.first().orFail()
+        // Each try works the faces out anew, so none is asked for twice: why the first failed is kept to be told.
+        var first: Outcome<Body>? = null
+        return (tries.onEach { first = first ?: it }.firstOrNull { it is Outcome.Done } ?: checkNotNull(first)).orFail()
     }
 
     /** [body] without [faces] where the faces round them close the gap with no new corner ([Fills]); null where they do not. */

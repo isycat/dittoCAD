@@ -14,18 +14,15 @@ import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.diagnostics.refusingFaults
 import dittocad.kernel.diagnostics.whileWanted
 import dittocad.kernel.geometry.BSplineSurface
-import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.OffsetSurface
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
-import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.topology.Body
-import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Vertex
@@ -43,6 +40,20 @@ internal object FaceMoves {
      * far a face goes is told it does not go there, and is not stopped.
      */
     fun moved(body: Body, face: FaceName, distance: Double, tolerance: Tolerance, ready: Ready = Ready(), going: () -> Boolean): Body {
+        val made = chamfersRiding(body, face, distance, tolerance, ready, going)
+        return RoundedChamfers.ridden(body, face, tolerance, made) { sharp ->
+            chamfersRiding(sharp, face, distance, tolerance, going = going)
+        } ?: made
+    }
+
+    private fun chamfersRiding(
+        body: Body,
+        face: FaceName,
+        distance: Double,
+        tolerance: Tolerance,
+        ready: Ready = Ready(),
+        going: () -> Boolean,
+    ): Body {
         val made = unchamfered(body, face, distance, tolerance, ready, going)
         // The chamfers round the face's rim ride along at their width, as a fillet does (owner, 2026-12-03): taken off, the
         // face moved on the sharp body, and cut again. Tried once the face is known to move at all, so that a move refused
@@ -65,8 +76,8 @@ internal object FaceMoves {
             movedLand(body, face, distance, tolerance)?.let { return@refusingFaults it }
             val reach = body.runOnReach(distance)
             val laid = ready.laid(body, reach) { body.withWallsRunOnBeside(face, tolerance, reach) }
-            // A round that fills the whole way between two walls moves with them ([slotRound]).
-            if (slotRound(laid, face, tolerance.over(laid))) {
+            // A round that fills the whole way between two walls moves with them ([Slots.slotRound]).
+            if (Slots.slotRound(laid, face, tolerance.over(laid))) {
                 movedSlot(Move(laid, face, distance, tolerance, going), ready)
             } else {
                 movedSo(Move(laid, face, distance, tolerance, going), ready)
@@ -442,7 +453,7 @@ internal object FaceMoves {
         val mover = SmoothNeighbours.around(body, offset, offset, emptySet(), fit)
         whileWanted(going)
         return outcomeOf { Resurfacing(body, mover, tolerance, going = going).result() }.orNull()
-            ?.takeIf { BodyCheck.findingsSince(it, listOf(body), fit).isEmpty() }
+            ?.takeIf { BodyCheck.wholeSince(it, listOf(body), fit) }
     }
 
     private fun betweenPlanes(move: Move): Body? = with(move) {
@@ -579,12 +590,20 @@ internal object FaceMoves {
         val sign = if (distance < 0.0) -1.0 else 1.0
         when (val direct = tryDirect(move, chain = true)) {
             is Outcome.Done -> direct.value
-            is Outcome.Failed -> unrounded(move, ready)?.orNull()
+            is Outcome.Failed -> openedSlot(move) ?: unrounded(move, ready)?.orNull()
                 ?: if (ready.beside { besideRounds(body, face, tolerance) }) {
                     throw FailureException(direct.failure)
                 } else {
                     walked(FaceWalk(body, face, sign, tolerance, going, chain = true), distance, direct.failure)
                 }
+        }
+    }
+
+    /** The slot moved with the point parted where its border touches another ([OpenedTouches]): null where none does, or they stay in touch. */
+    private fun openedSlot(move: Move): Body? = with(move) {
+        val opened = body.faceCalled(face)?.let { OpenedTouches.of(body, Slots.slotOf(body, it, tolerance.over(body))) } ?: return null
+        tryDirect(Move(opened.body, face, distance, tolerance, going), chain = true).orNull()?.takeIf {
+            opened.clearIn(it, tolerance.over(body))
         }
     }
 
@@ -654,7 +673,7 @@ internal object FaceMoves {
         val pieces by lazy {
             when {
                 way != null -> setOf(face)
-                chain -> slotOf(body, moved, tolerance.over(body))
+                chain -> Slots.slotOf(body, moved, tolerance.over(body))
                 else -> piecesOf(body, moved, tolerance.over(body))
             }
         }
@@ -686,7 +705,7 @@ internal object FaceMoves {
      */
     private fun roundsBeside(body: Body, pieces: Set<FaceName>, tolerance: Tolerance): List<RoundAnew> {
         val named = body.faces.associateBy { it.name }
-        val rounds = Rounds.of(body, tolerance).filter { round ->
+        val rounds = Rounds.withSwept(body, tolerance).filter { round ->
             round.face !in pieces && listOf(round.sides.first, round.sides.second).count { side -> side.any { it in pieces } } == 1
         }
         val rolled = rounds.map { it.face }.toSet()
@@ -711,7 +730,7 @@ internal object FaceMoves {
      * Curved [face] and every face of [body] that is a piece of it: on its surface, facing its way, and reached from it
      * across the edges such pieces share. A file writes a hole's wall or a shaft's side as two halves that meet along
      * two straight seams; moved alone, one half would stand apart from the other where they ran on as one, so they
-     * move as the one face they are. A tube's straights and bends are pieces of it too, met across its sections ([tube]).
+     * move as the one face they are. A tube's straights and bends are pieces of it too, met across its sections ([Slots.tube]).
      * Pieces that meet only at a corner are one face as well, as a nut's chamfer where its circle touches each flat:
      * moved alone, one would lie parallel to the next and meet it nowhere.
      */
@@ -721,7 +740,7 @@ internal object FaceMoves {
         val joined = { piece: Face ->
             val across = piece.edges.flatMap { edge ->
                 facesOf.getValue(edge).filter { other ->
-                    other !== piece && (coincident(piece, other, tolerance) || tube(edge, piece, other, tolerance)) &&
+                    other !== piece && (coincident(piece, other, tolerance) || Slots.tube(edge, piece, other, tolerance)) &&
                         (piece.normalAtMiddleOf(edge) dot other.normalAtMiddleOf(edge)) > 0.0
                 }
             }
@@ -733,93 +752,6 @@ internal object FaceMoves {
             }
         }
         return reachable(face, joined).mapTo(LinkedHashSet()) { it.name }
-    }
-
-    /**
-     * Whether [face] of [body] is the round bottom of a slot ([slotWalls]). Moved alone it no longer touches its walls,
-     * and the corners round it meet nowhere; made another size as a fillet it cannot be, filling the whole way between
-     * them (a NIST part's slot, report 405). It moves with them, the slot wider or narrower all round ([slotOf]).
-     */
-    fun slotRound(body: Body, face: FaceName, tolerance: Tolerance): Boolean =
-        body.faceCalled(face)?.let { slotWalls(it, facesOfEdges(body), tolerance) } != null
-
-    /**
-     * The two flat walls of [round], where it is the round bottom or end of a slot, or a full round over a rib: a
-     * cylinder or a cone whose faces beside it along its length are two flat walls that it runs into smoothly, facing
-     * each other across its axis. A straight slot's walls are parallel; a drafted slot's lean apart as its round end,
-     * half a cone, widens; a rib's drafted sides under a cylinder lean in, as a full round's ([Wedges.fullBetween]).
-     * Null where [round] is no such face.
-     */
-    private fun slotWalls(round: Face, facesOf: Map<Edge, List<Face>>, tolerance: Tolerance): List<Face>? {
-        val axis = when (val surface = round.surface) {
-            is Cylinder -> surface.frame.z
-            is Cone -> surface.frame.z
-            else -> return null
-        }
-        val walls = round.edges.flatMap { edge ->
-            facesOf.getValue(edge).filter { it !== round && it.surface is Plane && smoothAlong(edge, round, it, tolerance) }
-        }.distinct()
-        // Each wall's outward normal square to the axis, where it touches the round: the way across the axis it lies.
-        val across = walls.map { wall ->
-            val at = round.edges.first { it in wall.edges }.midpoint
-            wall.normalAt(at).let { it - axis * (it dot axis) }.normalized()
-        }
-        // Parallel, or leaning in as a drafted rib's sides do under a round end that is a cylinder: a full round still.
-        return walls.takeIf {
-            across.size == 2 &&
-                across.let { (a, b) -> (a cross b).length <= tolerance.angular || (round.surface is Cylinder && Wedges.fullBetween(a, b)) }
-        }
-    }
-
-    /**
-     * The slot whose round bottom or end [face] is: its walls, the pieces of each and of the round, and on along the
-     * walls each other round of the slot between them, as a slot's two round ends. The fillets round the slot's rim
-     * and along its floor are no part of it: they run on into faces that stay, and are rolled again ([roundsBeside]).
-     */
-    private fun slotOf(body: Body, face: Face, tolerance: Tolerance): Set<FaceName> {
-        val facesOf = facesOfEdges(body)
-        val joined = { piece: Face ->
-            val walls = slotWalls(piece, facesOf, tolerance)
-            walls ?: piece.edges.flatMap { edge ->
-                facesOf.getValue(edge).filter { other ->
-                    other !== piece && smoothAlong(edge, piece, other, tolerance) &&
-                        (coincident(piece, other, tolerance) || slotWalls(other, facesOf, tolerance)?.contains(piece) == true)
-                }
-            }
-        }
-        val slot = generateSequence(setOf(face) to setOf(face)) { (known, fresh) ->
-            (fresh.flatMap(joined).toSet() - known).takeIf { it.isNotEmpty() }?.let { (known + it) to it }
-        }.last().first
-        return slot.mapTo(LinkedHashSet()) { it.name } + piecesOf(body, face, tolerance)
-    }
-
-    /**
-     * Whether [a] and [b] are pieces of one tube that run on into each other across [edge], one of its sections: a
-     * circle of the tube's radius round where a straight's axis or a bend's middle circle passes, square to it. A wire
-     * bent to shape is a tube of straights and bends, cylinders and tori; made thicker or thinner, it is so all along.
-     */
-    fun tube(edge: Edge, a: Face, b: Face, tolerance: Tolerance): Boolean {
-        val section = edge.curve as? Circle ?: return false
-        return sectionOf(a.surface, section, tolerance) && sectionOf(b.surface, section, tolerance) && smoothAlong(edge, a, b, tolerance)
-    }
-
-    /** Whether [circle] is a section of [surface], a cylinder or a torus: its radius, its centre on the tube's middle, square to it. */
-    private fun sectionOf(surface: Surface, circle: Circle, tolerance: Tolerance): Boolean = when (surface) {
-        is Cylinder -> {
-            val out = (circle.frame.origin - surface.frame.origin).let { it - surface.frame.z * (it dot surface.frame.z) }
-            abs(circle.radius - surface.radius) <= tolerance.linear && out.length <= tolerance.linear &&
-                (circle.frame.z cross surface.frame.z).length <= tolerance.angular
-        }
-        is Torus -> {
-            val from = circle.frame.origin - surface.frame.origin
-            val along = from dot surface.frame.z
-            val out = from - surface.frame.z * along
-            // A circle about the torus's own axis, as a hole's rim the torus rounds, is no section of it.
-            abs(circle.radius - surface.minor) <= tolerance.linear && abs(along) <= tolerance.linear &&
-                abs(out.length - surface.major) <= tolerance.linear && out.length > tolerance.linear &&
-                (circle.frame.z cross (surface.frame.z cross out).normalized()).length <= tolerance.angular
-        }
-        else -> false
     }
 
     /**

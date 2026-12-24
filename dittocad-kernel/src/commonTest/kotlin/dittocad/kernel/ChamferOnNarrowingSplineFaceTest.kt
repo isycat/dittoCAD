@@ -1,9 +1,6 @@
 package dittocad.kernel
 
-import dittocad.kernel.blend.CarriedChamferContext
-import dittocad.kernel.blend.ChamferAsk
-import dittocad.kernel.blend.ChamferCurveSweep
-import dittocad.kernel.blend.Section
+import dittocad.kernel.blend.Setback
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
@@ -39,14 +36,13 @@ class ChamferOnNarrowingSplineFaceTest {
         val faces = body.facesOn(top)
         val wall = faces.single { it.surface is BSplineSurface }
         val fit = Tolerance.DEFAULT
-        val ask = ChamferAsk(body, listOf(top), emptySet(), Section.Flat(DISTANCE), "c", fit)
-        val sweep = ChamferCurveSweep(CarriedChamferContext(ask, top, faces))
+        val setback = Setback(fit)
         val carriedOn = (wall.surface as BSplineSurface).runOnPastBorders(DISTANCE * 2, fit)
         val stations = (0..STATIONS).map { LONG * it / STATIONS }
         val off = stations.map { x ->
             val p = Vec3(x, TOP_IN, HIGH)
             val down = (wall.normalAt(p) cross Vec3.X).normalized().let { if (it.z > 0.0) -it else it }
-            val q = sweep.offsetOnSurface(wall, p, Vec3.X, down, DISTANCE)
+            val q = setback.at(wall, p, Vec3.X, down, DISTANCE)
             x to abs(carriedOn.signedDistance(q))
         }
         assertTrue(off.all { (_, gap) -> gap <= fit.linear }, "off the wall carried on: ${off.filter { it.second > fit.linear }}")

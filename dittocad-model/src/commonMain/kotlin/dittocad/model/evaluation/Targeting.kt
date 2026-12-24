@@ -70,7 +70,7 @@ internal class Targeting(
     /**
      * Whether body [id] is a target of [tool] under [scope], and what deciding so made of it: what it shares with the
      * tool, or for a cut what the tool leaves of it. A cut has taken from a body when it leaves faces of the tool's
-     * on it, and what it took is the body's volume less what is left.
+     * on it, and what it took is the lumps the cut parted from it.
      */
     private fun decide(id: BodyId, at: Tool, scope: TargetScope, acting: Acting, toolFaces: Set<FaceName>): Pair<TargetDecision, Volume?> =
         when {
@@ -83,10 +83,9 @@ internal class Targeting(
                 val target = checkNotNull(bodies.volume(id))
                 val body = target.solid
                 val tool = at.at(target)
-                val left = kernel(Booleans.subtract(body, tool, tolerance))
+                val (left, lumps) = kernel(Booleans.subtractSeeingTaken(body, tool, tolerance))
                 val took = left.isEmpty || left.faces.any { face -> face.origins.any(toolFaces::contains) }
-                // Measured on the faces the cut changed alone ([MassProperties.taken]), not on every face of the body.
-                val volume = if (took) MassProperties.taken(body, left, tool.bounds) else 0.0
+                val volume = if (took) volumeOf(lumps, body, left, tool) else 0.0
                 val reason = if (volume > MIN_OVERLAP) TargetReason.OVERLAPS else TargetReason.TOUCHES_ONLY
                 TargetDecision(id, reason, volume) to target.withSolid(left)
             }
@@ -103,6 +102,14 @@ internal class Targeting(
                 TargetDecision(id, reason, volume) to target.withSolid(shared)
             }
         }
+
+    /**
+     * What a cut with [tool] took of [body] to leave [left]: the [lumps] it parted from it, measured alone, as each is no
+     * larger than the tool, however large the faces it was cut from. Where those come to nothing, or a cut worked another
+     * way tells none, the faces it changed are measured before and after ([MassProperties.taken]).
+     */
+    private fun volumeOf(lumps: List<Body>, body: Body, left: Body, tool: Body): Double =
+        lumps.sumOf { MassProperties.of(it).volume }.takeIf { it > MIN_OVERLAP } ?: MassProperties.taken(body, left, tool.bounds)
 
     /** Whether two solids that share no volume share a face: their union is then one shell fewer. */
     private fun sharesFace(body: Body, tool: Body): Boolean =

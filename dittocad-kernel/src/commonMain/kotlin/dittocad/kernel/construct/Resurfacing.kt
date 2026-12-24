@@ -70,6 +70,7 @@ import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.contactWith
 import dittocad.kernel.topology.holds
 import dittocad.kernel.topology.over
+import dittocad.kernel.topology.poledRound
 import kotlin.math.abs
 import kotlin.math.sqrt
 import dittocad.kernel.geometry.CROSSING as FOLLOWED_ALONE
@@ -322,7 +323,7 @@ internal class Resurfacing(
                 facesAt.getValue(vertex).size >= CornerSplits.PEELED && partedAt(vertex) == null ->
                 outcomeOf { meeting(vertex) }.orNull()?.let(::Vertex) ?: Vertex(vertex.position).also { fanned += vertex }
             splitting && facesAt.getValue(vertex).size == CORNER -> try {
-                Vertex(meeting(vertex))
+                Vertex(meeting(vertex).also { at -> if (move.merges) touching.keepsOnCurve(vertex, at, facesAt, ::meeting) })
             } catch (refused: FailureException) {
                 Vertex(vertex.position).also { lost[vertex] = refused }
             }
@@ -516,7 +517,7 @@ internal class Resurfacing(
             GrooveEnds(body, tolerance).joined(move, lost.keys, facesAt::getValue)?.let { return@Change it }
             val (flips, merges) = closedUp()
             if (flips.isEmpty()) {
-                EdgeMerges(body, merges, tolerance).let { it.result() to it.made }
+                EdgeMerges(body, merges, tolerance, ::stays).let { it.result() to it.made }
             } else {
                 flipped(flips)
             }
@@ -1064,7 +1065,8 @@ internal class Resurfacing(
                 else -> miss(curve, byEnds + curve) <= tolerance.linear * ENDS
             }
         }
-        val searching = Searching(region, tolerance, going, followed.on(first, second, listOf(a, b).all(::stays)))
+        val parts = (move as? ShiftMove)?.parts(a, b, edge in anew) == true
+        val searching = Searching(region, tolerance, going, followed.on(first, second, listOf(a, b).all(::stays)), parts)
         val (curves, byEnds) = meetingIn(edge, first to second, Triple(start, end, middle), searching) { reaches(it, emptySet()) }
         val reached = curves.filter { reaches(it, byEnds) }
         if (reached.isEmpty()) unsearched(edge, a to b, start to end)?.let { return it }
@@ -1287,7 +1289,7 @@ internal fun smoothAlong(edge: Edge, a: Face, b: Face, tolerance: Tolerance): Bo
     val sense = if ((a.surface.gradient(middle) dot b.surface.gradient(middle)) < 0.0) 1.0 else -1.0
     val bend = across?.let {
         outcomeOf {
-            abs(bendAtBoundary(a.surface, middle, it, tolerance) + bendAtBoundary(b.surface, middle, it, tolerance) * sense)
+            abs(a.surface.bendAlong(a.justInside(edge, tolerance), it) + b.surface.bendAlong(b.justInside(edge, tolerance), it) * sense)
         }.orNull()
     }
     // A file's B-spline round touches its sides as nearly as the file fits it, not as the tolerance asks.
@@ -1297,19 +1299,6 @@ internal fun smoothAlong(edge: Edge, a: Face, b: Face, tolerance: Tolerance): Bo
     // little apart.
     val parting = apart * maxOf(a.bounds.size.length, b.bounds.size.length)
     return parting <= gap || (bend != null && apart * apart <= 2.0 * bend * gap)
-}
-
-private fun bendAtBoundary(surface: Surface, at: Vec3, across: Vec3, tolerance: Tolerance): Double {
-    val past = if (surface is BSplineSurface) surface.beyond(at) else 0.0
-    val interior = if (past > tolerance.linear) {
-        val step = past + past + tolerance.linear
-        listOf(at + across * step, at - across * step)
-            .minByOrNull { surface.beyond(it) }
-            ?.takeIf { surface.beyond(it) <= tolerance.linear }
-    } else {
-        null
-    }
-    return surface.bendAlong(interior ?: at, across)
 }
 
 private fun curveCrossing(first: Curve, second: Curve, near: Vec3, tolerance: Tolerance): Vec3? {
@@ -1875,12 +1864,16 @@ private class Branches(private val read: () -> List<Curve>, private val kept: (C
 /** How many branches are kept where two surfaces whose faces stay meet ([Followed]). */
 private const val KEPT_MEETINGS = 4
 
-/** A region a meeting is searched for in, to a tolerance, while the search is [going]. */
+/**
+ * A region a meeting is searched for in, to a tolerance, while the search is [going]; [parts] where the two surfaces may
+ * touch at one corner of the edge and cross at the other ([leavingTouch]).
+ */
 private class Searching(
     val region: Aabb,
     val tolerance: Tolerance,
     val going: () -> Boolean,
     val followed: Branches = mutableListOf<Curve>().let { Branches({ it }, it::add) },
+    val parts: Boolean = false,
 )
 
 /**
@@ -1889,11 +1882,30 @@ private class Searching(
  */
 private fun fromTouch(edge: Edge, surfaces: Pair<Surface, Surface>, ends: Pair<Vec3, Vec3>): Curve? {
     val branch = edge.curve as? TouchingBranch ?: return null
-    val (first, second) = surfaces
     val atStart = branch.point(0.0).distanceTo(edge.startVertex.position) <= branch.point(0.0).distanceTo(edge.endVertex.position)
-    val (from, to) = if (atStart) ends else ends.second to ends.first
-    // Only about the two corners: the two may touch again further on, as a round on an end and one on a cone beside
-    // it do two radii up from the face both run on.
+    return if (atStart) branchBetween(surfaces, ends.first, ends.second) else branchBetween(surfaces, ends.second, ends.first)
+}
+
+/**
+ * The branch [surfaces] meet in from the one of [edge]'s corners at [ends] they touch at towards the other, which they
+ * cross at: as a round made smaller beside one that keeps its radius meets it, from where both touch the face they run
+ * along to where the smaller one's other rail crosses the larger. A search of the region ends at the touching point.
+ * Null where the two do not part so [within] the move, where neither or both corners are such points, or where no
+ * branch leaves the point.
+ */
+private fun leavingTouch(edge: Edge, surfaces: Pair<Surface, Surface>, ends: Pair<Vec3, Vec3>, within: Searching): Curve? {
+    if (!within.parts || edge.isClosed) return null
+    val from = touchingAt(surfaces, ends, within).singleOrNull() ?: return null
+    return branchBetween(surfaces, from, ends.toList().first { it !== from })
+}
+
+/**
+ * The branch of [surfaces]' meeting that leaves [from], where they touch, toward [to], traced only about the two points:
+ * the surfaces may touch again further on, as a round on an end and one on a cone beside it do two radii up from the
+ * face both run on. Null where none does.
+ */
+private fun branchBetween(surfaces: Pair<Surface, Surface>, from: Vec3, to: Vec3): Curve? {
+    val (first, second) = surfaces
     val margin = Vec3(1.0, 1.0, 1.0) * (from.distanceTo(to) * SEAM_MARGIN)
     val box = Aabb.of(listOf(from, to)).let { Aabb(it.min - margin, it.max + margin) }
     return outcomeOf { branchToward(Meeting(first, second), Touch(first, second, from), to - from, box) }.orNull()
@@ -1914,7 +1926,8 @@ private fun meetingIn(
 ): Pair<List<Curve>, Set<Curve>> {
     val (start, end, middle) = ends
     val (first, second) = surfaces
-    fromTouch(edge, surfaces, start to end)?.let { return listOf(it) to setOf(it) }
+    (fromTouch(edge, surfaces, start to end) ?: leavingTouch(edge, surfaces, start to end, within)?.takeIf(alone))
+        ?.let { return listOf(it) to setOf(it) }
     // The branch through the middle is followed alone first, kept where it reaches the edge as [alone] asks: a search of
     // the region for every branch was most of each move of a face beside a file's B-spline faces. A branch another edge
     // of the move followed on the same two surfaces is taken where it reaches this one ([Searching.followed]).
@@ -1947,9 +1960,10 @@ private fun endsShort(curve: Curve, edge: Edge, moved: Map<Vertex, Vertex>, reac
 /**
  * [surface], a face's between [loops], run on past its sides where a B-spline's span ends short of them
  * ([ranOnTo]): a round of a file's whose face now reaches on past where the file ended it, where the curves it meets
- * others in were found on its slope carried on.
+ * others in were found on its slope carried on. A sphere is turned so one of its loops runs round its poles ([poledRound]).
  */
 private fun ranOn(surface: Surface, loops: List<Loop>, tolerance: Tolerance): Surface {
+    if (surface is Sphere) return poledRound(surface, loops)
     val spline = surface as? BSplineSurface ?: return surface
     // A face reaches furthest out at its corners, and an edge that bulges past them at its middle.
     val points = loops.flatMap { loop ->

@@ -1,5 +1,6 @@
 package dittocad.kernel.construct
 
+import dittocad.kernel.check.MassProperties
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.geometry.Cylinder
@@ -23,10 +24,12 @@ import kotlin.math.sin
 /**
  * Whether a body made as the draft of [body]'s [faces] is a shape a draft may give, asked of every draft before it is
  * handed on, so a wrong shape is refused and never comes out. Two things are wrong. The body is in more closed skins
- * than it was: a piece cut loose, or a hollow closed in. Or a drafted face that met every face beside it at a real
- * edge ends at a wall on no surface the draft has to give, where it should run on to those faces. The surfaces a draft
+ * than it was: a hollow closed in, or a piece cut loose otherwise than by the drafted face itself. Or a drafted face
+ * that met every face beside it at a real edge ends at a wall on no surface the draft has to give, where it should run
+ * on to those faces. The surfaces a draft
  * gives are the body's own, the drafted faces' at the angle, and a round of a size the body has, laid again beside a
- * drafted face. A drafted face that ran smoothly into one beside it may end at a new step there, so is not asked, and
+ * drafted face, and the cylinder or cone a face beside a drafted one follows where the file writes it as a B-spline. A
+ * drafted face that ran smoothly into one beside it may end at a new step there, so is not asked, and
  * a flat wall along the pull is such a step wherever it stands.
  */
 internal class DraftShapes(
@@ -34,7 +37,7 @@ internal class DraftShapes(
     private val faces: Set<FaceName>,
     private val angle: Double,
     private val neutral: Frame,
-    tolerance: Tolerance,
+    private val tolerance: Tolerance,
 ) {
     // As near as the body's own edges lie to their faces counts as on a surface, and as smooth.
     private val fit = tolerance.over(body)
@@ -56,28 +59,37 @@ internal class DraftShapes(
 
     /** [made], refused where its shape is wrong. */
     fun checked(made: Body): Body {
-        if (made.shells.size > body.shells.size) {
+        if (made.shells.size > body.shells.size && !cutApart(made)) {
             fail(FailureKind.UNSUPPORTED_GEOMETRY, IN_PIECES, faces = faces.toList(), remedy = REMEDY)
         }
-        if (sharp && made.faces.any { !given(it) }) {
+        if (sharp && made.faces.any { !given(it) && !step(it) }) {
             fail(FailureKind.UNSUPPORTED_GEOMETRY, AT_A_WALL, faces = faces.toList(), remedy = REMEDY)
         }
         return made
     }
+
+    /** Whether the draft itself cuts [made] apart: each piece is solid, and ends only at surfaces the draft has to give, at no step. */
+    private fun cutApart(made: Body): Boolean = made.shells.all { MassProperties.of(Body(it)).volume > 0.0 } && made.faces.all(::given)
 
     private fun smooth(face: Face, edge: Edge, users: List<Face>): Boolean = users.any { other ->
         val (a, b) = face.surface.gradient(edge.midpoint).normalized() to other.surface.gradient(edge.midpoint).normalized()
         other !== face && (a cross b).length <= fit.angular
     }
 
-    /** Whether [face] lies on a surface the draft has to give. */
+    /** Whether [face] lies on a surface the draft has to give, a step it leaves apart ([step]). */
     private fun given(face: Face): Boolean {
         // A face the draft left on its own surface is asked nothing more: only what the draft made or moved is looked at.
         if (face.surface in own) return true
         val points = face.interiorPoints().ifEmpty { return true }
         val round = (face.surface as? Cylinder)?.radius ?: (face.surface as? Torus)?.minor
-        if (step(face) || (round != null && radii.any { abs(it - round) <= within })) return true
-        return (own.asSequence() + sloped).any { surface -> points.all { on(surface, it) } }
+        if (round != null && radii.any { abs(it - round) <= within }) return true
+        return (own.asSequence() + sloped).any { surface -> points.all { on(surface, it) } } ||
+            walls.any { surface -> points.all { on(surface, it) } }
+    }
+
+    // The cylinder or cone a B-spline face beside a drafted one follows, which the draft may run that face on as.
+    private val walls: List<Surface> by lazy {
+        wallsBeside(body, faces + body.roundsCarried(faces, neutral.z, tolerance)).values.map { it.first }
     }
 
     // A flat wall that stands along the pull more nearly than the drafted face itself does: the step the draft leaves

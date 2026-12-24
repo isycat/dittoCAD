@@ -239,6 +239,20 @@ fun poledClear(sphere: Sphere, loops: List<Loop>, kept: Boolean = true): Sphere 
     return Sphere(Frame.fromZ(centre, axis, seam), sphere.radius)
 }
 
+/**
+ * [sphere] as it is where one of several [loops] on it runs round its poles; else framed anew ([poledClear]), so one
+ * does: a face bounded by holes alone holds both poles otherwise, and nothing says which side of its loops it lies on.
+ */
+internal fun poledRound(sphere: Sphere, loops: List<Loop>): Sphere {
+    if (loops.size < 2) return sphere
+    val centre = sphere.frame.origin
+    val winds = loops.any { loop ->
+        val run = loop.coedges.flatMap { use -> samples(use).dropLast(1) }.map { (it - centre).normalized() }
+        abs(turnsRound(run, sphere.frame.z)) > 0.5
+    }
+    return if (winds) sphere else poledClear(sphere, loops, kept = false)
+}
+
 /** How many times [run], directions from a sphere's centre closing on the first, turns round [axis], counterclockwise. */
 private fun turnsRound(run: List<Vec3>, axis: Vec3): Double = (run + run.first()).zipWithNext { a, b ->
     val (from, to) = listOf(a, b).map { it - axis * (it dot axis) }

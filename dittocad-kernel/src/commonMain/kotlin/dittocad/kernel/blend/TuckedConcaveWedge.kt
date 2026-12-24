@@ -184,9 +184,9 @@ internal class TuckedConcaveWedge(
             it.name.value.startsWith("$name.first") || it.name.value.startsWith("$name.second")
         }
         if (exposedBack || !withinBox(made)) return false
-        val strict = BodyCheck.findingsSince(made, listOf(body), tolerance).isEmpty()
+        val strict = BodyCheck.wholeSince(made, listOf(body), tolerance)
         val meet = tolerance.meeting(body)
-        val relaxed = !strict && meet.linear > tolerance.linear && BodyCheck.findingsSince(made, listOf(body), meet).isEmpty()
+        val relaxed = !strict && meet.linear > tolerance.linear && BodyCheck.wholeSince(made, listOf(body), meet)
         return (strict || relaxed) && !hasNewCrease(made)
     }
 

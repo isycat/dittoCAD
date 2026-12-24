@@ -20,6 +20,10 @@ object MoveWork {
     var built: Long = 0L
         internal set
 
+    /** How many times the faces round some taken off have been run on to close over them, each way they may close along. */
+    var closings: Long = 0L
+        internal set
+
     /** How many times a body has been made ready for a move whatever its distance: its fillets taken off, or its holes filled. */
     var readied: Long = 0L
         internal set

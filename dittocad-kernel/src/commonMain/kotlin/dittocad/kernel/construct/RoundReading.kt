@@ -102,8 +102,15 @@ internal object RoundReading {
         }
     }
 
-    /** [Rounds.smoothRun]. */
-    fun smoothRun(body: Body, face: FaceName, tolerance: Tolerance): Set<FaceName> {
+    /** [Rounds.endToEndRun]. */
+    fun endToEndRun(body: Body, face: FaceName, tolerance: Tolerance, fitted: Boolean): Set<FaceName> =
+        runOf(body, face, tolerance) { of, a, b, edge ->
+            val rolled = fitted || listOf(a, b).none { of.faceCalled(it.face)?.surface is BSplineSurface }
+            (fitted && runsOn(of, a, b, edge)) || (rolled && abs(a.radius - b.radius) <= tolerance.linear && endToEnd(a, b, edge))
+        }
+
+    /** The fillets of [face]'s chain reached from it across edges where [on] says one carries the next on, [face] among them. */
+    private fun runOf(body: Body, face: FaceName, tolerance: Tolerance, on: (Body, Round, Round, Edge) -> Boolean): Set<FaceName> {
         val at = roundOf(body, face, tolerance) ?: return emptySet()
         val rounds = at.chain.associateWith { if (it == face) at else roundOf(body, it, tolerance) }
         val run = LinkedHashSet(setOf(face))
@@ -113,18 +120,26 @@ internal object RoundReading {
             val own = body.faceCalled(round.face) ?: continue
             own.edges.forEach { edge ->
                 val next = body.facesOn(edge).firstOrNull { it !== own }?.let { rounds[it.name] } ?: return@forEach
-                if (runsOn(body, round, next, edge) && run.add(next.face)) open += next.face
+                if (on(body, round, next, edge) && run.add(next.face)) open += next.face
             }
         }
         return run
     }
 
+    private fun beside(one: Round, other: Round): Boolean = other.face in one.sides.first || other.face in one.sides.second
+
     /** Whether the fillets [a] and [b] of [body] run on into each other across [edge]: smoothly, neither a side of the other. */
     private fun runsOn(body: Body, a: Round, b: Round, edge: Edge): Boolean {
-        val beside = { one: Round, other: Round -> other.face in one.sides.first || other.face in one.sides.second }
         val (one, other) = listOf(a, b).map { body.faceCalled(it.face) ?: return false }
         return !beside(a, b) && !beside(b, a) && one.normalAtMiddleOf(edge).distanceTo(other.normalAtMiddleOf(edge)) <= FITTED
     }
+
+    /**
+     * Whether the fillets [a] and [b] lie as one fillet's pieces end to end across [edge]: an end of both and a rail of
+     * neither, rolled the same way round, neither a side of the other. They may meet smoothly or in a mitre.
+     */
+    private fun endToEnd(a: Round, b: Round, edge: Edge): Boolean =
+        a.arc.convex == b.arc.convex && edge !in a.rails && edge !in b.rails && !beside(a, b) && !beside(b, a)
 
     /** [at] of [body] as a fillet, read from its neighbours alone: kept with the face for a body that holds it so. */
     private fun roundAlone(body: Body, at: Face, tolerance: Tolerance): Round? {
@@ -267,7 +282,7 @@ internal object RoundReading {
             val surface = face.surface.takeIf { it.splineBase != null && read.ends.isNotEmpty() } ?: return null
             val extra = face.edges.filter { edge ->
                 if (edge in read.ends || neighbours[edge].orEmpty().any { (it.strays[edge] ?: 0.0) > LOOSEST_FIT }) return@filter false
-                val mid = surface.point(surface.parameters(edge.midpoint))
+                val mid = surface.point(surface.parameters(face.justInside(edge, tolerance)))
                 val bend = surface.bending(mid)
                 val way = edge.curve.derivative((edge.start + edge.end) / 2.0).normalized()
                 val across = face.normalAt(mid) cross bend.along
@@ -288,54 +303,56 @@ internal object RoundReading {
         /**
          * [face] as a round a ball rolled between two faces leaves, where it ends across at a slant and so on no section
          * of the ball, as a file's round between a flared rim and a wall ends where the rounds of the corners meet it (cut
-         * bench cup): its two rails run along it, the way it bends least, each smoothly into a face beside it, and every
-         * point of it stands off the two by the radius it bends at across its middle as nearly as the file laid it
-         * against them. Its other edges are its ends. Null for any other face.
+         * bench cup), or where a later cut ends it: its two rails run along it, the way it bends least, each smoothly into
+         * a face beside it. Its radius is the one at which the ball touching both faces passes through its middle, not how
+         * sharply its spline bends there, which a file's fit leaves a few hundredths off; and at every point of it that
+         * ball passes as nearly as the file laid the face against those beside it. Its other edges are its ends. Null for
+         * any other face.
          */
         private fun rolledOf(face: Face): Swept? {
             val surface = face.surface
             val edges = face.loops.singleOrNull()?.takeIf { surface.splineBase != null }?.coedges?.map { it.edge } ?: return null
             val onFace = { p: Vec3 -> surface.point(surface.parameters(p)) }
             val middle = onFace(edges.map { it.midpoint }.reduce(Vec3::plus) / edges.size.toDouble())
-            val bend = surface.bending(middle).takeIf { it.runs && it.sharpest != 0.0 }
+            val about = surface.bending(middle).takeIf { it.runs && it.sharpest != 0.0 }?.let { 1.0 / abs(it.sharpest) }
             // Its rails are looked for only where it bends as a round does.
-            val rails = bend?.let { edges }?.mapNotNull { edge ->
-                val beside = neighbours[edge].orEmpty().firstOrNull { it !== face } ?: return@mapNotNull null
-                val way = edge.curve.derivative((edge.start + edge.end) / 2.0).normalized()
-                (edge to beside).takeIf { fitted(face, beside, edge) && abs(way dot surface.bending(onFace(edge.midpoint)).along) >= ALONG }
-            }?.takeIf { it.size == RAILS && it[0].second !== it[1].second }
-            val radius = bend?.let { 1.0 / abs(it.sharpest) }
-            val ends = rails?.let { edges - it.map { rail -> rail.first }.toSet() }.orEmpty()
-            if (rails == null || radius == null || ends.any { bendsLess(surface, onFace(it.midpoint), radius) }) return null
+            val rails = about?.let { railsOf(face, edges, onFace) }
+            if (about == null || rails == null) return null
             val (a, b) = rails.map { it.second.surface }
-            val within = maxOf(tolerance.linear, rails.maxOf { looseness(it.first) })
-            // Its middle is asked first, and each other point found on it only once those before it roll: most faces
-            // asked are no round, and one point tells.
-            val points = listOf(lazyOf(middle)) + edges.flatMap { edge ->
+            // A round on an outside edge has its middle line inside, against its normal.
+            val convex = abs(abs(a.signedDistance(middle - face.normalAt(middle) * about)) - about) <
+                abs(abs(a.signedDistance(middle + face.normalAt(middle) * about)) - about)
+            val inward = { p: Vec3 -> if (convex) -face.normalAt(p) else face.normalAt(p) }
+            val ball = BallBetween(a, b, tolerance.linear)
+            val within = maxOf(tolerance.linear, edges.maxOf(::looseness))
+            // Each point is found on it, with its normal, only once those before it roll: most faces asked are no round,
+            // and a few points tell. Each radius is asked once.
+            val along = edges.flatMap { edge ->
                 (0..ROLL_SAMPLES).map { lazy { onFace(edge.curve.point(edge.start + (edge.end - edge.start) * it / ROLL_SAMPLES)) } }
             }
-            // A round on an outside edge has its middle line inside, against its normal.
-            val convex = abs(abs(a.signedDistance(middle - face.normalAt(middle) * radius)) - radius) <
-                abs(abs(a.signedDistance(middle + face.normalAt(middle) * radius)) - radius)
-            // Each point's normal is found once, whatever radius it is asked to roll at; each radius is asked once.
-            val normals = points.map { p -> lazy { face.normalAt(p.value) } }
+            val points = (listOf(lazyOf(middle)) + along).map { p -> lazy { p.value to inward(p.value) } }
             val rolls = RollsAt { r ->
-                points.indices.all { i ->
-                    val centre = points[i].value - normals[i].value * (if (convex) r else -r)
-                    abs(abs(a.signedDistance(centre)) - r) <= within && abs(abs(b.signedDistance(centre)) - r) <= within
-                }
+                points.all { (it.value.let { (p, way) -> ball.off(p, way, r) } ?: Double.POSITIVE_INFINITY) <= within }
             }
             val sweep = acos((face.normalAtMiddleOf(rails[0].first) dot face.normalAtMiddleOf(rails[1].first)).coerceIn(-1.0, 1.0))
-            return Swept(radius, ends.toSet(), sweep, convex, rolls).takeIf { rolls(radius) }
+            val ends = edges.toSet() - rails.map { it.first }.toSet()
+            val radius = ball.radiusThrough(middle, inward(middle), about)
+            return radius?.let { Swept(it, ends, sweep, convex, rolls) }?.takeIf { rolls(it.radius) }
         }
 
         /**
-         * Whether [surface] bends less sharply at [p] than a round of [radius] anywhere does, as a file reads radii
-         * ([GREAT]): a ball's round bends across at its radius everywhere. Told on the face's own surface, before the faces
-         * beside it are searched.
+         * The two of [edges] that run along [face], the way it bends least, each smoothly into another face, with that
+         * face; null where there are not two. [onFace] gives the point of the face nearest another.
          */
-        private fun bendsLess(surface: Surface, p: Vec3, radius: Double): Boolean =
-            abs(surface.bending(p).sharpest) * radius * (1.0 + GREAT) < 1.0
+        private fun railsOf(face: Face, edges: List<Edge>, onFace: (Vec3) -> Vec3): List<Pair<Edge, Face>>? {
+            val rails = edges.mapNotNull { edge ->
+                val beside = neighbours[edge].orEmpty().firstOrNull { it !== face } ?: return@mapNotNull null
+                val way = edge.curve.derivative((edge.start + edge.end) / 2.0).normalized()
+                val least = face.surface.bending(onFace(edge.midpoint)).along
+                (edge to beside).takeIf { fitted(face, beside, edge) && abs(way dot least) >= ALONG }
+            }
+            return rails.takeIf { it.size == RAILS && it[0].second !== it[1].second }
+        }
 
         /**
          * How far off its circle a spline [edge] may lie and still be read as its arc: as far as the file left it off the

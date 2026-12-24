@@ -11,6 +11,7 @@ import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Ruled
@@ -31,6 +32,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.edgesMeeting
 import dittocad.kernel.topology.facesMeeting
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
@@ -583,6 +585,44 @@ internal class FaceSlabs(private val thickness: Double, private val tolerance: T
                 Solids.revolve(profile, frame!!, Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0)), angle, name, tolerance).orFail()
             }
         }
+    }
+
+    fun joins(local: List<Face>, open: Set<FaceName>, hollow: Body, body: Body): List<Body>? {
+        val curved = SplineCorners(thickness, tolerance, body::facesOn).joins(local, open, hollow, this) ?: return null
+        val flat = PlaneCorners(thickness, tolerance, body).joins(local, open, this) { edge ->
+            hollow.edgesMeeting(edge.bounds, tolerance.linear).filter { rim -> hollow.facesOn(rim).all { it.surface is Plane } }
+        } ?: return null
+        return curved + flat
+    }
+
+    fun splineJoin(edge: Edge, a: Face, b: Face): Body? =
+        CornerFills(thickness, tolerance).sweptFill(edge, inward(a, edge), inward(b, edge), "join.${a.name.value}.${b.name.value}")
+
+    fun stepEdges(wall: Face, incident: (Vertex) -> List<Edge>): List<Edge> {
+        if (!wall.forward || wall.surface !is Cylinder) return emptyList()
+        val ends = wall.edges.filter { !it.isClosed && it.curve is Ellipse }.flatMap { listOf(it.startVertex, it.endVertex) }
+        return ends.groupingBy { it }.eachCount().mapNotNull { (vertex, count) ->
+            val corner = if (count == 2) incident(vertex) else emptyList()
+            if (corner.size == count + 1) corner.singleOrNull { it.curve is Line } else null
+        }
+    }
+
+    fun stepJoin(edge: Edge, uses: List<Pair<Face, Coedge>>, open: Set<FaceName>): Body? =
+        stepSides(edge, uses, open)?.let { stepWall(edge, it) }
+
+    fun stepSides(edge: Edge, uses: List<Pair<Face, Coedge>>, open: Set<FaceName>): Pair<Face, Face>? {
+        val line = edge.curve as? Line ?: return null
+        if (uses.size != 2 || uses.any { it.first.surface !is Plane || it.first.name in open }) return null
+        val (a, use) = uses.first()
+        val b = uses.last().first
+        val along = if (use.forward) -line.direction else line.direction
+        val at = edge.midpoint
+        return (a to b).takeIf { insideCorner(a.normalAt(at), b.normalAt(at), along) }
+    }
+
+    fun stepWall(edge: Edge, sides: Pair<Face, Face>): Body? {
+        val (a, b) = sides
+        return sectionFill(edge, a, b, "join.${a.name.value}.${b.name.value}")
     }
 
     fun cylinderJoins(wall: Face, across: (Edge) -> Face?): List<Body> {

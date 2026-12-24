@@ -85,19 +85,15 @@ internal object ResizedInPlace {
         val corners = selection.corners.associateBy { it.round.face }
         val read = reading(body, tolerance, selection.crossed)
         val roundOf = { face: Face -> corners[face.name]?.round ?: read(face) }
-        val crosses = { round: Round -> selection.crossed && CrossedRounds.crosses(body.roundFace(round.face), body, roundOf, worked) }
+        // A round that ends at a parted ball ends where that ball rolls on, whatever else rounds the walls it lies along.
+        val crosses = { round: Round ->
+            val face = body.roundFace(round.face)
+            selection.crossed && beside(face).none { it.name in corners } && CrossedRounds.crosses(face, body, roundOf, worked)
+        }
         val remade = remadeWith(body, asked + corners.values.map { it.round }, beside, roundOf, crosses)
         // A ball the resized fillets alone meet at, at their radius, is resized with them, named or not.
         val atCorners = atCornerBalls(asked, faces, body, facesOf, worked).filter { roundOf(it) == null }
-        val around by lazy { facesAtVertices(body) }
-        val patchAnew = { patch: Face ->
-            BlendPatchAnew(
-                patch,
-                patch.edges.map { edge -> edge to facesOf.getValue(edge).first { it !== patch } },
-                around::getValue,
-                worked,
-            )
-        }
+        val patchAnew = patchesAnew(body, facesOf, worked)
         val remadeNames = remade.mapTo(LinkedHashSet()) { it.face }
         val remadeFaces = remade.map { body.roundFace(it.face) }
         val secondary = (remade - asked.toSet()).map { body.roundFace(it.face) }
@@ -108,10 +104,11 @@ internal object ResizedInPlace {
         }
         val supports = asked.flatMapTo(LinkedHashSet()) { it.sides.first + it.sides.second } - remadeNames
         val closed = supports.mapNotNull { SeamedRound.of(body.roundFace(it), remadeNames, besideEdges, worked) }.associateBy { it.face }
-        val others = adjacentSplineRounds(remadeFaces, remadeNames, besideEdges, tolerance, worked)
+        val requested = asked.associateBy { it.face }
+        val kept = roundsBeside(remadeFaces, besideEdges, tolerance, worked, partingFrom(requested, roundOf, worked))
+        val others = adjacentRounds(kept, remadeNames, besideEdges, worked, roundOf)
         val upgraded = closed.values + others.filterNot { it.face in closed }
         val support = { name: FaceName -> closed[name]?.support ?: body.roundFace(name) }
-        val requested = asked.associateBy { it.face }
         val pinned = asked.mapNotNull { PinnedResize.of(body, it, requested, radius, worked) }.associateBy { it.face }
         val anew = upgraded + ordered(remade, asked).map { round ->
             val face = body.roundFace(round.face)
@@ -135,6 +132,15 @@ internal object ResizedInPlace {
             .flatMapTo(LinkedHashSet()) { beside(it).map { face -> face.name } }
         checkPlanarHoles(result, body, neighbours, worked)
         return result
+    }
+
+    /** How a corner patch is made anew between the faces beside it. */
+    private fun patchesAnew(body: Body, facesOf: Map<Edge, List<Face>>, worked: Tolerance): (Face) -> BlendPatchAnew {
+        val around by lazy { facesAtVertices(body) }
+        return { patch ->
+            val beside = patch.edges.map { edge -> edge to facesOf.getValue(edge).first { it !== patch } }
+            BlendPatchAnew(patch, beside, around::getValue, worked)
+        }
     }
 
     /**
@@ -277,37 +283,61 @@ internal object ResizedInPlace {
 }
 
 /**
- * Staying file B-spline rounds that meet a round in [remadeFaces] smoothly across a loose circular section edge:
- * remaking them at their own radius replaces the file's B-spline approximation with the exact rolled pipe so the
- * moved section circle and corners meet to model tolerance instead of the file's cross-sectional sag.
+ * Whether a face across an end edge of a round among [asked] is a piece of the run that round is a piece of, which keeps
+ * the radius the run had: the two part at their joint.
  */
-private fun adjacentSplineRounds(
+private fun partingFrom(asked: Map<FaceName, Round>, roundOf: (Face) -> Round?, worked: Tolerance): (Edge, Face, Face) -> Boolean =
+    { edge, round, other ->
+        val had = asked[round.name]?.radius
+        had != null && !lengthwise(edge, round, other, worked) && roundOf(other)?.let { abs(it.radius - had) <= worked.linear } == true
+    }
+
+/**
+ * The rounds beside [remadeFaces], the ones made anew, that keep their radius and are made anew all the same, each running
+ * smoothly into the one beside it at both ends of their edge: one the resized one parts from ([parted]), and a file's
+ * B-spline that lies loosely on the edge, for its corners to meet where the round it stands for does, not where it sags.
+ */
+private fun roundsBeside(
     remadeFaces: List<Face>,
-    remadeNames: Set<FaceName>,
     besideEdges: (Face) -> List<Pair<Edge, Face>>,
     tolerance: Tolerance,
     worked: Tolerance,
-): List<RoundAnew> {
-    val candidates = remadeFaces.flatMap { roundFace ->
-        besideEdges(roundFace).mapNotNull { (edge, other) ->
-            other.takeIf {
-                it.name !in remadeNames &&
-                    it.surface is BSplineSurface &&
-                    edge.curve is Circle &&
-                    (it.strays[edge] ?: 0.0) > tolerance.linear &&
-                    listOf(edge.startVertex.position, edge.endVertex.position).all { p ->
-                        roundFace.normalAt(p).distanceTo(it.normalAt(p)) <= worked.linear.coerceAtLeast(ShiftMove.SMOOTH)
-                    }
-            }
+    parted: (Edge, Face, Face) -> Boolean,
+): List<Face> {
+    val names = remadeFaces.mapTo(LinkedHashSet()) { it.name }
+    val loose = { edge: Edge, face: Face ->
+        face.surface is BSplineSurface && edge.curve is Circle && (face.strays[edge] ?: 0.0) > tolerance.linear
+    }
+    val smooth = { edge: Edge, one: Face, other: Face ->
+        listOf(edge.startVertex.position, edge.endVertex.position).all { p ->
+            one.normalAt(p).distanceTo(other.normalAt(p)) <= worked.linear.coerceAtLeast(ShiftMove.SMOOTH)
         }
+    }
+    return remadeFaces.flatMap { round ->
+        besideEdges(round).filter { (edge, other) ->
+            other.name !in names && smooth(edge, round, other) && (loose(edge, other) || parted(edge, round, other))
+        }.map { it.second }
     }.distinct()
-    return candidates.mapNotNull { spline ->
-        val beside = besideEdges(spline).mapNotNull { (edge, other) ->
-            other.takeIf { it.name !in remadeNames && lengthwise(edge, spline, it, worked) }
-        }.distinct()
-        val sides = bySurface(beside, worked)
-        if (sides.size != 2) return@mapNotNull null
-        (outcomeOf { RolledRound(spline, sides[0] to sides[1], worked) } as? Outcome.Done)?.value
+}
+
+/**
+ * [kept], rounds beside those made anew, [remadeNames], each rolled anew at its own radius between its two sides: those it
+ * reads as a round between, or, where it reads as none, the faces it runs smoothly into along its length. One without two
+ * sides, or that no ball rolls along, is left as it lies.
+ */
+private fun adjacentRounds(
+    kept: List<Face>,
+    remadeNames: Set<FaceName>,
+    besideEdges: (Face) -> List<Pair<Edge, Face>>,
+    worked: Tolerance,
+    roundOf: (Face) -> Round?,
+): List<RoundAnew> = kept.mapNotNull { round ->
+    val read = roundOf(round)?.let { it.sides.first + it.sides.second }
+    val beside = besideEdges(round).filter { (edge, other) ->
+        other.name !in remadeNames && (read?.contains(other.name) ?: lengthwise(edge, round, other, worked))
+    }.map { it.second }.distinct()
+    bySurface(beside, worked).takeIf { it.size == 2 }?.let { (one, other) ->
+        outcomeOf { RolledRound(round, one to other, worked) }.orNull()
     }
 }
 

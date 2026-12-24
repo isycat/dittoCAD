@@ -419,7 +419,7 @@ internal class CurvedRoot(
             return cut.orNull()?.takeIf {
                 it.facesAnswering(FaceName(label)).size == 1 && it.facesAnswering(FaceName("$label.front")).isEmpty() &&
                     covered(tool, it, label) &&
-                    BodyCheck.findingsSince(it, listOf(body), checkTolerance).isEmpty()
+                    BodyCheck.wholeSince(it, listOf(body), checkTolerance)
             }
         }
 

@@ -812,6 +812,9 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         /** For each fillet row, the others it may be made together with where they meet. */
         val meeting: MeetingRows by lazy { MeetingRows(part) }
 
+        /** The part's blend rows, each at its size, for each to find those it shares a file's blend with. */
+        val blendRows: SizedRows by lazy { SizedRows(part.blendRows { measuredLength(it, "size", parameters) }) }
+
         /** What decides the rows each fillet row meets ([PartEvaluator.joinedOf]), by row, once worked out for this evaluation. */
         var joined: Map<FeatureId, String>? = null
 
@@ -1771,7 +1774,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             // Only the volumes it names an edge of, or holds a blend of, are read: an edit of any other leaves it as it was.
             // A full round the row asks at the file's own size follows its walls where an edit moved them.
             val files = { run.part.fileSolidsNamedBy(definition) { stepFiles.solidsOf(it) } }
-            val heldIn = HeldBlends(definition, tolerance, run.part.blendRows { length(it, word) }, files)
+            val heldIn = HeldBlends(definition, tolerance, run.blendRows, files)
             val standing = bodies.havingVolumes("edges or held blends of $definition") { id, volume ->
                 blendedEdges(definition, id, volume.solid).isNotEmpty() || heldIn.of(volume.solid).isNotEmpty() ||
                     volume.closed?.appliesTo(volume.solid, id, definition) == true

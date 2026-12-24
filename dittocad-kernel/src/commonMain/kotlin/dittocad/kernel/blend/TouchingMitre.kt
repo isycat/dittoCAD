@@ -22,9 +22,11 @@ import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.locate
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -117,6 +119,10 @@ internal class TouchingMitre(
             )
         }
         val start = Vertex(tubes?.start ?: crossing(a.contactOn(s), b.contactOn(s)))
+        // Past the far edge of the face they share, the two would meet off the body, and be cut off by what lies there.
+        if (s.locate(start.position, tolerance) == Containment.OUTSIDE) {
+            fail(FailureKind.UNSUPPORTED_GEOMETRY, NOT_REACHING, listOf(start.position), names)
+        }
         val onX = crossingNear(a.contactOn(x), g.curve, vertex.position, onG)
         val onY = crossingNear(b.contactOn(y), g.curve, vertex.position, onG)
         val (reachX, reachY) = alongG(onX) to alongG(onY)
@@ -225,7 +231,7 @@ internal fun touchingSeam(first: Surface, second: Surface, start: Vec3, to: Vec3
     val meeting = Meeting(first, second)
     val touch = Touch(first, second, start)
     return try {
-        branchToward(meeting, touch, to - start, Aabb(low, high))
+        branchToward(meeting, touch, to - start, Aabb(low, high), to)
     } catch (_: IllegalArgumentException) {
         null
     }

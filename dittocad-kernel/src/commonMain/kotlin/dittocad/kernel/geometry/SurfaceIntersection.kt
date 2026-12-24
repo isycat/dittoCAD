@@ -101,7 +101,20 @@ private fun wholeAsk(asked: Meet): Meet? {
 
 private fun cachedMeeting(asked: Meet, whole: Meet?, unrestricted: Boolean): SurfaceIntersection? {
     val memory = meetings.get()
-    return memory[asked] ?: whole?.let(memory::get) ?: if (unrestricted && cachesCoveringRegion(asked)) coveringMeeting(asked) else null
+    return memory[asked] ?: whole?.let(memory::get)
+        ?: (if (unrestricted && cachesCoveringRegion(asked)) coveringMeeting(asked) else null)
+        ?: if (unrestricted) turnedMeeting(asked) else null
+}
+
+/**
+ * What was found of the same two faces asked the other way round: they meet in the same curves whichever is named first.
+ * Filling along an edge adds a piece to a solid and then takes the solid from the piece, and each asked anew. A search
+ * that failed is not taken for the other way's: which face is halved differs, and the other may be found.
+ */
+private fun turnedMeeting(asked: Meet): SurfaceIntersection? {
+    val turned = (asked.within as? FacePair)?.let { asked.copy(a = asked.b, b = asked.a, within = it.turned()) } ?: return null
+    val memory = meetings.get()
+    return (memory[turned] ?: wholeAsk(turned)?.let(memory::get))?.takeUnless { it is SurfaceIntersection.Unsupported }
 }
 
 private fun storeMeeting(asked: Meet, whole: Meet?, restricted: Boolean, result: SurfaceIntersection) {
@@ -158,7 +171,9 @@ internal fun SurfaceIntersection.onto(a: Surface, b: Surface, asA: Surface, asB:
 
 /** What this thread kept of [intersect] asked so ([remember]), if it kept it: the answer asked here would give. */
 internal fun remembered(asked: Meet): SurfaceIntersection? = meetings.get().let { memory ->
-    memory[asked] ?: wholeAsk(asked)?.let(memory::get) ?: if (cachesCoveringRegion(asked)) coveringMeeting(asked) else null
+    memory[asked] ?: wholeAsk(asked)?.let(memory::get)
+        ?: (if (cachesCoveringRegion(asked)) coveringMeeting(asked) else null)
+        ?: turnedMeeting(asked)
 }
 
 /** Keeps [meeting] as this thread's answer to [intersect] asked so, where it was worked out on another thread's copies of [a] and [b]. */
@@ -206,11 +221,17 @@ internal data class Meet(
     val followedPast: Double = 0.0,
 )
 
+/** The two faces, as values, a [Meet] is asked on: that on its first surface, and that on its second. */
+internal data class FacePair(val first: Any, val second: Any) {
+    fun turned() = FacePair(second, first)
+}
+
 /**
  * Where the curves of a meeting are wanted: on two faces, [key] as values, and nowhere a cell that [holdsNone] says
  * holds no point of the face on the surface it is seen from, which a trace's search of the region then leaves out.
  * Where [follow] is given, the curves are followed from the faces' stops instead of searched for ([followedBranches]);
- * where [through] is, the one curve wanted runs through each of its points and is followed from them ([meetingThrough]);
+ * where [through] is, the one curve wanted runs through each of its points and is followed from them ([meetingThrough]),
+ * and where it cannot be, what [missed] gives, told whether the curve was lost on the way, or its failure, stands instead;
  * where [from] is, the one curve wanted is the branch through its seed, followed to its ends ([branchFrom]), and none
  * where it is not followed there wholly.
  */
@@ -220,6 +241,7 @@ internal class Wanted(
     val follow: Follow? = null,
     val through: List<Vec3>? = null,
     val from: Seed? = null,
+    val missed: (lost: Boolean) -> SurfaceIntersection.Curves? = { null },
 )
 
 /** A point of the one curve wanted, [at] on the sheets it stands on, the points the curve is known to end at, [ends], and how far [past] a border it is followed. */
@@ -611,11 +633,15 @@ private fun tracedInRegion(
 
 /**
  * The curves [wanted] has followed with no search of [region]: from the faces' stops, through its points, or from its
- * seed. Null where it asks none of these, or where its points or stops cannot be followed through.
+ * seed. Null where it asks none of these, or where its points or stops cannot be followed through and nothing is taken
+ * instead.
  */
 private fun followedAsWanted(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb, wanted: Wanted): SurfaceIntersection.Curves? =
     wanted.follow?.let { followedBranches(a, b, region, it) }
-        ?: wanted.through?.let { branchThrough(a, b, tolerance, region, it) }
+        ?: wanted.through?.let { points ->
+            var lost = false
+            branchThrough(a, b, tolerance, region, points) { lost = true } ?: wanted.missed(lost)
+        }
         ?: wanted.from?.let { SurfaceIntersection.Curves(listOfNotNull(branchFrom(a, b, it, region))) }
 
 /**

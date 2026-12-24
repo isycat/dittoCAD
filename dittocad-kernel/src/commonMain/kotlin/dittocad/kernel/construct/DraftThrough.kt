@@ -61,7 +61,7 @@ internal class DraftThrough(private val body: Body, private val face: Face, priv
         if (!cuts && !holdsFace(flat, !targetForward)) return null
         val limits = face.edges.map { edge -> limitAt(edge, cuts) ?: return null }.filterIsInstance<Limit.At>()
         val all = listOf(Limit.At(flat, targetForward == cuts)) + limits
-        return (if (cuts) cutWithin(all) else filledWithin(all))?.takeIf { BodyCheck.findingsSince(it, listOf(body), tolerance).isEmpty() }
+        return (if (cuts) cutWithin(all) else filledWithin(all))?.takeIf { BodyCheck.wholeSince(it, listOf(body), tolerance) }
     }
 
     /**
@@ -97,7 +97,7 @@ internal class DraftThrough(private val body: Body, private val face: Face, priv
         val cut =
             cutWithin(listOf(Limit.At(cone, targetForward)) + limits) { lumps -> lumps.all { besideFace(it, cone.frame) } } ?: return null
         val other = abs(MassProperties.of(made).volume - MassProperties.of(cut).volume)
-        return cut.takeIf { other > tolerance.linear * margin * margin && BodyCheck.findingsSince(it, listOf(body), tolerance).isEmpty() }
+        return cut.takeIf { other > tolerance.linear * margin * margin && BodyCheck.wholeSince(it, listOf(body), tolerance) }
     }
 
     /** Whether [lump] keeps to the part of the turn about [axis] the face spans: a cut that runs on round it is no cut of this face. */
@@ -129,18 +129,40 @@ internal class DraftThrough(private val body: Body, private val face: Face, priv
         val normal = beside.normalAt(edge.midpoint)
         val rises = ((within - edge.midpoint) dot normal) > tolerance.linear
         return when {
-            normal.distanceTo(face.normalAt(edge.midpoint)) <= SMOOTH_NORMALS -> wallOver(edge)?.let { Limit.At(it, true) }
+            runsOver(edge, beside) -> wallOver(edge)?.let { Limit.At(it, true) }
             rises != cuts -> Limit.None
             else -> Limit.At(beside.surface, beside.forward == cuts).takeIf { holdsFace(it.surface, it.forward) }
         }
     }
 
+    /**
+     * Whether the face runs smoothly over [edge] into [beside]. A round ends in a corner the file writes as a B-spline,
+     * smooth no nearer than it is fitted; a flat face's plane runs on past such a corner as past any edge.
+     */
+    private fun runsOver(edge: Edge, beside: Face): Boolean {
+        val (own, other) = face.normalAt(edge.midpoint) to beside.normalAt(edge.midpoint)
+        return other.distanceTo(own) <= SMOOTH_NORMALS ||
+            (face.surface !is Plane && (own dot other) > 0.0 && smoothAlong(edge, face, beside, tolerance))
+    }
+
     /** [body] less what of it, about the face, lies within every one of [limits]; null where nothing does, or its lumps are not [wanted]. */
     private fun cutWithin(limits: List<Limit.At>, wanted: (List<Body>) -> Boolean = { true }): Body? {
-        val taken = limits.fold(body as Body?) { left, limit -> left?.within(limit) } ?: return null
-        return lumpsOf(taken)?.takeIf(wanted)?.fold(body as Body?) { left, lump ->
+        val taken = roomWithin(limits)?.let { Booleans.intersect(body, it, tolerance).orNull() }?.takeIf { it.faces.isNotEmpty() }
+        return lumpsOf(taken ?: return null)?.takeIf(wanted)?.fold(body as Body?) { left, lump ->
             left?.let { Booleans.subtract(it, lump, tolerance).orNull() }
         }
+    }
+
+    /**
+     * The room every one of [limits] leaves about the body. Closed off before it meets the body, so no limit is held
+     * against what the body has elsewhere, past the others.
+     */
+    private fun roomWithin(limits: List<Limit.At>): Body? =
+        limits.fold(boxOf(grown(body.bounds, margin))) { left, limit -> left?.within(limit) }
+
+    private fun boxOf(about: Aabb): Body? {
+        val size = about.size
+        return Solids.extrude(Profile.rectangle(size.x, size.y), Frame(about.min, Vec3.X, Vec3.Y), size.z, name, tolerance).orNull()
     }
 
     /** [body] with what lies open before the face, within every one of [limits], added to it; null where nothing does. */

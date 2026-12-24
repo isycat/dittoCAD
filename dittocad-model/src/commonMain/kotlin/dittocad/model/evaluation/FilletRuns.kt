@@ -1,7 +1,7 @@
 package dittocad.model.evaluation
 
 import dittocad.kernel.construct.Rounds
-import dittocad.kernel.construct.smoothRun
+import dittocad.kernel.construct.endToEndRun
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
@@ -15,7 +15,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 
 /**
- * The smooth run of one fillet of a file's solid ([Rounds.smoothRun]) that Fillet element [holder] holds among others: the
+ * The run of one fillet of a file's solid, end to end ([Rounds.endToEndRun]), that Fillet element [holder] holds among others: the
  * [edges] it rounds, and the edges [left] to [holder], which names [whole], without it. Given a size of its own, the run
  * is a Fillet element as [holder] is (Model: closed kinds), and [holder] keeps the rest ([withRunSized]).
  */
@@ -32,7 +32,7 @@ class FilletRuns internal constructor(
     private val held: (FileSolid) -> List<HeldBlend>,
 ) {
     /**
-     * The smooth run of the fillet [face], or the runs that meet at it where it is a ball between fillets; null where
+     * The run of the fillet [face], or the runs that meet at it where it is a ball between fillets; null where
      * that is all [holder], whose definition this row is, holds, or it holds no such fillet: then its own size is the fillet's.
      */
     internal fun of(holder: FeatureId, face: Face): FilletRun? {
@@ -63,7 +63,7 @@ class FilletRuns internal constructor(
         val own = fillets.mapTo(LinkedHashSet()) { it.face }
         val beside by lazy { body.faceCalled(face)?.let(body::facesBeside).orEmpty().map { it.name } }
         val from = if (face in own) listOf(face) else beside.filter { it in own }
-        return from.flatMapTo(LinkedHashSet()) { Rounds.smoothRun(body, it, tolerance) }
+        return from.flatMapTo(LinkedHashSet()) { Rounds.endToEndRun(body, it, tolerance, fitted = true) }
     }
 }
 
@@ -106,5 +106,5 @@ private fun FileSolid.edgesOf(piece: BlendPiece, fillets: List<BlendPiece>): Lis
     EdgeReference(FaceReference(scope + a.value), FaceReference(scope + b.value), if (shared) piece.pointOn(solid.body) else null)
 }
 
-private fun EdgeReference.unscopedBy(scope: String): EdgeReference =
+internal fun EdgeReference.unscopedBy(scope: String): EdgeReference =
     copy(first = FaceReference(first.value.removePrefix(scope)), second = FaceReference(second.value.removePrefix(scope)))

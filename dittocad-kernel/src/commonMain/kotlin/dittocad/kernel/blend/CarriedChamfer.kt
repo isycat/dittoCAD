@@ -9,6 +9,7 @@ import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
@@ -31,19 +32,20 @@ import kotlin.math.min
  * cylinders, and cones, both closed and partial arcs), and general smooth curves.
  */
 internal object CarriedChamfer {
-    fun of(body: Body, edges: List<Edge>, section: Section.Flat, name: String, asked: Tolerance): Body? {
+    /** The chamfer of [edges]; [flatly], a curved one may be cut by one flat bevel where none that follows it comes of it. */
+    fun of(body: Body, edges: List<Edge>, section: Section.Flat, name: String, asked: Tolerance, flatly: Boolean = true): Body? {
         if (edges.isEmpty()) return null
         val fit = asked.over(body)
         val ends = edges.filterNot(Edge::isClosed).flatMap { listOf(it.startVertex, it.endVertex) }
         val joints = ends.filterTo(LinkedHashSet()) { vertex -> ends.count { it === vertex } > 1 }
-        val ask = ChamferAsk(body, edges, joints, section, name, fit)
+        val ask = ChamferAsk(body, edges, joints, section, name, fit, flatly)
         return outcomeOf {
             var current = body
             for (edge in edges) {
                 val faces = body.facesOn(edge).takeIf { it.size == 2 } ?: return@outcomeOf null
                 current = CarriedChamferContext(ask, edge, faces).applyTo(current) ?: return@outcomeOf null
             }
-            current.takeIf { made -> made.faces.none(ask::isWall) && BodyCheck.findingsSince(made, listOf(body), fit).isEmpty() }
+            current.takeIf { made -> made.faces.none(ask::isWall) && BodyCheck.wholeSince(made, listOf(body), fit) }
         }.orNull()
     }
 
@@ -61,6 +63,45 @@ internal object CarriedChamfer {
             CarriedChamferContext(ask, edge, faces).takeIf { it.convex }?.let { ChamferCurveSweep(it).runOutAtBothEnds(body) }
         }.orNull()?.takeIf { made -> made.faces.none(ask::isWall) }
     }
+
+    /** The chamfer of an inside [edge] that narrows to a point past both its ends, between the rounds there ([NarrowedEnds]); null for any other edge. */
+    fun narrowing(body: Body, edge: Edge, section: Section.Flat, name: String, asked: Tolerance): Body? {
+        val faces = body.facesOn(edge).takeIf { it.size == 2 } ?: return null
+        val fit = asked.over(body)
+        val ask = ChamferAsk(body, listOf(edge), emptySet(), section, name, fit)
+        val ctx = CarriedChamferContext(ask, edge, faces).takeIf(NarrowedEnds::suits) ?: return null
+        return outcomeOf { NarrowedEnds(ctx, ChamferCurveSweep(ctx)).applyTo(body) }.orNull()
+            ?.takeIf { made -> made.faces.none(ask::isWall) && BodyCheck.findingsSince(made, listOf(body), fit).isEmpty() }
+    }
+
+    /** The chamfer of [edges], a smooth run, that ends flush in a flat face its faces run on into ([FlushEnd]); null for any others. */
+    fun flush(body: Body, edges: List<Edge>, section: Section.Flat, name: String, asked: Tolerance): Body? {
+        val run = edges.takeIf { all -> all.none { it.isClosed || body.facesOn(it).size != 2 } }?.let(::inOrder) ?: return null
+        val joints = run.zipWithNext { a, b -> listOf(b.startVertex, b.endVertex).first { it === a.startVertex || it === a.endVertex } }
+        return outcomeOf { FlushEnd(body, ChamferAsk(body, run, joints.toSet(), section, name, asked.over(body))).made(run) }.orNull()
+    }
+
+    /** [edges] one after another from an end of the one run they make; null where they make none. */
+    private fun inOrder(edges: List<Edge>): List<Edge>? {
+        val ends = edges.flatMap { listOf(it.startVertex, it.endVertex) }
+        var at = ends.firstOrNull { vertex -> ends.count { it === vertex } == 1 } ?: return null
+        val left = edges.toMutableList()
+        return edges.map {
+            val next = left.singleOrNull { it.startVertex === at || it.endVertex === at } ?: return null
+            left -= next
+            at = if (next.startVertex === at) next.endVertex else next.startVertex
+            next
+        }
+    }
+
+    /** The chamfer of [edge] where it goes on past a kink at an end of it to a wall ([KinkedEnds]); null for any other edge, and for one [RuledStop] ends there exactly. */
+    fun pastKinks(body: Body, edge: Edge, section: Section.Flat, name: String, asked: Tolerance): Body? {
+        val faces = body.facesOn(edge).takeIf { it.size == 2 } ?: return null
+        val ask = ChamferAsk(body, listOf(edge), emptySet(), section, name, asked.over(body))
+        val ctx = CarriedChamferContext(ask, edge, faces)
+        val exact = { RuledStop(body, edge, asked).cut(body.usesOf.getValue(edge), section.distance, name) != null }
+        return outcomeOf { if (ctx.kinkedEnds.isEmpty || exact()) null else ChamferCurveSweep(ctx).pastKinks(body) }.orNull()
+    }
 }
 
 internal class ChamferAsk(
@@ -70,6 +111,7 @@ internal class ChamferAsk(
     val section: Section.Flat,
     val name: String,
     val fit: Tolerance,
+    val flatly: Boolean = true,
 ) {
     /**
      * Whether [face], of what is made, is a wall of a wedge left standing: any face of one but its bevel, which every wedge
@@ -90,14 +132,11 @@ internal class ChamferAsk(
      */
     val splits: Map<Vertex, Vec3> by lazy {
         edges.filterNot(Edge::isClosed).flatMap { edge ->
-            listOf(edge.startVertex, edge.endVertex).filter { it !in joints && goesOn(edge, it) }.map { it to edge.awayFrom(it) }
+            listOf(edge.startVertex, edge.endVertex)
+                .filter { it !in joints && body.restOf(edge, it, max(section.distance, section.second), fit) != null }
+                .map { it to edge.awayFrom(it) }
         }.toMap()
     }
-
-    private fun goesOn(edge: Edge, end: Vertex): Boolean =
-        body.continuation(edge, end, smoothWithin(max(section.distance, section.second), fit))?.let { next ->
-            body.facesOn(edge).all { next.contactWith(it.surface, fit).liesOnSurface }
-        } == true
 
     /**
      * The unit normal of the plane two picked edges that run smoothly on into each other at [joint] both end their wedges
@@ -111,17 +150,17 @@ internal class ChamferAsk(
         ?.takeIf { (one, other) -> (one + other).length * max(section.distance, section.second) <= max(fit.linear, body.fit) }
         ?.let { (one, other) -> (one - other).normalized() }
 
-    /** The unit tangent of this edge where it leaves [end], one of its vertices. */
-    private fun Edge.awayFrom(end: Vertex): Vec3 {
-        val ahead = if (end === startVertex) 1.0 else -1.0
-        val forward = if (end === startVertex) start else this.end
-        return curve.derivative(forward).normalized() * (ahead * (if (this.end >= start) 1.0 else -1.0))
-    }
-
     private companion object {
         /** A swept wedge's bevel, whole or in the two halves of a ring, and the first side of a wedge extruded or revolved. */
         val BEVELS = listOf("face", "side0")
     }
+}
+
+/** The unit tangent of this edge where it leaves [end], one of its vertices. */
+internal fun Edge.awayFrom(end: Vertex): Vec3 {
+    val ahead = if (end === startVertex) 1.0 else -1.0
+    val forward = if (end === startVertex) start else this.end
+    return curve.derivative(forward).normalized() * (ahead * (if (this.end >= start) 1.0 else -1.0))
 }
 
 internal class CarriedChamferContext(val ask: ChamferAsk, val edge: Edge, faces: List<Face>) {
@@ -158,7 +197,13 @@ internal class CarriedChamferContext(val ask: ChamferAsk, val edge: Edge, faces:
     }
 
     /** The edge not picked that this one runs on into smoothly at [end], one of its vertices, if it does. */
-    fun nextFrom(end: Vertex): Edge? = if (end in joints) null else body.continuation(edge, end, smoothWithin(size, fit))
+    fun nextFrom(end: Vertex): Edge? = if (end in joints) null else onwardFrom(edge, end)
+
+    /** The edge [from] runs on into smoothly at [end], as nearly as the body holds its edges. */
+    fun onwardFrom(from: Edge, end: Vertex): Edge? = body.continuation(from, end, max(smoothWithin(size, fit), body.fit / size))
+
+    /** Whether this edge runs on smoothly into one not picked at either of its ends ([nextFrom]). */
+    val runsOnAtAnEnd: Boolean get() = nextFrom(edge.startVertex) != null || nextFrom(edge.endVertex) != null
 
     /** Whether the rest of this edge goes on past one of its ends ([ChamferAsk.splits]). */
     val isPartOfAnEdge: Boolean get() = !edge.isClosed && (edge.startVertex in ask.splits || edge.endVertex in ask.splits)
@@ -170,20 +215,23 @@ internal class CarriedChamferContext(val ask: ChamferAsk, val edge: Edge, faces:
     fun stopsAt(end: Vertex): Boolean =
         end in ask.splits && walls.none { abs(it.surface.signedDistance(end.position)) <= max(fit.linear, body.fit) }
 
-    val walls: List<Face> by lazy {
-        listOf(first, second).flatMap { face ->
-            face.edges.filter { it !== edge }.flatMap { between ->
-                body.facesOn(between).filter { other ->
-                    other.name !in own && other.surface is Plane && rises(face, other, between) == convex &&
-                        (convex || besideMiddle(other.surface as Plane, between))
-                }
+    val walls: List<Face> by lazy { bounding { it is Plane } }
+
+    /** As [walls], the round faces an outside edge's wedge stops at, as a groove's floor beside a side lower than the chamfer. */
+    private val roundWalls: List<Face> by lazy { if (convex) bounding(WholeRound::stands) else emptyList() }
+
+    private fun bounding(kind: (Surface) -> Boolean): List<Face> = listOf(first, second).flatMap { face ->
+        face.edges.filter { it !== edge }.flatMap { between ->
+            body.facesOn(between).filter { other ->
+                other.name !in own && kind(other.surface) && turnsToBound(face, other, between) &&
+                    (convex || besideMiddle(other.surface as Plane, between))
             }
-        }.distinct().filter { wall ->
-            val ahead = { p: Vec3 ->
-                (wall.surface.signedDistance(p) * (if (wall.forward) 1.0 else -1.0)) * (if (convex) 1.0 else -1.0)
-            }
-            listOf(edge.startVertex.position, edge.midpoint, edge.endVertex.position).all { ahead(it) >= -fit.linear }
         }
+    }.distinct().filter { wall ->
+        val ahead = { p: Vec3 ->
+            (wall.surface.signedDistance(p) * (if (wall.forward) 1.0 else -1.0)) * (if (convex) 1.0 else -1.0)
+        }
+        listOf(edge.startVertex.position, edge.midpoint, edge.endVertex.position).all { ahead(it) >= -fit.linear }
     }
 
     /**
@@ -197,27 +245,32 @@ internal class CarriedChamferContext(val ask: ChamferAsk, val edge: Edge, faces:
         return ends.min() <= fit.linear && ends.max() >= -fit.linear
     }
 
-    private fun rises(face: Face, other: Face, between: Edge): Boolean {
-        val use = face.loops.flatMap(Loop::coedges).firstOrNull { it.edge === between } ?: return false
+    /** Whether [other] turns off from [face] along [between] so as to bound the wedge: up off it beside an outside edge, down beside an inside one. */
+    private fun turnsToBound(face: Face, other: Face, between: Edge): Boolean {
+        val use = face.loops.flatMap(Loop::coedges).firstOrNull { it.edge === between } ?: return !convex
         val at = between.midpoint
         val runs = between.curve.derivative((between.start + between.end) * half).normalized() * (if (use.forward) 1.0 else -1.0)
-        return ((face.normalAt(at) cross runs) dot other.normalAt(at)) > fit.angular
+        return ((face.normalAt(at) cross runs) dot other.normalAt(at)) * (if (convex) 1.0 else -1.0) > fit.angular
     }
 
     fun applyTo(on: Body): Body? {
         val analytic = ChamferAnalytic(this)
         val sweep = ChamferCurveSweep(this)
+        val flatBevel = { if (ask.flatly) sweep.applyPlanarBevel(on, edge.curve) else null }
         return when (val curve = edge.curve) {
             is Line -> analytic.applyLine(on, curve) ?: sweep.applyGeneralCurve(on, curve) ?: sweep.applyPlanarBevel(on, curve)
-            is Circle -> analytic.applyCircle(on, curve) ?: sweep.applyGeneralCurve(on, curve) ?: sweep.applyPlanarBevel(on, curve)
-            else -> sweep.applyGeneralCurve(on, curve) ?: sweep.applyPlanarBevel(on, curve)
-        } ?: RolledChamfer(this, sweep).applyTo(on)
+            is Circle -> analytic.applyCircle(on, curve) ?: sweep.applyGeneralCurve(on, curve) ?: flatBevel()
+            else -> sweep.applyGeneralCurve(on, curve) ?: flatBevel()
+        } ?: outcomeOf { RolledChamfer(this, sweep).applyTo(on) }.orNull() ?: sweep.goneStraightOn(on, edge.curve)
     }
 
     /** The curved faces the chamfer ends on ([CurvedEnds]). */
     val curvedEnds: CurvedEnds = CurvedEnds(this)
 
-    fun ended(tool: Body): Body = walls.fold(curvedEnds.kept(tool)) { left, wall ->
+    /** The ends the chamfer goes on past beside the next edge ([KinkedEnds]). */
+    val kinkedEnds: KinkedEnds = KinkedEnds(this)
+
+    fun ended(tool: Body): Body = walls.fold(roundWalls.fold(curvedEnds.kept(tool), ::outside)) { left, wall ->
         val plane = wall.surface as Plane
         val outward = plane.frame.z * (if (wall.forward == convex) 1.0 else -1.0)
         val box = left.bounds
@@ -231,6 +284,12 @@ internal class CarriedChamferContext(val ask: ChamferAsk, val edge: Edge, faces:
         val span = two * reach
         val past = Solids.box(Vec3(span, span, span), "$name.past", Frame(corner, frame.x, frame.y), fit).orFail()
         Booleans.subtract(left, past, fit).orFail()
+    }
+
+    /** [tool] kept off the body's side of [wall]. */
+    private fun outside(tool: Body, wall: Face): Body {
+        val whole = WholeRound.solid(wall.surface, tool, "$name.past", fit)
+        return (if (wall.forward) Booleans.subtract(tool, whole, fit) else Booleans.intersect(tool, whole, fit)).orFail()
     }
 
     /** Whether [made] keeps no wall of this wedge; not asked beside a picked edge it runs on into, whose own wedge takes its end off. */
@@ -269,5 +328,19 @@ internal class CarriedChamferContext(val ask: ChamferAsk, val edge: Edge, faces:
             )
         } ?: return null
         return min(size * quarter, gap * gapShare).takeIf { it > fit.linear * two }
+    }
+}
+
+/** The edge that goes on from [edge] at [end] along the same two surfaces: the rest of an edge drawn in pieces. */
+internal fun Body.restOf(edge: Edge, end: Vertex, size: Double, fit: Tolerance): Edge? =
+    continuation(edge, end, smoothWithin(size, fit))?.takeIf { next ->
+        facesOn(edge).all { next.contactWith(it.surface, fit).liesOnSurface }
+    }
+
+/** Whether one of [edges] is a piece of an edge whose next piece is not among them. */
+internal fun goesOnUnpicked(body: Body, edges: List<Edge>, size: Double, tolerance: Tolerance): Boolean {
+    val fit = tolerance.over(body)
+    return edges.filterNot(Edge::isClosed).any { edge ->
+        listOf(edge.startVertex, edge.endVertex).any { end -> body.restOf(edge, end, size, fit)?.let { it !in edges } == true }
     }
 }

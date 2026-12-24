@@ -4,14 +4,19 @@ import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.spanAlong
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -25,6 +30,54 @@ internal class CylinderStops(private val open: Set<FaceName>, private val fit: T
         if (rails.size != 2 || ends.size != 2) return null
         if (rails.any { ((it.curve as Line).direction cross roll.frame.z).length > fit.angular }) return null
         return end(roll, ends, thickness, back)
+    }
+
+    fun shoulder(face: Face, thickness: Double): Face? {
+        val roll = face.surface as? Cylinder ?: return null
+        if (!face.forward || roll.radius <= thickness + fit.linear) return null
+        val loop = face.loops.singleOrNull() ?: return null
+        val feet = loop.coedges.mapNotNull { foot(face, it) }
+        return if (feet.size == 2 && opposed(roll, feet.first(), feet.last())) {
+            feet.first().flat.takeIf { above(face, roll, feet.first(), thickness) }
+        } else {
+            null
+        }
+    }
+
+    private class Foot(val flat: Face, val point: Vec3, val out: Vec3)
+
+    private fun foot(face: Face, use: Coedge): Foot? {
+        val edge = use.edge
+        if (edge.curve !is Ellipse) return null
+        val flat = incident(edge).singleOrNull { it !== face && it.surface is Plane && it.name !in open } ?: return null
+        val p = edge.midpoint
+        val out = flat.normalAt(p)
+        val tangent = edge.curve.derivative((edge.start + edge.end) / 2)
+        val inward = face.normalAt(p) cross (if (use.forward) tangent else -tangent)
+        return Foot(flat, p, out).takeIf { (out dot inward) > fit.angular * inward.length }
+    }
+
+    private fun opposed(roll: Cylinder, first: Foot, last: Foot): Boolean {
+        val out = first.out
+        val across = roll.frame.z cross out
+        val side = (first.point - roll.frame.origin) dot across
+        val other = (last.point - roll.frame.origin) dot across
+        val apart = min(side, other) < -fit.linear && max(side, other) > fit.linear
+        return apart && (last.out - out).length <= fit.angular && abs((last.point - first.point) dot out) <= fit.linear
+    }
+
+    private fun above(face: Face, roll: Cylinder, foot: Foot, thickness: Double): Boolean {
+        val frame = roll.frame
+        val out = foot.out
+        val share = thickness / roll.radius
+        // The cylinder offset scales radial coordinates only. Project the trim along the resulting direction.
+        val direction = out * (1.0 - share) + frame.z * (share * (frame.z dot out))
+        val floor = ((foot.point - frame.origin) dot out) - thickness
+        fun aboveFloor(d: Vec3): Boolean {
+            val low = face.spanAlong(d.normalized())?.start ?: return false
+            return low * d.length - (frame.origin dot d) > floor + fit.linear
+        }
+        return aboveFloor(out) && aboveFloor(direction)
     }
 
     private fun end(roll: Cylinder, ends: List<Edge>, thickness: Double, back: Double): Stop? {

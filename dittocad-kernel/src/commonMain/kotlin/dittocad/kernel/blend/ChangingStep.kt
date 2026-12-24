@@ -159,16 +159,16 @@ internal class ChangingStep(
     }
 
     /** The convex edge [rim]'s ball as it lies on the round of the concave edge [root]. */
-    fun on(root: Edge, rim: Edge): Rolled = Rolled(fill(root, rim), rim)
+    fun on(root: Edge, rim: Edge, beside: List<Vec3> = emptyList()): Rolled = Rolled(fill(root, rim, beside = beside), rim)
 
-    private fun fill(root: Edge, rim: Edge, past: Double = 0.0): Fill {
+    private fun fill(root: Edge, rim: Edge, past: Double = 0.0, beside: List<Vec3> = emptyList()): Fill {
         val uses = body.usesOf.getValue(root)
         return if (sizes.rests) {
             RollingBall(root, uses, Section.Round(sizes.fill), name, tolerance).let {
                 Fill(it.path, it.surface, it.contactOn(sides.inner), it.contactOn(sides.between))
             }
         } else {
-            OverRoll(root, uses, Over(sides.inner, sides.between, rim), sizes.fill, tolerance, past).let {
+            OverRoll(root, uses, Over(sides.inner, sides.between, rim), sizes.fill, tolerance, past, beside).let {
                 Fill(it.path, Pipe(it.path, sizes.fill, sides.inner.surface, -PI), it.floorContact, null)
             }
         }
@@ -305,7 +305,10 @@ internal class ChangingStep(
             }
             val edge = rim.curve.point(at)
             val out = sides.outer.normalAt(edge)
-            val down = (rim.curve.derivative(at) cross out).normalized().let {
+            val square = rim.curve.derivative(at) cross out
+            // So far past the edge's end that its curve run on has no nearest place there the ball is not on this face at all.
+            if (square.length <= tolerance.linear) refuse()
+            val down = square.normalized().let {
                 if ((it dot sides.between.normalAt(edge)) >
                     0.0
                 ) {
@@ -395,7 +398,7 @@ internal class ChangingStep(
                     is Open -> {
                         val (a, b) = listOf(contact, touch).map { crossing(it, mark.near, mark.face.surface, tolerance) ?: refuse() }
                         val (foot, top) = Vertex(contact.point(a)) to Vertex(touch.point(b))
-                        Triple(a, b, Stop(mark, foot, top, top, ending(surface, mark.face, foot, top, tolerance) ?: refuse()))
+                        Triple(a, b, Stop(mark, foot, top, top, ending(surface, mark.face.surface, foot, top, tolerance) ?: refuse()))
                     }
                 }
             }
@@ -415,7 +418,7 @@ internal class ChangingStep(
                             Vertex(curve.point(crossing(curve, curve.parameter(near.position), mark.face.surface, tolerance) ?: refuse()))
                         }
                         val (foot, top) = at(onWall, mark.rim.vertex) to at(onFloor, mark.rim.vertex)
-                        val across = ending(ordinary.surface, mark.face, foot, top, tolerance) ?: refuse()
+                        val across = ending(ordinary.surface, mark.face.surface, foot, top, tolerance) ?: refuse()
                         // Where the rounds touch at the very end, nothing of the step's face lies between them there.
                         val rest = at(floor, mark.root.vertex).takeIf { it.position.distanceTo(top.position) > tolerance.linear } ?: top
                         Stop(mark, foot, top, rest, across)
@@ -475,9 +478,9 @@ internal fun shortWay(curve: Curve, from: Vertex, to: Vertex): ChangingStep.Alon
     }
 }
 
-/** Where a round's [surface] ends on [face], from [from] to [to], both on both; null where they meet along no curve there. */
-internal fun ending(surface: Surface, face: Face, from: Vertex, to: Vertex, tolerance: Tolerance): ChangingStep.Along? {
-    val plane = face.surface as? Plane
+/** Where a round's [surface] ends on [other], from [from] to [to], both on both; null where they meet along no curve there. */
+internal fun ending(surface: Surface, other: Surface, from: Vertex, to: Vertex, tolerance: Tolerance): ChangingStep.Along? {
+    val plane = other as? Plane
     if (surface is Pipe && plane != null) return PipeEnd(surface, plane, tolerance).between(from, to)
     val (a, b) = from.position to to.position
     val low = Vec3(minOf(a.x, b.x), minOf(a.y, b.y), minOf(a.z, b.z))
@@ -485,7 +488,7 @@ internal fun ending(surface: Surface, face: Face, from: Vertex, to: Vertex, tole
     val curves = (
         intersect(
             surface,
-            face.surface,
+            other,
             tolerance,
             Aabb(low, high).grown(a.distanceTo(b)),
         ) as? SurfaceIntersection.Curves

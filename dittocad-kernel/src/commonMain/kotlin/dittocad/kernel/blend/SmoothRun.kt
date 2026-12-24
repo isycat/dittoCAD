@@ -9,6 +9,7 @@ import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.gradient
+import dittocad.kernel.geometry.hermiteThrough
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
@@ -19,6 +20,9 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Vertex
 import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * Two blends of one kind and size sharing face `s`, whose edges run on into each other smoothly at [vertex] while their
@@ -75,7 +79,7 @@ internal class SmoothRun(
     /** The joint, or null where the blends do not run on smoothly or their contacts do not meet as either kind's do. */
     fun joint(): Joint? {
         val smooth = smoothWithin(a.size, fit)
-        val runsOn = (t cross b.edge.curve.derivative(b.edge.parameterOf(at)).normalized()).length <= smooth &&
+        val runsOn = turnBetween(a, b, at) <= smooth &&
             (x.normalAt(at) - y.normalAt(at)).length <= smooth
         return when {
             !runsOn || a.flat != b.flat || abs(a.size - b.size) > tolerance.linear -> null
@@ -166,7 +170,7 @@ internal class SmoothRun(
         }
         val (cutS, cutBeside) = stretch(band.first, overOnS, underS) to stretch(band.second, onG, underSide)
         val (overEnd, underEnd) = segment(overOnS, onG) to segment(underS, underSide)
-        val forward = faces(band, over, span)
+        val forward = facesOut(band, over, span, at)
         val loop = closedLoop(listOf(cutS, underEnd, cutBeside, overEnd), band, forward)
         val face = Face(band, forward, listOf(loop), cornerName(listOf(s, x, y)))
         return Joint(
@@ -182,18 +186,19 @@ internal class SmoothRun(
             corners = listOf(face),
         )
     }
+}
 
-    /** Whether [band], a chamfer of [over]'s edge along [span], faces the way its natural normal does: towards an edge it removes, away from one it fills. */
-    private fun faces(band: Ruled, over: Ending, span: ClosedFloatingPointRange<Double>): Boolean {
-        val middle = Vec2((span.start + span.endInclusive) / 2, HALF)
-        val contact = over.contactOn(s).let { it.point(it.parameter(at)) }
-        val convex = (other(over).normalAt(at) dot (contact - at)) < 0.0
-        return ((band.normal(middle) dot (over.edge.curve.point(middle.x) - band.point(middle))) > 0.0) == convex
-    }
+private const val HALF = 0.5
 
-    private companion object {
-        const val HALF = 0.5
-    }
+/**
+ * Whether [band], a chamfer along [span] of [along]'s edge, faces the way its natural normal does near [at], an end of
+ * that edge: towards an edge it removes, away from one it fills.
+ */
+internal fun facesOut(band: Ruled, along: Ending, span: ClosedFloatingPointRange<Double>, at: Vec3): Boolean {
+    val middle = Vec2((span.start + span.endInclusive) / 2, HALF)
+    val contact = along.contactOn(along.first).let { it.point(it.parameter(at)) }
+    val convex = (along.second.normalAt(at) dot (contact - at)) < 0.0
+    return ((band.normal(middle) dot (along.edge.curve.point(middle.x) - band.point(middle))) > 0.0) == convex
 }
 
 /**
@@ -214,27 +219,36 @@ internal class SmoothPass(
     private val at = vertex.position
     private val near = maxOf(a.size * SMOOTH, fit.linear)
     private val meeting = tolerance.copy(linear = near)
+    private val smooth = if (a.flat) smoothWithin(a.size, fit) else SMOOTH
 
-    private fun reaches(curve: Curve, p: Vec3) = curve.point(curve.parameter(p)).distanceTo(p) <= near
+    /** How far [curve], a contact, passes from [p], where the other blend's ball touches. */
+    private fun missed(curve: Curve, p: Vec3) = curve.point(curve.parameter(p)).distanceTo(p)
+
+    /** Whether [curve] passes [p] as nearly as faces a file laid to run on into each other let it, as [SmoothRun] has it. */
+    private fun reaches(curve: Curve, p: Vec3) = missed(curve, p) <= maxOf(near, LOOSEST_FIT)
 
     /** Each face of [a] with the face of [b] it runs on into, and the edge between them. */
     private fun paired(): List<Triple<Face, Face, Edge>>? = listOf(a.first, a.second).map { f ->
         edges.filter { it !== a.edge && it !== b.edge }.firstNotNullOfOrNull { g ->
             val two = faceEdges(g)
             val h = two.singleOrNull { it !== f }?.takeIf { f in two && (it === b.first || it === b.second) }
-            h?.takeIf { (f.normalAt(at) - it.normalAt(at)).length <= SMOOTH }?.let { Triple(f, it, g) }
+            h?.takeIf { (f.normalAt(at) - it.normalAt(at)).length <= smooth }?.let { Triple(f, it, g) }
         } ?: return null
     }.takeIf { (p, q) -> p.second !== q.second }
 
-    private fun tangent(edge: Edge) = edge.curve.derivative(edge.parameterOf(at)).normalized()
-
     /** Whether the two are fillets of one size whose edges run on into each other without a turn. */
     private fun alike(): Boolean {
-        val fillets = !a.flat && !b.flat && abs(a.size - b.size) <= tolerance.linear
-        return fillets && (tangent(a.edge) cross tangent(b.edge)).length <= SMOOTH
+        val sizes = a.flat == b.flat && abs(a.size - b.size) <= tolerance.linear
+        return sizes && turnBetween(a, b, at) <= smooth
     }
 
-    fun joint(): Joint? = paired()?.takeIf { alike() }?.let { (p, q) -> through(p, q) }
+    fun joint(cornerName: (List<Face>) -> FaceName): Joint? = paired()?.takeIf { alike() }?.let { (p, q) ->
+        if (a.flat) {
+            ChamferPass(vertex, a, b, listOf(p, q).map { SidePass(it.first, it.second, it.third) }, tolerance, near).joint(cornerName)
+        } else {
+            through(p, q)
+        }
+    }
 
     /** Where [a]'s contact on the first of [pair] crosses the edge between them, [b]'s on the second reaching it too. */
     private fun crossing(pair: Triple<Face, Face, Edge>): Vec3? =
@@ -243,13 +257,14 @@ internal class SmoothPass(
     /** The ball through the crossings on [p]'s and [q]'s edges, both fillets ending on its arc between them. */
     private fun through(p: Triple<Face, Face, Edge>, q: Triple<Face, Face, Edge>): Joint? {
         val (onP, onQ) = listOf(p, q).map { crossing(it) ?: return null }
-        // The ball touches both there, its centre a radius off each face along its normal, on the side the fillets roll.
-        val centre = listOf(1.0, -1.0).map { way -> onP + p.first.normalAt(onP) * (a.size * way) }.firstOrNull { c ->
-            abs(c.distanceTo(onQ) - a.size) <= near && ((c - onQ).normalized() cross q.first.normalAt(onQ)).length <= SMOOTH
-        } ?: return null
-        val axis = ((onP - centre) cross (onQ - centre)).normalized()
         val (from, to) = Vertex(onP) to Vertex(onQ)
-        val section = along(Circle(Frame.fromZ(centre, axis), a.size), from, to, at)
+        val section = along(sectionThrough(p.first to onP, q.first to onQ) ?: return null, from, to, at)
+        val across = strayed(section)
+        if (across > maxOf(near, LOOSEST_FIT)) return null
+        val loose = mapOf(
+            from to maxOf(missed(a.contactOn(p.first), onP), missed(b.contactOn(p.second), onP)),
+            to to maxOf(missed(a.contactOn(q.first), onQ), missed(b.contactOn(q.second), onQ)),
+        ).filterValues { it > tolerance.linear }
         return Joint(
             ends = mapOf(p.third to from, q.third to to),
             contacts = mapOf(
@@ -259,6 +274,57 @@ internal class SmoothPass(
                 (b.edge to q.second) to to,
             ),
             blendEnds = mapOf(a.edge to listOf(section), b.edge to listOf(section)),
+            loose = loose,
+            looseEdges = mapOf(section to maxOf(across, loose.values.maxOrNull() ?: 0.0)).filterValues { it > tolerance.linear },
         )
     }
+
+    /** How far [section] strays from either fillet's surface, at its middle and the middles of its halves. */
+    private fun strayed(section: Edge): Double {
+        val middle = (section.start + section.end) / 2
+        return listOf((section.start + middle) / 2, middle, (middle + section.end) / 2).map(section.curve::point)
+            .maxOf { on -> listOf(a, b).maxOf { abs(it.surface.signedDistance(on)) } }
+    }
+
+    /**
+     * The ball's section between its contacts on two faces, each given with where the ball touches it: a circle where one
+     * ball touches both there, its centre a radius off each face along its normal, on the side the fillets roll.
+     */
+    private fun sectionThrough(p: Pair<Face, Vec3>, q: Pair<Face, Vec3>): Curve? {
+        val (onP, onQ) = p.second to q.second
+        val (normalP, normalQ) = p.first.normalAt(onP) to q.first.normalAt(onQ)
+        val (byP, byQ) = listOf(a.size, -a.size).map { way -> onP + normalP * way to onQ + normalQ * way }
+            .minBy { (one, other) -> one.distanceTo(other) }
+        val once = byP.distanceTo(byQ) <= near && ((byP - onQ).normalized() cross normalQ).length <= SMOOTH
+        if (!once) return slanted(byP to onP, byQ to onQ)
+        return Circle(Frame.fromZ(byP, ((onP - byP) cross (onQ - byP)).normalized()), a.size)
+    }
+
+    /**
+     * The section from [first] to [last], each the ball's centre and its contact where it crosses one of the edges, for a
+     * ball that crosses the one a little before the other: it turns from one contact to the other as it goes.
+     */
+    private fun slanted(first: Pair<Vec3, Vec3>, last: Pair<Vec3, Vec3>): Curve? {
+        val (from, to) = listOf(first, last).map { (centre, on) -> (on - centre).normalized() }
+        val turn = acos((from dot to).coerceIn(-1.0, 1.0))
+        val goes = last.first - first.first
+        if (turn <= SMOOTH || goes.length >= a.size) return null
+        val square = (to - from * cos(turn)) * (1 / sin(turn))
+        return hermiteThrough(
+            { s -> first.first + goes * s + (from * cos(turn * s) + square * sin(turn * s)) * a.size },
+            { s -> goes + (square * cos(turn * s) - from * sin(turn * s)) * (a.size * turn) },
+            0.0,
+            1.0,
+            tolerance.linear,
+        )
+    }
+}
+
+/** The sine between the ways two blends' edges run at [at], by whichever says it nearer: the edges' curves, or the faces they lie between. */
+internal fun turnBetween(a: Ending, b: Ending, at: Vec3): Double {
+    val curves = listOf(a, b).map { it.edge.curve.derivative(it.edge.parameterOf(at)).normalized() }
+    // A file fits an edge's curve to where its faces meet, so the faces say which way the edge goes more nearly than it does.
+    val faces = listOf(a, b).map { (it.first.normalAt(at) cross it.second.normalAt(at)) }
+    val byFaces = if (faces.all { it.length > SMOOTH }) (faces[0].normalized() cross faces[1].normalized()).length else Double.MAX_VALUE
+    return minOf((curves[0] cross curves[1]).length, byFaces)
 }

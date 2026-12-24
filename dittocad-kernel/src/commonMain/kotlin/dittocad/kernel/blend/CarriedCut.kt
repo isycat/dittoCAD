@@ -21,6 +21,7 @@ import dittocad.kernel.geometry.Parabola
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
+import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.beyond
@@ -202,13 +203,13 @@ internal class CarriedCut(
     /**
      * The faces beside either of the wedge's two faces across an inside corner (filling, an outside one), which stand
      * in the ball's way, the whole edge lying to one side of each: the flat ones, and the round ones of an edge that
-     * ends on such a wall at both ends ([roundWalled]).
+     * ends on such a wall at both ends ([roundWalled]), and the countersinks beside the edge's end ([countersinks]).
      */
     private val walls: List<Face> by lazy {
         val standing = listOf(ball.first, ball.second).flatMap { face ->
             face.edges.filter { it !== edge }.flatMap { between ->
                 body.facesOn(between).filter { other ->
-                    other.name !in own && (other.surface is Plane || other.surface is Cylinder) && stands(other, face, between)
+                    other.name !in own && standsWhole(other.surface) && stands(other, face, between)
                 }
             }
         }.distinct().filter { wall ->
@@ -217,9 +218,31 @@ internal class CarriedCut(
             listOf(edge.startVertex.position, edge.midpoint, edge.endVertex.position)
                 .all { if (corner != null) !corner.holdsBack(it, tolerance) else ahead(it) >= -tolerance.linear }
         }
-        val round = roundWalled(standing)
-        standing.filter { it.surface is Plane || round }
+        val (sinks, others) = standing.partition { it.surface is Cone }
+        val round = roundWalled(others)
+        others.filter { it.surface is Plane || round } + countersinks(sinks)
     }
+
+    private fun standsWhole(surface: Surface): Boolean = surface is Plane || surface is Cylinder || surface is Cone
+
+    /**
+     * Those of the cones [sinks] that trim what fills a straight inside edge: the flanks of a countersink that run out to
+     * a corner of the flat face the edge ends on, and leave that face less than the filling's end.
+     */
+    private fun countersinks(sinks: List<Face>): List<Face> {
+        if (convex || edge.curve !is Line || mode != Mode.PLAIN) return emptyList()
+        val ends = listOf(edge.startVertex, edge.endVertex).flatMap(::endsOn).filter { it.name !in own && it.surface is Plane }
+        val corners = ends.flatMapTo(LinkedHashSet()) { end -> end.edges.flatMap { listOf(it.startVertex, it.endVertex) } }
+        return sinks.filter { sink -> sink.edges.any { it.startVertex in corners || it.endVertex in corners } }
+    }
+
+    /** Whether the ball rolls on faces of closed forms only. */
+    private val ofClosedForms: Boolean
+        get() = listOf(ball.first, ball.second).all {
+            it.surface.let { s -> s is Plane || s is Cylinder || s is Cone || s is Sphere || s is Torus }
+        }
+
+    private fun endsOn(end: Vertex): List<Face> = body.facesAt[end].orEmpty()
 
     /** The round walls that round a corner of a pocket the wedge, emptying, runs into. */
     private val corners: Map<Face, RoundCorner> by lazy {
@@ -238,10 +261,8 @@ internal class CarriedCut(
      * from behind would take what lies along it there.
      */
     private fun roundWalled(standing: List<Face>): Boolean = mode == Mode.PLAIN &&
-        listOf(ball.first, ball.second).all {
-            it.surface.let { s -> s is Plane || s is Cylinder || s is Cone || s is Sphere || s is Torus }
-        } &&
-        listOf(edge.startVertex, edge.endVertex).all { end -> standing.any { it in body.facesAt[end].orEmpty() } }
+        ofClosedForms &&
+        listOf(edge.startVertex, edge.endVertex).all { end -> standing.any { it in endsOn(end) } }
 
     // A wall square to the edge at both ends and not parallel to either blend face does not stand in the ball's way.
     private fun alongside(wall: Face): Boolean {
@@ -256,40 +277,29 @@ internal class CarriedCut(
         }
     }
 
-    /** [tool] less what of it lies past each of the [ending] faces' surfaces. */
+    /** [tool] less what of it lies past each of the [ending] faces' surfaces; one they leave nothing of is refused. */
     private fun ended(tool: Body): Body = ending.fold(tool) { left, wall ->
-        val plane = wall.surface as? Plane ?: return@fold endedRound(left, wall)
-        val outward = plane.frame.z * (if (wall.forward == convex) 1.0 else -1.0)
-        val box = left.bounds
-        val halfBox = box.size * half
-        val minDot = ((box.center - plane.frame.origin) dot outward) -
-            (abs(outward.x) * halfBox.x + abs(outward.y) * halfBox.y + abs(outward.z) * halfBox.z)
-        if (minDot > tolerance.linear) return@fold left
-        val reach = box.size.length + (box.center - plane.frame.origin).length
-        val frame = Frame.fromZ(plane.frame.origin, outward)
-        val corner = plane.frame.origin - (frame.x + frame.y) * reach - frame.z * (two * reach)
-        val span = two * reach
-        val past = Solids.box(Vec3(span, span, span), "$name.past", Frame(corner, frame.x, frame.y), tolerance).orFail()
-        Booleans.subtract(left, past, tolerance).orFail()
+        val plane = wall.surface as? Plane
+        val kept = if (plane == null) {
+            endedRound(left, wall)
+        } else {
+            left.lessPast(plane, plane.frame.z * (if (wall.forward == convex) 1.0 else -1.0), "$name.past", tolerance)
+        }
+        kept.takeUnless { it.isEmpty } ?: aside()
     }
 
     /**
-     * [left] less what of it lies past the round [wall]: behind a wall round a boss, what is within its cylinder, and
-     * behind the wall of a bore, what is outside it.
+     * [left] less what of it lies past the round [wall]: behind a wall round a boss, what is within its cylinder or cone,
+     * and behind the wall of a bore or a countersink, what is outside it.
      */
     private fun endedRound(left: Body, wall: Face): Body {
-        val round = wall.surface as Cylinder
-        val box = left.bounds
-        val reach = box.size.length + (box.center - round.frame.origin).length
-        corners[wall]?.let { return Booleans.subtract(left, it.behind(reach, "$name.past", tolerance), tolerance).orFail() }
-        val whole = Solids.cylinder(
-            round.radius,
-            two * reach,
-            "$name.past",
-            Frame(round.frame.origin - round.frame.z * reach, round.frame.x, round.frame.y),
-            tolerance,
-        ).orFail()
-        // The solid lies within the cylinder where the wall faces out from its axis, the wedge emptying, or in to it, filling.
+        corners[wall]?.let { corner ->
+            val box = left.bounds
+            val reach = box.size.length + (box.center - (wall.surface as Cylinder).frame.origin).length
+            return Booleans.subtract(left, corner.behind(reach, "$name.past", tolerance), tolerance).orFail()
+        }
+        val whole = WholeRound.solid(wall.surface, left, "$name.past", tolerance)
+        // The solid lies within the round where the wall faces out from its axis, the wedge emptying, or in to it, filling.
         val within = wall.forward == convex
         return if (within) Booleans.subtract(left, whole, tolerance).orFail() else Booleans.intersect(left, whole, tolerance).orFail()
     }
@@ -532,15 +542,19 @@ internal class CarriedCut(
             val over: Passed,
         )
 
-        /** Where balls pass over a face whole: turning on its far edge ([turns]), or rolling on the face next to it ([hops]). */
-        private class Passed(val turns: List<OverValley>, val hops: List<Hop>)
+        /**
+         * Where balls pass over a face whole: turning on its far edge ([turns]), or rolling on the face next to it ([hops]);
+         * and whether to make only what the part's walls end ([trimmed]).
+         */
+        private class Passed(val turns: List<OverValley>, val hops: List<Hop>, val trimmed: Boolean)
 
         /**
          * [body] with [edges] filleted: one edge, or a run of edges each running on into the next smoothly, the ball rolling
          * on over them, one wedge to each edge, the wedges meeting square to the path where the edges join. Null where the
          * edges are no such run, or where the solid so made is not sound. Each ball rolls between its edge's two faces,
          * or, where it passes over one of them whole, on that one's far edge ([turns]) or, where that one runs smoothly
-         * into the next face, on the next face ([hops]).
+         * into the next face, on the next face ([hops]). With [trimmed], only what the part's own walls can end is made,
+         * and in one way: a wedge no wall ends keeps its flat ends however it is made.
          */
         fun of(
             body: Body,
@@ -550,6 +564,7 @@ internal class CarriedCut(
             asked: Tolerance,
             turns: List<OverValley> = emptyList(),
             hops: List<Hop> = emptyList(),
+            trimmed: Boolean = false,
         ): Body? {
             val tolerance = asked.over(body)
             val active = activeEdges(body, edges, section)?.takeUnless { list ->
@@ -558,7 +573,7 @@ internal class CarriedCut(
             stillWanted()
             val ends = active.filterNot(Edge::isClosed).flatMap { listOf(it.startVertex, it.endVertex) }
             val joints = ends.filterTo(LinkedHashSet()) { vertex -> ends.count { it === vertex } > 1 }
-            val ask = CutAsk(body, joints, section, name, tolerance, Passed(turns, hops))
+            val ask = CutAsk(body, joints, section, name, tolerance, Passed(turns, hops, trimmed))
             val reach = body.runOnReach((section as? Section.Round)?.radius ?: 0.0)
             val plain = outcomeOf { active.map { buildPiece(ask, it, Mode.CURVED, null, reach) } }.orNull()
             val runsOut = plain?.any { it.runsOut } == true
@@ -569,6 +584,7 @@ internal class CarriedCut(
             }?.takeIf { pieces -> pieces.any { it.carries } }
             val uncurved = plain?.map { CarriedCut(body, joints, it.ball, name, tolerance, Mode.PLAIN) }
                 ?: active.map { buildPiece(ask, it, Mode.PLAIN, null, reach) }
+            if (trimmed && !uncurved.all { it.ofClosedForms && it.ending.isNotEmpty() }) return null
             return if (uncurved.any { it.ball.surface is Pipe }) {
                 ofPipe(ask, uncurved, curvedReady, runsOut, reach)
             } else {
@@ -621,11 +637,13 @@ internal class CarriedCut(
             val hasBSpline = uncurved.any { it.ball.first.surface is BSplineSurface || it.ball.second.surface is BSplineSurface }
             val ready = curvedReady?.takeUnless { hasBSpline && it.any { p -> p.clampsAtEnd() } }
             val (curvedStrict, curvedRelaxed) = tryCurvedFirst(ask, ready, runsOut, hasBSpline)
-            if (curvedStrict != null) return curvedStrict
+            if (curvedStrict != null || (ask.over.trimmed && ready != null)) return curvedStrict
             val splinePieces = uncurved.map { CarriedCut(ask.body, ask.joints, it.ball, ask.name, ask.tolerance, Mode.SPLINE) }
             val splineOut = outcomeOf { foldPieces(ask.body, splinePieces) }.also { stillWanted() }
             val splineBuilt = (splineOut as? Outcome.Done)?.value
-            return splineBuilt?.takeIf { strictOk(ask.body, it, ask.tolerance) } ?: run {
+            val strict = splineBuilt?.takeIf { strictOk(ask.body, it, ask.tolerance) }
+            if (ask.over.trimmed) return strict
+            return strict ?: run {
                 val splineRelaxed = splineBuilt?.takeIf {
                     relaxedOk(ask.body, it, ask.tolerance) && uncurved.all { p -> p.withinBox(ask.body, it) }
                 }
@@ -718,13 +736,12 @@ internal class CarriedCut(
 
         private fun foldPieces(body: Body, pieces: List<CarriedCut>): Body = pieces.fold(body) { cut, piece -> piece.result(cut) }
 
-        private fun strictOk(body: Body, built: Body, tolerance: Tolerance): Boolean =
-            BodyCheck.findingsSince(built, listOf(body), tolerance).isEmpty()
+        private fun strictOk(body: Body, built: Body, tolerance: Tolerance): Boolean = BodyCheck.wholeSince(built, listOf(body), tolerance)
 
         private fun relaxedOk(body: Body, built: Body, tolerance: Tolerance): Boolean {
             val meet = tolerance.meeting(body)
             return meet.linear > tolerance.linear &&
-                BodyCheck.findingsSince(built, listOf(body), meet).isEmpty() &&
+                BodyCheck.wholeSince(built, listOf(body), meet) &&
                 !hasNewShallowAngle(body, built)
         }
 

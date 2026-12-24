@@ -89,14 +89,18 @@ object Blends {
         val picked = sharp(body, chained, tolerance)
         if (picked.isEmpty() && chained.isNotEmpty()) return@outcomeOf body
         val section = Section.Flat(distance, second, along)
-        singleChamfer(body, picked, section, name, tolerance)?.takeUnless { leftSharp(body, picked, it, tolerance).isNotEmpty() }
+        outrightChamfer(body, picked, section, name, tolerance)?.takeUnless { leftSharp(body, picked, it, tolerance).isNotEmpty() }
             ?.let { return@outcomeOf it }
         val built = outcomeOf { blended(body, picked, section, name, tolerance) }
         if (built is Outcome.Failed) {
             acrossLand(body, picked, section, name, tolerance)?.let { return@outcomeOf it }
         }
         val direct = directChamfer(body, picked to section, name, tolerance, built)
-        direct.orNull() ?: carriedChamfer(body, picked, section, name, tolerance) ?: direct.orFail()
+        val made = direct.orNull()
+        if (made?.showsCutter(body, name) == false) return@outcomeOf made
+        carriedChamfer(body, picked, section, name, tolerance, flatly = made == null)
+            ?.takeIf { made == null || it.faces.size < made.faces.size }
+            ?: direct.orFail()
     }
 
     /** [chamfer] of every one of [edges], for a construction that needs them all: one with no corner to cut is refused. */
@@ -129,10 +133,17 @@ object Blends {
      * edge on a face narrower than its distance runs on across the faces beyond, however narrow, as the plane of a
      * chamfer cuts through them, so long as the cut meets only faces about the two beside its edge ([staysBy]).
      */
-    private fun carriedChamfer(body: Body, picked: List<Edge>, section: Section.Flat, name: String, tolerance: Tolerance): Body? {
+    private fun carriedChamfer(
+        body: Body,
+        picked: List<Edge>,
+        section: Section.Flat,
+        name: String,
+        tolerance: Tolerance,
+        flatly: Boolean = true,
+    ): Body? {
         if (tightCorner(body, picked, section, tolerance) != null) return null
         val fit = tolerance.over(body)
-        return CarriedChamfer.of(body, picked, section, name, fit)
+        return CarriedChamfer.of(body, picked, section, name, fit, flatly)
             ?.takeIf { staysInside(body, it, fit) && pastItsFaces(body, picked, section, it, Beyond.ANY_FACE_STAYING) == null }
             ?.takeIf { leftSharp(body, picked, it, tolerance).isEmpty() }
     }
@@ -145,8 +156,16 @@ object Blends {
             ?: ChamferLand(body, tolerance).made(edge, section.size, name)
     }
 
-    private fun singleChamfer(body: Body, picked: List<Edge>, section: Section.Flat, name: String, tolerance: Tolerance): Body? {
-        val edge = picked.singleOrNull()?.takeIf { section.even } ?: return null
+    /** The chamfer of [picked] made in one step: of pieces of edges that go on unpicked, or of one edge; null elsewhere. */
+    private fun outrightChamfer(body: Body, picked: List<Edge>, section: Section.Flat, name: String, tolerance: Tolerance): Body? {
+        if (goesOnUnpicked(body, picked, maxOf(section.distance, section.second), tolerance)) {
+            carriedChamfer(body, picked, section, name, tolerance)?.let { return it }
+        }
+        return if (section.even) evenChamfer(body, picked, section, name, tolerance) else null
+    }
+
+    private fun evenChamfer(body: Body, picked: List<Edge>, section: Section.Flat, name: String, tolerance: Tolerance): Body? {
+        val edge = picked.singleOrNull() ?: return CarriedChamfer.flush(body, picked, section, name, tolerance)
         return RevolvedChamfer.of(body, edge, section.distance, name, tolerance)
             ?: WiderEnds(body, tolerance).valley(edge, section.distance) { wider ->
                 BlendBuild(wider, picked, { section }, name, tolerance).result()
@@ -154,6 +173,9 @@ object Blends {
             ?: ReachedFloor(body, tolerance).fill(edge, section.distance, name)
             ?: StepBevel(body, tolerance).made(edge, section.distance, name)
             ?: CarriedChamfer.aslantRim(body, edge, section, name, tolerance)
+            ?: CarriedChamfer.pastKinks(body, edge, section, name, tolerance)
+            ?: CarriedChamfer.narrowing(body, edge, section, name, tolerance)
+            ?: CarriedChamfer.flush(body, picked, section, name, tolerance)
     }
 
     fun fillet(
@@ -250,8 +272,14 @@ object Blends {
     ): Outcome<Body> = outcomeOf {
         if (radius == 0.0) return@outcomeOf body
         val chained = filletEdges(body, edges, radius, chain, tolerance)
-        MadeUpEnds(body, name, tolerance).off(filletAsCut(body, chained, radius, name, tolerance).orFail())
+        MadeUpEnds(body, name, tolerance).off(
+            filletJoined(body, chained, radius, name, tolerance) ?: filletAsCut(body, chained, radius, name, tolerance).orFail(),
+        )
     }
+
+    /** This fillet with the pieces a file split an edge into joined ([withPiecesJoined]); null where there are none, or it is not made so. */
+    private fun filletJoined(body: Body, edges: List<Edge>, radius: Double, name: String, tolerance: Tolerance): Body? =
+        body.withPiecesJoined(edges, tolerance)?.let { filletAsCut(it.body, it.edges, radius, name, tolerance).orNull() }
 
     /** [filletMade] of [chained], what its cutter left of its own ends still standing. */
     private fun filletAsCut(body: Body, chained: List<Edge>, radius: Double, name: String, tolerance: Tolerance): Outcome<Body> =
@@ -269,10 +297,12 @@ object Blends {
             // Over a wall shallower than the radius the ball rolls on the wall's foot, where a sweep would take the whole wall.
             curvedRim(body, picked, radius, name, tolerance)?.subtract(body, tolerance)?.let { return@outcomeOf it }
             val made = filleted(body, picked, radius, name, tolerance)
-            if (made is Outcome.Done) return@outcomeOf made.value
+            if (made is Outcome.Done && !made.value.showsCutter(body, name)) return@outcomeOf made.value
             val section = Section.Round(radius)
             if (pastItsFaces(body, picked, section, beyond = Beyond.WIDE_FACE) != null) return@outcomeOf made.orFail()
-            outcomeOf { CarriedCut.of(body, picked, section, name, fit) }.orNull()
+            // Beside one made, though with an end of its cutter showing, only a wall that trims the end leaves a better one.
+            outcomeOf { CarriedCut.of(body, picked, section, name, fit, trimmed = made is Outcome.Done) }.orNull()
+                ?.insteadOf(made, body, name)
                 ?.takeIf { staysInside(body, it, fit) && pastItsFaces(body, picked, section, it) == null }
                 ?.takeIf { rounded -> leftSharp(body, picked, rounded, tolerance).isEmpty() && rounded.hasRoundOf(body, picked, name) }
                 ?.let { return@outcomeOf it }
@@ -614,35 +644,6 @@ object Blends {
         )
     }
 
-    /**
-     * Those of [edges] of [body] that [made], a blend of them, still has as they were, between the same two faces: no blend
-     * was made along them.
-     */
-    private fun leftSharp(body: Body, edges: List<Edge>, made: Body, tolerance: Tolerance): List<Edge> {
-        val between = edges.filter { body.facesOn(it).size == 2 }.groupBy { edge -> body.facesOn(edge).map { it.name }.toSet() }
-        return between.flatMap { (faces, asked) ->
-            val beside = made.facesAnswering(faces.last()).flatMapTo(LinkedHashSet()) { it.edges }
-            val standing = made.facesAnswering(faces.first()).flatMap { it.edges }.filter { it in beside }
-            asked.filter { edge -> standing.any { it === edge || it.liesOn(edge, tolerance) } }
-        }
-    }
-
-    /** Whether this edge runs from the same corner to the same corner as [other], through its middle. */
-    private fun Edge.liesOn(other: Edge, tolerance: Tolerance): Boolean = midpoint.distanceTo(other.midpoint) <= tolerance.linear &&
-        listOf(startVertex, endVertex).all { end ->
-            listOf(other.startVertex, other.endVertex).any { it.position.distanceTo(end.position) <= tolerance.linear }
-        }
-
-    private fun staysInside(body: Body, result: Body, tolerance: Tolerance): Boolean {
-        if (result.isEmpty) return false
-        val was = body.extent
-        val margin = tolerance.linear + body.strayMost
-        val added = result.descent?.takeIf { it.from === body.answers }?.added
-        val edgesAsked = added?.flatMap { it.edges }?.distinct() ?: result.edges
-        val verticesAsked = added?.let { edgesAsked.flatMap { listOf(it.startVertex, it.endVertex) }.distinct() } ?: result.vertices
-        return verticesAsked.all { was.contains(it.position, margin) } && edgesAsked.all { was.contains(it.midpoint, margin) }
-    }
-
     /** How far [point] lies outside [box]. */
     private fun outside(box: Aabb, point: Vec3): Double = Vec3(
         maxOf(box.minX - point.x, 0.0, point.x - box.maxX),
@@ -942,7 +943,8 @@ private class BlendBuild(
     private val plainBalls = LinkedHashMap<Edge, RollingBall?>()
 
     private fun plainBall(edge: Edge): RollingBall? = plainBalls.getOrPut(edge) {
-        outcomeOf { RollingBall(edge, usersOf(edge), sections.getValue(edge), name, tolerance) }.orNull()
+        val past = body.pastCorners(edge, tolerance, { usersOf(it).map { (face, _) -> face } }) { (sections[it] as? Section.Round)?.radius }
+        outcomeOf { RollingBall(edge, usersOf(edge), sections.getValue(edge), name, tolerance, pastEnds = past) }.orNull()
     }
 
     /** Open edges whose ball passes over a strip beside them onto the face beyond it ([Passed]). */
@@ -1367,7 +1369,9 @@ private class BlendBuild(
         }
         // Round a closed curve the branch through both ends is only followed: a search of the region about them may come
         // on another branch of the meeting, as of a gear tooth's flank with a round past the circle it was drawn on.
-        val traced = meeting(curve.period != null) ?: return curve
+        // A file's edge whose corners stand off the line its faces touch along, along them, is nearer its ends than that line.
+        val missed = { by: Curve -> ends.maxOf { by.point(by.parameter(it)).distanceTo(it) } }
+        val traced = meeting(curve.period != null)?.takeIf { missed(it) <= missed(curve) } ?: return curve
         val (start, end) = traced.parameter(from.position) to traced.parameter(to.position)
         // An open meeting is turned to run from the start; a closed one, run round from it ([reEnd]), to pass nearer the edge's middle.
         val ahead = traced.period?.let { period ->

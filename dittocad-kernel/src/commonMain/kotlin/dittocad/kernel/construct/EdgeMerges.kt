@@ -11,6 +11,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.withLoops
+import kotlin.math.floor
 
 /**
  * [body] with each edge of [merges] given up where the face at both its ends has come through between its two faces.
@@ -19,10 +20,15 @@ import dittocad.kernel.topology.withLoops
  * between the two. The edge goes with both its corners. What came into one corner on a face runs on as what left the
  * other on it: the two edges of A and C either side become one edge, and so do the two of B and C, and a loop of C that
  * went through both corners parts in two. An edge so made that comes back to where it starts closes on itself, on the
- * curve its pieces lay on, with a corner of its own; any other lies between the corners its pieces kept, and
- * [made] names it for a [Resurfacing] to find where its two faces meet.
+ * curve its pieces lay on, with a corner of its own; any other lies between the corners its pieces kept: on the curve
+ * they lay on where both its faces stay ([stays]), else [made] names it for a [Resurfacing] to find where they meet.
  */
-internal class EdgeMerges(private val body: Body, private val merges: List<Edge>, private val tolerance: Tolerance) {
+internal class EdgeMerges(
+    private val body: Body,
+    private val merges: List<Edge>,
+    private val tolerance: Tolerance,
+    private val stays: (Face) -> Boolean = { false },
+) {
     private val gone: Set<Edge> = merges.toSet()
 
     /** The other corner of the edge that goes at each corner that goes with it. */
@@ -34,7 +40,10 @@ internal class EdgeMerges(private val body: Body, private val merges: List<Edge>
     private val joined = LinkedHashMap<Set<Edge>, Edge>()
 
     /** The edges made that lie between two corners, on no curve yet: where their two faces meet is found for them. */
-    val made: Set<Edge> get() = joined.values.filterNot { it.isClosed }.toSet()
+    val made: Set<Edge> get() = joined.values.filterNot { it.isClosed || it in onward }.toSet()
+
+    /** The edges made that run on along the curve of their pieces. */
+    private val onward = LinkedHashSet<Edge>()
 
     fun result(): Body = Body(body.faces.map { face -> face.withLoops(loopsOf(face)) })
 
@@ -49,13 +58,13 @@ internal class EdgeMerges(private val body: Body, private val merges: List<Edge>
             loop.coedges.indices.map { loop.coedges[it] to loop.coedges[(it + 1) % loop.coedges.size] }
         }.toMap()
         val leaving = kept.filter { it.startVertex in across }.associateBy { it.startVertex }
-        val onward = { coedge: Coedge -> across[coedge.endVertex]?.let { leaving[it] ?: refuse(coedge.edge) } }
+        val onwards = { coedge: Coedge -> across[coedge.endVertex]?.let { leaving[it] ?: refuse(coedge.edge) } }
         val heads = kept.filter { it.startVertex !in across }
-        val runs = heads.map { head -> generateSequence(head, onward).toList() }
+        val runs = heads.map { head -> generateSequence(head, onwards).toList() }
         val rings = (kept - runs.flatten().toSet()).let { rest ->
             generateSequence(rest to emptyList<List<Coedge>>()) { (left, found) ->
                 left.firstOrNull()?.let { first ->
-                    val ring = generateSequence(first) { at -> onward(at)?.takeIf { it != first } }.toList()
+                    val ring = generateSequence(first) { at -> onwards(at)?.takeIf { it != first } }.toList()
                     (left - ring.toSet()) to (found + listOf(ring))
                 }
             }.last().second
@@ -84,7 +93,21 @@ internal class EdgeMerges(private val body: Body, private val merges: List<Edge>
     private fun between(from: Vertex, to: Vertex, edges: List<Edge>): Edge {
         val chord = to.position - from.position
         if (from === to || chord.length <= tolerance.linear) refuse(edges.first())
+        if (body.facesOn(edges.first()).all(stays)) alongCurve(from, to, edges)?.let { return it.also(onward::add) }
         return Edge(Line(from.position, chord.normalized()), 0.0, chord.length, from, to)
+    }
+
+    /** The edge [edges] become from [from] to [to] along the closed curve they all lie on; null where they lie on none. */
+    private fun alongCurve(from: Vertex, to: Vertex, edges: List<Edge>): Edge? {
+        val first = edges.first()
+        val period = first.curve.period?.takeIf { edges.all { it.curve.coincidesWith(first.curve, tolerance) } } ?: return null
+        val round = { by: Double -> by - floor(by / period) * period }
+        val other = first.curve.parameter(to.position)
+        return if (first.startVertex === from) {
+            Edge(first.curve, first.start, first.start + round(other - first.start), from, to)
+        } else {
+            Edge(first.curve, first.end - round(first.end - other), first.end, to, from)
+        }
     }
 
     /** The edge [edges], which lie on one curve that closes on itself, become: once round it from the first's start. */

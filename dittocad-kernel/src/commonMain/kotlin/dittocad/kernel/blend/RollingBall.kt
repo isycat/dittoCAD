@@ -1,5 +1,6 @@
 package dittocad.kernel.blend
 
+import dittocad.kernel.construct.ruledAsSpline
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.geometry.Circle
@@ -17,6 +18,7 @@ import dittocad.kernel.geometry.OnSheets
 import dittocad.kernel.geometry.PAST_BORDER
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.Seed
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
@@ -69,6 +71,11 @@ internal class RollingBall(
      * edge, and from the other face, and it touches the edge where it would have touched the face past it.
      */
     private val turning: Map<Face, Edge> = emptyMap(),
+    /**
+     * How far past the edge's ends the ball's path is wanted where that is further than the ball itself reaches: out to
+     * where its fillet meets one of another radius at a corner ([BlendBuild]).
+     */
+    private val pastEnds: Double = 0.0,
 ) {
     val first: Face = uses.single { it.second.forward }.first
     val second: Face = uses.single { !it.second.forward }.first
@@ -101,7 +108,10 @@ internal class RollingBall(
     /** How far a face's offset lies along its surface's normal: the ball's centre is the radius off the face, on its side. */
     private fun offsetBy(face: Face): Double = size * (if (convex) -1.0 else 1.0) * (if (face.forward) 1.0 else -1.0)
 
-    private fun offsetOf(face: Face): Surface = turning[face]?.let { about(it, face) } ?: face.surface.offset(offsetBy(face))
+    private fun offsetOf(face: Face): Surface = turning[face]?.let { about(it, face) } ?: rolledOn(face).offset(offsetBy(face))
+
+    /** The surface the ball rolls on: a chamfer's along a curved edge has no offset of its own kind, so it is written as a spline. */
+    private fun rolledOn(face: Face): Surface = (face.surface as? Ruled)?.let { face.ruledAsSpline(it, tolerance) } ?: face.surface
 
     /** Where a ball's centre may lie that passes through [turned], the edge of [face] it turns on: the radius from it all round. */
     private fun about(turned: Edge, face: Face): Surface = when (val curve = turned.curve) {
@@ -346,9 +356,25 @@ internal class RollingBall(
         val gap: Double = secondOffset.signedDistance(centre)
     }
 
+    /**
+     * How far past the edge's corners the ball may still touch its two faces, where the edge runs on smoothly into
+     * another: a side of either face that leaves the corner at a shallow angle to the edge is crossed only that much
+     * further along, though never past the side's far end.
+     */
+    private fun rollsPast(): Double = listOf(edge.startVertex, edge.endVertex).maxOf { corner ->
+        val along = edge.curve.derivative(edge.parameterOf(corner.position)).normalized()
+        val (onward, sides) = listOf(first, second).flatMap(Face::edges)
+            .filter { it !in shared && (it.startVertex === corner || it.endVertex === corner) }
+            .map { it to (it.curve.derivative(it.parameterOf(corner.position)).normalized() cross along).length }
+            .partition { (_, turn) -> turn <= SMOOTH }
+        val far = sides.map { (side, turn) -> minOf(size / turn, side.startVertex.position.distanceTo(side.endVertex.position)) }
+        if (onward.isEmpty()) 0.0 else far.maxOrNull() ?: 0.0
+    }
+
     /** The ball's centre path: the branch of the offsets' meeting nearest the edge, ending where the fillet narrows to nothing. */
     val path: Curve = pastAxis?.path ?: run {
-        val reach = size * REGION_IN_RADII
+        val corners = pastSharpCorners(edge, first to second, size, tolerance) + size
+        val reach = maxOf(size * REGION_IN_RADII, corners, size + rollsPast(), pastEnds)
         // The meeting is sought about every edge the two faces share, the ends where they touch on any of them, so that the
         // ball of each piece of a chain finds the one meeting the first worked out ([intersect] keeps it): an edge split
         // in eight pieces had the same two offsets met eight times over boxes that differed by a piece.

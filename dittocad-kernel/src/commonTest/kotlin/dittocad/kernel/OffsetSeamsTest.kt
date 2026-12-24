@@ -2,6 +2,7 @@ package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.construct.Profile
+import dittocad.kernel.construct.RimSlabs
 import dittocad.kernel.construct.SharedWall
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.construct.cutSmoothRegion
@@ -84,6 +85,31 @@ class OffsetSeamsTest {
             picked.sumOf { it.edges.size } to slab.faces.size
         }
         assertEquals(listOf(4 to 6, 4 to 6), counts)
+    }
+
+    @Test
+    fun onlyARegionAlongTheRimBuildsItsSlabInAdvance() {
+        val faces = listOf(wall(left, 0.0), wall(right, 0.0))
+        for (size in listOf(10, 1000)) {
+            val others = (1..size).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (3.0 * it), "other$it").faces }
+            val group = Body(stock.faces.filterNot { it.name == left || it.name == right } + faces + others)
+            val walls = group.facesCalled(right).toSet()
+            val region = group.facesCalled(left) + walls
+            var built = 0
+            val slabs = RimSlabs(walls) {
+                built++
+                SharedWall(listOf(0, 1), it).slab(-distance, Tolerance(linear = LOOSEST_FIT * FIT_MARGIN))
+            }
+            val offRim = group.facesCalled(FaceName("p.top")) + group.facesCalled(FaceName("p.side2"))
+            assertEquals(2, offRim.size)
+            assertTrue(slabs.prepare(offRim))
+            assertEquals(0, built)
+            assertTrue(slabs.prepare(region))
+            val tool = assertNotNull(slabs[region])
+            assertSame(tool, slabs[region])
+            assertNear(-2.0 * distance, checkedProperties(tool).volume)
+            assertEquals(1, built)
+        }
     }
 
     @Test

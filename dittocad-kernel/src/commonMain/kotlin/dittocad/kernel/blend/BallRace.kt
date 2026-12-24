@@ -233,7 +233,7 @@ internal class BallRace(
             if (!valid() || !reachesCylinder() || !clear()) return null
             val points = stops.map(::station)
             val short = stops.zip(points) { s, v -> retained(s, v) ?: return null }
-            return Rolling(points, short).blend(name)?.takeIf { BodyCheck.findingsSince(it, listOf(body), tolerance).isEmpty() }
+            return Rolling(points, short).blend(name)?.takeIf { BodyCheck.wholeSince(it, listOf(body), tolerance) }
         }
     }
 

@@ -29,7 +29,9 @@ import kotlin.math.abs
  * the step's face is left between the two: the rounds turn from the one to the other where their contacts on that
  * face cross.
  *
- * Built where the concave edges' rounds rest on the step's face; null elsewhere.
+ * Where the concave edges' rounds are larger than the step is wide all round they are held by the convex edges, each
+ * concave edge's by one convex edge after another as the ring runs ([Part]), and the convex edges' round is laid on
+ * them all the way round.
  */
 internal class ChainStep(private val body: Body, private val between: Face, private val pieces: List<Piece>, private val how: How) {
     /** A convex edge [rim] with the face [outer] beyond it, and a concave edge [root] with the face [inner] beyond it. */
@@ -51,6 +53,12 @@ internal class ChainStep(private val body: Body, private val between: Face, priv
     /** A place the rounds turn at, concave edge [root]'s ball [at] it, the convex ball on the face beyond convex edge [wall]: whether the rounds run together from there on, as the ring runs. */
     class Turn(val root: Int, val at: Double, val wall: Int, val enters: Boolean)
 
+    /**
+     * A part of concave edge [root]'s round, as the ring runs: the whole of it where it rests on the step's face, else
+     * as far as it is held by convex edge [hold], its ball centred there from the one of [ends] to the other.
+     */
+    class Part(val root: Int, val hold: Int?, val ends: List<Vec3>)
+
     /** Where the convex ball is as the rounds run together: on the face beyond convex edge [k], on concave edge [m]'s round, that edge's ball at [s], the rounds [cut] across there. */
     private class Place(var k: Int, var m: Int, var s: Double, var cut: Cut)
 
@@ -70,18 +78,20 @@ internal class ChainStep(private val body: Body, private val between: Face, priv
         return seam?.takeIf { (face.normalAt(at) cross next.normalAt(at)).length <= tolerance.angular }
     }
 
+    /** The way [use] runs beside [at]. */
+    private fun way(use: Coedge, at: Vec3): Vec3 = use.edge.curve.derivative(use.edge.parameterOf(at)) * (if (use.forward) 1.0 else -1.0)
+
     /** The body with both rounds; null where the step is not such a ring. */
     fun made(): Body? {
         val roots = loopOf(pieces.map { it.root })
         val rims = loopOf(pieces.map { it.rim })
-        val ringed = between.loops.size == 2 && how.sizes.rests
+        val ringed = between.loops.size == 2
         if (roots == null || rims == null || !ringed) return null
         return made(roots, rims)
     }
 
     private fun made(roots: List<Coedge>, rims: List<Coedge>): Body? {
         // The convex edges in the order and the sense the concave ones run in: the two loops of a ring run opposite ways.
-        val way = { use: Coedge, at: Vec3 -> use.edge.curve.derivative(use.edge.parameterOf(at)) * (if (use.forward) 1.0 else -1.0) }
         val beside = roots.first().edge.midpoint.let { at ->
             rims.minBy { it.edge.distanceTo(at) }.let {
                 (
@@ -92,7 +102,8 @@ internal class ChainStep(private val body: Body, private val between: Face, priv
             }
         }
         val ring = Ring(roots, if (beside) rims else rims.reversed().map { Coedge(it.edge, !it.forward) })
-        val laid = Walk(ring).takeIf { (ring.outerSeams + ring.innerSeams).none { it == null } }?.laid() ?: return null
+        val whole = (ring.outerSeams + ring.innerSeams).none { it == null } && ring.parts.isNotEmpty()
+        val laid = Walk(ring).takeIf { whole }?.laid() ?: return null
         val made = Body(ChainStepFaces(body, between, ring, how.name).of(laid), body.motion)
         if (BodyCheck.newFindings(made, listOf(body), tolerance.over(body)).isNotEmpty()) how.refuse()
         return made
@@ -105,18 +116,41 @@ internal class ChainStep(private val body: Body, private val between: Face, priv
         val outerSeams = rims.indices.map { seam(outers[it], outers[(it + 1) % rims.size], rims[it]) }
         val innerSeams = roots.indices.map { seam(inners[it], inners[(it + 1) % roots.size], roots[it]) }
         private val balls = mutableMapOf<Pair<Int, Int>, ChangingStep.Rolled>()
-        val fills by lazy { roots.indices.map { ball(0, it).fill } }
-        val spans by lazy { roots.indices.map(::span) }
+
+        /** The parts of the concave edges' rounds in the order the ring runs through them, from concave edge 0's start; none where they are not found. */
+        val parts: List<Part> by lazy {
+            if (how.sizes.rests) {
+                roots.indices.map {
+                    Part(it, null, emptyList())
+                }
+            } else {
+                HeldParts(this, between, how.sizes.fill, tolerance).found().orEmpty()
+            }
+        }
+        val fills by lazy { parts.indices.map { ball(parts[it].hold ?: 0, it).fill } }
+        val spans by lazy { parts.indices.map(::span) }
+
+        /** The parts of concave edge [root]'s round, as the ring runs. */
+        fun partsOf(root: Int): List<Int> = parts.indices.filter { parts[it].root == root }
+
+        /** The ball of concave edge [root] as convex edge [hold] holds it [beside] a place; null where it does not roll so. */
+        fun held(root: Int, hold: Int, beside: Vec3): ChangingStep.Fill? = (
+            outcomeOf {
+                ChangingStep(body, ChangingStep.Sides(outers[hold], between, inners[root]), how.sizes, how.name, tolerance, how.refuse)
+                    .on(roots[root].edge, rims[hold].edge, listOf(beside)).fill
+            } as? Outcome.Done
+            )?.value
 
         /** The ordinary round of each convex edge. */
         val ordinary by lazy {
             rims.map { RollingBall(it.edge, body.usesOf.getValue(it.edge), Section.Round(how.sizes.round), how.name, tolerance) }
         }
 
-        /** The convex ball on the face beyond convex edge [k] as it lies on the round of concave edge [m]. */
+        /** The convex ball on the face beyond convex edge [k] as it lies on part [m] of the concave edges' rounds. */
         fun ball(k: Int, m: Int): ChangingStep.Rolled = balls.getOrPut(k to m) {
-            ChangingStep(body, ChangingStep.Sides(outers[k], between, inners[m]), how.sizes, how.name, tolerance, how.refuse)
-                .on(roots[m].edge, rims[k].edge)
+            val (root, hold) = parts[m].root to (parts[m].hold ?: k)
+            ChangingStep(body, ChangingStep.Sides(outers[k], between, inners[root]), how.sizes, how.name, tolerance, how.refuse)
+                .on(roots[root].edge, rims[hold].edge, parts[m].ends)
         }
 
         /** [s] of concave edge [m]'s ball's path, counted on the turn of that path its ball is on at [by]. */
@@ -124,10 +158,11 @@ internal class ChainStep(private val body: Body, private val between: Face, priv
 
         /** Where concave edge [m]'s ball is at that edge's start and at its end, as the ring runs. */
         private fun span(m: Int): Pair<Double, Double> {
-            val path = fills[m].path
-            val from = path.parameter(roots[m].startVertex.position)
-            val middle = near(m, path.parameter(roots[m].edge.midpoint), from)
-            return from to near(m, path.parameter(roots[m].endVertex.position), middle)
+            val (path, root) = fills[m].path to roots[parts[m].root]
+            if (parts[m].hold != null) return parts[m].ends.map(path::parameter).let { (from, to) -> from to near(m, to, from) }
+            val from = path.parameter(root.startVertex.position)
+            val middle = near(m, path.parameter(root.edge.midpoint), from)
+            return from to near(m, path.parameter(root.endVertex.position), middle)
         }
 
         /** Whether the ring runs the way concave edge [m]'s ball's path does. */
@@ -139,8 +174,14 @@ internal class ChainStep(private val body: Body, private val between: Face, priv
          */
         fun past(k: Int, m: Int, s: Double, seam: Int = k): Double {
             val edge = outerSeams[seam] ?: return -Double.MAX_VALUE
-            // Far enough past that face the ball no longer lies on it and the other round at all.
-            val foot = (outcomeOf { ball(k, m).foot(s) } as? Outcome.Done)?.value ?: return how.sizes.round + how.sizes.fill
+            // Far enough past that face the ball no longer lies on it and the other round at all. The ball's centre lies as
+            // far past the face's end as its contact does, and is there past a face that is not run on: the nearest
+            // place of a spline face to a centre past its border is on that border, never past it.
+            val foot = (outcomeOf { ball(k, m).cut(s).centre } as? Outcome.Done)?.value ?: return how.sizes.round + how.sizes.fill
+            // Beside the convex edge short of its end the ball is that far short of the face's end: measured across the
+            // face's end alone, a ball far round a curved face from it, where that face has turned, read as at it.
+            val short = rims[seam].let { it.edge.curve.point(it.edge.parameterOf(foot)).distanceTo(it.endVertex.position) }
+            if (short > tolerance.linear) return -short
             val at = edge.curve.parameter(foot)
             val on = edge.curve.point(at)
             val out = outers[seam].surface.let { it.normal(it.parameters(on)) }
@@ -150,6 +191,13 @@ internal class ChainStep(private val body: Body, private val between: Face, priv
                     (if (it.forward) 1.0 else -1.0)
             }
             return ((foot - on) dot across) * (if ((across dot along) > 0.0) 1.0 else -1.0)
+        }
+
+        /** Whether the convex ball on the face beyond convex edge [k] lies beside that edge short of both its ends, concave edge [m]'s ball at [s]. */
+        private fun beside(k: Int, m: Int, s: Double): Boolean {
+            val centre = (outcomeOf { ball(k, m).cut(s).centre } as? Outcome.Done)?.value ?: return false
+            val near = rims[k].edge.let { it.curve.point(it.parameterOf(centre)) }
+            return listOf(rims[k].startVertex, rims[k].endVertex).all { it.position.distanceTo(near) > tolerance.linear }
         }
 
         /** Where between [s] and [to] of concave edge [m]'s path the convex ball's contact leaves the face beyond convex edge [k]; null where it does not. */
@@ -178,7 +226,7 @@ internal class ChainStep(private val body: Body, private val between: Face, priv
         }
 
         /** The places the rounds turn at, as the ring runs. */
-        fun turns(): List<Turn> = roots.indices.flatMap { m ->
+        fun turns(): List<Turn> = parts.indices.flatMap { m ->
             val (path, floor) = fills[m].path to (fills[m].floor ?: return@flatMap emptyList())
             val (from, to) = spans[m]
             val a = floor.parameter(path.point(from))
@@ -188,7 +236,7 @@ internal class ChainStep(private val body: Body, private val between: Face, priv
             rims.indices.flatMap { k ->
                 val before = (k + rims.size - 1) % rims.size
                 ball(k, m).turns(along).map { near(m, it, (from + to) / 2) }
-                    .filter { past(k, m, it) <= tolerance.linear && past(k, m, it, before) >= -tolerance.linear }
+                    .filter { past(k, m, it) <= tolerance.linear && (beside(k, m, it) || past(k, m, it, before) >= -tolerance.linear) }
                     .map { Turn(m, it, k, enters(k, m, it)) }
             }
         }.sortedWith(compareBy({ it.root }, { abs(it.at - spans[it.root].first) }))
@@ -211,8 +259,8 @@ internal class ChainStep(private val body: Body, private val between: Face, priv
     /** The rounds laid round [ring]: where they run together, and where they lie side by side. */
     private inner class Walk(private val ring: Ring) {
         private val rounds = mutableListOf<Round>()
-        private val tops = ring.roots.map { mutableListOf<Along>() }
-        private val joints = arrayOfNulls<Joint>(ring.roots.size)
+        private val tops = ring.parts.map { mutableListOf<Along>() }
+        private val joints = arrayOfNulls<Joint>(ring.parts.size)
         private val feet = arrayOfNulls<Vertex>(ring.rims.size)
         private val floors = mutableListOf<List<Coedge>>()
         private val cuts = mutableMapOf<Turn, Cut>()
@@ -292,18 +340,18 @@ internal class ChainStep(private val body: Body, private val between: Face, priv
             val start = from?.at ?: ring.spans[0].first
             val at = Place(wall, from?.root ?: 0, start, from?.let(::cut) ?: ring.ball(wall, 0).cut(start))
             val first = at.cut
-            var left = ring.roots.size
+            var left = ring.parts.size
             val before = rounds.size
             while (true) {
                 // Once round the ring the rounds end a stretch at each face's end and each concave edge's, and no more.
-                if (rounds.size - before > ring.rims.size + ring.roots.size) return false
+                if (rounds.size - before > ring.rims.size + ring.parts.size) return false
                 val last = until?.takeIf { ends(it, at) }
                 if (onward(at, last, first.takeIf { until == null && left == 1 })) continue
                 if (last != null) return true
                 joint(at.m, at.cut.touch)
                 left--
                 if (until == null && left == 0) return true
-                at.m = (at.m + 1) % ring.roots.size
+                at.m = (at.m + 1) % ring.parts.size
                 at.s = ring.spans[at.m].first
                 at.cut = at.cut.at(at.s)
             }
@@ -363,7 +411,7 @@ internal class ChainStep(private val body: Body, private val between: Face, priv
                 made += shortWay(floor, at, to).also { tops[m] += it }
                 if (last) return made
                 at = to
-                m = (m + 1) % ring.roots.size
+                m = (m + 1) % ring.parts.size
                 whole = false
             }
         }

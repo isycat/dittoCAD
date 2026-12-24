@@ -7,7 +7,6 @@ import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Solids
-import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.math.Frame
@@ -28,6 +27,9 @@ private const val SHOULDER = 1.5
 private const val SWAY = 6.0
 private const val AT_STEP = 1e-9
 private const val SMOOTH = 1e-6
+
+/** Where a round comes to the end of a spline wall its contact, its ball's path and the wall each lie within the resolution. */
+private const val SMOOTH_AT_SEAM = 3e-6
 private const val TOUCHING = 1e-6
 private const val SAME = 1e-9
 private const val MESH = 0.01
@@ -149,15 +151,66 @@ class RoundsAcrossASplineStepTest {
         return Solids.extrude(Profile(outline), Frame(Vec3(0.0, 0.0, from), Vec3.X, Vec3.Y), HIGH, name).orThrow()
     }
 
+    /** Every edge of [made]'s rounds is smooth, and its mesh encloses its volume. */
+    private fun assertSmoothAndMeshed(made: Body, said: String, smooth: Double = SMOOTH) {
+        val rounds = made.faces.filter { it.name.value.startsWith("fillet") }
+        made.edges.filter { edge -> made.facesOn(edge).any { it in rounds } }.forEach { edge ->
+            val (a, b) = made.facesOn(edge)
+            (1 until PLACES).map { edge.curve.point(edge.start + (edge.end - edge.start) * it / PLACES) }.forEach { at ->
+                assertTrue((a.normalAt(at) cross b.normalAt(at)).length < smooth, "$said: smooth from ${a.name} to ${b.name}")
+            }
+        }
+        assertTrue(abs(meshVolume(made) / made.properties.volume - 1) < MESH, "$said: its mesh faces outward all over")
+    }
+
     @Test
-    fun roundsAllRoundAnOvalShoulderOffCentreAreMadeOrRefusedAtOnce() {
-        // The shoulder is 0.9 to 1.5 wide, a little more on one side. The walk round such a ring found the outer round's
-        // contact to leave face after face without end, and laid stretches until memory ran out.
-        val body = Booleans.union(oval(1.0, Vec2(0.0, 0.0), 0.0, "base"), oval(INNER, Vec2(0.05, 0.15), HIGH, "upper")).orThrow()
-        val edges = body.edges.filter { edge -> listOf(edge.startVertex.position, edge.midpoint).all { abs(it.z - HIGH) < AT_STEP } }
-        listOf(0.6, 0.8, 1.0).forEach { radius ->
-            val made = Blends.filletMade(body, edges, radius, "fillet")
-            if (made is Outcome.Done) assertEquals(emptyList(), BodyCheck.findings(made.value), "$radius: a sound solid")
+    fun roundsRunIntoEachOtherAllRoundAnOvalShoulder() {
+        // The shoulder is 0.9 to 1.5 wide with the upper part in the middle, and wider on one side with it off the middle.
+        // Each wall is one spline face that turns half way round. Whether the outer round's ball had reached the end of
+        // such a wall was measured across that end alone, and by the ball's contact, whose nearest place on a spline
+        // face is never past the face's border: so the walk round the ring ended a wall where the ball was still beside
+        // it, or left face after face without end and laid stretches until memory ran out.
+        listOf(Vec2(0.0, 0.0), Vec2(0.05, 0.15), Vec2(0.3, 0.0), Vec2(0.3, 0.2)).forEach { by ->
+            val body = Booleans.union(oval(1.0, Vec2(0.0, 0.0), 0.0, "base"), oval(INNER, by, HIGH, "upper")).orThrow()
+            val edges = body.edges.filter { edge -> listOf(edge.startVertex.position, edge.midpoint).all { abs(it.z - HIGH) < AT_STEP } }
+            listOf(0.8, 1.0, 1.4).forEach { radius ->
+                val said = "upper part off the middle by $by, $radius"
+                val made = Blends.filletMade(body, edges, radius, "fillet").orThrow()
+                assertEquals(emptyList(), BodyCheck.findings(made), "$said: a sound solid")
+                assertSmoothAndMeshed(made, said)
+                if (radius > 1.0) assertTrue(made.faces.none { it.name.value == "base.top" }, "$said: nothing of the step's face is left")
+            }
+        }
+    }
+
+    /** The inner round's balls in [made], of [fill], pass through the [rim] the shoulder had. */
+    private fun assertHeldByRim(made: Body, rim: List<Edge>, fill: Double, said: String) {
+        made.faces.filter { it.name.value.startsWith("fillet") && "upper" in it.name.value }.forEach { face ->
+            val spine = (face.surface as Pipe).spine
+            face.edges.map { spine.point(spine.parameter(it.midpoint)) }.forEach { centre ->
+                assertEquals(fill, rim.minOf { it.distanceTo(centre) }, TOUCHING, "$said: the ball passes through the rim")
+            }
+        }
+    }
+
+    @Test
+    fun roundsLargerThanAnOvalShoulderAreHeldByItsRim() {
+        // The inner round is larger than the shoulder is wide all round: its ball touches the upper part and passes
+        // through the shoulder's rim, one spline edge of it after the other. Off the middle, those edges and the upper
+        // part's do not end across from each other, and the inner round is in short parts there.
+        listOf(Vec2(0.0, 0.0), Vec2(0.3, 0.2), Vec2(0.0, 0.3), Vec2(-0.2, -0.25)).forEach { by ->
+            val body = Booleans.union(oval(1.0, Vec2(0.0, 0.0), 0.0, "base"), oval(INNER, by, HIGH, "upper")).orThrow()
+            val (inner, outer) = body.edges
+                .filter { edge -> listOf(edge.startVertex.position, edge.midpoint).all { abs(it.z - HIGH) < AT_STEP } }
+                .partition { edge -> body.facesOn(edge).any { it.name.value.startsWith("upper") } }
+            listOf(1.9 to 1.9, 2.5 to 2.5, 0.5 to 2.5).forEach { (round, fill) ->
+                val said = "upper part off the middle by $by, $round and $fill"
+                val made = Blends.filletEach(body, outer.associateWith { round } + inner.associateWith { fill }, "fillet").orThrow()
+                assertEquals(emptyList(), BodyCheck.findings(made), "$said: a sound solid")
+                assertTrue(made.faces.none { it.name.value == "base.top" }, "$said: nothing of the step's face is left")
+                assertSmoothAndMeshed(made, said, SMOOTH_AT_SEAM)
+                assertHeldByRim(made, outer, fill, said)
+            }
         }
     }
 

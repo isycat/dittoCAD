@@ -44,14 +44,15 @@ internal class ChainPieces(val blend: HeldBlend, private val body: Body, read: (
     }
 
     /**
-     * This blend as [row] holds it: whole, unless others of [rows] name the fillets of it [row] does not, as where a
+     * This blend as [row] holds it: whole, unless others of [rows], those of its shape, name the fillets of it [row] does not, as where a
      * fillet of a file's chain was given a size of its own; then only the fillets [row] names, and for the first such row
      * the balls they meet at. Null where [row] names none of them.
      */
-    fun heldBy(row: BlendFeature, rows: List<SizedRow>): HeldBlend? {
+    fun heldBy(row: BlendFeature, rows: SizedRows): HeldBlend? {
         if (rows.size < 2 || pieces.size < 2 || pieces.all { names(row, it) }) return blend
         val (own, rest) = pieces.partition { names(row, it) }
-        val sharing = rows.map { it.definition }.filter { other -> pieces.any { names(other, it) } }
+        val near = rows.naming(pieces.flatMap { it.sides.pairs() }).map { it.definition }
+        val sharing = near.filter { other -> pieces.any { names(other, it) } }
         if (sharing.any { other -> pieces.all { names(other, it) } } ||
             rest.any { piece -> sharing.none { names(it, piece) } }
         ) {

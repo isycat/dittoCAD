@@ -1,7 +1,10 @@
 package dittocad.kernel.construct
 
 import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.orFail
+import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.diagnostics.tried
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
@@ -78,10 +81,18 @@ internal class SmoothNeighbours private constructor(
      * one it carries in turn.
      */
     override fun smooth(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Curve? = movedBeside(a, b)
-        ?.let { moved -> offset.carriedAlong(edge, moved, if (moved === a) b else a, distanceOf(moved)) }
+        ?.let { moved -> alongMoved(edge, moved, if (moved === a) b else a) }
         ?: a.takeIf { it === b && it.name in bent }?.let { goneWith(edge, it, start, end) }
         ?: carrierOf(a, b)?.let { goneWith(edge, it, start, end) }
         ?: inner.smooth(edge, a, b, start, end)
+
+    /** [edge] gone with the face [moved] along its normal, where the face [beside] carried meets it ([OffsetMove.carriedAlong]). */
+    private fun alongMoved(edge: Edge, moved: Face, beside: Face): Curve = movedEdges.getOrPut(Triple(edge, moved, beside)) {
+        outcomeOf { offset.carriedAlong(edge, moved, beside, distanceOf(moved)) }
+    }.orFail()
+
+    /** Each edge [alongMoved] followed: a split asks it at every way it tries to part a corner on it. */
+    private val movedEdges = LinkedHashMap<Triple<Edge, Face, Face>, Outcome<Curve>>()
 
     override fun curveGone(edge: Edge, a: Face, b: Face): Gone? = if (movedBeside(a, b) != null) {
         null
@@ -166,7 +177,7 @@ internal class SmoothNeighbours private constructor(
         val edge = moved.edges.filter { edge -> beside.any { edge in it.edges } }.minByOrNull { it.distanceTo(p) }
             ?: return inner.cornerCarried(faces, p)
         val other = faces.firstOrNull { it !== moved && edge !in it.edges }
-        val curve = tried { offset.carriedAlong(edge, moved, beside.first { edge in it.edges }, distanceOf(moved)) } ?: return null
+        val curve = tried { alongMoved(edge, moved, beside.first { edge in it.edges }) } ?: return null
         val start = p + moved.normalAt(p) * distanceOf(moved)
         return when {
             faces.size == 2 -> curve.point(curve.parameter(start))

@@ -244,7 +244,7 @@ internal class CurvedRim(
         val nearby = near(tool.bounds)
         val cut = Booleans.subtract(body, tool, fit).orNull() ?: return@outcomeOf null
         cut.takeIf {
-            complete(it, nearby) && BodyCheck.findingsSince(it, listOf(body), fit).isEmpty() && !CarriedCut.hasNewShallowAngle(body, it)
+            complete(it, nearby) && BodyCheck.wholeSince(it, listOf(body), fit) && !CarriedCut.hasNewShallowAngle(body, it)
         }
     }.orNull()
 }

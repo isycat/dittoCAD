@@ -18,8 +18,8 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Vertex
-import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
@@ -133,9 +133,15 @@ internal class ChamferAnalytic(private val ctx: CarriedChamferContext) {
     private fun linePad(end: Vertex, stopped: Boolean, carry: Double): Double =
         if (ctx.convex && ctx.isFree(end) && !stopped) carry else endReach(end)
 
+    /**
+     * Whether what is added along an inside edge stops at [end], on the plane it shares with the next picked edge's
+     * ([ChamferAsk.across]): past it, it would stand beside that one's. What an outside edge's takes past it, the next one takes too.
+     */
+    private fun meetsNextAt(end: Vertex): Boolean = !ctx.convex && end in ctx.joints && ctx.ask.across(end) != null
+
     /** How far past [end] the wedge reaches where nothing else carries it on: to the walls beside it, or a curved face it ends on. */
     private fun endReach(end: Vertex): Double =
-        if (ctx.stopsAt(end)) 0.0 else max(if (ctx.walls.isEmpty()) 0.0 else size, ctx.curvedEnds.reachAt(end))
+        if (ctx.stopsAt(end) || meetsNextAt(end)) 0.0 else max(if (ctx.walls.isEmpty()) 0.0 else size, ctx.curvedEnds.reachAt(end))
 
     private fun trimLineLump(on: Body, cut: CutLumps, s: LineSetup, bounds: Pair<Double, Double>): Body? {
         val (lo, hi) = bounds
@@ -212,7 +218,7 @@ internal class ChamferAnalytic(private val ctx: CarriedChamferContext) {
             val bounds = max(low, angles.min() - size / s.circle.radius) to min(high, angles.max() + size / s.circle.radius)
             trimCircleLump(on, CutLumps(tool, mine, lumps), s, bounds)
         }
-        return done?.takeIf { pastLow || pastHigh || BodyCheck.findingsSince(it, listOf(on), fit).isEmpty() }
+        return done?.takeIf { pastLow || pastHigh || BodyCheck.wholeSince(it, listOf(on), fit) }
             ?.let { Attempt(it, pastLow, pastHigh) }
     }
 
@@ -254,10 +260,11 @@ internal class ChamferAnalytic(private val ctx: CarriedChamferContext) {
     private fun offsetOnStraight(face: Face, mid: Vec3, t: Vec3, into: Vec3, dist: Double): Vec3? = when (val s = face.surface) {
         is Plane -> mid + into * dist
         is Cylinder -> {
-            val theta = dist / s.radius
-            if ((s.frame.z cross t).length > fit.angular || theta >= PI - fit.angular) {
+            if ((s.frame.z cross t).length > fit.angular || dist >= s.radius * two - fit.linear) {
                 null
             } else {
+                // The distance is straight across to the edge, as on every other face, not round the cylinder.
+                val theta = two * asin(dist * half / s.radius)
                 val center = s.frame.origin + s.frame.z * ((mid - s.frame.origin) dot s.frame.z)
                 val r0 = (mid - center).normalized()
                 center + (r0 * cos(theta) + into * sin(theta)) * s.radius

@@ -243,10 +243,12 @@ internal object CurvedOffsetSlab {
         val ctx = PlaneMoveContext(body, current, piece, distance, fit)
         val slabber = SurfaceSlabBuilder(body, fit)
         val aligner = WallAligner(body, fit)
+        val walls = RoundWalls(body, piece, distance, fit)
         val failed = mutableListOf<List<Finding>>()
         fun tryAligned(built: Pair<Body, Surface>?, fromDistance: Double = 0.0): Pair<Body, Surface?>? {
             val (slab, landing) = built ?: return null
-            val candidates = aligner.layPlaneSlabOntoWalls(piece, slab, fromDistance) + slab
+            val laid = aligner.layPlaneSlabOntoWalls(piece, slab, fromDistance) + slab
+            val candidates = laid.flatMap { one -> sequenceOf({ safe { walls.trimmed(one) } }, { one }).mapNotNull { it() } }
             for (cand in candidates) {
                 when (val checked = applyChecked(current, cand, distance, fit)) {
                     is CheckedApply.Clean -> return checked.body to landing
@@ -291,7 +293,7 @@ internal object CurvedOffsetSlab {
         } ?: return null
         val minVol = ctx.fit.linear * ctx.fit.linear * ctx.fit.linear
         val dv = volumeDelta(ctx.current, slid, listOf(ctx.piece to targetLanding))
-        val ok = dv * ctx.distance > 0.0 && abs(dv) > minVol && BodyCheck.findingsSince(slid, listOf(ctx.current), ctx.fit).isEmpty()
+        val ok = dv * ctx.distance > 0.0 && abs(dv) > minVol && BodyCheck.wholeSince(slid, listOf(ctx.current), ctx.fit)
         return if (ok) slid to targetLanding else null
     }
 
@@ -439,7 +441,7 @@ private fun verifyMoved(body: Body, made: Body?, targets: List<Pair<Face, Surfac
     val result = if (targets.isEmpty()) candidate else restoreNames(body, candidate, targets, fit)
     val dv = volumeDelta(body, result, targets)
     val minVol = fit.linear * fit.linear * fit.linear
-    val ok = dv * distance > 0.0 && abs(dv) > minVol && BodyCheck.findingsSince(result, listOf(body), fit).isEmpty()
+    val ok = dv * distance > 0.0 && abs(dv) > minVol && BodyCheck.wholeSince(result, listOf(body), fit)
     return result.takeIf { ok }
 }
 

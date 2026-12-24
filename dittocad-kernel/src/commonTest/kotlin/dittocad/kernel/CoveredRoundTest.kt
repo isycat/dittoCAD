@@ -7,8 +7,6 @@ import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
-import dittocad.kernel.diagnostics.FailureKind
-import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cylinder
@@ -27,7 +25,7 @@ import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class CoveredRoundTest {
@@ -55,12 +53,30 @@ class CoveredRoundTest {
         val axis = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
         val bent = Solids.revolve(profile, Frame.WORLD, axis, PI / 2.0, "bend").orThrow()
         for ((body, pick) in listOf(straight to corner, bent to bent.faces.single { it.surface is Torus })) {
-            val result = Shells.shell(body, wall, setOf(pick.name), "shell", fit)
-            val failure = assertIs<Outcome.Failed>(result).failure
-            assertEquals(FailureKind.INVALID_INPUT, failure.kind)
-            assertEquals(listOf(pick.name), failure.faces)
+            val result = checkClosed(body, pick)
+            if (body === straight) assertNear(36.0, checkedProperties(body).volume - checkedProperties(result).volume)
             assertFalse(CoveredRound(radius / 2, fit, body::facesOn).covers(pick))
         }
+    }
+
+    @Test
+    fun aCoveredRoundKeepsTheWholePlateWhenItsCapsLeaveNoRoom() {
+        val plate = Solids.extrude(profile, Frame.WORLD, radius * 2, "plate").orThrow()
+        val round = plate.faces.single { it.surface is Cylinder }
+        assertTrue(CoveredRound(wall, fit, plate::facesOn).covers(round))
+        val shell = Shells.shell(plate, wall, setOf(round.name), "shell", fit).orThrow()
+        assertTrue(shell === plate)
+        assertNear(checkedProperties(plate).volume, checkedProperties(shell).volume)
+    }
+
+    private fun checkClosed(body: Body, pick: Face): Body {
+        val result = Shells.shell(body, wall, setOf(pick.name), "shell", fit).orThrow()
+        val closed = Shells.shell(body, wall, emptySet(), "shell", fit).orThrow()
+        assertEquals(2, result.shells.size)
+        assertNotNull(result.faceCalled(pick.name))
+        assertNear(checkedProperties(closed).volume, checkedProperties(result).volume)
+        assertTrue(checkedProperties(result).volume < checkedProperties(body).volume)
+        return result
     }
 
     @Test
@@ -95,10 +111,7 @@ class CoveredRoundTest {
         )
         val tooth = Solids.extrude(Profile(path), Frame.WORLD, 5.0, "tooth").orThrow()
         val tip = tooth.faces.filter { it.surface is Cylinder }.minBy { (it.surface as Cylinder).radius }
-        val shell = Shells.shell(tooth, wall, setOf(tip.name), "shell", fit)
-        val failure = assertIs<Outcome.Failed>(shell).failure
-        assertEquals(FailureKind.INVALID_INPUT, failure.kind)
-        assertEquals(listOf(tip.name), failure.faces)
+        checkClosed(tooth, tip)
         assertFalse(CoveredRound(0.125, fit, tooth::facesOn).covers(tip))
         for (size in listOf(10, 1000)) {
             val others = (1..size).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (10.0 + it * 2.0), "box$it").faces }

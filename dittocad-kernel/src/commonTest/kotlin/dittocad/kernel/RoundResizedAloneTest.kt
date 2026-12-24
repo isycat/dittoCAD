@@ -4,9 +4,9 @@ import dittocad.kernel.blend.Blends
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.construct.endToEndRun
 import dittocad.kernel.construct.removeAlone
 import dittocad.kernel.construct.resizedApart
-import dittocad.kernel.construct.smoothRun
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
@@ -65,7 +65,8 @@ class RoundResizedAloneTest {
             val made = Rounds.resize(body, setOf(long), radius, alone = true).orThrow()
             assertEquals(volume, checkedProperties(made).volume, 1e-3, "resized to $radius")
         }
-        assertEquals(setOf(long), Rounds.smoothRun(body, long), "it runs on into neither fillet it meets at a mitre")
+        val fillets = Rounds.of(body).mapTo(LinkedHashSet()) { it.face }
+        assertEquals(fillets, Rounds.endToEndRun(body, long, fitted = true), "it runs on across the mitres it meets the others in")
         val bare = checkedProperties(Rounds.removeAlone(body, setOf(long)).orThrow())
         assertTrue(bare.volume > body.properties.volume, "the edge is sharp again")
         assertEquals(2, Rounds.of(Rounds.removeAlone(body, setOf(long)).orThrow()).size, "the others stay")

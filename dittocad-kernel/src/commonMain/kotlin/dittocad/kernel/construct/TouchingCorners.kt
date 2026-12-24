@@ -1,6 +1,9 @@
 package dittocad.kernel.construct
 
 import dittocad.kernel.boolean.coincident
+import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.diagnostics.tried
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
@@ -23,6 +26,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Vertex
 import kotlin.math.abs
+import kotlin.math.sign
 
 /**
  * Corners on the curves two of their faces touch along, under a move ([Resurfacing]). Two faces that meet smoothly lie
@@ -182,7 +186,7 @@ internal class TouchingCorners(
             lines.indices.flatMap { i -> (i + 1 until lines.size).map { lines[i].second to lines[it].second } }
                 .firstNotNullOfOrNull { (one, other) -> crossingOf(one, other, start, tolerance)?.takeIf(holds) }?.let { return it }
         }
-        return crossed(vertex, faces, lines) ?: if (seams) null else onOffsetCurves(vertex, faces)
+        return crossed(vertex, faces, lines) ?: (if (seams) null else onOffsetCurves(vertex, faces)) ?: onRailAcross(vertex, faces)
     }
 
     /**
@@ -279,6 +283,91 @@ internal class TouchingCorners(
         }
     }
 
+    /** The line [round], made anew, touches [wall], which stays, along at [edge]. */
+    private class Rail(val edge: Edge, val wall: Face, val round: Face, val curve: Curve)
+
+    /**
+     * Where [vertex], a corner of three [faces], goes where one of them is a round made anew that still touches a wall
+     * of the corner along its rail and no longer runs smoothly into the third, as one piece of a run of fillets made
+     * smaller beside a piece that keeps its radius: the rail made anew runs on to where the third face crosses it, or,
+     * where the third is a round made anew on the same wall, to where the two rails cross on it. Null where the corner
+     * is no such one or the point is not on all three.
+     */
+    private fun onRailAcross(vertex: Vertex, faces: List<Face>): Vec3? {
+        val shift = (move as? ShiftMove)?.takeIf { it.resizing } ?: return null
+        if (faces.size != CORNER) return null
+        val incident = edgesAt.getValue(vertex).mapNotNull { edge ->
+            facesOf.getValue(edge).filter { it in faces }.takeIf { it.size == 2 && it[0] !== it[1] }?.let { edge to it }
+        }
+        // Only at a joint: an edge of the corner two rounds made anew ran smoothly into each other along.
+        val joint = incident.firstOrNull { (edge, pair) ->
+            pair.all { shift.madeOf(it) != null } && smoothAlong(edge, pair[0], pair[1], tolerance)
+        } ?: return null
+        val wall = faces.singleOrNull { it !in joint.second }?.takeIf(stays) ?: return null
+        val p = vertex.position
+        val rails = incident.mapNotNull { (edge, pair) ->
+            val round = pair.singleOrNull { it !== wall }?.takeIf { wall in pair && shift.madeOf(it) != null } ?: return@mapNotNull null
+            if (!smoothAlong(edge, wall, round, tolerance)) return@mapNotNull null
+            tried { move.smooth(edge, wall, round, p, p) }?.let { Rail(edge, wall, round, it) }
+        }
+        return rails.firstNotNullOfOrNull { rail ->
+            val third = faces.single { it !== rail.wall && it !== rail.round }
+            val beside = rails.firstOrNull { it.round === third }
+            val at = if (beside != null) railsCrossing(rail, beside, p) else across(rail, third, vertex)
+            at?.takeIf { holds(faces, it) }
+        }
+    }
+
+    /**
+     * Where two rails on one wall cross nearest [near]. The round whose rail has left its edge the less keeps its shape,
+     * and the corner slides along that edge: its rail is followed over the edge's span, where the other's, made anew, runs
+     * on to it. Carried on past its end the first may cross the other again within the other's old span, where no corner is.
+     */
+    private fun railsCrossing(one: Rail, other: Rail, near: Vec3): Vec3? {
+        val left = { rail: Rail ->
+            listOf(rail.edge.startVertex, rail.edge.endVertex).maxOf { end ->
+                rail.curve.point(rail.curve.parameter(end.position)).distanceTo(end.position)
+            }
+        }
+        val (kept, anew) = if (left(one) <= left(other)) one to other else other to one
+        return crossingsAlong(kept, anew).minByOrNull { it.distanceTo(near) }
+    }
+
+    /**
+     * Where [third]'s moved surface crosses [rail] at an angle, going out from [vertex] past the end its edge had there;
+     * [vertex] itself where it already stands on that crossing.
+     */
+    private fun across(rail: Rail, third: Face, vertex: Vertex): Vec3? {
+        val surface = surfaces.getValue(third)
+        val stands = rail.curve.point(rail.curve.parameter(vertex.position))
+        if (abs(surface.signedDistance(stands)) <= tolerance.linear && crosses(rail.curve, surface, stands)) return stands
+        // The rail leaves the corner level with the third face, where steps along it run away: its side is followed out.
+        val from = rail.curve.parameter(vertex.position)
+        val leaves = rail.curve.derivative(from)
+        val onward = -(leaves dot leavingAt(rail.edge, vertex)).sign * third.bounds.size.length / leaves.length
+        return tried { firstCrossing(rail.curve, from, from + onward, surface) }?.takeIf { crosses(rail.curve, surface, it) }
+    }
+
+    /** Where [followed], over the span of its edge, passes from one side of [fixed] to the other on the wall both lie on. */
+    private fun crossingsAlong(followed: Rail, fixed: Rail): List<Vec3> {
+        val wall = surfaces.getValue(followed.wall)
+        val side = { t: Double ->
+            val on = followed.curve.point(t)
+            val foot = fixed.curve.parameter(on)
+            (on - fixed.curve.point(foot)) dot (wall.gradient(on) cross fixed.curve.derivative(foot))
+        }
+        val from = followed.curve.parameter(followed.edge.startVertex.position)
+        // Round a closed rail the edge's span is the way through its middle.
+        val to = followed.curve.parameter(followed.edge.endVertex.position).let { end ->
+            val round = followed.curve.period ?: return@let end
+            val (middle, last) = listOf(followed.curve.parameter(followed.edge.midpoint), end).map { from + (it - from).mod(round) }
+            if (middle > last) last - round else last
+        }
+        val stations = (0..EDGE_STATIONS).map { from + (to - from) * it / EDGE_STATIONS }
+        return stations.zipWithNext().filter { (a, b) -> side(a) * side(b) < 0.0 }
+            .map { (a, b) -> followed.curve.point(halved(a, b, side)) }
+    }
+
     /** Where a face of [faces] not on one of [lines]' edges crosses that line at an angle, on every face's moved surface. */
     private fun crossed(vertex: Vertex, faces: List<Face>, lines: List<Pair<Edge, Curve>>): Vec3? {
         val holds = { at: Vec3 -> faces.all { abs(surfaces.getValue(it).signedDistance(at)) <= tolerance.linear } }
@@ -289,6 +378,22 @@ internal class TouchingCorners(
                 crossingOn(curve, surface, near, STEPS)?.takeIf { at -> holds(at) && crosses(curve, surface, at) }
             }
         }
+    }
+
+    /**
+     * Refuses [at] for [vertex] where an edge there closes up with the face at both its ends coming through between its
+     * two ([EdgeMerges.mergeable]), though that face runs smoothly into one of them: steps then settle for a point beside
+     * the curve the two touch along and within the resolution of both, where the moved face meets one of them alone.
+     */
+    fun keepsOnCurve(vertex: Vertex, at: Vec3, facesAt: Map<Vertex, List<Face>>, meeting: (Vertex) -> Vec3) {
+        val closesUp = edgesAt[vertex].orEmpty().any { edge ->
+            EdgeMerges.mergeable(edge, facesOf, facesAt) && !onCurves(vertex, at) &&
+                (if (edge.startVertex === vertex) edge.endVertex else edge.startVertex).let { other ->
+                    outcomeOf { meeting(other) }.orNull()?.let { onCurves(other, it) } != true
+                }
+        }
+        val names = facesAt.getValue(vertex).map { it.name }
+        if (closesUp) fail(FailureKind.UNSUPPORTED_GEOMETRY, UNMET_CORNER, listOf(vertex.position), names)
     }
 
     /**

@@ -87,7 +87,8 @@ internal class RadialStep(
                 RadialEnds(face, surface.copy(radius = radius), sharp, tolerance).moved(walls::join)
             }.orNull()?.let { return it }
         }
-        val uses = face.loops.singleOrNull()?.coedges ?: return null
+        // Cut in, a wall on an edge the face met at an angle would lie on the face beside it: a lid of no thickness over the cut.
+        val uses = face.loops.singleOrNull()?.coedges?.takeIf { sharp.isEmpty() || distance > 0.0 } ?: return null
         return swept(uses, distance, surface, radius)
     }
 

@@ -19,7 +19,6 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.asCubic
-import dittocad.kernel.geometry.asSpline
 import dittocad.kernel.geometry.between
 import dittocad.kernel.geometry.breaksCrossed
 import dittocad.kernel.geometry.extendedTo
@@ -27,6 +26,7 @@ import dittocad.kernel.geometry.foldsOffset
 import dittocad.kernel.geometry.followed
 import dittocad.kernel.geometry.gradient
 import dittocad.kernel.geometry.joinedEnds
+import dittocad.kernel.geometry.jumpOf
 import dittocad.kernel.geometry.offset
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
@@ -148,7 +148,7 @@ internal class OffsetMove(
      */
     override fun surfaceOf(face: Face): Surface {
         if (distances(face) == 0.0) return face.surface
-        val surface = (face.surface as? Ruled)?.let { written(face, it) } ?: face.surface
+        val surface = (face.surface as? Ruled)?.let { face.ruledAsSpline(it, tolerance) } ?: face.surface
         if (!offsetsAlong(surface) && radiusOf(face) == null) {
             fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
@@ -188,22 +188,6 @@ internal class OffsetMove(
         val third = faces.single { it !== ruled && it !== beside }
         val carried = p + normal * distance
         return crossingOn(Line(carried, (inward - p).normalized()), surfaceOf(third), carried, CROSSING_STEPS)
-    }
-
-    /**
-     * The ruled [face]'s surface as a B-spline over its own parameters, within a hundredth of the tolerance, along its
-     * curves as far as the face reaches and a [REACH] of that on either way, and its rulings an [ACROSS] of their
-     * length on past both curves: the offset of a ruled surface is no ruled surface, and a B-spline's is drawn over its
-     * parameters. Its offset's face may end a little past the face's own, as one moved in ends past a face that stays.
-     */
-    private fun written(face: Face, ruled: Ruled): BSplineSurface {
-        val along = face.edges.flatMap { edge ->
-            (0..EDGE_SAMPLES).map { ruled.parameters(edge.curve.point(edge.start + (edge.end - edge.start) * it / EDGE_SAMPLES)).x }
-        }
-        val (low, high) = ruled.periodU?.let { 0.0 to it }
-            ?: ((along.max() - along.min()) * REACH).let { reach -> along.min() - reach to along.max() + reach }
-        // Where the face ends along the curves the fit is exact, so an edge across the face there moves as the faces beside it do.
-        return ruled.asSpline(low, high, tolerance.linear * FITTED, listOf(along.min(), along.max()), -ACROSS..1.0 + ACROSS)
     }
 
     /**
@@ -287,10 +271,12 @@ internal class OffsetMove(
             followedOn(curve, face, distance)
         }
 
-    private fun followedOn(curve: BSplineCurve, face: Face, distance: Double): BSplineCurve? =
-        curve.carriedRunOn(distance, tolerance) { piece ->
-            // Where the edge crosses a join of the face's pieces at which its curvature jumps, its offset turns.
-            val kinks = (face.surface as? BSplineSurface)?.breaksCrossed(piece, piece.from, piece.to, KINK_SAMPLES).orEmpty()
+    private fun followedOn(curve: BSplineCurve, face: Face, distance: Double): BSplineCurve? {
+        // Where a run-on's points jump, as past where the face's surface bends back on itself: no run-on that far follows.
+        var jump: Double? = null
+        val barred = { piece: BSplineCurve -> jump?.let { it in piece.from..piece.to } == true }
+        return curve.carriedRunOn(distance, tolerance) { piece ->
+            if (barred(piece)) return@carriedRunOn null
             // A run-on leaves the face as the curve, drawn on past its end, bends off the surface run on past the rim:
             // its points go onto the face's offset, as far off it as the curve's end lay off the face.
             val end = when {
@@ -299,8 +285,9 @@ internal class OffsetMove(
                 else -> null
             }
             val offAtEnd = end?.let { face.surface.signedDistance(curve.point(it)) }
-            piece.followed(
-                { t ->
+            val asked = LinkedHashMap<Double, Vec3>()
+            val goes = { t: Double ->
+                asked.getOrPut(t) {
                     val p = piece.point(t)
                     val along = face.normalAt(p) * distance
                     if (offAtEnd == null) {
@@ -308,11 +295,16 @@ internal class OffsetMove(
                     } else {
                         along - face.surface.gradient(p).normalized() * (face.surface.signedDistance(p) - offAtEnd)
                     }
-                },
-                tolerance.linear,
-                kinks = kinks,
-            )
+                }
+            }
+            val spline = face.surface as? BSplineSurface
+            if (end != null && spline != null) jump = jumpOf(piece.from, piece.to, tolerance.linear, goes)
+            if (barred(piece)) return@carriedRunOn null
+            // Where the edge crosses a join of the face's pieces at which its curvature jumps, its offset turns.
+            val kinks = spline?.breaksCrossed(piece, piece.from, piece.to, KINK_SAMPLES).orEmpty()
+            piece.followed(goes, tolerance.linear, kinks = kinks)
         }
+    }
 
     /**
      * The seam between two pieces of one surface moved alike, as the halves a file writes a hole's wall in, carried with

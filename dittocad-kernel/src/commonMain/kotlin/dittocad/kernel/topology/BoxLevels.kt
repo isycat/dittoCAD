@@ -16,6 +16,10 @@ internal class BoxLevels<T : Any> private constructor(private val levels: List<L
     /** Whether one tree holds them all, each still in the body: made anew, or every tree joined, those gone left out. */
     val whole: Boolean get() = anew
 
+    fun anyMeeting(box: Aabb, margin: Double, present: (T) -> Boolean): Boolean = levels.any { level ->
+        level.tree.root?.anyWhere({ it.overlaps(box, margin) }) { index -> present(level.things[index]) } == true
+    }
+
     /** The things meeting [box] within [margin] that [present] says are in the body, each once, in no order. */
     fun meeting(box: Aabb, margin: Double, present: (T) -> Boolean): List<T> {
         if (levels.size == 1 && anew) {
@@ -88,6 +92,10 @@ internal fun Body.holds(face: Face): Boolean = ranksHeld.value.ranks[face] != nu
 
 /** Whether [edge] is one of this body's: looked up. */
 internal fun Body.holds(edge: Edge): Boolean = facesOf[edge] != null
+
+// A carried tree can still hold faces removed by a cut.
+internal fun Body.anyFaceMeeting(box: Aabb, margin: Double, accept: (Face) -> Boolean = { true }): Boolean =
+    faceLevelsHeld.value.anyMeeting(box, margin) { holds(it) && accept(it) }
 
 /** The faces whose [box] meets [box] within [margin], in the body's order: found in the trees, never by walking the faces. */
 internal fun Body.facesMeeting(box: Aabb, margin: Double): List<Face> =

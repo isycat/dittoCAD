@@ -100,6 +100,10 @@ object CheckWork {
     var sides: Long = 0L
         internal set
 
+    /** How many edges have had their two faces asked whether they turn back on each other there, a lid of no thickness ([Lids]). */
+    var folds: Long = 0L
+        internal set
+
     /**
      * How many vertices, edges, edge ends and faces have been looked up to weigh what a check found against what the
      * operands had ([newFindings]): each finding's own, never all of them.
@@ -134,6 +138,13 @@ object BodyCheck {
      */
     fun findingsSince(result: Body, operands: List<Body>, tolerance: Tolerance): List<Finding> =
         newFindings(result, operands, tolerance) + listOfNotNull(movedVolume(result, operands, tolerance))
+
+    /**
+     * Whether [findingsSince] finds nothing: what is sound is measured, and nothing else is. A try with a fault already
+     * found, as most of those a blend turns down have, had its new faces measured only to be turned down as well.
+     */
+    fun wholeSince(result: Body, operands: List<Body>, tolerance: Tolerance): Boolean =
+        newFindings(result, operands, tolerance).isEmpty() && movedVolume(result, operands, tolerance) == null
 
     /**
      * What [result] finds measured as it stands and moved, where its volume changes with it and that of no operand did: a
@@ -334,8 +345,9 @@ object BodyCheck {
         } ?: return false
         val onLoose = { point: Vec3 ->
             index.looseNear(point).any { (edge, by) ->
-                gap <= by * FIT_MARGIN + tolerance.linear &&
-                    edge.distanceTo(point) <= by * FIT_MARGIN + tolerance.linear
+                val within = { off: Double -> maxOf(gap, edge.distanceTo(point)) <= off * FIT_MARGIN + tolerance.linear }
+                // How loose an edge lies is gauged at some points along it: at this very one it may lie further off.
+                within(by) || within(index.offAt(edge, point))
             }
         }
         // Across the seam of two fillets, an edge ends on the one their sides meet along, and lies as far off as those do.
@@ -370,6 +382,15 @@ object BodyCheck {
 
         /** How loose the operands' loosest edge on [curve] lies, the very curve; null where none of theirs is on it. */
         fun looseOn(curve: Curve): Double? = looseCurves[curve].also { CheckWork.excused++ }
+
+        private val facesOf = operands.map { it.facesOf }
+
+        /** How far the operands' [edge] lies off its faces at its point nearest [point]. */
+        fun offAt(edge: Edge, point: Vec3): Double {
+            val on = edge.curve.point(edge.parameterOf(point))
+            val beside = facesOf.firstNotNullOfOrNull { it[edge] }.orEmpty().counted()
+            return beside.maxOfOrNull { abs(it.surface.signedDistance(on)) } ?: 0.0
+        }
 
         // Each loose edge's box grown by as far off it a finding may be and still be the edge's.
         private val looseTree: BoxTree by lazy {
@@ -639,10 +660,10 @@ object BodyCheck {
         } else {
             (gone.flatMap { it.edges } + fresh.flatMap { it.edges }).filter { it in uses }.toSet().sortedWith(body.inEdgeOrder)
         }
-        return edges.mapNotNull { edge -> edgeUse(edge, uses.getValue(edge), tolerance) }
+        return edges.mapNotNull { edge -> edgeUse(edge, uses.getValue(edge), tolerance, kept?.before.orEmpty()) }
     }
 
-    private fun edgeUse(edge: Edge, users: List<Pair<Face, Coedge>>, tolerance: Tolerance): Finding? = when {
+    private fun edgeUse(edge: Edge, users: List<Pair<Face, Coedge>>, tolerance: Tolerance, before: List<Body>): Finding? = when {
         users.size != 2 -> Finding("an edge has ${users.size} uses", edge.midpoint, users.map { it.first.name })
         users[0].second.forward == users[1].second.forward ->
             Finding("an edge is used twice in one direction", edge.midpoint, users.map { it.first.name })
@@ -654,7 +675,7 @@ object BodyCheck {
             )
         }
 
-        else -> null
+        else -> Lids.at(edge, users[0].first, users[1].first, tolerance, before)
     }
 
     /**

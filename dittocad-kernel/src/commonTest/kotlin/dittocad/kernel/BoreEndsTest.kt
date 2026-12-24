@@ -3,6 +3,7 @@ package dittocad.kernel
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.construct.Axis2
 import dittocad.kernel.construct.BoreEnds
+import dittocad.kernel.construct.DeMorganShell
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.construct.TaperedRims
@@ -16,6 +17,7 @@ import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Containment
+import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.locate
 import kotlin.math.PI
 import kotlin.math.sqrt
@@ -33,6 +35,56 @@ class BoreEndsTest {
     private fun among(part: Body, count: Int): Body {
         val boxes = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (100.0 * it), "box$it").faces }
         return Body(part.faces + boxes)
+    }
+
+    @Test
+    fun twoDrillPointsMeetTheirShaftAtTheOffsetCircles() {
+        val slope = 1.5
+        val tip = 0.1
+        val shaft = 1.25
+        val bore = 0.65
+        val seat = 1.25
+        val points = listOf(
+            Vec2(0.0, 0.0),
+            Vec2(tip, 0.0),
+            Vec2(shaft, (shaft - tip) / slope),
+            Vec2(shaft, 2.75),
+            Vec2(1.0, 3.0),
+            Vec2(bore, 3.0),
+            Vec2(bore, seat + bore / 2),
+            Vec2(0.0, seat),
+        )
+        val part = Solids.revolve(Profile.polygon(points), side, axis, TWO_PI, "drilled").orThrow()
+        val tapers = part.faces.filter { it.surface is Cone }
+        val outer = tapers.single { it.forward && it.bounds.min.z < 1.0 }
+        val inner = tapers.single { !it.forward }
+        val r = shaft - t
+        val a = (t * sqrt(1.0 + slope * slope) - tip) / slope
+        val b = seat - t * sqrt(5.0) / 2
+        val expected = PI * r * r * (b - a + 2.0 * r * (0.5 - 1.0 / slope) / 3)
+        val openLid = part.faces.single { it.surface is Plane && it.edges.size == 1 }
+        val omitted = BoreEnds(setOf(openLid.name), fit, part::facesOn)
+        assertNull(omitted.point(outer, outer.surface as Cone, t))
+        val counts = listOf(10, 1000).map { count ->
+            val group = among(part, count)
+            var seen = 0
+            val ends = BoreEnds(emptySet(), fit) { edge -> group.facesOn(edge).also { seen++ } }
+            fun tool(face: Face): Body {
+                val cone = face.surface as Cone
+                val profile = assertNotNull(ends.point(face, cone, t))
+                val frame = Frame(cone.frame.origin, cone.frame.x, cone.frame.z)
+                return Solids.revolve(profile, frame, axis, TWO_PI, "tool").orThrow()
+            }
+            val nose = tool(outer)
+            val drill = tool(inner)
+            assertNear(a + r / slope, nose.bounds.max.z)
+            assertNear(b, drill.bounds.min.z)
+            seen
+        }
+        assertEquals(listOf(3, 3), counts)
+        val hollow = assertNotNull(DeMorganShell.hollow(part, t, emptySet(), "shell", fit))
+        assertNear(expected, part.properties.volume - checkedProperties(hollow).volume)
+        assertEquals(2, hollow.shells.size)
     }
 
     @Test
@@ -113,6 +165,35 @@ class BoreEndsTest {
     }
 
     @Test
+    fun separatedArcsKeepTheShaftUntilItsShiftedCone() {
+        val points = listOf(Vec2(1.0, 0.0), Vec2(3.0, 0.0), Vec2(3.0, 1.0), Vec2(5.0, 3.0), Vec2(1.0, 3.0))
+        fun wedge(x: Vec3, name: String) =
+            Solids.revolve(Profile.polygon(points), Frame(Vec3.ZERO, x, Vec3.Z), axis, PI / 2, name).orThrow()
+        val stock = Body(wedge(Vec3.X, "near").faces + wedge(-Vec3.X, "far").faces)
+        val faces = stock.faces.filter { it.surface is Cone }
+        val cone = faces.first().surface as Cone
+        val shaft = stock.faces.first { (it.surface as? Cylinder)?.radius == 3.0 }
+        val section = listOf(1.0, 3.0).map { (it - cone.frame.origin.z) * cone.frame.z.z }.sorted()
+        fun rim(h: Double): List<Vec2> {
+            val r = cone.radius + h * cone.slope
+            return listOf(Vec2(r - t * sqrt(2.0), h), Vec2(r, h))
+        }
+        val profile = rim(section.first()) + rim(section.last()).asReversed()
+        val omitted = BoreEnds(setOf(shaft.name), fit, stock::facesOn)
+        assertNull(omitted.shoulders(faces, cone, t, profile))
+        val counts = listOf(10, 1000).map { count ->
+            val group = among(stock, count)
+            var seen = 0
+            val ends = BoreEnds(emptySet(), fit) { edge -> group.facesOn(edge).also { seen++ } }
+            val join = assertNotNull(ends.shoulders(faces, cone, t, profile)).last()
+            assertNear(3.0 - t, join.x)
+            assertNear(1.0 + t * (sqrt(2.0) - 1.0), cone.frame.origin.z + join.y * cone.frame.z.z)
+            seen
+        }
+        assertEquals(listOf(2, 2), counts)
+    }
+
+    @Test
     fun aFlareStartsOnTheOffsetShaftInsteadOfClosingIt() {
         val profile = listOf(
             Vec2(1.0, 0.0),
@@ -138,7 +219,13 @@ class BoreEndsTest {
         val opened = BoreEnds(setOf(tube.name), fit, part::facesOn)
         assertNull(opened.shoulder(face, cone, t, wall))
         val exposed = TaperedRims(setOf(tube.name), fit, part::facesOn)
-        assertEquals(wall, exposed.joined(face, a..b, wall, t))
+        val outer = exposed.joined(face, a..b, wall, t)
+        assertEquals(wall.size, outer.size)
+        assertEquals(wall.first(), outer.first())
+        val lip = outer.last()
+        assertNear(5.0 - t, lip.x)
+        assertNear(3.0 + t * (sqrt(2.0) - 1.0), cone.frame.origin.z + lip.y * cone.frame.z.z)
+        assertNear(t, (radius(lip.y) - lip.x) / sqrt(2.0))
         val counts = listOf(10, 1000).map { count ->
             val body = among(part, count)
             var seen = 0
@@ -152,7 +239,11 @@ class BoreEndsTest {
                 visits++
                 body.facesOn(edge)
             }
-            assertEquals(cut, tapers.joined(face, a..b, wall, t))
+            val joined = tapers.joined(face, a..b, wall, t)
+            assertEquals(cut.size, joined.size)
+            assertEquals(cut.first(), joined.first())
+            assertEquals(cut.last(), joined.last())
+            assertEquals(lip, joined[joined.lastIndex - 1])
             val crossing = cut.last()
             assertNear(3.0 - t, cut.minOf { it.x })
             assertNear(3.0 - t, crossing.x)
@@ -160,7 +251,7 @@ class BoreEndsTest {
             assertNear(t, (radius(crossing.y) - crossing.x) / sqrt(2.0))
             seen to visits
         }
-        assertEquals(listOf(1 to 3, 1 to 3), counts)
+        assertEquals(listOf(1 to 2, 1 to 2), counts)
     }
 
     @Test

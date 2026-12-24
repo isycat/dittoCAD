@@ -96,6 +96,14 @@ class ChamferOfPartOfAnEdgeTest {
         assertKeepsToItsPiece(body, onFlat(body), "a nut's edge drawn in two")
     }
 
+    @Test
+    fun aHalfOfAStraightEdge() {
+        val box = Solids.box(Vec3(10.0, 10.0, 10.0), "box").orThrow()
+        val front = { edge: Edge -> edge.midpoint.let { it.y < NEAR && it.z > 10.0 - NEAR && it.x > 1.0 && it.x < 9.0 } }
+        val body = drawnInTwo(box, box.edges.single(front))
+        assertKeepsToItsPiece(body, body.edges.filter(front), "a box's edge drawn in two")
+    }
+
     private companion object {
         const val FLAT = 6.5
         const val SIZE = 0.3

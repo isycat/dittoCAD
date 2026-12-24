@@ -39,6 +39,12 @@ internal interface PatchPlacing : RoundAnew.Placing {
     /** The curve [a] and [b], which meet smoothly along [edge], now touch along; null where the move does not say. */
     fun touchingCurve(edge: Edge, a: Face, b: Face): Curve?
 
+    /** Whether one of [a] and [b] is a sliver of a round, made anew with it, that runs along the other. */
+    fun runsAlong(a: Face, b: Face): Boolean
+
+    /** Where the corner [end] of [edge], between [a] and [b], goes where one of them is a sliver that goes with its round; null elsewhere. */
+    fun endCarried(edge: Edge, a: Face, b: Face, end: Vertex): Vec3?
+
     /** The cylinder, torus or other surface [face] now stands for, though written as a B-spline to face its way. */
     fun standsFor(face: Face): Surface
 }
@@ -70,6 +76,10 @@ internal class BlendPatchAnew(
         listOf(patch.name) + neighbours.map { it.second.name },
     )
 
+    /** How far its rims lie off the patch and the faces round it as the file drew them; null where they lie on them to the resolution. */
+    private val drawn: Double? =
+        neighbours.maxOf { (edge, beside) -> maxOf(patch.strays[edge] ?: 0.0, beside.strays[edge] ?: 0.0) }.takeIf { it > tolerance.linear }
+
     override fun touches(face: Face): Boolean = face.name in names
 
     override fun made(placing: RoundAnew.Placing): RoundAnew.Made =
@@ -99,22 +109,28 @@ internal class BlendPatchAnew(
             }.toMap()
             vertices.associateWith { vertex ->
                 val faces = around(vertex)
-                crossed[vertex] ?: lines.getValue(vertex).singleOrNull()?.let { line -> alongEnd(vertex, line, crossed) }
+                crossed[vertex] ?: carriedEnd(vertex)
+                    ?: lines.getValue(vertex).singleOrNull()?.let { line -> alongEnd(vertex, line, crossed) }
                     ?: placing.corner(faces, vertex.position)
                     ?: settled(faces.filter { it !== patch }.map(placing::surfaceOf), vertex.position)
             }
         }
 
-        /** The lines the faces round [vertex] touch along, other than the patch's own edges, as the faces made before it put them. */
-        private fun touchingLines(vertex: Vertex): List<Curve> {
-            val faces = around(vertex)
-            return faces.flatMap { it.edges }.distinct()
+        /** The edges at [vertex] other than the patch's own, each with the two faces it lies between. */
+        private fun othersAt(vertex: Vertex): List<Pair<Edge, List<Face>>> = around(vertex).let { faces ->
+            faces.flatMap { it.edges }.distinct()
                 .filter { (it.startVertex === vertex || it.endVertex === vertex) && it !in patch.edges }
-                .mapNotNull { edge ->
-                    faces.filter { edge in it.edges }.takeIf { it.size == 2 && smoothAlong(edge, it[0], it[1], tolerance) }
-                        ?.let { (a, b) -> placing.touchingCurve(edge, a, b) }
-                }
+                .map { edge -> edge to faces.filter { edge in it.edges } }.filter { it.second.size == 2 }
         }
+
+        /** Where [vertex] goes with an edge there of a sliver carried with its round. */
+        private fun carriedEnd(vertex: Vertex): Vec3? =
+            othersAt(vertex).firstNotNullOfOrNull { (edge, faces) -> placing.endCarried(edge, faces[0], faces[1], vertex) }
+
+        /** The lines the faces round [vertex] touch along, other than the patch's own edges, as the faces made before it put them. */
+        private fun touchingLines(vertex: Vertex): List<Curve> = othersAt(vertex)
+            .filter { (edge, faces) -> smoothAlong(edge, faces[0], faces[1], tolerance) || placing.runsAlong(faces[0], faces[1]) }
+            .mapNotNull { (edge, faces) -> placing.touchingCurve(edge, faces[0], faces[1]) }
 
         /**
          * Where [line] crosses the end of a round the patch runs along from [vertex] to a corner in [crossed]: the
@@ -164,7 +180,8 @@ internal class BlendPatchAnew(
             return when {
                 // A round's end lies where the corners the round now ends at lie along it: on a cylinder, in the plane
                 // through both nearest square to its axis, which they may no longer both lie square to.
-                turning != null && on is Cylinder -> endOn(turning, on, start, end)
+                turning != null && on is Cylinder && meets(on, start, end) ->
+                    endOn(turning, on, start, end)
                 turning != null && on is Torus && sectionOf(turning, on, (start + end) / 2.0).passes(start, end) ->
                     sectionOf(turning, on, (start + end) / 2.0)
                 curve is Circle && on is Plane -> arcOn(edge, curve, on, start, end)
@@ -175,6 +192,10 @@ internal class BlendPatchAnew(
                 else -> laid(edge, splines.getValue(edge), on, start, end)
             }
         }
+
+        /** Whether the end of the round [on] can pass both corners: a file's own looseness may put one a hair off it. */
+        private fun meets(on: Surface, start: Vec3, end: Vec3): Boolean =
+            drawn == null || listOf(start, end).all { abs(on.signedDistance(it)) <= tolerance.linear }
 
         private fun Curve.passes(vararg points: Vec3): Boolean =
             points.all { point(parameter(it)).distanceTo(it) <= maxOf(tolerance.linear, LOOSEST_FIT) }
@@ -251,15 +272,26 @@ internal class BlendPatchAnew(
 
         /** [curve], [edge]'s, moved with the faces round it and laid on [on], its ends at [start] and [end]. */
         private fun laid(edge: Edge, curve: BSplineCurve, on: Surface, start: Vec3, end: Vec3): Curve {
-            val inside = (1 until RIM_POINTS).map { edge.start + (edge.end - edge.start) * it / RIM_POINTS }.map { t ->
+            val (from, to) = (start - curve.point(edge.start)) to (end - curve.point(edge.end))
+            val between = { t: Double -> from + (to - from) * ((t - edge.start) / (edge.end - edge.start)) }
+            val inside = readAt(edge, curve).map { t ->
                 val p = curve.point(t)
-                t to footOn(on, p + guess(p)) - p
+                t to footOn(on, p + between(t)) - p
             }
-            val ends = listOf(edge.start to start - curve.point(edge.start), edge.end to end - curve.point(edge.end))
-            val moved = curve.displaced(ends + inside, ::guess)
+            val moved = curve.displaced(listOf(edge.start to from, edge.end to to) + inside) { between(curve.parameter(it)) }
             // A rim on a plane is laid in it: its control points moved into the plane keep the curve in it.
             val points = if (on is Plane) moved.points.map { footOn(on, it) } else moved.points
             return pinned(BSplineCurve(moved.degree, moved.knots, points, moved.weights), edge, start, end)
+        }
+
+        /** Where along [edge] its [curve] is read: evenly, and where a file drew it loosely in each of its pieces, however short, as well. */
+        private fun readAt(edge: Edge, curve: BSplineCurve): List<Double> {
+            val evenly = (1 until RIM_POINTS).map { edge.start + (edge.end - edge.start) * it / RIM_POINTS }
+            if (drawn == null) return evenly
+            // As many places in each piece as tell a piece of its degree.
+            val places = curve.degree + 1
+            val pieces = curve.knots.distinct().zipWithNext().flatMap { (a, b) -> (0 until places).map { a + (b - a) * it / places } }
+            return (evenly + pieces.filter { it > edge.start && it < edge.end }).distinct()
         }
 
         /**
@@ -293,7 +325,7 @@ internal class BlendPatchAnew(
             val baseUvs = baseRims.flatten().map { (p, _) -> was.parameters(p) }
             val bounds = baseUvs.map { it.x } to baseUvs.map { it.y }
             val angular = maxOf(sqrt(tolerance.linear), baseNormalError(baseRims))
-            val context = PatchContext(was, baseRims, bounds, inside, tolerance.linear * FIT, angular)
+            val context = PatchContext(was, baseRims, bounds, inside, drawn ?: (tolerance.linear * FIT), angular)
             // A net too coarse to follow the rims and stay tangent to smooth neighbours is made finer where the patch lies.
             val nets = generateSequence(was) {
                 val uMid = halves(it.knotsU, bounds.first.min(), bounds.first.max())
@@ -321,18 +353,26 @@ internal class BlendPatchAnew(
         }
 
         private fun fitSingleNet(net: BSplineSurface, context: PatchContext): Pair<BSplineSurface, Double>? {
-            val samples = if (net === context.was) RIM_POINTS else maxOf(RIM_POINTS, net.net.size * 2, net.net.first().size * 2)
+            val least = neighbours.maxOf { (edge, _) -> readAt(edge, splines.getValue(edge)).size + 1 }
+            val samples = if (net === context.was) least else maxOf(least, net.net.size * 2, net.net.first().size * 2)
             val rimsMoved = if (samples == RIM_POINTS) context.baseRims else sampleRims(samples)
             val rimUvs = rimsMoved.map { points -> points.map { (p, _) -> context.was.parameters(p) } }
             val targets = rimUvs.zip(rimsMoved).flatMap { (uvs, moved) -> uvs.zip(moved) { uv, (_, by) -> uv to by } }
             val pinBoundary = clampedBoundaries(net, targets)
             val rimNormals = if (pinBoundary.any) smoothRimNormals(context.was, net, rimsMoved, rimUvs, context.bounds) else emptyList()
             val problem = PatchFit(context.was, targets, rimNormals, context.fit, context.angular)
-            val g0 = net.displaced(targets, context.inside)
+            val g0 = cornered(net.displaced(targets, context.inside), net)
             val g0Fit = g0.takeIf(problem::fits)?.let { it to if (rimNormals.isEmpty()) 0.0 else problem.maxNormalError(it) }
             if (rimNormals.isEmpty() || (g0Fit != null && g0Fit.second <= context.angular)) return g0Fit
             val g1Fit = smoothed(g0, pinBoundary, problem)?.let { it to problem.maxNormalError(it) }
             return listOfNotNull(g0Fit, g1Fit).minByOrNull { it.second }
+        }
+
+        /** [moved], [net] fitted to its rims, with the control points at the patch's corners put there: a fit only comes near them. */
+        private fun cornered(moved: BSplineSurface, net: BSplineSurface): BSplineSurface {
+            val cornerAt = { p: Vec3 -> corners.entries.firstOrNull { it.key.position.distanceTo(p) <= tolerance.linear }?.value }
+            val placed = net.net.zip(moved.net) { from, to -> from.zip(to) { was, now -> cornerAt(was) ?: now } }
+            return BSplineSurface(moved.degreeU, moved.degreeV, moved.knotsU, moved.knotsV, placed, moved.weights)
         }
 
         private fun sampleRims(count: Int): List<List<Pair<Vec3, Vec3>>> = neighbours.map { (edge, _) ->

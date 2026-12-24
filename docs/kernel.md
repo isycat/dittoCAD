@@ -443,8 +443,12 @@ gap with the faces round it, by the first of five ways that gives a whole solid.
 (`Rounds.remove`), with the whole chain it runs on into, whichever face of it is asked for, the ball where three meet
 too. For a delete a fillet is also a face a file holds along a curved edge (`Swept`): a B-spline face whose ends are
 arcs of one radius square to it, running smoothly into a face along either side as nearly as the file fitted it (within
-a hundredth of a radian). It runs on across its ends into the cylinders and tori of its radius. `Rounds.of`, which
-moves read, does not count these yet. A cylinder with rails at three places of its section is two fillets in one,
+a hundredth of a radian). Where no end is cut square, its radius is that of the ball that touches the faces along both
+sides and passes through its middle, and that ball must pass through all of it as nearly as the file laid the face
+against its neighbours; how sharply the spline bends is not asked, as a fit leaves that a few hundredths off
+(`BallBetween`, `FittedRoundReadTest`). It runs on across its ends into the cylinders and tori of its radius. `Rounds.of`, which
+moves read, counts of these the ones read by how the ball rolls, so a moved wall keeps such a fillet beside it at its
+radius (`FittedFootDragTest`). A cylinder with rails at three places of its section is two fillets in one,
 as a file writes the fillets round both rims of a wall no thicker than the two, the side between them of no width
 there: both chains come off together, each fillet closing to its outer rail, and the side's faces go on round the
 closed face's own loop to the two sharp edges, one face where they were two either side of the thin stretch

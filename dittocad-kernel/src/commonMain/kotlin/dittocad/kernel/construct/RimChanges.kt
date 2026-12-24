@@ -29,12 +29,7 @@ internal class RimChanges(
         val was = sides(before, wall)
         val afterLoops = sides(after, now)
         val old = was.flatten().filterNotNull().flatMapTo(LinkedHashSet()) { it.origins }
-        val slot = boundary(was)
-        val path = if (slot != null) {
-            between(afterLoops, slot.first, slot.second)
-        } else {
-            closedLoopPath(wall, now, was, afterLoops, old)
-        } ?: return null
+        val path = notchedPath(was, afterLoops) ?: closedLoopPath(wall, now, was, afterLoops, old) ?: return null
         return continuing(path).map { it.name }
             .takeIf { names -> names.isNotEmpty() == path.isNotEmpty() && names.all(supports::contains) }
             ?.takeIf { path.none { face -> face.origins.any(old::contains) } }
@@ -62,13 +57,23 @@ internal class RimChanges(
         return if (replacements.isEmpty() && (afterLoops.size < was.size || mergedWithSupport)) emptyList() else null
     }
 
-    private fun boundary(loops: List<List<Face?>>): Pair<Face, Face>? {
-        val slot = loops.flatMap { chain ->
-            chain.indices.filter { chain[it] === removed }.map { chain to it }
-        }.singleOrNull() ?: return null
-        val (chain, i) = slot
+    /**
+     * What stands between the ends of every piece of the edge with the closed face, where all are followed or all are gone.
+     * A piece whose end closed up as well, beside others that kept theirs, says nothing of its own.
+     */
+    private fun notchedPath(was: List<List<Face?>>, now: List<List<Face?>>): List<Face>? {
+        // A piece the file split, as at a seam, is one: it starts where the closed face follows another.
+        val pieces = was.flatMap { chain ->
+            chain.indices.filter { chain[it] === removed && chain[(it + chain.size - 1) % chain.size] !== removed }.map { chain to it }
+        }
+        val paths = pieces.mapNotNull { (chain, i) -> boundary(was, chain, i) }.map { (from, to) -> between(now, from, to) ?: return null }
+        if (paths.isEmpty() || paths.any { it.isEmpty() } != paths.all { it.isEmpty() }) return null
+        return paths.flatten().distinctBy { it.name }
+    }
+
+    private fun boundary(loops: List<List<Face?>>, chain: List<Face?>, i: Int): Pair<Face, Face>? {
         val left = chain[(i + chain.size - 1) % chain.size] ?: return null
-        val right = chain[(i + 1) % chain.size] ?: return null
+        val right = (1 until chain.size).map { chain[(i + it) % chain.size] }.firstOrNull { it !== removed } ?: return null
         val occurrences = loops.sumOf { it.count { face -> face === left || face === right } }
         return if (chain.size <= 2 || left === right || occurrences != 2) {
             null

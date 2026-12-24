@@ -6,6 +6,8 @@ import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.topology.Body
@@ -23,11 +25,37 @@ object FaceOffsets {
     fun offset(body: Body, face: FaceName, distance: Double, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> = outcomeOf {
         val picked = body.faceCalled(face) ?: fail(FailureKind.INVALID_INPUT, "the face $face to offset is not a face of the body")
         val lone = Rounds.withSwept(body, tolerance).map { Round(it.face, it.sides, it.arc, it.rails, setOf(it.face)) }
-        val round = lone.firstOrNull { it.face == face } ?: return@outcomeOf Shells.moveFace(body, face, distance, tolerance).orFail()
+        val round = lone.firstOrNull { it.face == face }
+        if (round == null) {
+            return@outcomeOf ball(body, picked, distance, tolerance) ?: Shells.moveFace(body, face, distance, tolerance).orFail()
+        }
         val radius = if (round.arc.convex) round.radius + distance else round.radius - distance
         if (radius <= tolerance.linear) return@outcomeOf takenOff(body, picked, round, lone, tolerance)
-        if (passesAxis(picked, distance)) fail(FailureKind.UNSUPPORTED_GEOMETRY, "the face $face offset this far crosses itself")
+        if (passesAxis(picked, distance)) return@outcomeOf overgrown(body, picked, distance, tolerance)
         stepped(body, picked, distance, tolerance)
+    }
+
+    /** The ball [face] where fillets meet offset by itself, gone where no radius is left; null where it is no such ball. */
+    private fun ball(body: Body, face: Face, distance: Double, tolerance: Tolerance): Body? {
+        val sphere = face.surface as? Sphere ?: return null
+        val rim = face.edges.toList()
+        val smooth = rim.all { smoothInto(body.facesOf, setOf(face), face, it) }
+        val meetsFillets = smooth && body.facesBeside(face).none { it.surface is Plane }
+        if (rim.isEmpty() || !meetsFillets) return null
+        val at = rim.first().midpoint
+        val convex = (at - sphere.frame.origin) dot face.normalAt(at) > 0.0
+        val radius = if (convex) sphere.radius + distance else sphere.radius - distance
+        if (radius > tolerance.linear) return stepped(body, face, distance, tolerance)
+        return Heals.closedOver(body, setOf(face.name), tolerance)
+            ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, "the faces round the fillet do not close where it was")
+    }
+
+    /** [face], which the offset takes past its own axis, gone: a face that touched it at a corner alone runs on over the gap. */
+    private fun overgrown(body: Body, face: Face, distance: Double, tolerance: Tolerance): Body {
+        val was = body.properties.volume
+        return CornerClosing(body, face, tolerance).closed().firstOrNull {
+            sound(it, body, tolerance) && (it.properties.volume - was) * distance > 0.0
+        } ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, "the face ${face.name} offset this far crosses itself")
     }
 
     /** Whether a corner of the torus [face] lies past its axis once offset: offset so far, the face would cross itself. */
@@ -55,6 +83,7 @@ object FaceOffsets {
             { NormalSteps(body, face, tolerance.meeting(body)).moved(distance) },
             { TurnedOffset(body, face, tolerance).moved(distance) },
             { RimSections(body, face, tolerance).moved(distance) },
+            { RadialSector(body, face, tolerance).moved(distance) },
             { CurvedOffsetSlab.moved(body, face.name, distance, tolerance) },
         )
         return ways.firstNotNullOfOrNull { way ->
@@ -63,7 +92,7 @@ object FaceOffsets {
     }
 
     private fun sound(made: Body, body: Body, tolerance: Tolerance): Boolean =
-        BodyCheck.findingsSince(made, listOf(body), tolerance.meeting(body)).isEmpty()
+        BodyCheck.wholeSince(made, listOf(body), tolerance.meeting(body))
 
     /** Whether every face of [made] kept from [body] but [face] lies on the surface it had. */
     private fun alone(made: Body, body: Body, face: Face, tolerance: Tolerance): Boolean {

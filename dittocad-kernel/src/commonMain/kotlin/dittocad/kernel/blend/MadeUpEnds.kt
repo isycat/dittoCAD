@@ -2,6 +2,7 @@ package dittocad.kernel.blend
 
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.Heals
+import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
@@ -22,13 +23,18 @@ internal class MadeUpEnds(private val body: Body, private val name: String, priv
         if (made === body) return made
         val groups = groups(standing(made)).filter(::atOneEnd).ifEmpty { return made }
         val without = groups.fold(made) { left, group -> closed(left, group) ?: left }
-        if (keepsFillet(made, without) && isSound(made, without)) return without
-        return groups.fold(made) { left, group -> closed(left, group)?.takeIf { keepsFillet(made, it) && isSound(made, it) } ?: left }
+        if (stands(made, without)) return without
+        return groups.fold(made) { left, group -> closed(left, group)?.takeIf { stands(made, it) } ?: left }
     }
 
+    // One end after another is asked for again where all at once do not stand: what was closed and judged then is kept.
+    private val closings = LinkedHashMap<Pair<Body, List<Face>>, Body?>()
+    private val verdicts = LinkedHashMap<Body, Boolean>()
+
+    private fun stands(made: Body, closed: Body): Boolean = verdicts.getOrPut(closed) { keepsFillet(made, closed) && isSound(made, closed) }
+
     /** Whether the faces run on to close [closed] bound it without faults [made] did not have, as an edge drawn across another. */
-    private fun isSound(made: Body, closed: Body): Boolean =
-        closed === made || BodyCheck.findingsSince(closed, listOf(body), tolerance).isEmpty()
+    private fun isSound(made: Body, closed: Body): Boolean = closed === made || BodyCheck.wholeSince(closed, listOf(body), tolerance)
 
     private fun standing(made: Body): List<Face> {
         val was = body.faces.mapTo(LinkedHashSet()) { it.name }
@@ -62,6 +68,12 @@ internal class MadeUpEnds(private val body: Body, private val name: String, priv
      * the others too, and taking more of them moves faces that need not. Null where none closes over them all.
      */
     private fun closed(made: Body, group: List<Face>): Body? {
+        val asked = made to group
+        if (asked !in closings) closings[asked] = closedAnew(made, group)
+        return closings[asked]
+    }
+
+    private fun closedAnew(made: Body, group: List<Face>): Body? {
         val names = group.map { it.name }
         return subsets(names).firstNotNullOfOrNull { some ->
             Heals.closedOver(made, some, tolerance)?.takeIf { left -> names.none { left.faceNamed(it) != null } }
@@ -101,3 +113,16 @@ internal class MadeUpEnds(private val body: Body, private val name: String, priv
             setOf(".low", ".high", ".first", ".second", ".past.top", ".past.bottom")
     }
 }
+
+/** Whether this, a fillet called [name] of [body], keeps a flat end or side of what cut it, which lies on no face of the part. */
+internal fun Body.showsCutter(body: Body, name: String): Boolean {
+    val was = body.faces.mapTo(LinkedHashSet()) { it.name }
+    return faces.any { face -> face.name !in was && face.name.value.startsWith(name) && CUTTER_SIDE.containsMatchIn(face.name.value) }
+}
+
+/** This, a fillet called [name] of [body], where [made] is none, or where this keeps nothing of its cutter; null otherwise. */
+internal fun Body.insteadOf(made: Outcome<Body>, body: Body, name: String): Body? =
+    takeIf { made is Outcome.Failed || !showsCutter(body, name) }
+
+/** What the ends and sides of a section swept along an edge, and of a wedge carried past it, are called after the fillet. */
+private val CUTTER_SIDE = Regex("""\.(start|end|side\d+|low|high|first|second|past\.(top|bottom|side\d+))(~|$)""")

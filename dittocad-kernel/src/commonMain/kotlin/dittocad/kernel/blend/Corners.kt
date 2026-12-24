@@ -325,7 +325,7 @@ internal class Corners(
                 ?: throw FailureException(reached.failure)
         }
         val ends = listOf(endX.position, endY.position)
-        val section = sectionNear(sweep.surface, z.surface, vertex.position, sweep.section.size, tolerance, ends)
+        val section = capAcross(Meeting(sweep.surface, z.surface), vertex.position, sweep.section.size, tolerance, ends)
         val cap = along(section, endX, endY, vertex.position)
         return Joint(
             ends = mapOf(onX to endX, onY to endY),
@@ -662,7 +662,7 @@ internal class Corners(
     private fun meetingAlone(vertex: Vertex, turns: List<Turn>, edges: List<Edge>, faces: List<Face>, blended: List<Edge>): Joint? {
         if (faces.size == CORNER_FACES + 1 && blended.size == 2) {
             val facesOf = { edge: Edge -> turns.filter { it.touches(edge) }.map(Turn::face).distinct() }
-            return SmoothPass(vertex, endingOf(blended[0]), endingOf(blended[1]), edges, facesOf, tolerance, fit).joint()
+            return SmoothPass(vertex, endingOf(blended[0]), endingOf(blended[1]), edges, facesOf, tolerance, fit).joint(::cornerName)
         }
         if (faces.size != CORNER_FACES) return null
         val cones = blended.mapNotNull { alone[it] }.filter { it.edge.curve is Line && it.surface is Cone }

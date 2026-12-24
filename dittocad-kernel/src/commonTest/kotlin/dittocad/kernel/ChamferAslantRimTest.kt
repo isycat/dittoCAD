@@ -3,6 +3,7 @@ package dittocad.kernel
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.check.CheckWork
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
@@ -60,16 +61,22 @@ class ChamferAslantRimTest {
 
     private fun Edge.points(): List<Vec3> = (0..PARTS).map { curve.point(start + (end - start) * it / PARTS) }
 
-    private fun assertFollows(body: Body) {
-        val onSlope = { p: Vec3 -> abs(p.z - SLOPE * p.x) < NEAR }
+    private fun onSlope(p: Vec3): Boolean = abs(p.z - SLOPE * p.x) < NEAR
+
+    /** [body] with its one rounded corner chamfered [size]. */
+    private fun chamfered(body: Body, size: Double): Body {
         val corner = body.edges.single { edge ->
             onSlope(edge.midpoint) && edge.midpoint.x > 0.0 && edge.midpoint.y > 0.0 && body.facesOn(edge).any { it.surface is Cylinder }
         }
-        val made = Blends.chamfer(body, listOf(corner), SIZE, "bevel").orThrow()
+        return Blends.chamfer(body, listOf(corner), size, "bevel").orThrow()
+    }
+
+    private fun assertFollows(body: Body) {
+        val made = chamfered(body, SIZE)
         assertTrue(BodyCheck.findingsSince(made, listOf(body), Tolerance.DEFAULT).isEmpty())
         assertEquals(body.faces.size + 1, made.faces.size, "one face more: ${made.faces.map { it.name.value }}")
         val bevel = made.faces.single { "bevel" in it.name.value }
-        val borders = bevel.edges.filter { edge -> edge.points().all(onSlope) }.flatMap { it.points() }
+        val borders = bevel.edges.filter { edge -> edge.points().all(::onSlope) }.flatMap { it.points() }
         val past = borders.filter { it.x < 0.0 || it.y < 0.0 }
         assertTrue(past.any { it.x < 0.0 } && past.any { it.y < 0.0 }, "the chamfer goes on past both ends")
         val off = borders.maxOf { abs(fromSharedLine(it) - SIZE) }
@@ -90,6 +97,24 @@ class ChamferAslantRimTest {
         assertFollows(holed(3.0, 0.4))
         val walked = TracingWork.walkSteps - steps
         assertTrue(walked < Marcher.MAX_STEPS / 100, "$walked steps walked")
+    }
+
+    /** A length that leaves the wedge's flat end standing leaves it whatever the length at the other end, and is cut once. */
+    @Test
+    fun aLengthThatLeavesItsEndStandingIsNotCutAgain() {
+        val body = holed(0.2, 0.2)
+        val cuts = Booleans.runs
+        chamfered(body, SIZE / 2)
+        assertEquals(2, Booleans.runs - cuts)
+    }
+
+    /** Carried far round the corner's circle the wedge's flat ends pass through each other: it is neither built nor checked. */
+    @Test
+    fun aWedgeWhoseEndsCrossIsNotBuilt() {
+        val body = holed(3.0, 0.2)
+        val checked = CheckWork.solids
+        chamfered(body, SIZE)
+        assertEquals(5, CheckWork.solids - checked)
     }
 
     private companion object {

@@ -9,6 +9,7 @@ import dittocad.kernel.construct.RoundWork
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
@@ -55,12 +56,9 @@ class SweptFilletDeleteTest {
             assertEquals(1.0, round.radius, RADIUS, "${round.face}'s radius")
             assertEquals(rim.map { it.name }.toSet(), round.chain, "${round.face} runs on into the whole rim")
         }
-        assertTrue(
-            Rounds.of(body).none { round ->
-                rim.any { it.name == round.face && it.surface is BSplineSurface }
-            },
-            "a move leaves them be",
-        )
+        val moved = Rounds.of(body).filter { round -> rim.any { it.name == round.face && it.surface is BSplineSurface } }
+        assertEquals(TURNS, moved.size, "a move reads the turns by the ball that rolls round them")
+        moved.forEach { assertEquals(1.0, it.radius, ROLLED, "${it.face}'s radius as a move reads it") }
     }
 
     /**
@@ -104,6 +102,9 @@ class SweptFilletDeleteTest {
         const val SLANT = 0.3
         const val TURNS = 4
         const val RADIUS = 1e-9
+
+        /** The ball's radius is found to the kernel's own closeness, in millimetres. */
+        val ROLLED = Tolerance.DEFAULT.linear
         const val VOLUME = 1e-9
     }
 }
