@@ -4,6 +4,7 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.sqrt
 
 /**
  * This surface run on [reach] past its borders by the motion its net repeats by, along each way it does: a thread's
@@ -17,6 +18,39 @@ fun BSplineSurface.screwedOnPast(reach: Double, tolerance: Tolerance): BSplineSu
     val alongU = screwedOnU(reach, tolerance)
     val alongV = (alongU ?: this).transposed().screwedOnU(reach, tolerance)?.transposed()
     return alongV ?: alongU
+}
+
+/**
+ * This surface run on round the axis it is turned about, by its own arc again past each end of it: a torus or a cone a
+ * file writes as one rational arc stays that torus or cone. Null where it is no such arc along u or v.
+ */
+fun BSplineSurface.turnedOnPast(tolerance: Tolerance): BSplineSurface? =
+    turnedOnU(tolerance) ?: transposed().turnedOnU(tolerance)?.transposed()
+
+private fun BSplineSurface.turnedOnU(tolerance: Tolerance): BSplineSurface? {
+    val motion = turnAlongU(tolerance) ?: return null
+    val (after, before) = listOf(motion, motion.inverse()).map { by -> copy(net = net.map { row -> row.map(by::point) }) }
+    val run = before.followedBy(this, tolerance)?.followedBy(after, tolerance) ?: return null
+    val (start, end) = knotsU.first() to knotsU.last()
+    val laid = run.copy(knotsU = run.knotsU.map { it - run.knotsU.first() + 2 * start - end })
+    return laid.takeIf { listOf(start, end).all { at -> it.smoothAcross(at, tolerance) } }
+}
+
+/** The turn that takes the first row of this surface's net to its last, where the surface is one arc of that turn along u. */
+private fun BSplineSurface.turnAlongU(tolerance: Tolerance): Transform? {
+    val shares = weights?.takeIf { degreeU == 2 && net.size == degreeU + 1 && net.first().size > 2 } ?: return null
+    val (first, last) = net.first() to net.last()
+    val middle = first.size / 2
+    val frames = listOf(first, last).mapNotNull { frameOf(it.first(), it.last(), it[middle]) }
+    val motion = if (frames.size == 2) motionOf(frames.first(), frames.last(), first.first(), last.first()) else return null
+    // The middle weight of a circle's arc is the cosine of half its turn, which the motion's trace gives.
+    val half = sqrt(maxOf(0.0, motion.row0.x + motion.row1.y + motion.row2.z + 1.0)) / 2
+    val arcs = first.indices.all { j ->
+        val (start, mid, end) = shares.map { it[j] }
+        abs(end - start) <= EVEN * start && abs(mid - half * start) <= EVEN * start &&
+            motion.point(first[j]).distanceTo(last[j]) <= tolerance.linear
+    }
+    return motion.takeIf { arcs && half < 1.0 - EVEN }
 }
 
 /**
@@ -68,11 +102,15 @@ private fun rowsFor(motion: Transform, reach: Double, stride: Double): Int {
 private fun motionOf(a: List<Vec3>, b: List<Vec3>, c: List<Vec3>): Transform? {
     val from = frameOf(a.first(), a.last(), b.first()) ?: return null
     val to = frameOf(b.first(), b.last(), c.first()) ?: return null
-    // Each axis of the first frame to the same axis of the second.
+    return motionOf(from, to, a.first(), b.first())
+}
+
+/** The rigid motion that takes the frame [from] at [start] to the frame [to] at [end], each axis to the same axis. */
+private fun motionOf(from: Triple<Vec3, Vec3, Vec3>, to: Triple<Vec3, Vec3, Vec3>, start: Vec3, end: Vec3): Transform {
     val turn = { v: Vec3 -> to.first * (v dot from.first) + to.second * (v dot from.second) + to.third * (v dot from.third) }
     val (x, y, z) = listOf(Vec3.X, Vec3.Y, Vec3.Z).map(turn)
     val rotation = Transform(Vec3(x.x, y.x, z.x), Vec3(x.y, y.y, z.y), Vec3(x.z, y.z, z.z), Vec3.ZERO)
-    return rotation.copy(translation = b.first() - rotation.direction(a.first()))
+    return rotation.copy(translation = end - rotation.direction(start))
 }
 
 /** Three unit axes at right angles: along [p] to [q], then towards [r] square to that, then square to both; null in a line. */

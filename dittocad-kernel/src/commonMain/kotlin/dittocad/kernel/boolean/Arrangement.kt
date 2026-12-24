@@ -106,9 +106,9 @@ internal class Arrangement(
     /** The corner of either solid [p] cannot be told from ([atCorner]), where it lies further off it than the tolerance. */
     private fun cornerAt(p: Vec3): Vertex? = cornerTable.find(p)?.takeIf { atCorner(p, it, leavingCorners[it].orEmpty(), tolerance) }
 
-    // The pairs of faces met: those whose boxes meet, but for those [near] shows lie apart.
-    private val met = overlapping(target.faces, tool.faces, tolerance.linear, Face::extent, Face::extent).let { boxed ->
-        near?.let { boxed.filter { (face, other) -> it.mayMeet(face, other) } } ?: boxed
+    private val meetingReach = Booleans.reachOf(target, tool, tolerance)
+    private val met = overlapping(target.faces, tool.faces, tolerance.linear, Face::extent, Face::extent) { face, other ->
+        near?.mayMeet(face, other) != false && !supportsApart(face, other, meetingReach)
     }
 
     /** The faces either side of each edge of either solid. */
@@ -160,12 +160,8 @@ internal class Arrangement(
     private class Slide(val edge: Edge, val along: Double)
 
     /** The target's edges and the tool's with the faces of the other their boxes meet ([crossings]), but those the edges' solid shares. */
-    private val crossedByTarget = crossing(target, tool, twins.keys)
-    private val crossedByTool = crossing(tool, target, twinOfTarget.keys)
-
-    /** [edges]' edges with the faces of [faces] their boxes meet, but those [shared] with the edges' own solid, which it touches only as it touches itself. */
-    private fun crossing(edges: Body, faces: Body, shared: Set<Face>): List<Pair<Edge, Face>> =
-        overlapping(edges.edges, faces.faces.filter { it !in shared }, tolerance.linear, Edge::bounds, Face::extent)
+    private val crossedByTarget = crossing(target, tool, twins.keys, tolerance.linear, meetingReach)
+    private val crossedByTool = crossing(tool, target, twinOfTarget.keys, tolerance.linear, meetingReach)
 
     /** The faces of the solids, on this thread, as their surfaces' parameters hold them ([followOf]): made before any is asked. */
     private val sides = LinkedHashMap<Face, Sided>()
@@ -291,8 +287,8 @@ internal class Arrangement(
     private val vertexOffs = LinkedHashMap<Face, LinkedHashMap<Vertex, Double>>()
     private val boundaries = LinkedHashMap<Face, List<Edge>>()
 
-    /** How many pairs of faces, one of each solid, have boxes that meet: the pairs looked at. */
     val pairs: Int get() = met.size
+    val edgePairs: Int get() = crossedByTarget.size + crossedByTool.size
 
     /**
      * Where [face] and [other] are asked to meet: within the box both reach, no further past their surfaces' borders than
@@ -543,11 +539,9 @@ internal class Arrangement(
         val where = face.locate(point, tolerance)
         val loosely = { face.edges.any { it in strays && withinReach(it, point) } }
         if (where == Containment.OUTSIDE && !loosely()) return@flatMap emptyList()
-        val vertex = crossingVertex(edge, t, point)
         val sine = abs(edge.curve.derivative(t).normalized() dot face.surface.normal(face.surface.parameters(point)))
-        val along =
-            strays[edge]?.let { stray -> if (sine > 0.0) minOf(stray / sine, edge.bounds.size.length) else edge.bounds.size.length }
-                ?: slideOf(edge, t, face.surface, sine)
+        val along = strays[edge]?.let { slideAt(it, edge, sine) } ?: slideOf(edge, t, face.surface, sine)
+        val vertex = endWithin(along, edge, t, face.surface) ?: crossingVertex(edge, t, point)
         if (along != null && along > tolerance.linear) crossedShallowly.getOrPut(vertex) { ArrayList(1) } += Slide(edge, along)
         // A point the face holds within as far as one of its loose edges strays of that edge lies on it as nearly as
         // the file says where the edge is: it splits the edge too.
@@ -612,15 +606,31 @@ internal class Arrangement(
      * the tolerance of the surface that far does not cross it but lies along it, and its crossing does not slide.
      */
     private fun slideOf(edge: Edge, t: Double, surface: Surface, sine: Double): Double? {
-        val length = edge.bounds.size.length
         val speed = edge.curve.derivative(t).length
         if (speed == 0.0) return null
         val off = { a: Double ->
             listOf(t - a / speed, t + a / speed).maxOf { abs(surface.signedDistance(edge.curve.point(it.coerceIn(edge.start, edge.end)))) }
         }
-        var along = if (sine > 0.0) minOf(tolerance.linear / sine, length) else length
+        var along = slideAt(tolerance.linear, edge, sine)
         while (along > tolerance.linear && off(along) > 2 * tolerance.linear) along /= 2
         return along.takeIf { it > tolerance.linear && off(it) >= tolerance.linear / 2 }
+    }
+
+    /**
+     * The vertex [edge] ends at, where its crossing of [surface] at [t] may [slide] as far as that end and the edge
+     * leaves the surface no further between than exact work strays; null for a loose edge, whose end says no more than its
+     * crossing.
+     */
+    private fun endWithin(slide: Double?, edge: Edge, t: Double, surface: Surface): Vertex? {
+        if (slide == null || edge.isClosed || edge in strays) return null
+        val exact = Tolerance.DEFAULT.linear
+        return listOf(edge.start to edge.startVertex, edge.end to edge.endVertex)
+            .filter { (end, vertex) ->
+                edge.curve.point(end).distanceTo(edge.curve.point(t)) <= slide &&
+                    listOf(vertex.position, edge.curve.point((t + end) / 2)).all { abs(surface.signedDistance(it)) <= exact }
+            }
+            .minByOrNull { (end, _) -> abs(end - t) }
+            ?.let { (_, vertex) -> canonical.getValue(vertex) }
     }
 
     /**
@@ -1076,6 +1086,15 @@ internal class Arrangement(
         )
     }
 }
+
+/**
+ * [edges]' edges with the faces of [faces] their boxes meet within [margin], but those [shared] with the edges' own solid,
+ * which it touches only as it touches itself.
+ */
+private fun crossing(edges: Body, faces: Body, shared: Set<Face>, margin: Double, reach: Double): List<Pair<Edge, Face>> =
+    overlapping(edges.edges, faces.faces.filter { it !in shared }, margin, Edge::bounds, Face::extent) { edge, face ->
+        !supportsApart(edge, face, reach)
+    }
 
 /** A way out of a corner: [edge], leaving it in [direction]. */
 private class Way(val edge: Edge, val direction: Vec3)
@@ -1583,4 +1602,10 @@ private class TangentContacts(private val edgeFaces: Map<Edge, List<Face>>, priv
         val neg = dists.any { it < -tolerance.linear }
         return pos xor neg
     }
+}
+
+/** How far along [edge], at most its length, a crossing at the [sine] of an angle slides that is known only within [off]. */
+private fun slideAt(off: Double, edge: Edge, sine: Double): Double {
+    val length = edge.bounds.size.length
+    return if (sine > 0.0) minOf(off / sine, length) else length
 }

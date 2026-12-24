@@ -139,10 +139,13 @@ internal class Meeting(val first: Surface, val second: Surface) {
     }
 
     /** The unit tangents at [points], the first [upTo] of them, each in the sense the points run, judged by its neighbours. */
-    fun tangents(points: List<Vec3>, closed: Boolean, upTo: Int = points.size): List<Vec3> = (0 until upTo).map { index ->
+    fun tangents(points: List<Vec3>, closed: Boolean, upTo: Int = points.size): List<Vec3> =
+        (0 until upTo).map { index -> tangentAt(points[index], direction(points, index, closed)) }
+
+    private fun direction(points: List<Vec3>, index: Int, closed: Boolean): Vec3 {
         val before = points[if (index == 0) (if (closed) points.lastIndex else 0) else index - 1]
         val after = points[if (index == points.lastIndex) (if (closed) 0 else index) else index + 1]
-        tangentAt(points[index], after - before)
+        return after - before
     }
 
     /**
@@ -300,9 +303,11 @@ internal class Meeting(val first: Surface, val second: Surface) {
         var u = start.x
         var v = start.y
         val spline = surface as? BSplineSurface
-        spline?.framed(u, v, framed, keep = true)
+        fun frameAt(x: Double, y: Double) {
+            if (spline != null) spline.framed(x, y, framed, keep = true) else surface.framed(x, y, framed)
+        }
+        frameAt(u, v)
         repeat(NEWTON_STEPS) {
-            if (spline == null) surface.framed(u, v, framed)
             val at = framed.vectorAt(Framed.POINT)
             formed.gradientInto(at, framed, Framed.SIZE)
             val a = framed.along(Framed.ALONG_U, framed, Framed.SIZE)
@@ -321,13 +326,9 @@ internal class Meeting(val first: Surface, val second: Surface) {
             val movedY = framed[Framed.ALONG_U + 1] * stepU + framed[Framed.ALONG_V + 1] * stepV
             val movedZ = framed[Framed.ALONG_U + 2] * stepU + framed[Framed.ALONG_V + 2] * stepV
             val moved = sqrt(movedX * movedX + movedY * movedY + movedZ * movedZ)
-            // The point stepped to: on a spline, its evaluation kept, as the next step and its normal read it.
-            val largest = if (spline != null) {
-                spline.framed(nextU, nextV, framed, keep = true)
-                maxOf(abs(framed[Framed.POINT]), maxOf(abs(framed[Framed.POINT + 1]), abs(framed[Framed.POINT + 2])))
-            } else {
-                surface.point(Vec2(nextU, nextV)).largestComponent
-            }
+            // The stopping test and the next step use the same point and derivatives.
+            frameAt(nextU, nextV)
+            val largest = maxOf(abs(framed[Framed.POINT]), maxOf(abs(framed[Framed.POINT + 1]), abs(framed[Framed.POINT + 2])))
             if (moved <= SETTLED * (1.0 + largest)) {
                 val next = Vec2(nextU, nextV)
                 val p = surface.point(next)
@@ -511,27 +512,42 @@ internal class Meeting(val first: Surface, val second: Surface) {
      * bend of each is proven within [PIECE_BEND].
      */
     fun trace(span: ClosedFloatingPointRange<Double>, closed: Boolean, guide: (Double) -> Vec3): Trace {
-        val exact = { s: Double -> nearest(guide(s)) ?: unsettled(guide(s)) }
+        val exact = { s: Double -> guide(s).let { OnSheets(nearest(it) ?: unsettled(it)) } }
         val width = span.endInclusive - span.start
         val starts = List(START_KNOTS + if (closed) 0 else 1) { span.start + width * it / START_KNOTS }.map { it to exact(it) }
         val ends = if (closed) starts.drop(1) + (span.endInclusive to starts.first().second) else starts.drop(1)
-        val pieces = starts.zip(ends).flatMap { (start, end) -> halved(start, end, exact, 0) }
-        val points = listOf(starts.first().second) + pieces.dropLast(if (closed) 1 else 0).map { it.end }
-        return Trace(points, tangents(points, closed), closed, pieces.map { it.curvature })
+        val pieces = buildList<Piece> { ends.forEachIndexed { index, end -> halved(starts[index], end, exact, 0, this) } }
+        val knots = buildList<OnSheets> {
+            pieces.mapTo(this) { it.start }
+            if (!closed) add(ends.last().second)
+        }
+        val points = knots.map { it.point }
+        val directions = knots.mapIndexed { i, knot -> tangentAt(knot, direction(points, i, closed)) }
+        return Trace(points, directions, closed, pieces.map { it.curvature })
     }
 
     fun transformed(transform: Transform) = Meeting(first.transformed(transform), second.transformed(transform))
 
-    /** A piece of a trace ending at [end], with its curvature bound. */
-    private class Piece(val end: Vec3, val curvature: Double)
+    private class Piece(val start: OnSheets, val curvature: Double)
 
-    private fun halved(start: Pair<Double, Vec3>, end: Pair<Double, Vec3>, exact: (Double) -> Vec3, depth: Int): List<Piece> {
+    private fun halved(
+        start: Pair<Double, OnSheets>,
+        end: Pair<Double, OnSheets>,
+        exact: (Double) -> OnSheets,
+        depth: Int,
+        pieces: MutableList<Piece>,
+    ) {
         stillWanted()
-        pieceCurvature(start.second, end.second)?.let { return listOf(Piece(end.second, it)) }
-        if (depth >= MAX_HALVINGS) lost(start.second, Message.of("no piece of it there, however short, was proven to bend little"))
+        val section = if (first is Plane && second is Torus) second.sectionBend(first, start.second.point, end.second.point) else null
+        (section ?: pieceCurvature(start.second, end.second))?.let {
+            pieces += Piece(start.second, it)
+            return
+        }
+        if (depth >= MAX_HALVINGS) lost(start.second.point, Message.of("no piece of it there, however short, was proven to bend little"))
         val middle = (start.first + end.first) / 2
         val at = middle to exact(middle)
-        return halved(start, at, exact, depth + 1) + halved(at, end, exact, depth + 1)
+        halved(start, at, exact, depth + 1, pieces)
+        halved(at, end, exact, depth + 1, pieces)
     }
 
     /**

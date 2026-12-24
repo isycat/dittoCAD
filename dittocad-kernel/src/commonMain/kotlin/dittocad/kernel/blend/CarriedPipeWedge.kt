@@ -10,12 +10,16 @@ import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.beyond
+import dittocad.kernel.geometry.branchNear
+import dittocad.kernel.geometry.gradient
 import dittocad.kernel.geometry.hermitesThrough
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.math.Aabb
@@ -45,6 +49,7 @@ internal class CarriedPipeWedge(
     private val blendName: FaceName,
     private val tolerance: Tolerance,
     private val useSpline: Boolean,
+    private val pastBorders: Boolean = false,
 ) {
     private val edge = ball.edge
     private val size = ball.size
@@ -67,7 +72,15 @@ internal class CarriedPipeWedge(
     private val innerChecks = listOf(0.25, 0.5, 0.75)
     private val railChecks = listOf(0.25, 0.5, 0.75, 1.0)
 
-    private fun footOn(surface: Surface, centre: Vec3): Vec3 = surface.point(surface.parameters(centre))
+    /** The nearest point to [centre] on [surface], past its border on its slope there carried on. */
+    private fun footOn(surface: Surface, centre: Vec3): Vec3 {
+        val nearest = surface.parameters(centre)
+        return if (!pastBorders || surface.beyond(centre, nearest) <= tolerance.linear) {
+            surface.point(nearest)
+        } else {
+            centre - surface.gradient(centre) * surface.signedDistance(centre)
+        }
+    }
 
     /** Where the ball centred at [centre] touches [face], or the edge of it the ball turns on. */
     private fun touchOn(face: Face, centre: Vec3): Vec3 = ball.turnedAt(face, centre) ?: footOn(face.surface, centre)
@@ -77,20 +90,23 @@ internal class CarriedPipeWedge(
 
     private fun sideForward(face: Face): Boolean = face.forward == convex
 
-    /** One section of the wedge, where the ball's centre is at [at] of its path. */
-    private inner class Cut(val at: Double) {
+    /**
+     * One section of the wedge, where the ball's centre is at [at] of its path, or, ended through the [corner] the edge
+     * ends at, the flat one through that and the ball's two contacts there.
+     */
+    private inner class Cut(val at: Double, corner: Vec3? = null) {
         val centre = path.point(at)
         val along = path.derivative(at).normalized()
         val onFirst = Vertex(contactPoint(ball.firstContact, ball.first, at, centre))
         val onSecond = Vertex(contactPoint(ball.secondContact, ball.second, at, centre))
-        val apex = Vertex(apexOf(centre, along, onFirst.position, onSecond.position))
+        val apex = Vertex(corner ?: apexOf(centre, along, onFirst.position, onSecond.position))
         val capOrigin: Vec3
         val capAxis: Vec3
 
         init {
             val offA = abs((onFirst.position - centre) dot along)
             val offB = abs((onSecond.position - centre) dot along)
-            val plane = if (max(offA, offB) > tolerance.linear * quarter) tiltedCapPlane() else null
+            val plane = if (corner != null || max(offA, offB) > tolerance.linear * quarter) tiltedCapPlane() else null
             capOrigin = plane?.first ?: centre
             capAxis = plane?.second ?: along
         }
@@ -134,8 +150,8 @@ internal class CarriedPipeWedge(
         }
     }
 
-    /** The wedge between the sections at [from] and [to] of the path, ended flat at both. */
-    fun wedge(from: Double, to: Double): Body {
+    /** The wedge between the sections at [from] and [to] of the path, ended flat at both, through the edge's own ends where those are its [corners]. */
+    fun wedge(from: Double, to: Double, corners: Pair<Vec3, Vec3>? = null): Body {
         if (useSpline && ball.surface is Pipe) {
             return outcomeOf { bsplinePipeWedge(from, to) }.orNull() ?: fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
@@ -144,7 +160,7 @@ internal class CarriedPipeWedge(
                 listOf(ball.first.name, ball.second.name),
             )
         }
-        val (low, high) = Cut(from) to Cut(to)
+        val (low, high) = Cut(from, corners?.first) to Cut(to, corners?.second)
         val middle = Cut((from + to) * half)
         val contactEdge = { contact: Curve, lowV: Vertex, highV: Vertex, midP: Vec3 ->
             if (contact is ContactCurve && contact.spine === path) {
@@ -155,7 +171,8 @@ internal class CarriedPipeWedge(
         }
         val onFirst = contactEdge(ball.firstContact, low.onFirst, high.onFirst, middle.onFirst.position)
         val onSecond = contactEdge(ball.secondContact, low.onSecond, high.onSecond, middle.onSecond.position)
-        val apex = along(meetingThrough(from, to, low.apex.position, high.apex.position), low.apex, high.apex, middle.apex.position)
+        val meeting = if (corners != null) edge.curve else meetingThrough(from, to, low.apex.position, high.apex.position)
+        val apex = along(meeting, low.apex, high.apex, middle.apex.position)
         val across = { one: Edge, other: Edge -> other.curve.point(other.parameterOf(one.midpoint)) - one.midpoint }
         val blendEdges = listOf(onFirst, high.capArc, onSecond, low.capArc)
         val blendLoop = orientedLoop(blendEdges, ball.surface, false, onFirst, across(onFirst, onSecond))
@@ -178,7 +195,7 @@ internal class CarriedPipeWedge(
 
     /** The wedge all the way round a closed path: three bands. */
     fun ring(): Body {
-        val (onFirst, onSecond, apex) = Triple(closed(ball.firstContact), closed(ball.secondContact), closed(edge.curve))
+        val (onFirst, onSecond, apex) = Triple(closed(ball.firstContact), closed(ball.secondContact), closed(meetingRound()))
         val across = { one: Edge, other: Edge -> other.curve.point(other.curve.parameter(one.midpoint)) - one.midpoint }
         val band = { surface: Surface, forward: Boolean, one: Edge, other: Edge, named: FaceName ->
             val loops = listOf(one to other, other to one).map { (rim, opposite) ->
@@ -198,6 +215,19 @@ internal class CarriedPipeWedge(
     private fun closed(curve: Curve): Edge {
         val vertex = Vertex(curve.point(0.0))
         return Edge(curve, 0.0, checkNotNull(curve.period), vertex, vertex)
+    }
+
+    /** Where the two faces' surfaces meet all the way round: along the edge's own curve only where that lies on both past the edge too. */
+    private fun meetingRound(): Curve {
+        val whole = edge.isClosed || railChecks.map { edge.curve.point(checkNotNull(edge.curve.period) * it) }.all { p ->
+            listOf(ball.first, ball.second).all { abs(it.surface.signedDistance(p)) <= tolerance.linear }
+        }
+        if (whole) return edge.curve
+        val around = (path as? IntersectionCurve)?.knots.orEmpty().map { Cut(it).apex.position }
+        return around.takeIf { it.isNotEmpty() }
+            ?.let { branchNear(ball.first.surface, ball.second.surface, edge.midpoint, Aabb.of(it).grown(size)) }
+            ?.takeIf { it.period != null }
+            ?: noSection(edge.midpoint)
     }
 
     /** Where the two faces' surfaces meet in the plane through [centre] square to [along]. */

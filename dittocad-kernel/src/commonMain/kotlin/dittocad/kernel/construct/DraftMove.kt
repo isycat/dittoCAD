@@ -7,6 +7,7 @@ import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
@@ -28,7 +29,9 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.parameterPolyline
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.acos
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
@@ -140,6 +143,31 @@ internal class DraftMove(
         val out = neutralOutwardDir(face, curve, middle, within) ?: return null
         val nc = NeutralCurve(curve, ends.min(), ends.max(), closed = false)
         return buildRuledBspline(face, nc, nc.sTo - nc.sFrom, middle, out, about.size.length)
+    }
+
+    /**
+     * The surface [face], a cylinder or a cone leaning to the pull, is drafted to, carried round the ellipse its own surface
+     * crosses the neutral plane in until it is past [about]; null for another face, or where [about] holds the whole ellipse.
+     */
+    fun carriedRound(face: Face, about: Aabb): BSplineSurface? {
+        val ellipse = ellipseOf(face, about) ?: return null
+        val at = face.edges.minBy { abs(above(it.midpoint)) }.midpoint
+        val centre = if (((at - ellipse.frame.origin) dot ellipse.frame.x) >= 0.0) 0.0 else PI
+        val way = ellipse.frame.x * cos(centre)
+        val past = about.corners.maxOf { -(level(it - ellipse.frame.origin) dot way) } / ellipse.major
+        val out = face.interiorPoints().firstOrNull()?.let { neutralOutwardDir(face, ellipse, centre, it) }
+        if (past >= 1.0 || out == null) return null
+        // Its ends stand midway between where the body ends and where the ellipse would come round to meet itself.
+        val turn = (acos(-past.coerceAtLeast(-1.0)) + PI) * HALF
+        val round = NeutralCurve(ellipse, centre - turn, centre + turn, closed = true)
+        return buildRuledBspline(face, round, turn + turn, centre, out, about.size.length)?.first as? BSplineSurface
+    }
+
+    /** The ellipse the neutral plane cuts the cylinder or cone of [face] in, nearest it; null where it cuts neither so. */
+    private fun ellipseOf(face: Face, about: Aabb): Ellipse? {
+        if (face.surface !is Cylinder && face.surface !is Cone) return null
+        val meeting = intersect(face.surface, Plane(neutral), tolerance, about.grown(about.size.length)) as? SurfaceIntersection.Curves
+        return meeting?.curves?.filterIsInstance<Ellipse>()?.minByOrNull { nearest(face, it) }
     }
 
     /** How far [curve] passes from the edge of [face] nearest the neutral plane. */

@@ -24,17 +24,26 @@ internal class StandingEnds(private val ctx: CarriedChamferContext) {
     private val fit = ctx.fit.copy(linear = max(ctx.fit.linear, ctx.body.fit))
     private val taken = if (ctx.convex) Containment.INSIDE else Containment.OUTSIDE
 
-    /** Which of the ends "low" and "high" of [tool], a wedge ruled between three rails, [on] is left with. One cut off at a wall is none. */
-    fun of(on: Body, tool: Body): List<String> = if (ctx.joints.isNotEmpty() || ctx.isPartOfAnEdge) {
+    /**
+     * Which of the ends "low" and "high" of [tool], a wedge ruled between three rails, [on] is left with. One cut off at a
+     * wall is none, nor is one the chamfer stops flat at.
+     */
+    fun of(on: Body, tool: Body, names: WedgeNames = WedgeNames.RULED): List<String> = if (ctx.joints.isNotEmpty()) {
         emptyList()
     } else {
-        listOf("low", "high").filter { tag -> outcomeOf { stands(on, tool, tag) }.orNull() == true }
+        listOf(names.low, names.high).zip(ends)
+            .filter { (tag, end) -> end !in ctx.ask.splits && outcomeOf { stands(on, tool, tag, names.bevel) }.orNull() == true }
+            .map { it.first }
     }
 
-    private fun stands(on: Body, tool: Body, tag: String): Boolean {
+    private val ends: List<Vertex> = ctx.edge.let { edge ->
+        listOf(edge.start to edge.startVertex, edge.end to edge.endVertex).sortedBy { it.first }.map { it.second }
+    }
+
+    private fun stands(on: Body, tool: Body, tag: String, bevelTag: String): Boolean {
         val named = { side: String -> tool.faces.singleOrNull { it.name.value == "${ctx.name}.chamfer.$side" } }
         val end = named(tag) ?: return false
-        val bevel = named("face")?.edges.orEmpty()
+        val bevel = named(bevelTag)?.edges.orEmpty()
         val corners = end.edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinct()
         val along = corners.mapNotNull { corner -> tool.edges.singleOrNull { it !in end.edges && it.endsAt(corner) } }
         val (sides, third) = along.partition { it in bevel }
@@ -59,4 +68,10 @@ internal class StandingEnds(private val ctx: CarriedChamferContext) {
     private fun isInAFaceOf(on: Body, corners: List<Vertex>): Boolean = on.faces.any { face ->
         (face.surface as? Plane)?.let { plane -> corners.all { abs(plane.signedDistance(it.position)) <= fit.linear } } == true
     }
+}
+
+/** What the ends and the bevel of a wedge are called: one ruled between three rails, or a flat one, extruded. */
+internal enum class WedgeNames(val low: String, val high: String, val bevel: String) {
+    RULED("low", "high", "face"),
+    EXTRUDED("bottom", "top", "side0"),
 }

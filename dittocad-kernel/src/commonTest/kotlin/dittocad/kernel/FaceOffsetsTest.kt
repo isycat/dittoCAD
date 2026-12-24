@@ -175,7 +175,7 @@ class FaceOffsetsTest {
         assertTrue(added > 0.0 && added < (1.0 - PI / 4) * RADIUS * RADIUS * (LONG + CORNER * PI / 2), "added $added")
     }
 
-    /** A step's inner fillet cut deeper, half of it under a block on top: the pocket opens through the foot, and its top only beside the block. */
+    /** A step's inner fillet cut deeper, half of it under a block on top: the groove runs on through the foot and the block. */
     @Test
     fun aFilletCutDeeperOpensTheFacesItEndsOn() {
         val inner = Vec2(0.0, 0.0)
@@ -189,7 +189,10 @@ class FaceOffsetsTest {
         ).orThrow()
         val made = offset(body, body.faces.single { it.surface is Cylinder }, -RADIUS)
         val section = PI / 4 * ((INNER + RADIUS) * (INNER + RADIUS) - INNER * INNER)
-        assertEquals(section * HIGH, body.properties.volume - made.properties.volume, 1e-6)
+        val reach = INNER + RADIUS
+        val away = INNER + GROWN
+        val through = (reach * reach * acos(away / reach) - away * sqrt(reach * reach - away * away)) / 2
+        assertEquals((section + through) * HIGH, body.properties.volume - made.properties.volume, 1e-6)
         assertEquals(section, body.footArea() - made.footArea(), 1e-6)
     }
 

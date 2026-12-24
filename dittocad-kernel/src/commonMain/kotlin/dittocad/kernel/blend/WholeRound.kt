@@ -11,13 +11,14 @@ import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import kotlin.math.PI
 
-/** The solids inside whole cylinders, cones and spheres, which keep a blend's wedge to one side of such a face. */
+/** The solids inside whole cylinders, cones, spheres and tori, which keep a blend's wedge to one side of such a face. */
 internal object WholeRound {
     /** Whether [surface] closes round a solid, the one [solid] makes. */
     fun stands(surface: Surface): Boolean = surface is Cylinder || surface is Cone || surface is Sphere
@@ -37,12 +38,13 @@ internal object WholeRound {
             }
             is Cone -> turned(coneOutline(surface, from(surface.frame.origin), fit), surface.frame, name, fit)
             is Sphere -> turned(ballOutline(surface.radius), surface.frame, name, fit)
+            is Torus -> turned(Profile.circle(surface.minor, Vec2(surface.major, 0.0)), surface.frame, name, fit)
             else -> error("no solid stands inside ${surface::class.simpleName}")
         }.orFail()
     }
 
     /** The half section [outline], its y along [frame]'s z, turned round that axis. */
-    private fun turned(outline: Profile, frame: Frame, name: String, fit: Tolerance) =
+    fun turned(outline: Profile, frame: Frame, name: String, fit: Tolerance) =
         Solids.revolve(outline, Frame(frame.origin, frame.x, frame.z), UPRIGHT, 2 * PI, name, fit)
 
     private fun ballOutline(radius: Double) = Profile(

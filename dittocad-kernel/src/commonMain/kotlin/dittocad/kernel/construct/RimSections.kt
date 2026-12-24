@@ -72,16 +72,20 @@ internal class RimSections(
             return if (wall.surface is Plane || wall.surface is Cylinder || wall.surface is Cone) Side(use, wall.surface, wall) else null
         }
         val curve = edge.curve
-        val sheet = when (curve) {
-            is Line, is Circle -> {
+        val sheet = when {
+            curve is Line || (curve is Circle && across(curve, landing)) -> {
                 val tangent = curve.derivative((edge.start + edge.end) / 2)
                 Plane(Frame.fromZ(edge.midpoint, tangent cross face.normalAt(edge.midpoint)))
             }
-            is BSplineCurve, is Ellipse -> Ruled(curve, ContactCurve(curve, landing), edge.start..edge.end)
+            curve is Circle || curve is BSplineCurve || curve is Ellipse -> Ruled(curve, ContactCurve(curve, landing), edge.start..edge.end)
             else -> null
         }
         return sheet?.let { Side(use, it, null) }
     }
+
+    /** Whether [circle] stands square to the axis of [cylinder] all the way round. */
+    private fun across(circle: Circle, cylinder: Cylinder): Boolean =
+        (circle.frame.z cross cylinder.frame.z).length * cylinder.radius <= tolerance.linear
 
     private inner class Landing(val surface: Cylinder) {
         private val axis = surface.frame.z
@@ -137,8 +141,7 @@ internal class RimSections(
             val edge = use.edge
             val moved = when (val curve = edge.curve) {
                 is Line -> return borders.between(Line(a.position, curve.direction), a, b)?.takeIf { it.forward == use.forward }
-                is Circle -> curve.copy(radius = surface.radius)
-                else -> (side.sheet as? Ruled)?.second
+                else -> (side.sheet as? Ruled)?.second ?: (curve as? Circle)?.copy(radius = surface.radius)
             }
             val (start, end) = if (use.forward) a to b else b to a
             return moved?.let { Coedge(Edge(it, edge.start, edge.end, start, end), use.forward) }

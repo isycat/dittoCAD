@@ -398,7 +398,7 @@ internal class TouchingCorners(
             .map { (a, b) -> followed.curve.point(halved(a, b, side)) }
     }
 
-    /** Where a face of [faces] not on one of [lines]' edges crosses that line at an angle, on every face's moved surface. */
+    /** Where a face of [faces] not on one of [lines]' edges crosses that line at an angle, the way it did, on every face's moved surface. */
     private fun crossed(vertex: Vertex, faces: List<Face>, lines: List<Pair<Edge, Curve>>): Vec3? {
         val holds = { at: Vec3 -> faces.all { abs(surfaces.getValue(it).signedDistance(at)) <= tolerance.linear } }
         return lines.firstNotNullOfOrNull { (edge, curve) ->
@@ -406,6 +406,7 @@ internal class TouchingCorners(
             faces.filter { it !in facesOf.getValue(edge) }.firstNotNullOfOrNull { other ->
                 val surface = surfaces.getValue(other)
                 crossingOn(curve, surface, near, STEPS)?.takeIf { at -> holds(at) && crosses(curve, surface, at) }
+                    ?.let { crossingAsBefore(curve, other.surface to near, surface, it, other.bounds.size.length) }?.takeIf(holds)
             }
         }
     }
@@ -518,10 +519,6 @@ internal class TouchingCorners(
         }
     }
 
-    /** Whether [surface] crosses [curve] at [at] at an angle, not touching it there: a sine of more than [CROSSING]. */
-    private fun crosses(curve: Curve, surface: Surface, at: Vec3): Boolean =
-        abs(surface.gradient(at).normalized() dot curve.derivative(curve.parameter(at)).normalized()) > CROSSING
-
     internal companion object {
 
         /** How many steps a crossing is sought in. */
@@ -535,17 +532,23 @@ internal class TouchingCorners(
 /** How far from touching, as a sine, a surface or a curve must cross a curve to place a corner on it. */
 private const val CROSSING = 0.1
 
+/** Whether [surface] crosses [curve] at [at] at an angle, not touching it there: a sine of more than [CROSSING]. */
+internal fun crosses(curve: Curve, surface: Surface, at: Vec3): Boolean =
+    abs(surface.gradient(at).normalized() dot curve.derivative(curve.parameter(at)).normalized()) > CROSSING
+
 /** How many times a point is carried from one curve to the other to find where they cross. */
 private const val CROSSING_STEPS = 12
 
 /**
- * Where curves [one] and [other] cross nearest [start], by projecting from each onto the other in turn: null where
- * they run along each other there, or pass apart.
+ * Where curves [one] and [other] cross nearest [start], by Newton's steps and then projecting from each onto the other in turn: null
+ * where they run along each other there, or pass apart.
  */
 internal fun crossingOf(one: Curve, other: Curve, start: Vec3, tolerance: Tolerance): Vec3? {
     val (u, v) = one.derivative(one.parameter(start)).normalized() to other.derivative(other.parameter(start)).normalized()
     if ((u cross v).length <= CROSSING) return null
-    val at = (0 until CROSSING_STEPS).fold(start) { q, _ -> one.point(one.parameter(other.point(other.parameter(q)))) }
+    val at = (0 until CROSSING_STEPS).fold(curvesCrossing(one, other, start)) { q, _ ->
+        one.point(one.parameter(other.point(other.parameter(q))))
+    }
     return at.takeIf { it.isFinite && other.point(other.parameter(it)).distanceTo(it) <= tolerance.linear }
 }
 

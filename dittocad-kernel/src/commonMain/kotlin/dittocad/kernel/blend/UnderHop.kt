@@ -168,7 +168,7 @@ private class HopCut(private val body: Body, hops: List<Hop>, private val size: 
     private val bottom = cut(onto, p, low)
 
     private fun cut(face: Face, from: Vertex, to: Vertex): Edge =
-        tried { along(section(face.surface, plane, tolerance), from, to, (from.position + to.position) / 2.0) }
+        tried { meetingCurve(face.surface, plane, from, to, tolerance)?.let { along(it, from, to, (from.position + to.position) / 2.0) } }
             ?: notBuilt("where the step's plane misses a face", from.position)
 
     // The foot of each wall on the face rolled onto, in the strip's sense: the hopped part's, the whole edges', and the

@@ -1,7 +1,10 @@
 package dittocad.kernel.construct
 
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.runOnRound
 import dittocad.kernel.geometry.wallLainOn
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FIT_MARGIN
@@ -27,6 +30,20 @@ internal class WallsRunOn private constructor(private val move: SurfaceMove, pri
         /** [move] with the walls beside the faces called [moved] run on, or null where none of those follows a wall. */
         fun of(body: Body, moved: Set<FaceName>, move: SurfaceMove): SurfaceMove? =
             wallsBeside(body, moved).takeIf { it.isNotEmpty() }?.let { WallsRunOn(move, it) }
+
+        /**
+         * [move] with the walls beside the faces called [moved] run on round as the cylinders they follow
+         * ([BSplineSurface.runOnRound]), or null where none does. Each stays the file's own surface where it was, so its
+         * corners away from the move stay where they are; on the cylinder itself they slide along the edge of a face
+         * beyond that runs smoothly into it.
+         */
+        fun round(body: Body, moved: Set<FaceName>, move: SurfaceMove, tolerance: Tolerance): SurfaceMove? =
+            wallsBeside(body, moved).mapNotNull { (name, wall) ->
+                val (face, cylinder) = body.faceNamed(name) to (wall.first as? Cylinder)
+                val spline = face?.surface as? BSplineSurface
+                if (spline == null || cylinder == null) return@mapNotNull null
+                spline.runOnRound(cylinder, tolerance)?.let { name to (it to face.forward) }
+            }.toMap().takeIf { it.isNotEmpty() }?.let { WallsRunOn(move, it) }
     }
 }
 
@@ -38,14 +55,18 @@ internal class WallsRunOn private constructor(private val move: SurfaceMove, pri
  * them it may lie [FIT_MARGIN] times as far, as an edge may from its faces.
  */
 internal fun wallsBeside(body: Body, moved: Set<FaceName>): Map<FaceName, Pair<Surface, Boolean>> {
-    val users = body.facesOf
-    val beside = body.faces.filter { it.name in moved }.flatMap { face -> face.edges.flatMap { users[it].orEmpty() } }
-        .distinct().filter { it.name !in moved }
-    return beside.mapNotNull { face ->
+    return body.facesBeside(moved).mapNotNull { face ->
         val spline = face.surface as? BSplineSurface ?: return@mapNotNull null
         val wall = spline.wallLainOn(LOOSEST_FIT, LOOSEST_FIT * FIT_MARGIN) ?: return@mapNotNull null
         val at = face.interiorPoints().firstOrNull() ?: return@mapNotNull null
         val alike = (wall.normal(wall.parameters(at)) dot spline.normal(spline.parameters(at))) > 0.0
         face.name to (wall to (face.forward == alike))
     }.toMap()
+}
+
+/** The faces of this body that share an edge with one called [moved], but for those. */
+private fun Body.facesBeside(moved: Set<FaceName>): List<Face> {
+    val users = facesOf
+    return faces.filter { it.name in moved }.flatMap { face -> face.edges.flatMap { users[it].orEmpty() } }
+        .distinct().filter { it.name !in moved }
 }

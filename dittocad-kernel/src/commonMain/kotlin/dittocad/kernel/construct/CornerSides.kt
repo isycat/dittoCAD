@@ -2,6 +2,7 @@ package dittocad.kernel.construct
 
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.gradient
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
 
@@ -40,6 +41,21 @@ internal fun crossingsEitherWay(curve: Curve, surface: Surface, from: Vec3, reac
             .firstOrNull { (a, b) -> off(a) * off(b) <= 0.0 }
             ?.let { (a, b) -> curve.point(halved(a, b, off)) }
     }
+}
+
+/**
+ * [found], where [moved] crosses [curve], if it crosses there the way it [did], the surface it was at the corner it had:
+ * from the same side of it to the other. A round rim crosses a line along a flat face twice, a little way apart, and
+ * moved further than that its other side lies nearest the corner: then the nearest crossing of [curve] its own way
+ * within [reach], or [found] where there is none. A surface that only touched the line there crossed it neither way.
+ */
+internal fun crossingAsBefore(curve: Curve, did: Pair<Surface, Vec3>, moved: Surface, found: Vec3, reach: Double): Vec3 {
+    val (was, corner) = did
+    val rise = { surface: Surface, at: Vec3 -> surface.gradient(at) dot curve.derivative(curve.parameter(at)) }
+    val before = rise(was, corner)
+    if (!crosses(curve, was, corner) || before * rise(moved, found) >= 0.0) return found
+    val others = crossingsEitherWay(curve, moved, found, reach).filter { before * rise(moved, it) > 0.0 }
+    return others.minByOrNull { it.distanceTo(corner) } ?: found
 }
 
 /** Where [off] changes sign between [a] and [b], by halving. */

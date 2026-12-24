@@ -31,7 +31,9 @@ internal class SpreadShape(basisU: Basis, basisV: Basis, private val evaluate: (
         }
     }
 
-    val rows by lazy(LazyThreadSafetyMode.PUBLICATION) { SpreadRows(basisU, basisV, { i, j -> valueAt(i, j).point }, beside::reach) }
+    val rows by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        SpreadRows(basisU, basisV, { i, j, _ -> valueAt(i, j).point }, beside::reach)
+    }
 
     val covers by lazy(LazyThreadSafetyMode.PUBLICATION) { PieceCovers(basisU, basisV) { i, j -> valueAt(i, j).point } }
 }

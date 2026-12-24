@@ -34,17 +34,22 @@ internal object ResizedInPlace {
     /**
      * [faces] at [radius] in place. With [crossed], a round that crosses two others is rolled along them and ends where
      * its ball leaves each ([CrossedRounds]), every round beside it at its exact radius. Where it [runsOut], a round may
-     * cross a face it only ends on, though it ran smoothly into it ([ShiftMove.parts]).
+     * cross a face it only ends on, though it ran smoothly into it ([ShiftMove.parts]). Where [refilling], the patches a
+     * file closes the corners at the fillets' ends with are filled anew ([CornerRefill]).
      */
     fun of(
-        body: Body,
+        given: Body,
         faces: Set<FaceName>,
         radius: Double,
         tolerance: Tolerance,
         crossed: Boolean = false,
         runsOut: Boolean = false,
+        refilling: Boolean = false,
     ): Outcome<Body> = outcomeOf {
-        val worked = tolerance.over(body)
+        val worked = tolerance.over(given)
+        val refill = if (refilling) CornerRefill(given, faces, worked).result() else null
+        if (refilling && refill == null) notBuilt(faces.first(), "a fillet no patch closes a corner of")
+        val body = refill?.body ?: given
         val facesOf = facesOfEdges(body)
         val roundOf = reading(body, tolerance, crossed)
         // A ball where three of the fillets meet at a corner is made anew at the new radius after them ([BallAnew]).
@@ -59,7 +64,7 @@ internal object ResizedInPlace {
         val continued = if (asked.size > 1) RoundSections(body, asked.associateBy { it.face }, radius, worked).continued() else body
         val corners = if (crossed) PartedBalls.of(continued, asked, radius, roundOf, worked) else null
         val whole = balls.filter { corners?.roundOf(it) == null }
-        val selection = Selection(asked, whole, patches, crossed, corners?.rolled.orEmpty(), runsOut)
+        val selection = Selection(asked, whole, patches, crossed, corners?.rolled.orEmpty(), runsOut, refill?.patches.orEmpty())
         roll(corners?.body ?: continued, faces, radius, tolerance, selection)
     }
 
@@ -85,6 +90,7 @@ internal object ResizedInPlace {
         val crossed: Boolean,
         val corners: List<PartedBalls.Rolled>,
         val runsOut: Boolean,
+        val refilled: List<Face>,
     )
 
     private fun roll(body: Body, faces: Set<FaceName>, radius: Double, tolerance: Tolerance, selection: Selection): Body {
@@ -115,7 +121,7 @@ internal object ResizedInPlace {
         val supports = asked.flatMapTo(LinkedHashSet()) { it.sides.first + it.sides.second } - remadeNames
         val closed = supports.mapNotNull { SeamedRound.of(body.roundFace(it), remadeNames, besideEdges, worked) }.associateBy { it.face }
         val requested = asked.associateBy { it.face }
-        val kept = roundsBeside(remadeFaces, besideEdges, tolerance, worked, partingFrom(requested, roundOf, worked))
+        val kept = roundsBeside(remadeFaces, besideEdges, tolerance, worked, partingFrom(requested, roundOf, worked)) - selection.refilled
         val others = adjacentRounds(kept, remadeNames, besideEdges, worked, roundOf)
         val upgraded = closed.values + others.filterNot { it.face in closed }
         val support = { name: FaceName -> closed[name]?.support ?: body.roundFace(name) }
@@ -132,17 +138,23 @@ internal object ResizedInPlace {
                 !crosses(round) && cornerPatch(face, facesOf, roundOf, worked) -> patchAnew(face)
                 else -> RoundAnew.of(face, between, worked, exact = selection.crossed)
             }
-        } + patches.map(patchAnew) + (balls + atCorners).map { ball ->
+        } + patches.map(patchAnew) + selection.refilled.map { refilledAnew(it, body, facesOf, worked) } + (balls + atCorners).map { ball ->
             ballAnew(ball, facesOf, remadeNames, worked, radius)
         } + keptBalls.map { it.second }
         val rolling = rolling(body, requested, radius, worked, anew, selection.runsOut)
         val (whole, move) = parted(body, rolling, remade.filter(crosses), roundOf, worked)
         val joined = if (pinned.isEmpty()) whole else EdgeCollapses(whole, pinned.values.map { it.rail }).result()
         val result = Resurfacing(joined, move, tolerance).result()
-        val neighbours = (remadeFaces + patches + balls + atCorners + keptBalls.map { it.first })
+        val neighbours = (remadeFaces + patches + selection.refilled + balls + atCorners + keptBalls.map { it.first })
             .flatMapTo(LinkedHashSet()) { beside(it).map { face -> face.name } }
         checkPlanarHoles(result, body, neighbours, worked)
         return result
+    }
+
+    private fun refilledAnew(patch: Face, body: Body, facesOf: Map<Edge, List<Face>>, worked: Tolerance): RefilledPatch {
+        val around by lazy { facesAtVertices(body) }
+        val beyond = patch.edges.associateWith { edge -> facesOf.getValue(edge).first { it !== patch } }
+        return RefilledPatch(patch, beyond, around::getValue, worked)
     }
 
     /** How a corner patch is made anew between the faces beside it. */

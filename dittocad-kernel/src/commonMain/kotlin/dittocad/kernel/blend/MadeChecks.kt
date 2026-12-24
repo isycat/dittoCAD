@@ -8,6 +8,9 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
+import dittocad.numbers.Message
+import kotlin.math.acos
+import kotlin.math.tan
 
 /**
  * Those of [edges] of [body] that [made], a blend of them, still has as they were, between the same two faces: no blend
@@ -94,3 +97,61 @@ internal const val NOTCHES = "runs on past the edge's end into the solid there, 
  */
 internal fun Failure.isOfLooseEdges(): Boolean =
     kind != FailureKind.INVALID_INPUT && message != RUNS_ON_UNBLENDED && !message.endsWith(NOTCHES)
+
+/**
+ * Why the blend of [edges] is too large, where one of them is convex with a face its blend's edge would lie past the
+ * whole of: the contact on a face lies the [section]'s setback from the edge across it, and a face no wider than that
+ * holds none of it. Null where every contact may lie on its face.
+ */
+internal fun pastItsFaces(
+    body: Body,
+    edges: List<Edge>,
+    section: Section,
+    made: Body? = null,
+    beyond: Beyond = Beyond.WIDE_FACE_STAYING,
+): Failure? = edges.firstNotNullOfOrNull { pastEdge(body, it, section, made, beyond) }
+
+/** Where a blend's edge past the whole of a face may lie instead ([pastItsFaces]). */
+internal enum class Beyond {
+    /** On a face beyond it at least as wide ([restsBeyond]). */
+    WIDE_FACE,
+
+    /** On a face beyond it at least as wide, the blend made staying by the edge's two faces ([staysBy]). */
+    WIDE_FACE_STAYING,
+
+    /** On any face beyond it, the blend made staying by the edge's two faces. */
+    ANY_FACE_STAYING,
+}
+
+private fun pastEdge(body: Body, edge: Edge, section: Section, made: Body?, beyond: Beyond): Failure? {
+    val uses = body.usesOf[edge].orEmpty()
+    val first = uses.singleOrNull { it.second.forward }?.first
+    val second = uses.singleOrNull { !it.second.forward }?.first
+    val at = edge.midpoint
+    val tangent = edge.curve.derivative(edge.curve.parameter(at))
+    if (first == null || second == null || ((first.normalAt(at) cross tangent) dot second.normalAt(at)) >= 0.0) return null
+    val turn = acos((first.normalAt(at) dot second.normalAt(at)).coerceIn(-1.0, 1.0))
+    val setback = when (section) {
+        is Section.Round -> section.radius * tan(turn / 2)
+        is Section.Flat -> minOf(section.distance, section.second)
+    }
+    val passes = { face: Face ->
+        (beyond == Beyond.ANY_FACE_STAYING || restsBeyond(body, edge, face, setback)) &&
+            (beyond == Beyond.WIDE_FACE || (made != null && staysBy(body, made, first, second)))
+    }
+    return listOf(first, second).firstOrNull { setback > it.bounds.size.length && !passes(it) }?.let { face ->
+        Failure(
+            FailureKind.INVALID_INPUT,
+            Message.say(
+                "the ${section.noun} of {} is too large for the edge between ${first.name} and ${second.name}: its edge on " +
+                    "${face.name} would lie {} from it, past the whole face, which is {} across",
+                Message.Size.Length(section.size),
+                Message.Size.Length(setback),
+                Message.Size.Length(face.bounds.size.length),
+            ),
+            at = listOf(at),
+            faces = listOf(first.name, second.name),
+            fix = Message.of("use a smaller ${section.noun}"),
+        )
+    }
+}

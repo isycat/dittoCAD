@@ -20,8 +20,13 @@ import dittocad.kernel.topology.Vertex
 import kotlin.math.max
 import kotlin.math.min
 
-/** The bevel along one edge of a run, [from] one place on it [to] another, on the way the run goes. */
-internal class BevelPiece(val ctx: CarriedChamferContext, val from: Double, val to: Double) {
+/** The bevel along one edge of a run, [from] one place on it [to] another, on the way the run goes, over the lines [past] its ends. */
+internal class BevelPiece(
+    val ctx: CarriedChamferContext,
+    val from: Double,
+    val to: Double,
+    private val past: List<BSplineCurve> = emptyList(),
+) {
     val edge: Edge = ctx.edge
     val ahead: Boolean = from < to
     private val turns = EdgeTurns(ctx)
@@ -64,13 +69,25 @@ internal class BevelPiece(val ctx: CarriedChamferContext, val from: Double, val 
             low,
             high,
             ctx.fit.linear,
-            emptyList(),
+            if (past.isEmpty()) emptyList() else listOf(edge.start, edge.end),
         )
     }
 
+    /** The edge's curve, or past an end of it the line it is run on along. */
+    private fun lineAt(t: Double): Curve = past.takeIf { t !in min(edge.start, edge.end)..max(edge.start, edge.end) }
+        ?.firstOrNull { t in it.knots.first()..it.knots.last() } ?: edge.curve
+
+    /** How far the edge lies from the bevel at [t]. */
+    fun depthAt(t: Double): Double {
+        val at = lineAt(t).point(t)
+        val (one, other) = faces.map { sideOn(it, t) - at }
+        return (one cross other).length / (other - one).length
+    }
+
     private fun sideOn(face: Face, t: Double): Vec3 {
-        val at = edge.curve.point(t)
-        val travel = edge.curve.derivative(t).normalized()
+        val line = lineAt(t)
+        val at = line.point(t)
+        val travel = line.derivative(t).normalized()
         val normal = face.normalAt(at)
         val into = if (face === ctx.first) normal cross travel else travel cross normal
         return setback.at(face, at, travel, into.normalized(), if (face === ctx.first) ctx.d1 else ctx.d2)
@@ -79,21 +96,26 @@ internal class BevelPiece(val ctx: CarriedChamferContext, val from: Double, val 
 
 /**
  * Where a run of bevels breaks, at [at], a corner of the body: the [borders] there between the faces its sides lie on, one
- * for each side with one. At an end of the run it comes to [flat], or without one stops square to the edge.
+ * for each side with one. At an end of the run it comes to [flat], or without one stops square to the edge, and it may
+ * stop [past] the corner, so far along that line.
  */
-internal class BevelBreak(val at: Vertex, val borders: List<Edge?>, val flat: Face? = null)
+internal class BevelBreak(val at: Vertex, val borders: List<Curve?>, val flat: Face? = null, val past: Pair<BSplineCurve, Double>? = null) {
+    /** The line past the corner along which the faces' surfaces go on, up to where the run stops square to it. */
+    val shared: Pair<BSplineCurve, Double>? get() = past.takeIf { flat == null }
+}
 
 /** What the bevels of [pieces], edges that run on into each other, take off or fill in, as one solid between [breaks]. */
 internal class BevelRun(private val pieces: List<BevelPiece>, private val breaks: List<BevelBreak>, private val near: Double) {
     private val ctx = pieces.first().ctx
-    private val corners: List<Vertex> = breaks.map { Vertex(it.at.position) }
+    private val ends: List<Vertex> = breaks.map { Vertex(it.at.position) }
+    private val corners: List<Vertex> = breaks.zip(ends) { one, end -> one.shared?.let { (line, t) -> Vertex(line.point(t)) } ?: end }
     private val tips: List<List<Vertex>> = breaks.indices.map { k ->
         val (piece, t) = pieces.getOrNull(k)?.let { it to it.from } ?: (pieces.last() to pieces.last().to)
         piece.rails.map { Vertex(it.point(t)) }
     }
-    private val edges: List<Edge> = pieces.mapIndexed { k, piece ->
-        val (one, other) = if (piece.ahead) corners[k] to corners[k + 1] else corners[k + 1] to corners[k]
-        Edge(piece.edge.curve, piece.edge.start, piece.edge.end, one, other)
+    private val edges: List<List<Edge>> = pieces.mapIndexed { k, piece ->
+        val (one, other) = if (piece.ahead == piece.edge.start < piece.edge.end) ends[k] to ends[k + 1] else ends[k + 1] to ends[k]
+        listOfNotNull(onward(k), Edge(piece.edge.curve, piece.edge.start, piece.edge.end, one, other), onward(k + 1))
     }
     private val along: List<List<Edge>> = pieces.mapIndexed { k, piece ->
         piece.rails.mapIndexed { i, rail ->
@@ -121,18 +143,18 @@ internal class BevelRun(private val pieces: List<BevelPiece>, private val breaks
         return Edge(Line(a.position, way.normalized()), 0.0, way.length, a, b)
     }
 
+    /** The line the faces' surfaces share past the break [k], from the edge's own end there to the run's; null at any other break. */
+    private fun onward(k: Int): Edge? = breaks[k].shared?.let { (line, t) -> along(line, ends[k], corners[k], corners[k].position) }
+
     /** The way from [at], a corner, to [tip] along [border] and past its end, or straight there without one. */
-    private fun foot(border: Edge?, at: Vertex, tip: Vertex): Edge {
-        val curve = border?.curve?.takeIf { it !is Line } ?: return line(at, tip)
-        val (from, to) = curve.parameter(at.position) to curve.parameter(tip.position)
-        return if (from < to) Edge(curve, from, to, at, tip) else Edge(curve, to, from, tip, at)
-    }
+    private fun foot(border: Curve?, at: Vertex, tip: Vertex): Edge =
+        border?.takeIf { it !is Line }?.let { along(it, at, tip, (at.position + tip.position) / 2.0) } ?: line(at, tip)
 
     private fun side(k: Int, i: Int, face: Face): Face {
         val loop = if (i == 0) {
-            loop(corners[k], edges[k], feet[k + 1][i], along[k][i], feet[k][i])
+            loop(corners[k], edges[k] + listOf(feet[k + 1][i], along[k][i], feet[k][i]))
         } else {
-            loop(corners[k + 1], edges[k], feet[k][i], along[k][i], feet[k + 1][i])
+            loop(corners[k + 1], edges[k].reversed() + listOf(feet[k][i], along[k][i], feet[k + 1][i]))
         }
         return named(face.surface, face.forward == ctx.convex, loop, "flank$i")
     }
@@ -141,21 +163,25 @@ internal class BevelRun(private val pieces: List<BevelPiece>, private val breaks
         val surface = piece.surface(piece.rails)
         val middle = if (surface is Plane) Vec2(0.0, 0.0) else Vec2((piece.from + piece.to) / 2, 1.0 / 2)
         val outward = (surface.normal(middle) dot piece.outward) > 0.0
-        return named(surface, outward != ctx.convex, loop(tips[k][0], along[k][0], rungs[k + 1], along[k][1], rungs[k]), "face")
+        return named(surface, outward != ctx.convex, loop(tips[k][0], listOf(along[k][0], rungs[k + 1], along[k][1], rungs[k])), "face")
     }
 
     private fun cap(k: Int): Face {
         val (left, right) = feet[k]
         val first = k == 0
-        val loop = if (first) loop(corners[k], left, rungs[k], right) else loop(corners[k], right, rungs[k], left)
-        breaks[k].flat?.let { return Face(it.surface, it.forward != ctx.convex, listOf(loop), it.name, it.origins) }
+        val loop = loop(corners[k], if (first) listOf(left, rungs[k], right) else listOf(right, rungs[k], left))
+        // Short of the edge's end what is filled in goes on in the flat face, and past it lies on that.
+        breaks[k].flat?.let { flat ->
+            return Face(flat.surface, flat.forward != (ctx.convex == (breaks[k].past == null)), listOf(loop), flat.name, flat.origins)
+        }
         val piece = if (first) pieces.first() else pieces.last()
-        val way = piece.edge.curve.derivative(if (first) piece.from else piece.to).normalized() * (if (first == piece.ahead) -1.0 else 1.0)
+        val (line, t) = breaks[k].shared ?: (piece.edge.curve to (if (first) piece.from else piece.to))
+        val way = line.derivative(t).normalized() * (if (first == piece.ahead) -1.0 else 1.0)
         return named(Plane(Frame.fromZ(corners[k].position, way)), true, loop, if (first) "low" else "high")
     }
 
     /** The loop of [edges] from [start], run as round what an outside edge loses, or the other way round what an inside one is filled with. */
-    private fun loop(start: Vertex, vararg edges: Edge): Loop {
+    private fun loop(start: Vertex, edges: List<Edge>): Loop {
         var at = start
         val uses = edges.map { edge ->
             val forward = edge.startVertex === at

@@ -25,6 +25,7 @@ import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.crossedFrom
@@ -209,6 +210,9 @@ internal fun subtractMeeting(target: Body, tool: Body, tolerance: Tolerance, nea
     BooleanOperation(BooleanKind.SUBTRACTION, target, tool, tolerance.meeting(target, tool), tolerance, near = near).run()
 }
 
+internal fun unionAt(target: Body, tool: Body, worked: Tolerance, asked: Tolerance): Outcome<Body> =
+    outcomeOf { BooleanOperation(BooleanKind.UNION, target, tool, worked, asked).run() }
+
 internal fun unionLocally(target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> = outcomeOf {
     BooleanOperation(BooleanKind.UNION, target, tool, tolerance.meeting(target, tool), tolerance, localTolerance = true).run()
 }
@@ -241,6 +245,10 @@ internal object BooleanWork {
 
     @Volatile
     var pairs = 0L
+        private set
+
+    @Volatile
+    var edgePairs = 0L
         private set
 
     @Volatile
@@ -277,9 +285,10 @@ internal object BooleanWork {
         loops += count
     }
 
-    fun count(met: Int) {
+    fun count(met: Int, crossings: Int) {
         runs++
         pairs += met
+        edgePairs += crossings
     }
 
     /** The faces of both solids, or of their tiles, arranged against each other's: counted, never timed. */
@@ -360,6 +369,8 @@ private class BooleanOperation(
     /** Whether the passes after the arrangement go over the faces changed alone where far faces stand ([settledNearChange]). */
     private val settlingNearChange: Boolean = true,
     private val collectTaken: Boolean = false,
+    /** Whether pieces of one surface join however loosely a file drew their edges, where the work is finer than those ([Simplifier]). */
+    private val joiningBySurface: Boolean = false,
 ) {
     private val near = near?.takeIf { it.within >= farReach(tolerance, target, tool) }
 
@@ -414,7 +425,7 @@ private class BooleanOperation(
             cutTilesIn(body)
         }
         val arrangement = Arrangement(cutTarget, cutTool, tolerance, asked, going, split, near)
-        BooleanWork.count(arrangement.pairs)
+        BooleanWork.count(arrangement.pairs, arrangement.edgePairs)
         BooleanWork.arranged(cutTarget.faces.size + cutTool.faces.size)
         if (parted(nearTarget, target, far, arrangement) || parted(nearTool, tool, far, arrangement)) return null
         val targetPieces = cutTarget.faces.flatMap { parent ->
@@ -481,7 +492,8 @@ private class BooleanOperation(
     private fun settledResult(kept: List<Face>, arrangement: Arrangement, far: Set<Face>, near: List<Body>): Body {
         val (made, loosened) = settledNearChange(kept, arrangement, far, near) ?: settledWhole(kept, arrangement, far)
         val (body, since) = made
-        if (kind == BooleanKind.SUBTRACTION && tolerance.linear > asked.linear && arrangement.missesPlane(body)) {
+        val gapped = arrangement.missesPlane(body) || (arrangement.looserThanBoth.isNotEmpty() && gapped(body, far, near))
+        if (kind == BooleanKind.SUBTRACTION && tolerance.linear > asked.linear && gapped) {
             preciseCut(far, near)?.let { return it }
         }
         val carried = flatOnPlaneCarried(body, arrangement)
@@ -496,6 +508,10 @@ private class BooleanOperation(
         }
         return body
     }
+
+    /** Whether an edge of [body] near the cut lies further off than any edge of the solids does there, and than a file's may. */
+    private fun gapped(body: Body, far: Set<Face>, near: List<Body>): Boolean =
+        Body(body.faces.filterNot(far::contains)).fit > maxOf(LOOSEST_FIT, near.maxOf { it.fit })
 
     // Keep the same nearby faces. At the requested precision there is no further refinement.
     private fun preciseCut(far: Set<Face>, pieces: List<Body>): Body? {
@@ -512,11 +528,12 @@ private class BooleanOperation(
             near,
             settlingNearChange = settlingNearChange,
             collectTaken = collectTaken,
+            joiningBySurface = true,
         )
         return outcomeOf { tight.made(far, pieces.first(), pieces.last()) }.orNull()?.also { taken = tight.taken }
     }
 
-    private fun simplifier() = Simplifier(tolerance, apart, HeldBy(listOf(target, tool)))
+    private fun simplifier() = Simplifier(tolerance, apart, HeldBy(listOf(target, tool)), bySurface = joiningBySurface)
 
     /** The faces [kept] with every pass made over all of them, and the vertices left loose. */
     private fun settledWhole(kept: List<Face>, arrangement: Arrangement, far: Set<Face>): Pair<Made, Map<Vertex, Double>> {

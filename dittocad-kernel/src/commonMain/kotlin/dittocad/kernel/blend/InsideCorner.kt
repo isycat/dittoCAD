@@ -18,6 +18,11 @@ import dittocad.kernel.topology.Vertex
  * behind it only what the other takes too, so the two blends' faces meet in a mitre.
  */
 internal class InsideCorner(private val vertex: Vertex, private val one: Wedge, private val other: Wedge) {
+    val wedges: List<Wedge> get() = listOf(one, other)
+
+    /** The wall of each of [wedges], the face the other does not share. */
+    val walls: List<Face> get() = listOfNotNull(wallAhead(other), wallAhead(one))
+
     /**
      * A blend's section carried past the corner, over [along] of its edge's line, and drawn [out] from the edge as far as
      * it is carried: the body stands beyond both its faces there, where the section's outer sides would otherwise part a
@@ -61,6 +66,23 @@ internal class InsideCorner(private val vertex: Vertex, private val one: Wedge, 
         return listOf(both) + past
     }
 
+    /** The walls its blends reach past its own: those [grownPast] and, each with its corner, those of [corners] along its edges. */
+    fun furtherWalls(corners: List<InsideCorner>, grownPast: List<Face>): Map<Face, InsideCorner?> {
+        val next = (corners - this).flatMap { other -> wedges.mapNotNull(other::wallAhead).map { it to other } }
+        return (grownPast.associateWith { null } + next).filterKeys { it !in walls }
+    }
+
+    /** The section of the blend beside [wall], one of [walls], [swept] on past the corner. */
+    fun sectionBeside(wall: Face, swept: (Wedge, Double, Double, Double) -> Body, tolerance: Tolerance): Body =
+        runOn(tolerance).single { it.wall !== wall }.let { swept(it.wedge, it.along.start, it.along.endInclusive, it.out) }
+
+    /** Whether the line of each blend's edge runs on past the corner behind the other's wall, into the face they share. */
+    fun turnsIn(tolerance: Tolerance): Boolean = wedges.all { wedge ->
+        val far = listOf(wedge.edge.startVertex, wedge.edge.endVertex).single { it !== vertex }
+        val out = (vertex.position - far.position).normalized()
+        wallAhead(wedge)?.let { it.normalAt(vertex.position) dot out < -tolerance.angular } == true
+    }
+
     /** The wall of the other blend that [wedge]'s edge runs into here; null where [wedge] is no edge of this corner. */
     fun wallAhead(wedge: Wedge): Face? = when (wedge) {
         one -> other
@@ -78,16 +100,14 @@ internal class InsideCorner(private val vertex: Vertex, private val one: Wedge, 
     private fun widthOf(wedge: Wedge): Double = listOf(wedge.onFirst, wedge.onSecond, wedge.outside).maxOf { it.distanceTo(wedge.start) }
 }
 
-/** The inside corners of [body] where just two of [wedges] meet, both straight, convex and between flat faces, one of them shared. */
-internal fun insideCorners(body: Body, wedges: List<Wedge>, tolerance: Tolerance): List<InsideCorner> = wedges
+/** The inside corners where just two of [wedges] meet, both straight, convex and between flat faces, one of them shared. */
+internal fun insideCorners(wedges: List<Wedge>, tolerance: Tolerance): List<InsideCorner> = wedges
     .flatMap { wedge -> listOf(wedge.edge.startVertex, wedge.edge.endVertex).distinct().map { it to wedge } }
     .groupBy({ (vertex, _) -> vertex }, { (_, wedge) -> wedge })
     .mapNotNull { (vertex, met) ->
         val (one, other) = met.takeIf { it.size == 2 && it.all(::isStraightCut) } ?: return@mapNotNull null
         InsideCorner(vertex, one, other).takeIf {
-            listOf(one.first, one.second).count { it === other.first || it === other.second } == 1 &&
-                (directionOf(one) cross directionOf(other)).length > tolerance.angular &&
-                met.all { body.endsInFace(it, vertex, tolerance) }
+            listOf(one.first, one.second).count { it === other.first || it === other.second } == 1 && it.turnsIn(tolerance)
         }
     }
 

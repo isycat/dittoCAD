@@ -22,13 +22,13 @@ class CircularCornersTest {
     private val fit = Tolerance.DEFAULT
     private val thickness = 0.5
 
-    private fun post(slope: Double, floor: Double = 2.0): Body {
+    private fun post(slope: Double, floor: Double = 2.0, radius: Double = 4.0): Body {
         val section = listOf(
             Vec2(0.0, 0.0),
             Vec2(7.0, 0.0),
             Vec2(7.0, floor),
-            Vec2(4.0, floor),
-            Vec2(4.0 + 3.0 * slope, 5.0),
+            Vec2(radius, floor),
+            Vec2(radius + 3.0 * slope, 5.0),
             Vec2(0.0, 5.0),
         )
         val frame = Frame(Vec3.ZERO, Vec3.X, Vec3.Z)
@@ -56,6 +56,23 @@ class CircularCornersTest {
             assertEquals(2.0, fill.bounds.max.z, fit.linear)
             assertTrue(assertNotNull(corners.joins(part.faces, emptySet()) { emptyList() }).isEmpty())
         }
+    }
+
+    @Test
+    fun aWallThatConsumesTheRadiusFillsTheSectorUpToTheAxis() {
+        fun filled(slope: Double, radius: Double): Double {
+            val part = post(slope, radius = radius)
+            val corners = CircularCorners(thickness, fit, part)
+            val joins = assertNotNull(corners.joins(part.faces, emptySet()) { part.edgesMeeting(it.bounds, thickness + fit.linear) })
+            return checkedProperties(joins.single()).volume
+        }
+
+        fun sector(radius: Double) = PI * radius * radius * thickness / 4.0
+        for (r in listOf(0.1, 0.3, thickness)) assertEquals(sector(r), filled(0.0, r), fit.linear)
+        // The shifted cone starts at radius 3/16 and reaches the axis halfway down.
+        val radius = 13.0 / 16.0
+        val removed = sector(3.0 / 16.0) / 6.0
+        assertEquals(sector(radius) - removed, filled(0.75, radius), fit.linear)
     }
 
     @Test

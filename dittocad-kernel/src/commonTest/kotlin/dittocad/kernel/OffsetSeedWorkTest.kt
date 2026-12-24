@@ -1,6 +1,7 @@
 package dittocad.kernel
 
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Basis
 import dittocad.kernel.geometry.CurveStretch
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.MovedSeedWork
@@ -45,6 +46,37 @@ class OffsetSeedWorkTest {
             assertTrue(offset.point(found).distanceTo(offset.point(uv)) < 1e-6, "$p found at its foot")
         }
         return MovedSeedWork.piecesRead - before
+    }
+
+    @Test
+    fun offsetSeedsMoveOnlyTheSamplesOfThePieceReachedAndOnlyOnce() {
+        val counts = listOf(10, 1000).map { spans ->
+            val knots = listOf(0.0) + (0..spans).map(Int::toDouble) + spans.toDouble()
+            val strip = (0..spans).map { i -> listOf(Vec3(i.toDouble(), 0.0, 0.0), Vec3(i.toDouble(), 1.0, 0.0)) }
+            val base = BSplineSurface(1, 1, knots, listOf(0.0, 0.0, 1.0, 1.0), strip)
+            val before = MovedSeedWork.pointsMoved
+            assertEquals(Vec2(0.0, 0.0), base.movedSpread.nearest(Vec3(0.0, 0.0, OFF), OFF))
+            val first = MovedSeedWork.pointsMoved
+            base.movedSpread.nearest(Vec3(0.0, 0.0, OFF / 2), OFF)
+            assertEquals(first, MovedSeedWork.pointsMoved)
+            first - before
+        }
+        assertTrue(counts.first() > 0)
+        assertEquals(counts.first(), counts.last())
+    }
+
+    @Test
+    fun eachOffsetFindsTheSameSeedAsSearchingItsMovedSamples() {
+        val base = sheet(FEW)
+        val us = Basis(base.degreeU, base.knotsU).samples
+        val vs = Basis(base.degreeV, base.knotsV).samples
+        val samples = us.flatMap { u -> vs.map { v -> Vec2(u, v) } }
+        val point = Vec3(3.0, 4.0, 0.0)
+        listOf(OFF, -OFF, 0.0, OFF).forEach { by ->
+            val offset = OffsetSurface(base, by)
+            val expected = samples.minBy { offset.point(it).distanceTo(point) }
+            assertEquals(expected, base.movedSpread.nearest(point, by))
+        }
     }
 
     @Test

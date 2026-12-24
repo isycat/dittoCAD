@@ -247,6 +247,14 @@ class HostModuleTest {
     }
 
     @Test
+    fun filesAndWorkOpenedTogetherAreEachTheWindowsBeforeItShowsAny() {
+        val kept = fileOf("kept", "Bracket", "Plate")
+        listOf("bracket", "lid").forEach { documents.open(fileOf(it, it).filePath) }
+        runBlocking { documents.extensions.files.single().recover(documents.documentContext, kept.filePath, null) }
+        assertEquals(listOf("bracket", "lid", "Untitled"), workspace.documents.map { it.title })
+    }
+
+    @Test
     fun eachNewDocumentIsNamedApartAndSuggestsAFileOfItsOwn() {
         val type = documents.extensions.files.single()
         repeat(2) { documents.new(type) }

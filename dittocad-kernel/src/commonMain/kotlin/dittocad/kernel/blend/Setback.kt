@@ -18,18 +18,25 @@ internal class Setback(private val fit: Tolerance) {
 
     /**
      * Point on [face]'s surface, run on past its borders ([ranOn]), at exact distance [dist] from [p] along [into] in the
-     * plane normal to [travel].
+     * plane normal to [travel]; on one of the faces [onward] that [face] runs on into where it has passed over to that one.
      */
-    fun at(face: Face, p: Vec3, travel: Vec3, into: Vec3, dist: Double): Vec3 {
+    fun at(face: Face, p: Vec3, travel: Vec3, into: Vec3, dist: Double, onward: List<Face> = emptyList()): Vec3 {
         val fallback = p + into * dist
-        if (face.surface is Plane) return fallback
+        val foot = if (face.surface is Plane) fallback else solved(face, p, travel, fallback, dist) ?: fallback
+        if (onward.isEmpty() || face.locate(foot, fit) != Containment.OUTSIDE) return foot
+        return onward.firstNotNullOfOrNull { next ->
+            solved(next, p, travel, fallback, dist)?.takeIf { next.locate(it, fit) != Containment.OUTSIDE }
+        } ?: foot
+    }
+
+    private fun solved(face: Face, p: Vec3, travel: Vec3, seed: Vec3, dist: Double): Vec3? {
         val surface = ranOn(face, dist)
-        val solved = iterateNewtonOffset(surface, fallback, p, travel, dist) ?: return fallback
+        val solved = iterateNewtonOffset(surface, seed, p, travel, dist) ?: return null
         val errS = surface.point(surface.parameters(solved)).distanceTo(solved)
         val errT = abs((solved - p) dot travel)
         val errD = abs(solved.distanceTo(p) - dist)
         val limit = fit.linear * 2 * 2
-        return solved.takeIf { errS <= limit && errT <= limit && errD <= limit } ?: fallback
+        return solved.takeIf { errS <= limit && errT <= limit && errD <= limit }
     }
 
     /**
@@ -82,7 +89,9 @@ internal fun CarriedChamferContext.liesOnTheSkin(): Boolean {
         val travel = edge.curve.derivative(t).normalized()
         val sides = listOf(Triple(first, first.normalAt(p) cross travel, d1), Triple(second, travel cross second.normalAt(p), d2))
         sides.all { (face, into, distance) ->
-            val foot = into.takeIf { it.length > fit.angular }?.let { setback.at(face, p, travel, it.normalized(), distance) }
+            val foot = into.takeIf { it.length > fit.angular }?.let { way ->
+                setback.at(face, p, travel, way.normalized(), distance, onward.getValue(face))
+            }
             foot != null && body.locate(foot, within) == Containment.BOUNDARY
         }
     }

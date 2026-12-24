@@ -15,6 +15,7 @@ import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.over
 
@@ -24,18 +25,33 @@ import dittocad.kernel.topology.over
  * the edge and the valley. It does so along the whole edge where there is no [crossing], or from where its contact
  * crosses the valley on.
  */
-internal class Hop(val edge: Edge, val wall: Face, val left: Face, val onto: Face, val valley: Edge, val crossing: Crossing? = null)
+internal class Hop(val edge: Edge, val wall: Face, val left: Face, val onto: Face, val valley: Edge, val crossing: Crossing? = null) {
+    /** Whether the ball beside [at], a point of the edge, rolls on the next face. */
+    fun rollsAt(at: Vec3): Boolean = crossing == null || (edge.curve.parameter(at) > crossing.from) == crossing.ahead
+}
 
 /**
  * Where a hop's ball crosses the valley: at [from], the edge's parameter, it rolls onto the next face on the side [ahead]
  * says (past it where true, before it where false). [section] is the plane square to the ball's path there through its
- * [centre]; the ball touches both faces there at [foot], on the valley.
+ * [centre], inside the solid where the edge is [convex]; the ball touches both faces there at [foot], on the valley.
  */
-internal class Crossing(val from: Double, val ahead: Boolean, val section: Plane, val foot: Vec3, val centre: Vec3)
+internal class Crossing(val from: Double, val ahead: Boolean, val section: Plane, val foot: Vec3, val centre: Vec3, val convex: Boolean)
 
-/** The hops of the balls of [chosen] edges of this body, rolled at [size], across edges whose middles are [reached] ([Hop]). */
+/**
+ * The hops of the balls of [chosen] edges of this body, rolled at [size], across edges whose middles are [reached] ([Hop]);
+ * of those that cross over part-way, the ones whose fillet fills an inside edge.
+ */
 internal fun Body.hopsOf(chosen: List<Edge>, size: Double, reached: List<Vec3>, name: String, tolerance: Tolerance): List<Hop> =
-    hopsAcross(chosen, size, name, tolerance) { valley -> reached.any { it.distanceTo(valley.midpoint) <= tolerance.linear } }
+    hopsAcross(chosen, size, name, tolerance) { edge, valley ->
+        !valley.meets(edge) && reached.any { it.distanceTo(valley.midpoint) <= tolerance.linear }
+    }.filter { it.crossing?.convex != true }
+
+/**
+ * The hops of the balls of [chosen] edges of this body, rolled at [size], that cross part-way along their edge over a
+ * smooth edge from one of its own ends ([Hop]), short of that end.
+ */
+internal fun Body.hopsAtEnds(chosen: List<Edge>, size: Double, name: String, tolerance: Tolerance): List<Hop> =
+    hopsAcross(chosen, size, name, tolerance) { edge, valley -> valley.meets(edge) }.filter { it.crossing != null }
 
 /**
  * The hops of the balls of [chosen] edges of this body, rolled at [size], that roll on the next face along their whole
@@ -43,9 +59,31 @@ internal fun Body.hopsOf(chosen: List<Edge>, size: Double, reached: List<Vec3>, 
  * edge lies between its other face and the next one, whatever else failed to build it.
  */
 internal fun Body.wholeHopsOf(chosen: List<Edge>, size: Double, name: String, tolerance: Tolerance): List<Hop> =
-    hopsAcross(chosen, size, name, tolerance, among = null).filter { it.crossing == null }
+    hopsAcross(chosen, size, name, tolerance, Sought.WHOLE, among = null).filter { it.crossing == null }
 
-private fun Body.hopsAcross(chosen: List<Edge>, size: Double, name: String, tolerance: Tolerance, among: ((Edge) -> Boolean)?): List<Hop> {
+/** The hops of the ball of [edge] carried on past its ends: across any smooth edge of its faces, one from its own end too. */
+internal fun Body.hopsFromEnds(edge: Edge, size: Double, name: String, tolerance: Tolerance): List<Hop> =
+    hopsAcross(listOf(edge), size, name, tolerance) { _, _ -> true }
+
+/**
+ * The hops of the balls of [chosen] edges of this body, rolled at [size], that roll off a face onto the next part-way
+ * along their edge, across whichever smooth edge of a face the ball would touch past its border ([Hop]), where the
+ * fillet fills an inside edge.
+ */
+internal fun Body.crossingHopsOf(chosen: List<Edge>, size: Double, name: String, tolerance: Tolerance): List<Hop> =
+    hopsAcross(chosen, size, name, tolerance, Sought.FILLING, among = null).filter { it.crossing?.convex == false }
+
+/** Which hops are looked for: any, those along the whole edge, or those from a crossing on where the fillet fills an inside edge. */
+private enum class Sought { ANY, WHOLE, FILLING }
+
+private fun Body.hopsAcross(
+    chosen: List<Edge>,
+    size: Double,
+    name: String,
+    tolerance: Tolerance,
+    sought: Sought = Sought.ANY,
+    among: ((edge: Edge, valley: Edge) -> Boolean)?,
+): List<Hop> {
     val uses = usesOf
     val section = Section.Round(size)
     return chosen.filter { !it.isClosed }.flatMap { edge ->
@@ -56,17 +94,25 @@ private fun Body.hopsAcross(chosen: List<Edge>, size: Double, name: String, tole
             val valleys = valleysOf(edge, left, wall, among, tolerance).ifEmpty { return@flatMap emptyList() }
             // Where the ball between the edge's own faces touches this one past its border: none where it never does.
             val past = plain?.let { ball -> pastBorder(ball, edge, left, tolerance) }
-            // Sought with no failure to go by, only a ball known to pass over the face whole hops: past its border at every station.
-            if (among == null && (past == null || past.size <= STATIONS)) return@flatMap emptyList()
+            // Sought with no failure to go by, only a ball known to touch past the face's border hops: to pass over it whole,
+            // at every station.
+            if (among == null && (past?.size ?: 0) < (if (sought == Sought.WHOLE) STATIONS + 1 else 1)) return@flatMap emptyList()
             valleys.filter { (valley, _) -> past == null || past.any { it.mayCross(valley) } }.mapNotNull { (valley, onto) ->
+                val hop = Hop(edge, wall, left, onto, valley)
+                // Rolling the ball onto the next face is dear: not where it crosses to it nowhere.
+                if (sought == Sought.FILLING && !hop.crossesFilling(plain, size)) return@mapNotNull null
                 if (onto.missesRollFrom(wall, size, tolerance)) return@mapNotNull null
                 val moved = users.map { if (it.first === left) onto to it.second else it }
                 val rolled = tried { RollingBall(edge, moved, section, name, tolerance) } ?: return@mapNotNull null
-                hopOf(Hop(edge, wall, left, onto, valley), plain, rolled, size, tolerance)
+                hopOf(hop, plain, rolled, size, tolerance)
             }
         }
     }
 }
+
+/** Whether [plain], the ball of [size] between the edge's own faces, fills an inside edge and stands somewhere over the valley. */
+private fun Hop.crossesFilling(plain: RollingBall?, size: Double): Boolean =
+    plain?.convex == false && crossingOf(this, size, convex = false) != null
 
 // A hop has to touch the next face itself, even when the path continues past its ends.
 private fun Face.missesRollFrom(wall: Face, size: Double, tolerance: Tolerance): Boolean {
@@ -77,18 +123,26 @@ private fun Face.missesRollFrom(wall: Face, size: Double, tolerance: Tolerance):
 
 /**
  * The smooth edges of [left] the ball of [edge] may roll across, each with the face beyond it: those [among] takes, or
- * any where it is null, but none from one of the edge's own ends, nor one that [wall] lies beyond.
+ * where it is null any but those from one of the edge's own ends, and none that [wall] lies beyond.
  */
-private fun Body.valleysOf(edge: Edge, left: Face, wall: Face, among: ((Edge) -> Boolean)?, tolerance: Tolerance): List<Pair<Edge, Face>> {
+private fun Body.valleysOf(
+    edge: Edge,
+    left: Face,
+    wall: Face,
+    among: ((edge: Edge, valley: Edge) -> Boolean)?,
+    tolerance: Tolerance,
+): List<Pair<Edge, Face>> = left.edges.filter { valley ->
     // A smooth edge from one of the edge's own ends is the corner's there, where the ball runs on along the next edge.
-    val ends = setOf(edge.startVertex, edge.endVertex)
-    return left.edges.filter { valley ->
-        valley !== edge && valley.startVertex !in ends && valley.endVertex !in ends && among?.invoke(valley) != false
-    }.mapNotNull { valley ->
-        val onto = usesOf[valley]?.map { it.first }?.singleOrNull { it !== left }?.takeIf { it !== wall } ?: return@mapNotNull null
-        (valley to onto).takeIf { smoothAlong(valley, left, onto, tolerance) }
-    }
+    valley !== edge && if (among == null) !valley.meets(edge) else among(edge, valley)
+}.mapNotNull { valley ->
+    val onto = usesOf[valley]?.map { it.first }?.singleOrNull { it !== left }?.takeIf { it !== wall } ?: return@mapNotNull null
+    (valley to onto).takeIf { smoothAlong(valley, left, onto, tolerance) }
 }
+
+/** Whether this edge ends at one of [edge]'s own ends. */
+private fun Edge.meets(edge: Edge): Boolean = meets(edge.startVertex) || meets(edge.endVertex)
+
+private fun Edge.meets(vertex: Vertex): Boolean = startVertex === vertex || endVertex === vertex
 
 private const val STATIONS = 16
 
@@ -103,17 +157,23 @@ private fun hopOf(whole: Hop, plain: RollingBall?, rolled: RollingBall, size: Do
     val at = { i: Int -> edge.curve.point(edge.start + (edge.end - edge.start) * i / STATIONS) }
     val rolls = (0..STATIONS).map { i -> rollsOnto(rolled, at(i), whole, size, tolerance) }
     val touches = (0..STATIONS).map { i -> plain?.let { ball -> touchesWithin(ball, at(i), whole.left, tolerance) } == true }
-    // The ball's contact crosses the valley once: where the centre over the valley is the radius from the wall.
+    // The ball's contact crosses the valley once: where the centre over the valley is the radius from the wall. A valley from
+    // one of the edge's ends is crossed beside that end, whatever another from the other end does.
     val turns = (0 until STATIONS).count { rolls[it] != rolls[it + 1] }
+    val ahead = if (whole.valley.meets(edge)) whole.valley.meets(edge.endVertex) else rolls.last()
+    val crosses = if (whole.valley.meets(edge)) rolls[if (ahead) STATIONS else 0] && turns > 0 else turns == 1
     return when {
         // A ball that never touches the face it leaves rolls on the next face all along: its corners see to its ends.
         touches.none { it } && rolls[STATIONS / 2] -> whole
-        turns != 1 -> null
-        else -> crossingOf(whole, size)?.let { (foot, centre) ->
+        !crosses -> null
+        else -> crossingOf(whole, size, rolled.convex)?.let { (foot, centre) ->
             val along = (whole.wall.normalAt(centre) cross whole.left.normalAt(foot)).normalized()
             val square = Plane(Frame.fromZ(centre, along))
-            rootOn(edge, edge.start, edge.end) { square.signedDistance(it) }?.let { from ->
-                Hop(edge, whole.wall, whole.left, whole.onto, whole.valley, Crossing(from, rolls.last(), square, foot, centre))
+            // The plane may cut an edge that turns back twice: the ball stands at the cut nearest where it touches.
+            val cuts = rootsOn(edge, edge.start, edge.end) { square.signedDistance(it) }
+            cuts.minByOrNull { edge.curve.point(it).distanceTo(foot) }?.let { from ->
+                val crossing = Crossing(from, ahead, square, foot, centre, rolled.convex)
+                Hop(edge, whole.wall, whole.left, whole.onto, whole.valley, crossing)
             }
         }
     }
@@ -157,15 +217,17 @@ private fun rollsOnto(rolled: RollingBall, p: Vec3, hop: Hop, size: Double, tole
 }
 
 /**
- * The point of [hop]'s valley where a ball of [size] standing on both faces there, its centre that far off them, is
- * also that far from the wall, with that centre; the one nearest the edge where there are more, as on the rim round a
- * post a corner's round comes near twice; null where there is none within the valley as far as the ball rolls.
+ * The point of [hop]'s valley where a ball of [size] standing on both faces there, its centre that far off them, inside
+ * the solid along a [convex] edge, is also that far from the wall, with that centre; the one nearest the edge where
+ * there are more, as on the rim round a post a corner's round comes near twice; null where there is none within the
+ * valley as far as the ball rolls.
  */
-private fun crossingOf(hop: Hop, size: Double): Pair<Vec3, Vec3>? {
+private fun crossingOf(hop: Hop, size: Double, convex: Boolean): Pair<Vec3, Vec3>? {
     val valley = hop.valley
-    val centreOver = { p: Vec3 -> p + hop.left.normalAt(p) * size }
+    val out = if (convex) -size else size
+    val centreOver = { p: Vec3 -> p + hop.left.normalAt(p) * out }
     val (from, to) = stretchBeside(valley, hop.edge, size)
-    val feet = rootsOn(valley, from, to) { p -> outward(hop.wall, centreOver(p)) - size }.map { valley.curve.point(it) }
+    val feet = rootsOn(valley, from, to) { p -> outward(hop.wall, centreOver(p)) - out }.map { valley.curve.point(it) }
     return feet.minByOrNull(hop.edge::distanceTo)?.let { it to centreOver(it) }
 }
 
@@ -179,10 +241,7 @@ private fun stretchBeside(valley: Edge, edge: Edge, size: Double): Pair<Double, 
 }
 
 /** How far [p] lies outside [face]'s surface, along the face's outward normal. */
-private fun outward(face: Face, p: Vec3): Double = face.surface.signedDistance(p) * (if (face.forward) 1.0 else -1.0)
-
-/** The first of [rootsOn]; null where there is none. */
-private fun rootOn(edge: Edge, low: Double, high: Double, f: (Vec3) -> Double): Double? = rootsOn(edge, low, high, f).firstOrNull()
+internal fun outward(face: Face, p: Vec3): Double = face.surface.signedDistance(p) * (if (face.forward) 1.0 else -1.0)
 
 /** The parameters of [edge] between [low] and [high] where [f] of its point changes sign on a sampling, each by bisection, in order. */
 private fun rootsOn(edge: Edge, low: Double, high: Double, f: (Vec3) -> Double): List<Double> {

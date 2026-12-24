@@ -723,7 +723,20 @@ private fun Surface.carriedPastItsSide(p: Vec3, uv: Vec2): Vec2 {
         }
     }
     // Settled square to the point, or held where it was.
-    return if (steps < 0) at else uv
+    return if (steps < 0 && patch.reachesBeside(at)) at else uv
+}
+
+/**
+ * Whether [at] lies in this patch's spans or no further past them than they are long. Beside a corner a patch narrows
+ * to, a point a tenth of a micrometre past its side stands thousands of its widths off, or none: its polynomials so far
+ * on are no more of the patch, and summed to there a sliver of a hundredth of a square millimetre measured thousands.
+ */
+private fun BSplineSurface.reachesBeside(at: Vec2): Boolean {
+    val within = { span: ClosedRange<Double>, along: Double ->
+        val long = span.endInclusive - span.start
+        along >= span.start - long && along <= span.endInclusive + long
+    }
+    return within(spanU, at.x) && within(spanV, at.y)
 }
 
 /** How many steps a held foot is carried past its side in at most ([carriedPastItsSide]): a few micrometres take two or three. */
@@ -974,21 +987,28 @@ private fun Face.crossing(patch: BSplineSurface): Crossing {
 
 /**
  * The one side of [patch]'s parameters where its net closes to a point, a writer's apex, that the face reaching from
- * [low] to [high] comes to, with whether it lies at a level of u; null where it comes to no such side, or to two.
+ * [low] to [high] comes to, with whether it lies at a level of u; null where it comes to no such side, or to two. It
+ * comes to one where it reaches the side, or a level the patch has closed to a point by: along that level u or v is
+ * anything as along the side, and a file's edges may stop a ten-thousandth of the way short of it.
  */
 private fun apexOf(patch: BSplineSurface, low: Vec2, high: Vec2): Pair<Boolean, Double>? {
     val net = patch.net
-    val oneRow = { points: List<Vec3> -> points.all { it.distanceTo(points.first()) <= Tolerance.DEFAULT.linear } }
+    val onePoint = { points: List<Vec3> -> points.all { it.distanceTo(points.first()) <= Tolerance.DEFAULT.linear } }
     val (spanU, spanV) = patch.spanU to patch.spanV
     val (nearU, nearV) = (spanU.endInclusive - spanU.start) * APEX_REACH to (spanV.endInclusive - spanV.start) * APEX_REACH
+    val alongV = { u: Double -> onePoint(patch.breaksV.withMiddles().map { patch.point(Vec2(u, it)) }) }
+    val alongU = { v: Double -> onePoint(patch.breaksU.withMiddles().map { patch.point(Vec2(it, v)) }) }
     val sides = listOf(
-        Triple(true, spanU.start, oneRow(net.first()) && low.x - spanU.start <= nearU),
-        Triple(true, spanU.endInclusive, oneRow(net.last()) && spanU.endInclusive - high.x <= nearU),
-        Triple(false, spanV.start, oneRow(net.map { it.first() }) && low.y - spanV.start <= nearV),
-        Triple(false, spanV.endInclusive, oneRow(net.map { it.last() }) && spanV.endInclusive - high.y <= nearV),
+        Triple(true, spanU.start, onePoint(net.first()) && (low.x - spanU.start <= nearU || alongV(low.x))),
+        Triple(true, spanU.endInclusive, onePoint(net.last()) && (spanU.endInclusive - high.x <= nearU || alongV(high.x))),
+        Triple(false, spanV.start, onePoint(net.map { it.first() }) && (low.y - spanV.start <= nearV || alongU(low.y))),
+        Triple(false, spanV.endInclusive, onePoint(net.map { it.last() }) && (spanV.endInclusive - high.y <= nearV || alongU(high.y))),
     ).filter { it.third }
     return sides.singleOrNull()?.let { (acrossU, level) -> acrossU to level }
 }
+
+/** These breaks and the middle of each piece between them. */
+private fun List<Double>.withMiddles(): List<Double> = this + zipWithNext { a, b -> (a + b) / 2 }
 
 /**
  * What the loops that run whole turns round a patch add to a face integrated across u. Along such a loop `K` ends a

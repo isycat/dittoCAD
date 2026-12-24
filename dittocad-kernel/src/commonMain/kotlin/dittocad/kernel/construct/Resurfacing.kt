@@ -1,6 +1,5 @@
 package dittocad.kernel.construct
 
-import dittocad.kernel.boolean.Simplifier
 import dittocad.kernel.boolean.coincident
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.boundedArea
@@ -607,8 +606,7 @@ internal class Resurfacing(
         }
         // The faces kept stand where they stood, and what the body had looked up of them is carried ([carriedBody]).
         val laid = carriedBody(body, remade, emptyList())
-        val joining = rejoinedBefore.joining
-        val placed = if (joining.isEmpty()) laid else Body(Simplifier(tolerance).joinEdges(laid.faces, joining::contains))
+        val placed = laid.joinedAt(rejoinedBefore.joining, tolerance).withSidesChanged(body, move, tolerance)
         // Where every face moves as one, edges that cross are a change in how the faces meet, found for what it is.
         val landed = if (move.closing || move.onItsWay) {
             placed

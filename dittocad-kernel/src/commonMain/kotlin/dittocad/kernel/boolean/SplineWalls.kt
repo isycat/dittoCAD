@@ -10,6 +10,7 @@ import dittocad.kernel.geometry.followedBy
 import dittocad.kernel.geometry.runOnPastBorders
 import dittocad.kernel.geometry.screwedOnPast
 import dittocad.kernel.geometry.smoothAcross
+import dittocad.kernel.geometry.turnedOnPast
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
@@ -185,7 +186,8 @@ private fun Body.wallsRunOnBeside(face: FaceName, tolerance: Tolerance, reach: D
         val surface = other.surface as? BSplineSurface
         val beside = other.edges.any { it in edges || it.startVertex in corners || it.endVertex in corners }
         val on = surface?.takeIf { other === moved || beside }?.let { wall ->
-            wall.screwedOnPast(reach, fit)?.takeIf { other.liesAlike(wall, it, fit) } ?: wall.runOnPastBorders(reach, tolerance)
+            (wall.screwedOnPast(reach, fit) ?: wall.turnedOnPast(fit))?.takeIf { other.liesAlike(wall, it, fit) }
+                ?: wall.runOnPastBorders(reach, tolerance)
         }
         if (on == null || on === surface) other else Face(on, other.forward, other.loops, other.name, other.origins)
     }

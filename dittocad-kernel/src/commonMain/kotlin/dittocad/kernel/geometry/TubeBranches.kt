@@ -7,6 +7,7 @@ import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.atan2
 import kotlin.math.hypot
+import kotlin.math.sqrt
 
 /**
  * The branches where a plane meets a torus it neither holds the axis of nor lies square to, by a formula along the
@@ -66,3 +67,21 @@ private fun roundTheTube(plane: Plane, torus: Torus, rise: Double, off: Double):
 private typealias Lines = Triple<Harmonic, (Double, Double) -> Vec3, (Double) -> Vec3>
 
 private const val HALF = 0.5
+
+// The section's curvature is the ring's normal curvature along the tangent, divided by the sine of the crossing.
+internal fun Torus.sectionBend(plane: Plane, start: Vec3, end: Vec3): Double? {
+    val chord = start.distanceTo(end)
+    val middle = (start + end) * HALF
+    val lean = (plane.frame.z cross frame.z).length
+    val rise = abs(plane.frame.z dot frame.z)
+    // Within a chord of the middle in the cutting plane, height varies by at most lean times the chord.
+    val height = abs((middle - frame.origin) dot frame.z) + abs(plane.signedDistance(middle)) + lean * chord
+    val high = height / minor
+    if (major <= minor || high >= 1.0) return null
+    val sine = rise * sqrt((1.0 - high) * (1.0 + high)) - lean * high
+    if (sine <= 0.0) return null
+    // The tangent's share round the tube is the plane normal's share along the ring divided by the crossing sine.
+    val around = minOf(1.0, lean / sine)
+    val curvature = (1.0 / (major - minor) + around * around / minor) / sine
+    return curvature.takeIf { it * chord * ARC_PER_CHORD <= PIECE_BEND }
+}

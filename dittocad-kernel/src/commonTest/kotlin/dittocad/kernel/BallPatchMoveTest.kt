@@ -3,9 +3,12 @@ package dittocad.kernel
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
+import dittocad.kernel.construct.LoneFillet
 import dittocad.kernel.construct.Profile
+import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Cylinder
@@ -13,6 +16,7 @@ import dittocad.kernel.geometry.OffsetSurface
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.foldsOffset
 import dittocad.kernel.geometry.splineBase
 import dittocad.kernel.math.Frame
@@ -23,6 +27,7 @@ import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.cos
@@ -209,6 +214,32 @@ class BallPatchMoveTest {
             val volumes = moved.map { checkedProperties(it).volume }
             volumes.drop(1).forEach { assertNear(volumes.first(), it, 1e-9, "the chain made anew alike from each:") }
         }
+    }
+
+    /**
+     * A round taken off alone with a wall at the patch it runs into, which is left as the file wrote it: its two sides
+     * run on to the edge they meet in, and the flat wall stands across them where the patch begins.
+     */
+    @Test
+    fun aRoundTakenOffAloneEndsAtAWallWhereAFilesPatchBegins() {
+        val block = block()
+        val file = asAFileWritesIt(block)
+        val patch = file.faces.single { it.surface is BSplineSurface }
+        val centre = (block.faces.single { it.surface is Sphere }.surface as Sphere).frame.origin
+        val round = file.faces.single { face -> abs((face.surface as? Cylinder)?.frame?.z?.x ?: 0.0) > 1 - 1e-9 }
+        val rounds = Rounds.withSwept(file, Tolerance.DEFAULT).associateBy { it.face }
+        val was = file.faces.map { it.name }
+        val made = listOf(0, 1)
+            .mapNotNull { end -> outcomeOf { LoneFillet(file, rounds, Tolerance.DEFAULT, walled = setOf(end)).removed(round) }.orNull() }
+            .single { made -> made.faces.any { it.name !in was && it.edges.any { edge -> edge in patch.edges } } }
+        assertEquals(emptyList(), BodyCheck.findingsSince(made, listOf(file), Tolerance.DEFAULT).map { it.message }, "taken off soundly")
+        assertEquals(patch.surface, made.faces.single { it.name == patch.name }.surface, "the patch stays as it was")
+        val wall = made.faces.single { it.name !in was }
+        assertNear(1.0, wall.normalAt(wall.edges.first().midpoint) dot Vec3.X, 1e-9, "the wall faces the patch:")
+        val corner = (1 - PI / 4) * ROUND * ROUND
+        assertNear(corner, abs(wall.measure.area), 1e-6, "the wall is what the round left of the square corner:")
+        val grown = MassProperties.of(made).volume - MassProperties.of(file).volume
+        assertNear(corner * centre.x, grown, 1e-5, "the corner comes back as far as the patch:")
     }
 
     /** The ball's name in [body]: its sphere, or the file's patch written for it. */

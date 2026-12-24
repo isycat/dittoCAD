@@ -15,6 +15,7 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.edgesMeeting
 import dittocad.kernel.topology.locate
+import kotlin.math.abs
 import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -44,14 +45,42 @@ class PlaneCornersTest {
         assertNear(removed, stock.properties.volume - checkedProperties(result).volume)
     }
 
-    @Test
-    fun aDraftedSocketReachesTheIntersectionOfAllThreeOffsetPlanes() {
-        fun end(z: Double, half: Double): LoftSection {
-            val shape = Profile.polygon(listOf(Vec2(-half, -half), Vec2(half, -half), Vec2(half, half), Vec2(-half, half)))
+    private fun socket(width: Double): Body {
+        fun end(z: Double, x: Double, y: Double): LoftSection {
+            val shape = Profile.polygon(listOf(Vec2(-x, -y), Vec2(x, -y), Vec2(x, y), Vec2(-x, y)))
             return LoftSection.Planar(shape, Frame(Vec3(4.0, 4.0, z), Vec3.X, Vec3.Y))
         }
-        val tool = Solids.loft(listOf(end(4.0, 1.0), end(9.0, 2.0)), "socket").orThrow()
-        val part = Booleans.subtract(blank, tool, precision).orThrow()
+        val tool = Solids.loft(listOf(end(4.0, 1.0, 1.0), end(9.0, 2.0, width)), "socket").orThrow()
+        return Booleans.subtract(blank, tool, precision).orThrow()
+    }
+
+    @Test
+    fun twoDraftedWallsEndOnEachOtherAtAnOpenFloor() {
+        val part = socket(2.5)
+        val floor = part.faces.single { it.edges.all { edge -> abs(edge.midpoint.z - 4.0) <= precision.linear } }
+        val slabs = FaceSlabs(wall, precision)
+        val counts = listOf(10, 1000).map { count ->
+            val others = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (10.0 + it * 2), "other$it").faces }
+            val group = Body(part.faces + others)
+            val corners = PlaneCorners(wall, precision, group)
+            var seen = 0
+            val joins = corners.joins(part.faces, setOf(floor.name), slabs) { edge ->
+                group.edgesMeeting(edge.bounds, precision.linear).also { seen += it.size }
+            }
+            val point = Vec3(5.25, 5.0 + wall / 3.0, 3.95)
+            val join = assertNotNull(joins).single { it.locate(point, precision) == Containment.BOUNDARY }
+            checkedProperties(join)
+            assertEquals(Containment.INSIDE, join.locate(point + Vec3.Z * 0.025, precision))
+            assertEquals(Containment.OUTSIDE, join.locate(point - Vec3.Z * 0.025, precision))
+            seen
+        }
+        assertTrue(counts.first() > 0)
+        assertEquals(counts.first(), counts.last())
+    }
+
+    @Test
+    fun aDraftedSocketReachesTheIntersectionOfAllThreeOffsetPlanes() {
+        val part = socket(2.0)
         val slabs = FaceSlabs(wall, precision)
         val slope = 1.0 / 5.0
         val reach = wall * (sqrt(1.0 + slope * slope) - slope)

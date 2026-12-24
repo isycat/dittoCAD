@@ -116,6 +116,22 @@ private fun pieces(loop: Loop, surface: Surface, period: Double?): List<Piece> {
     return edges.flatMapIndexed { k, piece ->
         val next = edges[(k + 1) % edges.size]
         if (piece.closes(1.0) && next.closes(0.0)) listOf(piece, PointPiece(piece.samples.last(), next.samples.first())) else listOf(piece)
+    }.let(::cornered)
+}
+
+/**
+ * [run] with a side of no length put in at its sharpest corners until it has the square's four, where it has two or three
+ * edges: a corner of the square laid in the middle of an edge instead would pinch the B-spline there, both ways across it
+ * running along the edge.
+ */
+private fun cornered(run: List<Piece>): List<Piece> {
+    val edges = run.filterIsInstance<EdgePiece>()
+    if (edges.size < 2 || run.size != edges.size || run.size >= SIDES) return run
+    val bend = { k: Int -> edges[k].leaving(1.0).distanceTo(edges[(k + 1) % edges.size].leaving(0.0)) }
+    val sharpest = edges.indices.sortedBy(bend).take(SIDES - edges.size)
+    return edges.flatMapIndexed { k, piece ->
+        val end = piece.samples.last()
+        if (k in sharpest) listOf(piece, PointPiece(end, end)) else listOf(piece)
     }
 }
 
@@ -159,7 +175,11 @@ private class Outline(surface: Surface, private val outline: List<Piece>) : Doma
     override fun toPoints(): Map<Edge, List<OnSquare>> = if (outline.none { it is PointPiece }) {
         emptyMap()
     } else {
-        outline.filterIsInstance<EdgePiece>().filter { it.closes(0.0) || it.closes(1.0) }
+        val besidePoint = { k: Int ->
+            outline[(k + 1) % outline.size] is PointPiece ||
+                outline[(k + outline.lastIndex) % outline.size] is PointPiece
+        }
+        outline.filterIndexed { k, _ -> besidePoint(k) }.filterIsInstance<EdgePiece>()
             .associate { piece -> piece.edge to way(piece) }.filterValues { it.isNotEmpty() }
     }
 
@@ -238,7 +258,7 @@ private sealed interface Piece {
     fun at(x: Double): Vec2
 }
 
-/** A point its surface closes to, all of it from [from] to [to] across the surface: a side of the face with no length in space. */
+/** A point its surface closes to, all of it from [from] to [to] across the surface, or a corner, the two alike: a side of the face with no length in space. */
 private class PointPiece(private val from: Vec2, private val to: Vec2) : Piece {
     override val samples = listOf(from, to)
     override val length = from.distanceTo(to)
@@ -254,6 +274,9 @@ private class EdgePiece(val coedge: Coedge, val surface: Surface, val period: Do
     fun parameter(x: Double): Double = edge.start + (edge.end - edge.start) * (if (coedge.forward) x else 1.0 - x)
 
     private fun read(x: Double): Vec2 = polished(surface, edge.curve.point(parameter(x)))
+
+    /** The way this piece sets out from its end [x], 0 or 1, into the piece. */
+    fun leaving(x: Double): Vec3 = edge.curve.derivative(parameter(x)).normalized().let { if (coedge.forward == (x < 1.0)) it else -it }
 
     private val closing = listOf(0.0, 1.0).filter { surface.derivatives(read(it)).second.length <= Tolerance.DEFAULT.linear }
 

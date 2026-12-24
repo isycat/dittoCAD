@@ -105,6 +105,9 @@ internal class CurvedEnds(private val ctx: CarriedChamferContext) {
     /** As [reach], past the edge's end at [vertex] alone. */
     fun reachAt(vertex: Vertex): Double = ends.filter { it.at === vertex }.maxOfOrNull { it.reach } ?: 0.0
 
+    /** Whether the chamfer ends on no curved face, and what is added is [kept] as it is. */
+    val isEmpty: Boolean get() = ends.isEmpty() && beyond.isEmpty()
+
     /** [tool] kept to the body's side of each end's face. */
     fun kept(tool: Body): Body {
         val (drawn, exact) = ends.partition { it.face.surface is BSplineSurface }

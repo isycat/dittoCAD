@@ -43,7 +43,10 @@ internal object Slots {
             facesOf.getValue(edge).filter { it !== round && it.surface is Plane && smoothAlong(edge, round, it, tolerance) }
         }.distinct()
         // Each wall's outward normal square to the axis, where it touches the round: the way across the axis it lies.
-        val across = walls.map { wall ->
+        val across = walls.fold(listOf<Face>()) { sides, wall ->
+            // Pieces of one wall, as a boss across it leaves them, are one side.
+            if (sides.any { coincident(it, wall, tolerance) }) sides else sides + wall
+        }.map { wall ->
             val at = round.edges.first { it in wall.edges }.midpoint
             wall.normalAt(at).let { it - axis * (it dot axis) }.normalized()
         }

@@ -17,6 +17,7 @@ import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
@@ -43,7 +44,8 @@ internal class DraftThrough(private val body: Body, private val face: Face, priv
 
     /** [body] cut or filled along [target], the face's drafted surface, where [made], the same draft, left such walls, or null. */
     fun instead(made: Body, target: Surface, targetForward: Boolean): Body? {
-        val flat = (target as? Plane)?.takeIf { face.surface is Plane && leavesWalls(made) } ?: return null
+        val flat = (target as? Plane)?.takeIf { face.surface is Plane } ?: return null
+        if (!leavesWalls(made) && !leavesFloor(made, Limit.At(flat, targetForward))) return null
         return along(flat, targetForward)
             ?: throughCorner(flat)?.let { along(it, targetForward) }
             ?: DraftOutline(body, face, tolerance).across(flat, targetForward)
@@ -206,9 +208,10 @@ internal class DraftThrough(private val body: Body, private val face: Face, priv
     private fun limitAt(edge: Edge, cuts: Boolean, over: Boolean = false): Limit? {
         val beside = body.facesOn(edge).firstOrNull { it !== face }
         if (beside == null || within == null) return null
+        val on = if (face.surface is Plane) intoFace(edge) else within
         return when {
-            runsOver(edge, beside) && !(over && rises(within, edge, beside)) -> wallOver(edge)?.let { Limit.At(it, true) }
-            rises(within, edge, beside) != cuts -> Limit.None
+            runsOver(edge, beside) && !(over && rises(on, edge, beside)) -> wallOver(edge)?.let { Limit.At(it, true) }
+            rises(on, edge, beside) != cuts -> Limit.None
             else -> Limit.At(beside.surface, beside.forward == cuts).takeIf { holdsFace(it.surface, it.forward) }
         }
     }
@@ -307,6 +310,14 @@ internal class DraftThrough(private val body: Body, private val face: Face, priv
     private fun rises(on: Vec3, edge: Edge, beside: Face): Boolean =
         ((on - edge.midpoint) dot beside.normalAt(edge.midpoint)) > tolerance.linear
 
+    /** A point the size of the face from the middle of [edge], square to it along the flat face, the way the face lies there. */
+    private fun intoFace(edge: Edge): Vec3 {
+        val at = edge.midpoint
+        val use = face.loops.flatMap(Loop::coedges).first { it.edge === edge }
+        val runs = edge.curve.derivative((edge.start + edge.end) / 2).normalized() * (if (use.forward) 1.0 else -1.0)
+        return at + (face.normalAt(at) cross runs) * margin
+    }
+
     /**
      * What [lumps], filled in within [limits], leave where they run out of the body through a hole the drafted plane
      * cuts lengthwise: as much as ends flush with the first flat face the hole opens on that has it [closed] so.
@@ -357,9 +368,21 @@ internal class DraftThrough(private val body: Body, private val face: Face, priv
         }
     }
 
+    /** Whether a pocket in the face, of which [taken] goes with a cut, still has a corner standing there in [made]. */
+    private fun leavesFloor(made: Body, taken: Limit.At): Boolean {
+        val pockets = face.loops.drop(1).flatMap(Loop::coedges).map(Coedge::edge).flatMap { edge ->
+            body.facesOn(edge).filter { it !== face && !rises(intoFace(edge), edge, it) }
+        }
+        val own = face.edges.flatMapTo(LinkedHashSet()) { listOf(it.startVertex.position, it.endVertex.position) }
+        val corners = pockets.distinct().flatMap { wall -> wall.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) } }
+            .filterTo(LinkedHashSet()) { it !in own && taken.inside(it) > tolerance.linear }
+        return corners.isNotEmpty() && made.vertices.any { it.position in corners }
+    }
+
     /** Whether no edge of the face reaches behind [surface], the side away from its normal, turned about where not [forward]. */
     private fun holdsFace(surface: Surface, forward: Boolean): Boolean = face.edges.all { edge ->
-        listOf(edge.startVertex.position, edge.midpoint, edge.endVertex.position).all {
+        val turns = (surface as? Plane)?.let { edge.extremes(it.frame.z).map(edge.curve::point) }.orEmpty()
+        (turns + edge.startVertex.position + edge.midpoint + edge.endVertex.position).all {
             surface.signedDistance(it) * (if (forward) 1.0 else -1.0) >= -tolerance.linear
         }
     }

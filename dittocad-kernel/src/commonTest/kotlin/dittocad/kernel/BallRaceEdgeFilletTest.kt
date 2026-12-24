@@ -1,0 +1,111 @@
+package dittocad.kernel
+
+import dittocad.kernel.blend.Blends
+import dittocad.kernel.blend.Section
+import dittocad.kernel.blend.stoppedFlat
+import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.construct.Axis2
+import dittocad.kernel.construct.Profile
+import dittocad.kernel.construct.ProfileLoop
+import dittocad.kernel.construct.Segment
+import dittocad.kernel.construct.Solids
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Pipe
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Sphere
+import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.sqrt
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+private const val TRACK = 6.0
+private const val GROOVE = 1.28355
+private const val BALL = 1.284
+private const val FILLET = 0.5
+
+/** The volumes were summed over a grid of the space between ball, race and rolled ball, 0.004 a side. */
+private const val GRID = 5e-4
+
+/** Two ways of making one fillet agree to a millionth of a cubic millimetre. */
+private const val SAME = 1e-6
+
+/**
+ * A ball just larger than the groove of the race it sits in: along the edge where they meet the gap opens by under two
+ * degrees, and a ball that fits it rests far from the edge, where the tangent planes there do not lead.
+ */
+class BallRaceEdgeFilletTest {
+    private val axis = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
+
+    /** The race inside the track or, with [side] 1, outside it, its groove as deep as a millimetre off the track. */
+    private fun race(side: Double): Body {
+        val (rim, far) = TRACK + side to TRACK + side * 2
+        val depth = sqrt(GROOVE * GROOVE - 1.0)
+        val start = Vec2(rim, -2.0)
+        val parts = listOf(
+            Segment.LineTo(Vec2(rim, -depth)),
+            Segment.ArcTo(Vec2(rim, depth), Vec2(TRACK, 0.0), side > 0),
+            Segment.LineTo(Vec2(rim, 2.0)),
+            Segment.LineTo(Vec2(far, 2.0)),
+            Segment.LineTo(Vec2(far, -2.0)),
+            Segment.LineTo(start),
+        )
+        val profile = Profile(ProfileLoop.Path(start, parts))
+        val ring = Solids.revolve(profile, Frame(Vec3.ZERO, Vec3.X, Vec3.Z), axis, 2.0 * PI, "race").orThrow()
+        val ball = Face(Sphere(Frame(Vec3.Y * TRACK, Vec3.X, Vec3.Y), BALL), true, emptyList(), FaceName("ball"))
+        return Booleans.union(ring, Body(listOf(ball))).orThrow()
+    }
+
+    private inline fun <reified S : Surface> Body.ballEdges(): List<Edge> =
+        edges.filter { edge -> facesOn(edge).let { on -> on.any { it.surface is Sphere } && on.any { it.surface is S } } }
+
+    private fun Body.filleted(edge: Edge): Pair<Body, Double> {
+        val made = Blends.fillet(this, listOf(edge), FILLET, "round").orThrow()
+        return made to checkedProperties(made).volume - checkedProperties(this).volume
+    }
+
+    private fun Body.flatEnds(before: Body) = faces.filter { face -> face.surface is Plane && before.faceNamed(face.name) == null }
+
+    @Test
+    fun theFilletInTheGrooveReachesTheBallAndEndsFlatWhereItsEdgeEnds() {
+        val body = race(-1.0)
+        val picked = body.ballEdges<Torus>()
+        assertEquals(2, picked.size)
+        picked.forEach { edge ->
+            val (made, filled) = body.filleted(edge)
+            assertNear(0.2999, filled, GRID)
+            val round = made.faces.single { it.surface is Pipe }
+            assertTrue(round.edges.any { side -> made.facesOn(side).any { it.surface is Sphere } }, "the round reaches the ball")
+            val ends = made.flatEnds(body)
+            assertEquals(2, ends.size, "two flat ends")
+            listOf(edge.startVertex, edge.endVertex).forEach { end ->
+                val off = ends.minOf { abs(it.surface.signedDistance(end.position)) }
+                assertNear(0.0, off, what = "a flat end through the edge's end")
+            }
+        }
+    }
+
+    /** Rolled from end to end of the edge and closed over by the race and the ball, it is the fillet swept along the edge. */
+    @Test
+    fun theFilletOverTheRimRunsOutOnTheRaceWithNoEndOfItsOwn() {
+        val body = race(1.0)
+        body.ballEdges<Cylinder>().forEach { edge ->
+            val (_, swept) = body.filleted(edge)
+            val rolled = assertNotNull(body.stoppedFlat(edge, Section.Round(FILLET), "round", Tolerance.DEFAULT, offRim = false))
+            assertEquals(emptyList(), rolled.flatEnds(body).map { it.name })
+            assertNear(swept, checkedProperties(rolled).volume - checkedProperties(body).volume, SAME)
+        }
+    }
+}

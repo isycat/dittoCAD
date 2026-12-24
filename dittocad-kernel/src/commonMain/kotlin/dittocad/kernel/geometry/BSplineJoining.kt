@@ -2,6 +2,7 @@ package dittocad.kernel.geometry
 
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.sqrt
@@ -228,6 +229,49 @@ private fun BSplineSurface.onPast(reach: Double, tolerance: Tolerance): BSplineS
     // point on it keeps the parameters it had, as curves traced on the file's surface carry them.
     val shift = before.knotsU.last() - before.knotsU.first()
     return run.copy(knotsU = run.knotsU.map { it - shift })
+}
+
+/**
+ * This surface run on a quarter turn round past each border that lies straight along [wall]'s axis, at the wall's radius
+ * and leaving the border the way the surface does: a wall that only follows the cylinder closely stays the file's own
+ * surface where it was, and carries on round where [runOnPastBorders] leaves it straight. Null where it has no such border.
+ */
+internal fun BSplineSurface.runOnRound(wall: Cylinder, tolerance: Tolerance): BSplineSurface? =
+    roundAlongU(wall, tolerance) ?: transposed().roundAlongU(wall, tolerance)?.transposed()
+
+/** This surface run on round past both ends of u ([runOnRound]), or null where a border there does not lie along the axis. */
+private fun BSplineSurface.roundAlongU(wall: Cylinder, tolerance: Tolerance): BSplineSurface? {
+    if (periodU != null) return null
+    val clamped = clamped()
+    val span = clamped.knotsU.last() - clamped.knotsU.first()
+    // The piece laid on before the first row spans as much as the surface: a point keeps the parameters it had.
+    return clamped.followedRound(wall, span, tolerance)?.reversedU()?.followedRound(wall, span, tolerance)?.reversedU()
+        ?.let { run -> run.copy(knotsU = run.knotsU.map { it - span }) }
+}
+
+/** This surface with a quarter turn at [wall]'s radius laid on after its last row along u, over [span] of u. */
+private fun BSplineSurface.followedRound(wall: Cylinder, span: Double, tolerance: Tolerance): BSplineSurface? =
+    roundPiece(wall, span, tolerance)?.let { followedBy(it, tolerance) }
+
+/** The quarter turn at [wall]'s radius on from this surface's last row along u, over [span]; null off the axis's way. */
+private fun BSplineSurface.roundPiece(wall: Cylinder, span: Double, tolerance: Tolerance): BSplineSurface? {
+    val (last, before) = net.last() to net[net.size - 2]
+    val axis = wall.frame.z
+    val from = last.first()
+    if (last.any { ((it - from) cross axis).length > tolerance.linear }) return null
+    val leg = (from - before.first()).let { it - axis * (it dot axis) }
+    if (leg.length <= tolerance.linear) return null
+    val way = leg.normalized()
+    val out = (axis cross way).let { side -> if ((side dot (from - wall.frame.origin)) < 0.0) -side else side }
+    val arc = conicArc(from - out * wall.radius, out * wall.radius, way * wall.radius, 0.0, PI / 2)
+    return BSplineSurface(
+        arc.degree,
+        degreeV,
+        arc.knots.map { it / arc.knots.last() * span },
+        knotsV,
+        arc.points.map { at -> last.map { it + (at - from) } },
+        arc.weights?.map { weight -> last.indices.map { j -> weight * (weights?.last()?.get(j) ?: 1.0) } },
+    )
 }
 
 /** Whether each line of the net along u ends apart from where it starts, none closing to a point. */

@@ -105,6 +105,14 @@ internal object DraftBoolean {
             ?.takeIf { BodyCheck.wholeSince(it, listOf(body), fit) }?.calledAsBefore(body, face, target, fit)
     }
 
+    /** The draft of the round hole's wall [name] about a plane slanting across the hole ([DraftHollow]); null where it is no such wall. */
+    fun hollow(body: Body, name: FaceName, angle: Double, neutral: Frame, asked: Tolerance): Body? {
+        val fit = asked.over(body)
+        val face = body.faceCalled(name)?.takeIf { it.edges.isNotEmpty() && !it.forward } ?: return null
+        val wall = outcomeOf { DraftMove(setOf(name), angle, neutral, fit).carriedRound(face, body.bounds) }.orNull() ?: return null
+        return outcomeOf { DraftHollow(body, face, fit).drafted(wall) }.orNull()?.calledAsBefore(body, face, wall, fit)
+    }
+
     /** What [draft] makes of the face's whole plane; null too where it stops on a fault, for the draft it betters is made. */
     private fun through(body: Body, face: Face, fit: Tolerance, draft: (DraftThrough) -> Body?): Body? = try {
         outcomeOf { draft(DraftThrough(body, face, fit)) }.orNull()

@@ -5,6 +5,8 @@ import dittocad.kernel.boolean.overlapping
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Ellipse
+import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
@@ -29,9 +31,9 @@ import kotlin.math.sqrt
 
 /**
  * Where two edges of one face cross, on any surface and whatever curves the edges lie on. A face is a region of its
- * surface, so its edges meet only at corners: two that share no corner and cross make it none, however rightly each
- * edge is used and whatever area the loops add up to. An edge crosses another where it passes through the face on the
- * other side of that edge, from one side of that face's surface to the other, at a point of that edge: read off the
+ * surface, so its edges meet only at corners: two that cross anywhere else make it none, however rightly each edge is used
+ * and whatever area the loops add up to. An edge crosses another where it passes through the face on the other side of
+ * that edge, from one side of that face's surface to the other, at a point of that edge: read off the
  * two faces' own surfaces, with no drawing of the face in its parameters, so a seam, a face that goes right round its
  * surface and a point the surface closes to need no care.
  *
@@ -161,7 +163,7 @@ internal class EdgeCrossings(private val tolerance: Tolerance) {
         val walls = edges.map { beside(it, face) }
         val unsettled = known.unsettled(edges, walls)?.takeIf { it.size * FEW <= edges.size }
         val crossing = meeting(edges, unsettled).asSequence()
-            .filter { (i, j) -> j != i && apart(edges[i], edges[j]) && !known.apart(edges[i], edges[j], walls[j]?.surface) }
+            .filter { (i, j) -> j != i && asked(edges[i], edges[j]) && !known.apart(edges[i], edges[j], walls[j]?.surface) }
             .firstNotNullOfOrNull { (i, j) ->
                 val (first, second) = edges[i] to edges[j]
                 val wall = walls[j]?.takeIf { !it.surface.isSearched }
@@ -170,7 +172,8 @@ internal class EdgeCrossings(private val tolerance: Tolerance) {
                     // A crossing lies on the surface within a tolerance, and within [ON] tolerances of the box the edges share.
                     if (misses(it.surface, first.box, second.box, tolerance.linear * (ON + 1.0))) return@let null
                     sought++
-                    crossing(first, second, it) ?: if (face.surface is Plane) circularCrossing(first, second, tolerance) else null
+                    val flatApart = face.surface is Plane && first.cornersOn(second).isEmpty()
+                    crossing(first, second, it) ?: if (flatApart) circularCrossing(first, second, tolerance) else null
                 }?.let { Crossing(it, face, first, second, listOfNotNull(walls[i], wall)) }
                     ?.takeUnless { met -> known.crossedBefore(met.at, met.walls).also { carried = carried || it } }
             }
@@ -197,8 +200,18 @@ internal class EdgeCrossings(private val tolerance: Tolerance) {
         }
     }
 
-    /** Whether [first] and [second], whose boxes meet, share no corner: only then can they cross away from a corner. */
-    private fun apart(first: Edge, second: Edge): Boolean = !first.endsAt(second.startVertex) && !first.endsAt(second.endVertex)
+    /**
+     * Whether [first], whose box meets that of [second], can cross it away from a corner: they share no corner, or share
+     * one and bend from each other and back. That is asked of a line and a circle or ellipse, whose crossings with a
+     * wall are worked out in closed form; two lines from one corner never meet again.
+     */
+    private fun asked(first: Edge, second: Edge): Boolean = when (first.cornersOn(second).size) {
+        0 -> true
+        1 -> if (first.curve is Line) second.curve !is Line else first.curve is Circle || first.curve is Ellipse
+        else -> false
+    }
+
+    private fun Edge.cornersOn(other: Edge): List<Vertex> = listOf(startVertex, endVertex).distinct().filter { other.endsAt(it) }
 
     private fun Edge.endsAt(vertex: Vertex) = startVertex === vertex || endVertex === vertex
 
@@ -209,15 +222,27 @@ internal class EdgeCrossings(private val tolerance: Tolerance) {
     fun crossing(first: Edge, second: Edge, wall: Face): Vec3? {
         val step = (first.end - first.start) * STEP
         val side = { at: Double -> wall.surface.signedDistance(first.curve.point(at)) }
-        return first.contactWith(wall.surface, tolerance).parameters.firstNotNullOfOrNull { at ->
+        // An edge's own end is told first: the second edge is asked nothing for the corner two edges share.
+        val inside = first.contactWith(wall.surface, tolerance).parameters.filter { it - first.start > step && first.end - it > step }
+        return inside.firstNotNullOfOrNull { at ->
             val point = first.curve.point(at)
             val along = second.parameterOf(point)
             val margin = (second.end - second.start) * STEP
-            val within = at - first.start > step && first.end - at > step &&
-                second.curve.point(along).distanceTo(point) <= tolerance.linear * ON &&
+            val within = second.curve.point(along).distanceTo(point) <= tolerance.linear * ON &&
                 (second.isClosed || (along - second.start > margin && second.end - along > margin))
-            point.takeIf { within && side(at - step) * side(at + step) < 0.0 }
+            point.takeIf { within && side(at - step) * side(at + step) < 0.0 && leftBefore(first, second, wall, at) }
         }
+    }
+
+    /**
+     * Whether [first] has left [wall] on its way from the corner it shares with [second] to its crossing at [at]: half way
+     * there it is further off than a crossing counts as on an edge, and further than it is at the corner. A corner a file
+     * put beside its two curves has them cross next to it, coming nearer all the way; that is the corner itself.
+     */
+    private fun leftBefore(first: Edge, second: Edge, wall: Face, at: Double): Boolean = first.cornersOn(second).all { corner ->
+        val from = if (corner === first.startVertex) first.start else first.end
+        val off = { along: Double -> abs(wall.surface.signedDistance(first.curve.point(along))) }
+        off((from + at) / 2.0) > max(tolerance.linear * ON, off(from))
     }
 
     private companion object {

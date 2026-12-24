@@ -64,8 +64,8 @@ internal class RiddenSweep(private val body: Body, private val face: Face, priva
     }
 
     /**
-     * The body with the faces [carried] moved, each wall they meet along one edge alone run on to hold the side there
-     * where a sound solid comes of it: a step up from it would lean against it at a shallow edge.
+     * The body with the faces [carried] moved, each wall they meet run on to hold the sides there where a sound solid
+     * comes of it: a step up from it would lean against it at a shallow edge.
      */
     private fun carriedOut(carried: Carried): Body? {
         val made = { laid: Set<Face> -> outcomeOf { swept(carried, laid) }.orNull()?.let(::joined) }
@@ -74,12 +74,13 @@ internal class RiddenSweep(private val body: Body, private val face: Face, priva
         }.first
     }
 
-    /** The walls that do not run on along the move and that the faces [carried], none made anew, meet along one edge alone. */
+    /** The walls that the faces [carried], none made anew, meet and that do not run on along the move, those met along fewest edges first. */
     private fun leaning(carried: Carried): List<Face> {
         if (carried.anew.isNotEmpty()) return emptyList()
         val far = by.normalized() * body.bounds.size.length
-        return rims(carried.whole).groupBy { wall(it, carried.whole) }.filterValues { it.size == 1 }
-            .filter { (wall, uses) -> !wall.surface.runsAlong(far, tolerance, uses.single().edge.midpoint) }.keys.toList()
+        return rims(carried.whole).groupBy { wall(it, carried.whole) }
+            .filter { (wall, uses) -> uses.none { wall.surface.runsAlong(far, tolerance, it.edge.midpoint) } }
+            .entries.sortedBy { it.value.size }.map { it.key }
     }
 
     /** Whether the face takes a fillet along, and nothing that turns away from it, which would sweep over a point twice. */

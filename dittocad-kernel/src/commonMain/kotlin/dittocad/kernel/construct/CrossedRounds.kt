@@ -91,7 +91,7 @@ internal class CrossedRounds(
         val lengthwise = between.first + between.second
         return crossed.edges.mapNotNull { edge ->
             val along = body.facesOn(edge).firstOrNull { it !== crossed && it.name !in lengthwise } ?: return@mapNotNull null
-            if (!smoothAlong(edge, crossed, along, tolerance)) return@mapNotNull null
+            if (!smoothAlong(edge, crossed, along, tolerance) || laidOver(along, crossed, roundOf)) return@mapNotNull null
             // Where the ball rolls on one of the two rounds either side of the end already, it leaves no wall there.
             val (running, leaving) = listOf(edge.startVertex, edge.endVertex).partition { body.facesAt.getValue(it).size == CORNER_FACES }
             val rolledOn = running.associateWith { corner -> runningOn(corner, crossed, along) }
@@ -290,13 +290,19 @@ internal class CrossedRounds(
             if (more.isEmpty()) null else following(known + more).let { all -> all to all.filter { it.face !in names } }
         }.last().first
 
+        /** Whether [other] is a round rolled along [face], as a smaller one that fades out over its end: the ball of [face] runs on into none there. */
+        private fun laidOver(other: Face, face: Face, roundOf: (Face) -> Round?): Boolean =
+            roundOf(other)?.let { face.name in it.sides.first || face.name in it.sides.second } == true
+
         /** Whether [face] is a round with four edges that runs smoothly into another round at either end and is rolled along one more. */
         fun crosses(face: Face, body: Body, roundOf: (Face) -> Round?, tolerance: Tolerance): Boolean {
             val sides = roundOf(face)?.sides ?: return false
             val across = face.edges.map { edge -> edge to (body.facesOn(edge).firstOrNull { it !== face } ?: return false) }
             if (across.map { it.second }.distinct().size != face.edges.size) return false
             val (along, ends) = across.map { it.second }.partition { it.name in sides.first || it.name in sides.second }
-            val (smooth, cut) = across.filter { it.second in ends }.partition { (edge, other) -> smoothAlong(edge, face, other, tolerance) }
+            val (smooth, cut) = across.filter {
+                it.second in ends && !laidOver(it.second, face, roundOf)
+            }.partition { (edge, other) -> smoothAlong(edge, face, other, tolerance) }
             return along.size == 2 && ends.size <= 2 && along.any { roundOf(it) != null } && smooth.isNotEmpty() &&
                 smooth.all { roundOf(it.second) != null } && cut.size <= 1
         }

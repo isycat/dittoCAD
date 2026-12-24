@@ -93,13 +93,17 @@ internal object FaceMoves {
         val unsupported = refused.failure.kind == FailureKind.UNSUPPORTED_GEOMETRY && refused.failure.trace == null
         preBoundaryMove(move, refused, unsupported)?.let { return it }
         knifeEdgeAtBoundary(move, refused)?.let { throw FailureException(it) }
-        val outline = atBoundary(refused, ready) ?: if (ready.originalOutline) curvedSlab(refused) else null
-        (outline ?: body.closedGroove(face, distance, tolerance, unsupported, going))?.let { return it }
+        reshaped(refused, ready, unsupported)?.let { return it }
         // A face of a loop where the surface crosses itself, or one meeting another in a knife edge, is refused as
         // that, whatever gave way first but a fault of the kernel's own, kept with where it was (decisions 12 and 21).
         val cause = refused.failure.takeIf { it.kind != FailureKind.INVALID_INPUT && it.trace == null }
             ?.let { body.crossingRefusal(face, tolerance) ?: body.knifeEdgeRefusal(face) }
         throw cause?.let(::FailureException) ?: refused
+    }
+
+    private fun Move.reshaped(refused: FailureException, ready: Ready, unsupported: Boolean): Body? {
+        val outline = atBoundary(refused, ready) ?: if (ready.originalOutline) curvedSlab(refused) else null
+        return outline ?: body.closedGroove(face, distance, tolerance, unsupported, going) ?: patch(unsupported) ?: outgrown(refused)
     }
 
     private fun knifeEdgeAtBoundary(move: Move, refused: FailureException) =
@@ -110,7 +114,8 @@ internal object FaceMoves {
         }
 
     private fun preBoundaryMove(move: Move, refused: FailureException, unsupported: Boolean): Body? = with(move) {
-        steppedPlane(unsupported)
+        body.faceCalled(face)?.let { ArmRunAnew(body, it, tolerance).moved(distance) }
+            ?: steppedPlane(unsupported)
             ?: arranged(move, refused)
             ?: steppedRound(unsupported)
             ?: sector(refused)
@@ -132,6 +137,13 @@ internal object FaceMoves {
                 else -> null
             }
         }.orNull()
+    }
+
+    private fun Move.outgrown(refused: FailureException): Body? {
+        if (refused.failure.trace != null || refused.failure.kind != FailureKind.UNSUPPORTED_GEOMETRY) return null
+        val picked = body.faceCalled(face) ?: return null
+        whileWanted(going)
+        return outcomeOf { OutgrownCone(body, picked, tolerance).moved(distance) }.orNull()
     }
 
     private fun Move.closedBall(refused: FailureException): Body? {
@@ -164,6 +176,12 @@ internal object FaceMoves {
     private fun Failure.isEmptyInteriorFault(): Boolean = trace != null &&
         "NoSuchElementException, List is empty" in message &&
         "notPassedThrough" in trace
+
+    private fun Move.patch(unsupported: Boolean): Body? {
+        val picked = body.faceCalled(face)?.takeIf { unsupported } ?: return null
+        whileWanted(going)
+        return FaceOffsets.patch(body, picked, distance, tolerance)
+    }
 
     private fun Move.steppedPlane(unsupported: Boolean): Body? {
         if (!unsupported || body.faceCalled(face)?.surface !is Plane) return null
@@ -679,7 +697,7 @@ internal object FaceMoves {
                 else -> piecesOf(body, moved, tolerance.over(body))
             }
         }
-        val rolled by lazy { if (way == null) RoundsFollowing(body, pieces, tolerance.over(body)).anew() else emptyList() }
+        val rolled by lazy { if (way == null) RoundsFollowing(body, pieces, sign, tolerance.over(body)).anew() else emptyList() }
         val foldCache = OffsetMove.FoldCache()
         return { by ->
             if (way != null && by != 0.0 && whole.size + anew.size > 1) {
@@ -692,7 +710,11 @@ internal object FaceMoves {
                     merges = true,
                     foldCache = foldCache,
                 )
-                val inner = if (by != 0.0 && rolled.isNotEmpty()) OffsetAnew(offset, rolled, tolerance.over(body)) else offset
+                val inner = if (by != 0.0 && rolled.isNotEmpty()) {
+                    OffsetAnew(offset, rolled, { body.facesAt[it].orEmpty() }, tolerance.over(body))
+                } else {
+                    offset
+                }
                 // The faces that run smoothly into the pieces are carried along with them where they meet.
                 if (by == 0.0) inner else SmoothNeighbours.around(body, inner, offset, rolled.map { it.face }.toSet(), tolerance.over(body))
             }

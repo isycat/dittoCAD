@@ -145,7 +145,14 @@ internal class RollingBall(
      * it poorly: a hole that only just breaks through a face, its wall 25° off it, has its 0.4 mm ball touch both over a
      * millimetre from the lip. Where the steps do not settle, the planes' place stands.
      */
-    val nearCentre: Vec3 = pastAxis?.centre ?: settled(placedBeside(middle, travel))
+    val nearCentre: Vec3 by lazy {
+        pastAxis?.centre ?: placedBeside(middle, travel).let { placed ->
+            settled(placed) ?: onFaces?.point ?: placed
+        }
+    }
+
+    /** [nearCentre] where the ball's contacts run beside it; null past the axis of its faces, where they run opposite it. */
+    val centreBesideContacts: Vec3? get() = nearCentre.takeIf { pastAxis == null }
 
     /**
      * The ball's centre beside the point [at] of an edge heading along [along], as the faces' tangent planes there place
@@ -160,7 +167,7 @@ internal class RollingBall(
     }
 
     /** [start] carried onto both offsets, each step the least move that meets both as their tangent planes have it. */
-    private fun settled(start: Vec3): Vec3 = generateSequence(start, ::stepped).take(SETTLING_STEPS).firstOrNull(::onBoth) ?: start
+    private fun settled(start: Vec3): Vec3? = generateSequence(start, ::stepped).take(SETTLING_STEPS).firstOrNull(::onBoth)
 
     private fun onBoth(at: Vec3): Boolean = listOf(firstOffset, secondOffset).all {
         abs(it.signedDistance(at)) <= tolerance.linear * SETTLED
@@ -184,15 +191,29 @@ internal class RollingBall(
         }
     }
 
-    /** The ends of the edge where its two faces touch, running on into each other: the fillet narrows to nothing there. */
+    /**
+     * The face the ball rolls on where the edge it turns on in place of the other face ends at [end], an end of its own
+     * edge: that point lies on both, so the ball touches them there at the one point. Null at any other end.
+     */
+    private fun rolledOnTo(end: Vertex): Face? = turning.entries.singleOrNull()
+        ?.takeIf { (_, turned) -> turned.startVertex === end || turned.endVertex === end }
+        ?.let { (face, _) -> if (face === first) second else first }
+
+    /**
+     * The ends of the edge where its two faces touch, running on into each other, or where the edge the ball turns on
+     * ends ([rolledOnTo]): the fillet narrows to nothing there.
+     */
     val vanishing: Set<Vertex> = listOf(edge.startVertex, edge.endVertex)
         .filterTo(LinkedHashSet()) { end -> !edge.isClosed && vanishes(end) }
 
-    /** Whether the two faces touch at [end], running on into each other there. */
-    private fun vanishes(end: Vertex): Boolean = touchingAt(first, second, end.position, size, tolerance)
+    /** Whether the fillet narrows to nothing at [end]. */
+    private fun vanishes(end: Vertex): Boolean = rolledOnTo(end) != null || touchingAt(first, second, end.position, size, tolerance)
 
-    /** The ball's centre where the faces touch at [end]: the radius in from where they do ([touchAt]) along their shared normal. */
-    private fun centreAt(end: Vertex): Vec3 = touchAt(end).let { touch -> touch + first.normalAt(touch) * (if (convex) -size else size) }
+    /** The ball's centre where the fillet narrows to nothing at [end]: the radius in from where it touches both ([touchAt]). */
+    private fun centreAt(end: Vertex): Vec3 {
+        val (face, touch) = rolledOnTo(end)?.let { it to end.position } ?: (first to touchAt(end))
+        return touch + face.normalAt(touch) * (if (convex) -size else size)
+    }
 
     private val touched = LinkedHashMap<Vertex, Vec3>()
 
@@ -285,6 +306,8 @@ internal class RollingBall(
         reached.toList()
     }
 
+    private val onFaces: OnSheets? by lazy { centreOnFaces() }
+
     /**
      * A centre of the ball touching both faces beside the [chain], with the parameters of its feet on each offset, or null
      * where none is found with both feet on the faces' surfaces. It is found across the edge at the middle of the chain's
@@ -311,7 +334,8 @@ internal class RollingBall(
         // further out than the face reaches: a cone's surface runs on without end, and its normal at its apex is none.
         val planed = size * (normalA cross normalB).length / (1.0 + (normalA dot normalB))
         val farthest = first.bounds.size.length + size
-        val found = generateSequence(planed.takeIf { it <= farthest }?.let(centreIn)) { last ->
+        // Faces that all but touch along the edge place it past them: the ball then rests where they bend apart.
+        val found = generateSequence(centreIn(planed.takeIf { it <= farthest } ?: size)) { last ->
             (last.into * 2).takeIf { it <= farthest }?.let(centreIn)?.takeIf { it.centre != last.centre }
         }
             .firstOrNull { (it.gap > 0.0) != (atEdge.gap > 0.0) }?.let { past -> between(atEdge, past, centreIn) } ?: return null
@@ -398,7 +422,7 @@ internal class RollingBall(
         // all along the path (60,824 for two B-spline faces crossing at 0.13°, the create's most work).
         val followed = drawnPath?.let { path ->
             listOf((path as? IntersectionCurve)?.let { ranOn(it, firstOffset, secondOffset, region, ends) } ?: path)
-        } ?: centreOnFaces()?.let { seed ->
+        } ?: onFaces?.let { seed ->
             val key = FollowedFrom(seed.point)
             kept(intersect(asked.copy(within = key), Wanted(key, { false }, from = Seed(seed, ends, past))) { true })
         }.orEmpty()
@@ -454,7 +478,9 @@ internal class RollingBall(
             probe.copy(seam = seamFor(probe.parameters(nearMiddle(firstContact)).y, probe.parameters(nearMiddle(secondContact)).y))
         }
         else -> {
-            val probe = Pipe(centre, size, first.surface, -PI)
+            // A pipe's angles are read from a normal square to its path: that of a face the ball turns past is not.
+            val rolled = listOf(first, second).firstOrNull { it !in turning } ?: first
+            val probe = Pipe(centre, size, rolled.surface, -PI)
             probe.copy(seam = seamFor(probe.parameters(nearMiddle(firstContact)).y, probe.parameters(nearMiddle(secondContact)).y))
         }
     }

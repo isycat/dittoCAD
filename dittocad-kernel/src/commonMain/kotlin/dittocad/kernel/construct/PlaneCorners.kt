@@ -22,8 +22,10 @@ internal class PlaneCorners(private val thickness: Double, private val precision
         }.toMap()
         val vertices = steps.keys.flatMap { listOf(it.startVertex, it.endVertex) }.distinct()
         val corners = vertices.mapNotNull { corner(it, steps) }
+        val miter = RimMiter(body, open, thickness, precision)
         return corners + steps.map { (edge, sides) ->
-            slabs.stepWall(extended(edge, steps), sides) ?: return null
+            val span = extended(edge, steps)
+            miter.join(span, sides) ?: slabs.stepWall(span, sides) ?: return null
         }
     }
 

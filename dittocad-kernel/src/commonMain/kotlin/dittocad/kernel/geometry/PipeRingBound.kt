@@ -18,16 +18,24 @@ import kotlin.math.ulp
 // normals n_a, n_b at c, u = x n_a + y n_b, and K·n_a = −T·H_a·T is a surface's own bend along the spine:
 // K·u ≤ |x| κ_a + |y| κ_b, with |x| = sin∠(u, n_b) / sin∠(n_a, n_b) and |y| = sin∠(u, n_a) / sin∠(n_a, n_b). Where u
 // lies between the two contacts, as on the fillet's own arc, x and y are at most about one each, however tightly the
-// spine bends: the tube folds only off the arc, where u turns square to both normals.
+// spine bends: the tube folds only off the arc, where u turns square to both normals. Only a bend towards q counts: with
+// K·u below nought the pipe bends along the spine by less than 1/r, so where the signs of x and y are certain each surface's
+// bend counts only as far as it bends the spine that way, as round the inside of a rounded edge no wider than the ball.
 
 /** The surfaces' unit normals at a knot of a traced spine. */
 internal class KnotNormals(val a: Vec3, val b: Vec3)
+
+/** The most a surface bends a curve on it towards its normal ([along]) and away from it ([against]), neither below nought. */
+internal class NormalBends(val along: Double, val against: Double) {
+    /** The most either way. */
+    val most: Double get() = maxOf(along, against)
+}
 
 /**
  * The most each surface bends along the spine over a piece of it, the most its normal turns along it there ([turnA],
  * [turnB]), and how far the piece runs along its arc at most.
  */
-internal class PieceBends(val a: Double, val b: Double, val turnA: Double, val turnB: Double, val extent: Double)
+internal class PieceBends(val a: NormalBends, val b: NormalBends, val turnA: Double, val turnB: Double, val extent: Double)
 
 /**
  * What a ring bound reads of a traced spine, each read once when a pipe about it is first asked its bend there: the
@@ -49,7 +57,7 @@ internal class RingReads(private val curve: IntersectionCurve) {
         TraceWork.ringPieces++
         val (middle, _, extent) = reachOf(index)
         val (a, b) = curve.first.bendAbout(middle, extent) to curve.second.bendAbout(middle, extent)
-        PieceBends(a, b, a, b, extent)
+        PieceBends(NormalBends(a, a), NormalBends(b, b), a, b, extent)
     }.also { bends[index] = it }
 
     /** The same along the piece itself: along any direction no further off its chord than the piece turns. */
@@ -57,7 +65,7 @@ internal class RingReads(private val curve: IntersectionCurve) {
         val (middle, chord, extent) = reachOf(index)
         val turns = numbers.curvatureOf(index) * extent
         val (a, b) = listOf(curve.first, curve.second).map { it.bendAlong(listOf(chord), middle, extent) }
-        val most = { bend: BendAlong -> maxOf(abs(bend.low(turns)), abs(bend.high(turns))) }
+        val most = { bend: BendAlong -> NormalBends(maxOf(bend.high(turns), 0.0), maxOf(-bend.low(turns), 0.0)) }
         PieceBends(most(a), most(b), a.turning(turns), b.turning(turns), extent)
     }.also { alongs[index] = it }
 
@@ -137,12 +145,24 @@ private fun Pipe.halfBend(knot: Vec3, normals: KnotNormals, bends: PieceBends, p
             val cone = coneAngle((reach + run + abs(apart - radius)) / radius)
             val toward = offset / apart
             val crossing = sineLeast(angle(normals.a, normals.b), turnA + turnB)
-            val alongB = sineMost(angle(toward, normals.b), cone + turnB) * bends.a
-            val alongA = sineMost(angle(toward, normals.a), cone + turnA) * bends.b
+            // Which side of each normal the way lies on, where it does so however the three turn: a square turned by no more
+            // than its own length allows leans by no more than twice its share.
+            val lean = cone + 2.0 * turns / square.length
+            val besideB = ((toward cross normals.b) dot square) / square.length
+            val besideA = ((normals.a cross toward) dot square) / square.length
+            val alongB = sineMost(angle(toward, normals.b), cone + turnB) * bends.a.beside(besideB, lean + turnB)
+            val alongA = sineMost(angle(toward, normals.a), cone + turnA) * bends.b.beside(besideA, lean + turnA)
             val most = (alongB + alongA) / crossing
             (most / (1.0 - radius * most)).takeIf { crossing > 0.0 && radius * most < 1.0 }
         }
     }
+}
+
+/** The most these bend towards a way that lies by [side] on the normal's side, told only as nearly as [unsure]. */
+private fun NormalBends.beside(side: Double, unsure: Double): Double = when {
+    side > unsure -> along
+    side < -unsure -> against
+    else -> most
 }
 
 /** The angle between unit vectors [chord] apart. */

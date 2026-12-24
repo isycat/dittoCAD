@@ -272,6 +272,7 @@ internal object RoundReading {
             return read?.takeIf { railsBeside(face, it) == RAILS }
                 ?: read?.let { crossEnded(face, it) }
                 ?: rolledOf(face)
+                ?: read?.let { slantEnded(face, it) }
                 ?: read
         }
 
@@ -292,6 +293,30 @@ internal object RoundReading {
             if (extra.isEmpty()) return null
             val wider = Swept(read.radius, read.ends + extra, read.sweep, read.convex, read.rolls)
             return wider.takeIf { railsBeside(face, it) == RAILS }
+        }
+
+        /**
+         * [read] with each edge of [face] that is no rail of it added to its ends, however it runs across: where a smaller
+         * round, laid over the end of [face], fades out along it, that one runs as smoothly into it as the faces it rounds
+         * do. Those the ball touches where it stands at an end of [face], in the middle of the arc there, are its rails, and
+         * the smaller rounds it stands clear of there are ends. Null where it is clear of any other face there or stands in
+         * one, which it can have rolled past in no fillet, and where every edge is a rail so, or too few are.
+         */
+        private fun slantEnded(face: Face, read: Swept): Swept? {
+            val stands = read.ends.mapNotNull { end -> arcOf(end)?.frame?.origin }
+            val near = GREAT * read.radius
+            val others = face.edges.filter { edge ->
+                val beside = neighbours[edge].orEmpty().firstOrNull { it !== face }
+                if (edge in read.ends || beside == null) return@filter false
+                val off = stands.map { abs(beside.surface.signedDistance(it)) - read.radius }
+                if (off.any { abs(it) <= near }) return@filter false
+                val size = (beside.surface as? Cylinder)?.radius ?: beside.swept?.radius
+                if (off.any { it < 0.0 } || size == null || size >= read.radius - near) return null
+                true
+            }
+            if (stands.isEmpty() || others.isEmpty()) return null
+            return Swept(read.radius, read.ends + others, read.sweep, read.convex, read.rolls)
+                .takeIf { railsBeside(face, it) == RAILS }
         }
 
         /** How many edges of [face], [read] so, are no ends and run smoothly into a face beside it, as a fillet's rails do. */

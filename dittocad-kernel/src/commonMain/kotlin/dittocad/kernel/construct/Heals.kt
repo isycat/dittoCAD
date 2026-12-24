@@ -48,8 +48,18 @@ object Heals {
         // A whole chain comes off as chains do.
         val named = fillets?.takeIf { it.any { face -> Rounds.roundOf(body, face, tolerance)?.chain?.let(it::containsAll) == false } }
         val off = named?.let { outcomeOf { refusingFaults(it.toList(), FAULT) { Rounds.offAlone(body, it, tolerance) } }.orNull() }
-        return (off?.let { Outcome.Done(it) } ?: deleted(body, faces, tolerance, rounds)).closedUp(body)
+        return (off?.let { Outcome.Done(it) } ?: opened(body, faces, tolerance, rounds)).closedUp(body)
     }
+
+    /** [deleted], or where that is refused for one face, it taken off as a fillet its body is not read to have ([Rounds.cornerOpened]). */
+    private fun opened(body: Body, faces: Set<FaceName>, tolerance: Tolerance, rounds: Lazy<Map<FaceName, FaceName>>): Outcome<Body> =
+        deleted(body, faces, tolerance, rounds).let { made ->
+            if (made is Outcome.Done) return made
+            val off = faces.singleOrNull()?.let { face ->
+                outcomeOf { refusingFaults(listOf(face), FAULT) { Rounds.cornerOpened(body, face, tolerance) } }.orNull()
+            }
+            off?.let { Outcome.Done(it) } ?: made
+        }
 
     /**
      * [body] without [faces], none of them a fillet's, the faces round them run on until they meet; null where they close

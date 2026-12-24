@@ -2,18 +2,23 @@ package dittocad.kernel
 
 import dittocad.kernel.check.area
 import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.FaceMesh
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
+import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.interiorPoints
+import dittocad.kernel.topology.locate
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
@@ -21,6 +26,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 private const val MAJOR = 1.27
@@ -63,5 +69,11 @@ class SpindleTorusTest {
         assertTrue(abs(measured - exact) <= exact * 1e-9, "the face measures $measured, $exact")
         val meshed = meshArea(Tessellator(CHORD).mesh(Body(listOf(face))).orThrow().faces.single())
         assertTrue(meshed <= exact && meshed >= exact * 0.99, "mesh area $meshed, the face $exact")
+        val holds = { u: Double, v: Double -> face.locate(torus.point(Vec2(u, v)), Tolerance.DEFAULT) }
+        assertEquals(Containment.INSIDE, holds(sweep / 2, (low + apexAngle) / 2))
+        assertEquals(Containment.OUTSIDE, holds(sweep / 2, 0.0))
+        assertEquals(Containment.OUTSIDE, holds(sweep / 2, -(low + apexAngle) / 2))
+        assertEquals(Containment.OUTSIDE, holds(-sweep / 2, (low + apexAngle) / 2))
+        assertTrue(face.interiorPoints().isNotEmpty())
     }
 }

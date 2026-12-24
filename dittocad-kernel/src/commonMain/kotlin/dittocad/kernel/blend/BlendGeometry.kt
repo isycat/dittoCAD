@@ -67,13 +67,15 @@ internal fun section(surface: Surface, plane: Plane, tolerance: Tolerance): Curv
  * A ball's contact, where its [centre] beside the edge's middle is given, is measured by the centre's path, whose
  * parameter it shares, against that centre: on a closed path round two crossed rounds, the contact on a round bent
  * much more sharply than the ball swings round it, and the long way round may pass nearer the corner than the short.
+ * A contact with no such path is measured from its point beside that centre: it lies a setback off the edge's middle.
  */
 internal fun along(curve: Curve, from: Vertex, to: Vertex, near: Vec3, centre: Vec3? = null): Edge {
     val a = curve.parameter(from.position)
     val b = curve.parameter(to.position)
     val path = centre?.let { (curve as? ContactCurve)?.spine }
+    val beside = centre?.takeIf { path == null }?.let { curve.point(curve.parameter(it)) } ?: near
     val farFrom = { start: Double, end: Double ->
-        path?.point((start + end) / 2)?.distanceTo(checkNotNull(centre)) ?: curve.point((start + end) / 2).distanceTo(near)
+        path?.point((start + end) / 2)?.distanceTo(checkNotNull(centre)) ?: curve.point((start + end) / 2).distanceTo(beside)
     }
     val period = curve.period ?: return loopEnds(curve, from, to)?.let { (ends, fromThere) ->
         val (start, end) = ends.map { at -> if (fromThere) at to b else a to at }.minBy { (start, end) -> farFrom(start, end) }

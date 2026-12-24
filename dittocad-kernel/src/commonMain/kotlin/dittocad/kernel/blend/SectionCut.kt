@@ -505,7 +505,7 @@ internal class SectionCut private constructor(
         .groupBy({ it.first }, { it.second })
         .filterValues { it.size == BALL_EDGES }
 
-    private val insideCorners: List<InsideCorner> by lazy { insideCorners(body, wedges, tolerance) }
+    private val insideCorners: List<InsideCorner> by lazy { insideCorners(wedges, tolerance) }
 
     /**
      * What the ball of [arc]'s fillet cannot reach: within the arc's part of the turn, above the ball's centre, all
@@ -711,7 +711,7 @@ internal class SectionCut private constructor(
         val balled = corners.entries.fold(body) { cut, (vertex, three) -> cut.less(cornerCutter(vertex, three)) }
         val turned = insideCorners.fold(balled) { cut, corner ->
             val held = { section: Body, wedge: Wedge, wall: Face -> heldBy(HeldEnd(wall, front = true), section, wedge) }
-            corner.cutters(::sweptAlong, held, tolerance).fold(cut) { left, cutter -> left.less(cutter) }
+            corner.cutters(::sweptAlong, held, tolerance).flatMap { keptOff(corner, it) }.fold(cut) { left, cutter -> left.less(cutter) }
         }
         val arced = wedges.filter { isBallArc(it, radius, tolerance) }.fold(turned) { cut, arc -> cut.less(arcCutter(arc)) }
         val coned = wedges.filter(::isConeArc).fold(arced) { cut, arc -> cut.less(coneCutter(arc)) }
@@ -723,6 +723,18 @@ internal class SectionCut private constructor(
         // A concave edge's blend is added: its section, between the edge and the blend's line or arc, along the edge.
         return wedges.filter { it.concave }.fold(less) { filled, wedge ->
             EndOverhang(body, fill(wedge), wedge, blendName(wedge), tolerance).add(filled)
+        }
+    }
+
+    /** The parts of [taken] the blends of [corner] may cut: behind a further wall they reach past, only what its own blend takes too. */
+    private fun keptOff(corner: InsideCorner, taken: Body): List<Body> {
+        val further = corner.furtherWalls(insideCorners, corner.wedges.flatMap { body.overrun(it, tolerance) })
+        return further.entries.fold(listOf(taken).filterNot { it.isEmpty }) { parts, (wall, next) ->
+            parts.flatMap { part ->
+                if (part.bounds.corners.none { inFront(wall, it, tolerance, behind = true) }) return@flatMap listOf(part)
+                listOfNotNull(sideOf(wall, part, corner.wedges.first()), next?.sectionBeside(wall, ::sweptAlong, tolerance))
+                    .map { made(Booleans.intersect(part, it, tolerance)) }
+            }.filterNot { it.isEmpty }
         }
     }
 
@@ -1065,18 +1077,20 @@ internal class SectionCut private constructor(
     private fun fill(wedge: Wedge): Body = (wedge.edge.curve as? Line)?.direction?.let { direction ->
         val (low, high) = listOf(wedge.edge.startVertex, wedge.edge.endVertex).sortedBy { (it.position - wedge.start) dot direction }
         val (from, to) = listOf(low, high).map { (it.position - wedge.start) dot direction }
-        val (back, on) = facingOn(low, wedge, -direction) to facingOn(high, wedge, direction)
+        val (back, on) = body.facingOn(low, wedge, -direction, tolerance) to body.facingOn(high, wedge, direction, tolerance)
         val past = (body.bounds.center - wedge.start).length + body.bounds.size.length
         val prism = prism(wedge, direction, if (back.isEmpty()) from else from - past, if (on.isEmpty()) to else to + past)
         val blend = blendName(wedge).value
         val faced = (back + on).fold(prism) { left, face -> made(Booleans.intersect(left, behind(face, left, wedge), tolerance)) }
         // Past an end where the blend's faces run on round, the corner runs on as far as the hollow inside both rounds does.
         val runs = listOf(Triple(low, -direction, from - past to from), Triple(high, direction, to to to + past))
-            .filter { (vertex, out) -> facingOn(vertex, wedge, out).isEmpty() }
+            .filter { (vertex, out) -> body.facingOn(vertex, wedge, out, tolerance).isEmpty() }
             .mapNotNull { (vertex, out, span) -> body.runOnRounds(vertex, wedge, out, tolerance)?.let { it to span } }
         val rounded = runs.fold(faced.onEdge(wedge, tolerance)) { filled, (rounds, span) ->
             val beyond = prism(wedge, direction, span.first, span.second)
-            val hollow = rounds.fold(beyond) { left, face -> made(Booleans.intersect(left, insideRound(face, left, wedge), tolerance)) }
+            val hollow = rounds.fold(beyond) { left, face ->
+                made(Booleans.intersect(left, made(insideRound(face, left, "$blend.$WITHIN", tolerance)), tolerance))
+            }
             if (hollow.isEmpty) filled else made(Booleans.union(filled, hollow, tolerance))
         }
         listOf(Triple(low, -direction, from - past to from), Triple(high, direction, to to to + past)).fold(rounded) {
@@ -1091,26 +1105,6 @@ internal class SectionCut private constructor(
                 ?.let { made(Booleans.union(filled, it, tolerance)) } ?: filled
         }.renamed { if (it.value == "$blend.$PRISM_START" || it.value == "$blend.$PRISM_END") FaceName("$blend.$END") else it }
     } ?: ring(wedge)
-
-    /**
-     * The faces at [vertex], an end of a concave [wedge]'s edge, that face on along the edge, [out] of it there, where
-     * they are not all flat and square to it: the edge's line runs out of the body through them, and the fill stops at
-     * their surfaces past the end. None where the line runs on into the body or along a face, or ends on square faces.
-     */
-    private fun facingOn(vertex: Vertex, wedge: Wedge, out: Vec3): List<Face> {
-        val others = body.facesAt[vertex].orEmpty().filter { face -> face !== wedge.first && face !== wedge.second }
-        if (others.all { square(it, out, tolerance) }) return emptyList()
-        return others.filter { (it.normalAt(vertex.position) dot out) > tolerance.angular }
-    }
-
-    /** The solid round inside [face]'s cylinder, the hollow side of a round the body lies outside, as far as [held] reaches. */
-    private fun insideRound(face: Face, held: Body, wedge: Wedge): Body {
-        val surface = face.surface as Cylinder
-        val axis = surface.frame.z
-        val reach = held.bounds.size.length + (held.bounds.center - surface.frame.origin).length
-        val frame = Frame.fromZ(surface.frame.origin - axis * reach, axis)
-        return made(Solids.cylinder(surface.radius, 2 * reach, "${blendName(wedge).value}.$WITHIN", frame, tolerance))
-    }
 
     /**
      * What lies on the body's side of [face]'s whole surface, as far as [held] reaches: behind a plane, inside a
@@ -1412,10 +1406,6 @@ internal class SectionCut private constructor(
         private fun othersAt(vertex: Vertex, wedge: Wedge, around: Map<Vertex, List<Face>>): List<Face> =
             around.getValue(vertex).distinct().filter { it !== wedge.first && it !== wedge.second }
 
-        /** Whether [face] is flat and square to [direction]: a fill's section ends on it where the edge does. */
-        private fun square(face: Face, direction: Vec3, tolerance: Tolerance): Boolean =
-            face.surface is Plane && (outwardNormal(face) cross direction).length <= tolerance.angular
-
         /** Whether the three fillets [meeting] at [vertex] lie between three flat faces, and no others, that a ball rounds. */
         private fun square(vertex: Vertex, meeting: List<Wedge>, around: Map<Vertex, List<Face>>, tolerance: Tolerance): Boolean {
             val faces = meeting.flatMap { listOf(it.first, it.second) }.distinct()
@@ -1697,3 +1687,27 @@ private fun trimEndOverhangs(body: Body, unioned: Body, added: Body, cutters: Li
         if (ok) cut else current
     }
 }
+
+/**
+ * The faces at [vertex], an end of a concave [wedge]'s edge, that face on along the edge, [out] of it there, where
+ * they are not all flat and square to it: the edge's line runs out of the body through them, and the fill stops at
+ * their surfaces past the end. None where the line runs on into the body or along a face, or ends on square faces.
+ */
+private fun Body.facingOn(vertex: Vertex, wedge: Wedge, out: Vec3, tolerance: Tolerance): List<Face> {
+    val others = facesAt[vertex].orEmpty().filter { face -> face !== wedge.first && face !== wedge.second }
+    if (others.all { square(it, out, tolerance) }) return emptyList()
+    return others.filter { (it.normalAt(vertex.position) dot out) > tolerance.angular }
+}
+
+/** The solid round inside [face]'s cylinder, named [name], the hollow side of a round the body lies outside, as far as [held] reaches. */
+private fun insideRound(face: Face, held: Body, name: String, tolerance: Tolerance): Outcome<Body> {
+    val surface = face.surface as Cylinder
+    val axis = surface.frame.z
+    val reach = held.bounds.size.length + (held.bounds.center - surface.frame.origin).length
+    val frame = Frame.fromZ(surface.frame.origin - axis * reach, axis)
+    return Solids.cylinder(surface.radius, 2 * reach, name, frame, tolerance)
+}
+
+/** Whether [face] is flat and square to [direction]: a fill's section ends on it where the edge does. */
+private fun square(face: Face, direction: Vec3, tolerance: Tolerance): Boolean =
+    face.surface is Plane && (outwardNormal(face) cross direction).length <= tolerance.angular

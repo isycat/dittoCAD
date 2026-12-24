@@ -25,11 +25,14 @@ import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.asSpline
+import dittocad.kernel.geometry.bsplineBasisRow
 import dittocad.kernel.geometry.clamped
 import dittocad.kernel.geometry.foldsOffset
+import dittocad.kernel.geometry.grevilleAbscissae
 import dittocad.kernel.geometry.hermiteThrough
 import dittocad.kernel.geometry.hermitesThrough
 import dittocad.kernel.geometry.offset
+import dittocad.kernel.geometry.solveCollocation
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Frame
@@ -89,6 +92,13 @@ internal object DeMorganShell {
             if (merged != null && !merged.isEmpty) return joined(merged)
         }
         return items.fold(start) { core, item -> if (core.isEmpty) core else single(core, item) }
+    }
+
+    internal fun junctionBox(box: Aabb, sides: List<Pair<Vec3, Vec3>>, fit: Tolerance): Body? {
+        val clipped = sides.fold(initialBoxPolys(box.min, box.max)) { polys, (point, normal) ->
+            clipPolysByHalfSpace(polys, point, normal, fit.linear)
+        }
+        return clipped.takeIf { it.isNotEmpty() }?.let { buildPolyhedronBody(it, fit) }
     }
 
     fun shoulderWall(face: Face, floor: Face, thickness: Double, fit: Tolerance): Body? {
@@ -579,7 +589,8 @@ private class Session(
                 .takeIf { it.isNotEmpty() && it.size * 2 <= local.size }
                 ?.let { trimWithPriorityFirst(start, it, local, trimmer) }
         }
-        return hollow?.let { inner -> slabs.joins(local, open, inner, body)?.let { subtractJoins(inner, it, fit) } }
+        val joined = hollow?.let { inner -> slabs.joins(local, open, inner, body)?.let { subtractJoins(inner, it, fit) } }
+        return joined?.let { InsetJunctions(body, thickness, fit, open).trim(it, local) }
     }
 
     private fun trimWithPriorityFirst(start: Body, priority: List<Face>, local: List<Face>, trimmer: SmoothRegionTrimmer): Body? {
@@ -2152,18 +2163,30 @@ private class AnalyticWalls(
         return if (wall == null || !forward || crossings == null) wall else crossings.clear(wall, faces, thickness)
     }
 
+    private fun boreSpan(cone: Cone, span: AxialSpan, edges: List<Edge>, extension: Double): AxialSpan {
+        val quarter = 0.25
+        val r0 = max(0.0, cone.radius + cone.slope * span.zMin)
+        val r1 = max(0.0, cone.radius + cone.slope * span.zMax)
+        val back = max(extension, min(thickness * quarter, max(r0, r1) * quarter))
+        val reach = if (edges.none { it.isClosed }) boreReach(cone, thickness) else 0.0
+        return AxialSpan(span.zMin - max(back, reach), span.zMax + max(back, -reach))
+    }
+
+    private fun lipCorners(faces: List<Face>, cone: Cone, bore: Boolean): List<Vec3> {
+        val lip = faces.singleOrNull()?.takeIf { bore && !it.forward } ?: return emptyList()
+        return tapers?.underCorners(lip, cone, thickness).orEmpty()
+    }
+
     private fun trimmedConeWall(faces: List<Face>, cone: Cone, forward: Boolean, zExt: Double, allowAxExt: Boolean): Body? {
         val allEdges = faces.flatMap { it.edges }
         val samples = edgeSamples(faces) + faces.flatMap { it.interiorPoints() }
         val rawAxial = coneAxialSpan(samples, cone) ?: return null
-        val quarter = 0.25
-        val rRaw0 = max(0.0, cone.radius + cone.slope * rawAxial.zMin)
-        val rRaw1 = max(0.0, cone.radius + cone.slope * rawAxial.zMax)
-        val axExt = if (!forward && allowAxExt) max(zExt, min(thickness * quarter, max(rRaw0, rRaw1) * quarter)) else zExt
-        val axial = AxialSpan(rawAxial.zMin - axExt, rawAxial.zMax + axExt)
+        val bore = !forward && allowAxExt
+        val axial = if (bore) boreSpan(cone, rawAxial, allEdges, zExt) else AxialSpan(rawAxial.zMin - zExt, rawAxial.zMax + zExt)
         val r0 = max(0.0, cone.radius + cone.slope * axial.zMin)
         val r1 = max(0.0, cone.radius + cone.slope * axial.zMax)
-        val lon = resolveLongitude(allEdges, samples, cone.frame) ?: return null
+        val corners = lipCorners(faces, cone, bore)
+        val lon = resolveLongitude(allEdges, samples + corners, cone.frame) ?: return null
         val valid = max(r0, r1) > fit.linear && lon.sweep > fit.angular
         val closed = faces.size < 2 || lon.sweep >= TWO_PI - fit.angular
         val poly = if (valid && closed) coneWallPolygon(cone.slope, forward, axial, r0 to r1) else null
@@ -2749,7 +2772,9 @@ private fun fullHoleConeRing(body: Body, mates: List<Face>, cone: Cone, thicknes
     val zMid = (axial.zMin + axial.zMax) * half
     val rMid = cone.radius + cone.slope * zMid
     val poly = if (rMid > fit.linear && holeConeGapsOutside(body, samples, cone, zMid to rMid, fit)) {
-        holeConeRingPolygon(cone, axial, thickness, fit)
+        val reach = boreReach(cone, thickness)
+        val covered = AxialSpan(axial.zMin - max(0.0, reach), axial.zMax + max(0.0, -reach))
+        holeConeRingPolygon(cone, covered, thickness, fit)
     } else {
         null
     }
@@ -3557,100 +3582,6 @@ private class OffsetSplineFitter(private val fit: Tolerance) {
         }
         return out
     }
-}
-
-private fun grevilleAbscissae(knots: List<Double>, degree: Int): DoubleArray {
-    val n = knots.size - degree - 1
-    val lo = knots[degree]
-    val hi = knots[n]
-    return DoubleArray(n) { i ->
-        var sum = 0.0
-        for (k in 1..degree) sum += knots[i + k]
-        (sum / degree).coerceIn(lo, hi)
-    }
-}
-
-private fun bsplineBasisRow(knots: List<Double>, degree: Int, n: Int, t: Double): DoubleArray {
-    val row = DoubleArray(n)
-    val lo = knots[degree]
-    val hi = knots[n]
-    return when {
-        t <= lo -> row.also { it[0] = 1.0 }
-        t >= hi -> row.also { it[n - 1] = 1.0 }
-        else -> fillBasisRow(knots, degree, n, t, row)
-    }
-}
-
-private fun fillBasisRow(knots: List<Double>, degree: Int, n: Int, t: Double, row: DoubleArray): DoubleArray {
-    var span = degree
-    while (span < n - 1 && t >= knots[span + 1]) span++
-    val b = DoubleArray(degree + 1)
-    b[0] = 1.0
-    for (k in 1..degree) {
-        val next = DoubleArray(degree + 1)
-        for (r in 0 until k) {
-            val left = knots[span + 1 - k + r]
-            val right = knots[span + 1 + r]
-            val denom = right - left
-            if (denom > 0.0) {
-                val w = b[r] / denom
-                next[r] += w * (right - t)
-                next[r + 1] += w * (t - left)
-            }
-        }
-        for (r in 0..k) b[r] = next[r]
-    }
-    for (r in 0..degree) {
-        val idx = span - degree + r
-        if (idx in 0 until n) row[idx] = b[r]
-    }
-    return row
-}
-
-private fun solveCollocation(mat: Array<DoubleArray>, rhs: Array<DoubleArray>): Array<DoubleArray>? {
-    val n = mat.size
-    val cols = rhs[0].size
-    val a = Array(n) { i -> mat[i].copyOf() }
-    val b = Array(n) { i -> rhs[i].copyOf() }
-    val pivotFloor = 1e-14
-    for (k in 0 until n) {
-        val piv = (k until n).maxBy { abs(a[it][k]) }
-        if (abs(a[piv][k]) <= pivotFloor) return null
-        if (piv != k) {
-            val tmpA = a[k]
-            a[k] = a[piv]
-            a[piv] = tmpA
-            val tmpB = b[k]
-            b[k] = b[piv]
-            b[piv] = tmpB
-        }
-        val akk = a[k][k]
-        for (i in k + 1 until n) {
-            eliminatePivotRow(a, b, k, i, akk)
-        }
-    }
-    return backSubstitute(a, b, cols)
-}
-
-private fun eliminatePivotRow(a: Array<DoubleArray>, b: Array<DoubleArray>, k: Int, i: Int, akk: Double) {
-    val f = a[i][k] / akk
-    if (f == 0.0) return
-    for (j in k + 1 until a.size) a[i][j] -= f * a[k][j]
-    for (c in b[i].indices) b[i][c] -= f * b[k][c]
-}
-
-private fun backSubstitute(a: Array<DoubleArray>, b: Array<DoubleArray>, cols: Int): Array<DoubleArray> {
-    val n = a.size
-    val x = Array(n) { DoubleArray(cols) }
-    for (k in n - 1 downTo 0) {
-        val akk = a[k][k]
-        for (c in 0 until cols) {
-            var s = b[k][c]
-            for (j in k + 1 until n) s -= a[k][j] * x[j][c]
-            x[k][c] = s / akk
-        }
-    }
-    return x
 }
 
 private fun finiteDiff(fn: (Double) -> Vec3, lo: Double, hi: Double, h: Double): (Double) -> Vec3 = { t ->

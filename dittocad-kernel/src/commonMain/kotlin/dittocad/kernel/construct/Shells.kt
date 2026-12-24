@@ -123,6 +123,7 @@ object Shells {
         return withFilletsLaidBack(body, faces, angle, neutral, tolerance)
             ?: faces.singleOrNull()?.let {
                 withRoundsBeside(body, it, angle, neutral, tolerance) ?: DraftBoolean.draftedOrNull(body, it, angle, neutral, tolerance)
+                    ?: DraftBoolean.hollow(body, it, angle, neutral, tolerance)
             }
             ?: throw error
     }
@@ -147,7 +148,7 @@ object Shells {
     /**
      * [body] with its faces moved as [plain] drafts [faces] and the rounds carried with them, [drafted] in all, each face
      * beside them stretched to meet them, or why not. Where that fails, a wall the file writes as a B-spline, beside a
-     * drafted face, runs on as the wall it stands for ([WallsRunOn]); what is said of a draft neither makes is the first.
+     * drafted face, runs on as the wall it stands for ([WallsRunOn]), or else round from its own border; what is said of a draft neither makes is the first.
      */
     private fun stretchedDraft(
         body: Body,
@@ -168,7 +169,9 @@ object Shells {
         }
         val first = stretched(plain)
         if (first.isSuccess) return first
-        return WallsRunOn.of(body, drafted, plain)?.let(stretched)?.takeIf { it.isSuccess } ?: first
+        return WallsRunOn.of(body, drafted, plain)?.let(stretched)?.takeIf { it.isSuccess }
+            ?: WallsRunOn.round(body, drafted, plain, tolerance)?.let(stretched)?.takeIf { it.isSuccess }
+            ?: first
     }
 
     /** The draft of [body] with the fillets beside [faces] taken off for it and laid back, following them; null where none is. */
@@ -614,7 +617,7 @@ private fun shiftedAny(body: Body, shifted: Face, by: Vec3, tolerance: Tolerance
     // A flat face with no blend beside it is stepped onto its walls first: the walls stay where they are.
     stepFirst(body, shifted, by, tolerance)?.let { return it }
     return try {
-        shiftedAlone(body, shifted, by, tolerance, going)
+        FaceMoves.refusingFaults(face) { shiftedAlone(body, shifted, by, tolerance, going) }
     } catch (refused: FailureException) {
         // A round hole whose faces would meet the body's differently where it is sent is filled and bored again there.
         // Fillets beside it come off and go back round it where it went; and where the faces round it then meet
@@ -630,6 +633,7 @@ private fun shiftedAny(body: Body, shifted: Face, by: Vec3, tolerance: Tolerance
 private fun flatShift(body: Body, face: Face, by: Vec3, tolerance: Tolerance, going: () -> Boolean): Body? {
     if (face.surface !is Plane) return null
     return RiddenSweep(body, face, by, tolerance).moved()
+        ?: alongNormal(face, by, tolerance)?.let { ArmRunAnew(body, face, tolerance).moved(it) }
         ?: SteppedPlane(body, face, tolerance).moved(by) ?: SlidingContacts(body, face, tolerance).moved(by, going)
         ?: arranged(body, face, by, tolerance)
         ?: outcomeOf { SteppedPlane(body, face, tolerance).carried(by) }.orNull()

@@ -27,8 +27,10 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.over
+import dittocad.kernel.topology.spanAlong
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.sqrt
 
 internal class NormalSteps(
     private val body: Body,
@@ -67,9 +69,16 @@ internal class NormalSteps(
         is Cylinder -> surface.copy(radius = surface.radius + advance).takeIf { it.radius > tolerance.linear }
         is Cone -> surface.copy(radius = surface.radius + advance * hypot(1.0, surface.slope))
         is Torus -> surface.copy(minor = surface.minor + advance).takeIf {
-            it.minor > tolerance.linear && it.major - maxOf(it.minor, surface.minor) > tolerance.linear
+            it.minor > tolerance.linear && it.major - maxOf(it.minor, surface.minor) * steepest(surface) > tolerance.linear
         }
         else -> null
+    }
+
+    /** The most the face's normal leans square to the axis of [torus], from none to one: it comes nearest the axis there once offset. */
+    private fun steepest(torus: Torus): Double {
+        val heights = face.spanAlong(torus.frame.z) ?: return 1.0
+        val lowest = (torus.frame.origin dot torus.frame.z).let { it.coerceIn(heights) - it } / torus.minor
+        return sqrt((1.0 - lowest * lowest).coerceAtLeast(0.0))
     }
 
     private fun boundary(distance: Double): List<Coedge>? {

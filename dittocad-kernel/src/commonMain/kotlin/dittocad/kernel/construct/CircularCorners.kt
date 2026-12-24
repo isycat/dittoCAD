@@ -74,10 +74,22 @@ internal class CircularCorners(private val thickness: Double, private val fit: T
         fun radius(z: Double) = circle.radius - (thickness + z * (normal dot axis)) / (normal dot radial)
 
         val r = circle.radius
-        val profile = listOf(Vec2(r, 0.0), Vec2(r, rise), Vec2(radius(rise), rise), Vec2(radius(0.0), 0.0))
-        if (profile.any { it.x <= fit.linear }) return null
+        val profile = listOf(Vec2(r, 0.0), Vec2(r, rise)) + inset(rise, radius(rise), radius(0.0))
         val line = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
         val name = "join.${floor.name}.${side.name}"
         return Solids.revolve(Profile.polygon(profile), frame, line, edge.end - edge.start, name, fit).orNull()
+    }
+
+    // Where the inner generator reaches the axis, the rest of the sector is solid.
+    private fun inset(rise: Double, floor: Double, rim: Double): List<Vec2> {
+        val from = Vec2(maxOf(0.0, floor), rise)
+        val to = Vec2(maxOf(0.0, rim), 0.0)
+        if (minOf(floor, rim) >= 0.0 || maxOf(floor, rim) <= 0.0) return listOf(from, to)
+        val apex = Vec2(0.0, rise * (rim / (rim - floor)))
+        return if (apex.distanceTo(from) <= fit.linear || apex.distanceTo(to) <= fit.linear) {
+            listOf(from, to)
+        } else {
+            listOf(from, apex, to)
+        }
     }
 }

@@ -47,6 +47,15 @@ import kotlin.math.sqrt
 /** A face's turn at a vertex: the use of an edge arriving there and the use leaving. */
 internal class Turn(val face: Face, val arriving: Coedge, val leaving: Coedge)
 
+/** Every face's turns at [vertex]. */
+internal fun Body.turnsAt(vertex: Vertex): List<Turn> = facesAt[vertex].orEmpty().flatMap { face ->
+    face.loops.flatMap { loop ->
+        loop.coedges.indices.filter { loop.coedges[it].endVertex == vertex }.map { index ->
+            Turn(face, loop.coedges[index], loop.coedges[(index + 1) % loop.coedges.size])
+        }
+    }
+}
+
 /** What blending does at a vertex: new ends of edges, where contact lines end, what faces and blend faces follow, and corner faces. */
 internal class Joint(
     val ends: Map<Edge, Vertex> = emptyMap(),

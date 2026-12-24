@@ -73,7 +73,9 @@ internal class DraftOutline(
     private fun made(flat: Plane, forward: Boolean): Body? = try {
         if (!face.loops.all { loop -> loop.coedges.all(::carriedOn) }) throw NotMade()
         val way = if (forward) 1.0 else -1.0
-        val marks = face.edges.flatMap { listOf(it.startVertex.position, it.midpoint) } + face.interiorPoints()
+        val marks = face.interiorPoints() + face.edges.flatMap { edge ->
+            edge.extremes(flat.frame.z).map(edge.curve::point) + edge.startVertex.position + edge.midpoint
+        }
         val reach = marks.maxOf { abs(flat.signedDistance(it)) }
         // A piece stands no higher than the planes stand apart over the face, taken as far about the face as that height.
         margin = if (near) grown(face.bounds, reach).corners().maxOf { abs(flat.signedDistance(it)) } else face.bounds.size.length
@@ -90,7 +92,7 @@ internal class DraftOutline(
 
     private fun cutAway(flat: Plane, forward: Boolean, at: List<Vec3>): Body? {
         val beyond = body.within(flat, forward)?.within(own, !face.forward) ?: return null
-        val piece = beyond.within(region) ?: return null
+        val piece = beyond.within(cutRegion) ?: return null
         // A piece that runs out to the edge of the tool solids was cut short by them.
         val lumps = lumpsAt(piece, at)?.takeIf { lumps -> lumps.all { about.holds(it.bounds) } } ?: return null
         return lumps.fold(body as Body?) { left, lump -> left?.let { Booleans.subtract(it, lump, tolerance).orNull() } }
@@ -112,13 +114,33 @@ internal class DraftOutline(
         }.takeIf { it.isNotEmpty() }
     }
 
-    /** Where a piece may lie: within every loop's region. */
-    private val region: Region by lazy {
-        // Each loop's rounds are put on and taken off within that loop: a round of the outer edge covers no hole again.
-        val all = paired(face.loops.map { loop -> listOf(bulges, bites).forEach { it.clear() }.let { rounded(regionOf(loop)) } }, ::both)
-        if (all is Region.Within && face.interiorPoints().any { all.solid.locate(it, tolerance) == Containment.OUTSIDE }) throw NotMade()
-        all
+    /** Where a piece filled in may lie: within every loop's region. */
+    private val region: Region by lazy { within(face.loops) }
+
+    /** Where a piece cut away may lie: no pocket in the face holds it off, for what stands under the pocket goes with it. */
+    private val cutRegion: Region by lazy {
+        val pockets = face.loops.drop(1).filter { loop -> loop.coedges.none(::rises) }
+        if (pockets.isEmpty()) region else within(face.loops - pockets.toSet())
     }
+
+    private fun within(loops: List<Loop>): Region {
+        // Each loop's rounds are put on and taken off within that loop: a round of the outer edge covers no hole again.
+        val all = paired(loops.map { loop -> listOf(bulges, bites).forEach { it.clear() }.let { rounded(regionOf(loop)) } }, ::both)
+        if (all is Region.Within && face.interiorPoints().any { all.solid.locate(it, tolerance) == Containment.OUTSIDE }) throw NotMade()
+        return all
+    }
+
+    /** Whether the face beside [use]'s edge rises from this one, or runs smoothly on from it. */
+    private fun rises(use: Coedge): Boolean {
+        val edge = use.edge
+        val beside = body.facesOn(edge).firstOrNull { it !== face } ?: notMade()
+        val normal = beside.normalAt(edge.midpoint)
+        return normal.distanceTo(out) <= SMOOTH_NORMALS || (normal dot inward(use)) > 0.0
+    }
+
+    /** The way into the face from the middle of [use]'s edge: walked with the face on its left, to the left. */
+    private fun inward(use: Coedge): Vec3 =
+        out cross (use.edge.curve.derivative((use.edge.start + use.edge.end) / 2).normalized() * (if (use.forward) 1.0 else -1.0))
 
     private fun regionOf(loop: Loop): Region {
         val points = ArrayList<Vec2>()
@@ -183,11 +205,8 @@ internal class DraftOutline(
     private fun sideOf(use: Coedge): Region {
         val edge = use.edge
         val beside = body.facesOn(edge).firstOrNull { it !== face } ?: notMade()
-        val middle = (edge.start + edge.end) / 2
-        val at = edge.curve.point(middle)
-        val along = edge.curve.derivative(middle).normalized() * (if (use.forward) 1.0 else -1.0)
-        // Walked with the face on its left, into the face is to the left.
-        val inward = out cross along
+        val at = edge.midpoint
+        val inward = inward(use)
         val normal = beside.normalAt(at)
         if (normal.distanceTo(out) <= SMOOTH_NORMALS) {
             if (edge.curve !is Line) notMade()

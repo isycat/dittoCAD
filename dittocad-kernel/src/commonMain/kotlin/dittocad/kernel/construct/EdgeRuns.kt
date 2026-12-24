@@ -1,9 +1,13 @@
 package dittocad.kernel.construct
 
+import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.BSplineCurve
+import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Vec3
@@ -55,9 +59,26 @@ internal class EdgeRuns(private val body: Body, private val tolerance: Tolerance
     fun contacts(curve: Curve, surface: Surface, at: Vec3): List<Vec3> {
         val from = curve.parameter(at)
         val reach = curve.period?.let { it / 2 } ?: body.bounds.size.length
-        val (start, end) = if (curve is BSplineCurve) curve.from to curve.to else (from - reach) to (from + reach)
-        return curveSurfaceContact(curve, start, end, surface, tolerance).takeIf {
-            !it.liesOnSurface
-        }?.parameters?.map(curve::point).orEmpty()
+        val drawn = drawn(curve)
+        val over = { range: ClosedFloatingPointRange<Double> ->
+            curveSurfaceContact(curve, range.start, range.endInclusive, surface, tolerance)
+        }
+        // Past its ends a traced curve can be followed only as far as its surfaces go on meeting.
+        // A curve from a point where its surfaces touch lies on neither of them past its own span.
+        val contact = when {
+            drawn == null -> over(from - reach..from + reach)
+            curve is BSplineCurve || curve is TouchingBranch -> over(drawn)
+            else -> outcomeOf { over(from - reach..from + reach) }.orNull() ?: over(drawn)
+        }
+        return contact.takeIf { !it.liesOnSurface }?.parameters?.map(curve::point).orEmpty()
+    }
+
+    /** The stretch [curve] was drawn or traced over; null for one that runs on by its formula. */
+    private fun drawn(curve: Curve): ClosedFloatingPointRange<Double>? = when (curve) {
+        is BSplineCurve -> curve.from..curve.to
+        is IntersectionCurve -> 0.0..curve.trace.lengths.last()
+        is ContactCurve -> drawn(curve.spine)
+        is TouchingBranch -> 0.0..curve.span
+        else -> null
     }
 }

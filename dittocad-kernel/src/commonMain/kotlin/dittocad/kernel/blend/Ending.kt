@@ -52,7 +52,7 @@ internal class Ending(
     val surface: Surface,
     val size: Double,
     val flat: Boolean = false,
-    /** Where a rolled ball's centre is beside the edge's middle, where it is one. */
+    /** Where a rolled ball's centre is beside the edge's middle, where its contacts run beside it ([RollingBall.centreBesideContacts]). */
     val centre: Vec3? = null,
     /** The blend's section all along the edge, where it keeps one. */
     val section: Section? = null,
@@ -66,10 +66,10 @@ internal val Rim.ending: Ending get() = Ending(edge, plane, wall, {
     } else {
         wallCircle
     }
-}, surface, size, section is Section.Flat)
+}, surface, size, section is Section.Flat, section = section.takeUnless { swallows })
 
 internal val RollingBall.ending: Ending get() =
-    Ending(edge, first, second, ::contactOn, surface, size, centre = nearCentre, section = Section.Round(size))
+    Ending(edge, first, second, ::contactOn, surface, size, centre = centreBesideContacts, section = Section.Round(size))
 
 internal val Sweep.ending: Ending get() = Ending(edge, forward, backward, ::contact, surface, section.size, section is Section.Flat)
 
@@ -91,7 +91,7 @@ internal val VaryingRim.ending: Ending get() = Ending(edge, plane, wall, ::conta
 internal fun Corners.cutEnd(vertex: Vertex, ending: Ending, turns: List<Turn>, faces: List<Face>): Joint = closedUp(vertex, ending)
     ?: runOnStop(vertex, ending, turns, faces)
     ?: if (faces.size > CORNER_FACES && turns.size == faces.size) {
-        fannedEnd(vertex, ending, turns)
+        rimRunOut(vertex, ending, turns, faces) ?: fannedEnd(vertex, ending, turns)
     } else {
         // A contact that crosses the third face only past the far end of its edge with it runs on over that edge, as a
         // drafted boss's rim round does over a facet cut a degree lower than its top, on to the face beyond.
@@ -258,7 +258,7 @@ private fun Corners.endsOn(
                     meetingNear(ending.contactOn(it), edge.curve, vertex.position, fit)
                 }
                 ?: crossingNear(ending.contactOn(face), z.surface, vertex.position, ending.size, tolerance, onward?.first)
-                    .also { end -> onward?.second?.let { requireOn(it, end, fit.linear) } },
+                    .also { end -> onward?.second?.let { requireOn(it, end, face to z, fit.linear) } },
         )
     }
 }
@@ -571,10 +571,21 @@ private fun Corners.onwardPast(vertex: Vertex, ending: Ending, other: Face, z: F
     return if (takes) onward to null else outward(back, vertex) * -1.0 to back
 }
 
-/** Fails unless [point], where a blend's contact ends on its own face, lies on [edge], that face's edge with the one cutting it off. */
-private fun requireOn(edge: Edge, point: Vec3, near: Double) {
-    val off = edge.curve.point(edge.parameterOf(point)).distanceTo(point)
-    if (off > near) failShort(NOT_REACHING, off, listOf(point))
+/**
+ * Fails unless [point], where a blend's contact ends on its own face, lies on [edge], that face's edge with the one cutting
+ * it off, both [between]: within [near] of it, or as near as the edge there lies to where the two meet, as a file fits it.
+ */
+private fun requireOn(edge: Edge, point: Vec3, between: Pair<Face, Face>, near: Double) {
+    val beside = edge.curve.point(edge.parameterOf(point))
+    val off = beside.distanceTo(point)
+    if (off > maxOf(near, minOf(offMeeting(beside, between), LOOSEST_FIT))) failShort(NOT_REACHING, off, listOf(point))
+}
+
+/** How far [at] can lie from where the faces [between] meet, by how far it lies off each and the angle they meet at. */
+private fun offMeeting(at: Vec3, between: Pair<Face, Face>): Double {
+    val (one, other) = between
+    val turn = (one.normalAt(at) cross other.normalAt(at)).length
+    return (abs(one.surface.signedDistance(at)) + abs(other.surface.signedDistance(at))) / turn
 }
 
 /**

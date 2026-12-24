@@ -4,6 +4,7 @@ import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.boolean.runOnReach
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.construct.creasesSince
 import dittocad.kernel.construct.smoothAlong
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
@@ -31,12 +32,14 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
+import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.heldOn
+import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.meeting
 import dittocad.kernel.topology.over
 import kotlin.math.PI
@@ -62,15 +65,24 @@ internal class CarriedCut(
     private val name: String,
     private val tolerance: Tolerance,
     private val mode: Mode = Mode.PLAIN,
+    /** How far past the edge's ends the wedge is carried round a closed path ([Mode.ONWARD]). */
+    private val roundPast: Double = 0.0,
+    private val grown: GrownBack? = null,
 ) {
-    internal enum class Mode(val curvedCarry: Boolean, val useSpline: Boolean) {
+    internal enum class Mode(val curvedCarry: Boolean, val useSpline: Boolean, val onward: Boolean = false) {
         PLAIN(false, false),
         CURVED(true, false),
         SPLINE(false, true),
         CURVED_SPLINE(true, true),
 
         /** Carried on as far as the path goes, however much further than the ball it takes of the solid past an end ([goneOn]). */
-        ONWARD(true, false),
+        ONWARD(true, false, onward = true),
+
+        /** Carried on as [ONWARD], past the sides of its faces too, for [filledWithin] to hold it to a hollow. */
+        FILLING(true, true, onward = true),
+
+        /** Carried on no further than the ball's own size, as over a face it comes to past its own ([RunEnds]). */
+        BESIDE(true, false, onward = true),
     }
 
     private val curvedCarry: Boolean get() = mode.curvedCarry
@@ -83,7 +95,7 @@ internal class CarriedCut(
     val path = ball.path
     private val convex = ball.convex
     private val blendName = FaceName(listOf(ball.first.name.value, ball.second.name.value).sorted().joinToString("|", "$name[", "]"))
-    private val wedgeBuilder by lazy { CarriedPipeWedge(ball, name, blendName, tolerance, useSpline) }
+    private val wedgeBuilder by lazy { CarriedPipeWedge(ball, name, blendName, tolerance, useSpline, pastBorders = mode == Mode.FILLING) }
 
     private val quarter = 0.25
     private val half = 0.5
@@ -105,6 +117,9 @@ internal class CarriedCut(
         return if (ahead) startAt to startAt + (endAt - startAt).mod(period) else endAt to endAt + (startAt - endAt).mod(period)
     }
 
+    /** How long a closed path is past the edge, at its pace where the edge starts; nothing for an open one. */
+    private val restRound: Double get() = span().let { (from, to) -> path.period?.let { (it - (to - from)) * speed(from) } ?: 0.0 }
+
     private fun clampsAtEnd(): Boolean {
         val (from, to) = span()
         return listOf(ball.first.surface, ball.second.surface).any { s ->
@@ -114,15 +129,22 @@ internal class CarriedCut(
 
     private fun endAt(at: Double): Vertex {
         val there = path.point(at)
-        return listOf(edge.startVertex, edge.endVertex).minBy { it.position.distanceTo(there) }
+        return besideEnds.minBy { (_, centre) -> centre.distanceTo(there) }.first
     }
+
+    /** The edge's ends, each with the centre of the ball beside it. */
+    private val besideEnds: List<Pair<Vertex, Vec3>> by lazy {
+        listOf(edge.startVertex, edge.endVertex).map { it to path.point(path.parameter(it.position)) }
+    }
+
+    private val traced = (path as? IntersectionCurve)?.takeIf { it.period == null }
 
     /**
      * How far, in the path's parameter, the wedge can be carried past one end along [way]: to where a line leaves the
      * solid's box, half the [rest] of a closed path, no further along any other.
      */
     private fun room(at: Double, way: Double, rest: Double?): Double = when {
-        path is Line && edge.curve is Line -> {
+        path is Line && (edge.curve is Line || mode == Mode.ONWARD) -> {
             val from = path.point(at)
             val heading = path.derivative(at) * way
             val corners = body.bounds.let { (minB, maxB) ->
@@ -132,22 +154,24 @@ internal class CarriedCut(
             }
             (corners.maxOf { (it - from) dot heading.normalized() }.coerceAtLeast(0.0) + size) / heading.length
         }
+        rest != null && roundPast > 0.0 -> roundPast / speed(at)
         rest != null && edge.curve.period != null ->
             if (ending.isNotEmpty()) rest / two else periodicCarry(at, rest)
-        mode == Mode.ONWARD && path is IntersectionCurve && path.period == null -> goingOver(path.knots, at, way)
+        mode.onward && traced != null -> goingOver(traced.knots, at, way)
+        mode == Mode.BESIDE -> size / speed(at)
         curvedCarry && path is Parabola -> speed(at).takeIf { it > tolerance.linear }?.let { size * four / it } ?: 0.0
-        curvedCarry && path is IntersectionCurve && path.period == null -> clearOf(path.knots, at, way)
+        curvedCarry && traced != null -> clearOf(traced.knots, at, way)
         else -> 0.0
     }
 
     /**
-     * How far past [at] the path goes at all, or, beside a face that ends at its borders, its own radius if that is less:
+     * How far past [at] the path goes at all, or, [Mode.BESIDE] or by a face that ends at its borders, its own radius if that is less:
      * past them such a face is known by its last span alone, and is followed no further than the ball needs to clear the end.
      */
     private fun goingOver(knots: List<Double>, at: Double, way: Double): Double {
         val left = if (way > 0) knots.last() - at else at - knots.first()
-        val bordered = listOf(ball.first, ball.second).any { it.surface.hasBorder }
-        return if (bordered) min(left, size / speed(at)) else left
+        val bordered = mode == Mode.BESIDE || listOf(ball.first, ball.second).any { it.surface.hasBorder }
+        return if (bordered) min(left, (grown?.reach ?: size) / speed(at)) else left
     }
 
     /**
@@ -230,16 +254,16 @@ internal class CarriedCut(
             }
         }.distinct().filter { wall ->
             val corner = corners[wall]
-            val ahead = { p: Vec3 -> (wall.surface.signedDistance(p) * (if (wall.forward) 1.0 else -1.0)) * (if (convex) 1.0 else -1.0) }
-            listOf(edge.startVertex.position, edge.midpoint, edge.endVertex.position)
-                .all { if (corner != null) !corner.holdsBack(it, tolerance) else ahead(it) >= -tolerance.linear }
+            // An end of the edge that is a corner of the wall lies on it, however far off a file wrote it.
+            val apart = listOf(edge.startVertex, edge.endVertex).filter { wall !in endsOn(it) }.map { it.position } + edge.midpoint
+            apart.all { if (corner != null) !corner.holdsBack(it, tolerance) else ahead(wall, it) >= -tolerance.linear }
         }
         val (sinks, others) = standing.partition { it.surface is Cone }
         val round = roundWalled(others)
         others.filter { it.surface is Plane || round } + countersinks(sinks)
     }
 
-    private fun standsWhole(surface: Surface): Boolean = surface is Plane || surface is Cylinder || surface is Cone
+    private fun standsWhole(surface: Surface): Boolean = surface is Plane || surface is Cylinder || surface is Cone || surface is Torus
 
     /**
      * Those of the cones [sinks] that trim what fills a straight inside edge: the flanks of a countersink that run out to
@@ -274,9 +298,10 @@ internal class CarriedCut(
      * Whether the round walls among [standing] end the wedge: where the wedge is of closed forms, which meet a cylinder
      * in curves known outright while a rolled or fitted wedge's are followed step by step, and where a wall stands at
      * each end of the edge. Past an end with no wall the edge's curve runs on, and a wedge carried round to the wall
-     * from behind would take what lies along it there.
+     * from behind would take what lies along it there. A cut carried [Mode.ONWARD] runs on past such walls, a filling does not:
+     * past one there is nothing for it to lie on.
      */
-    private fun roundWalled(standing: List<Face>): Boolean = mode == Mode.PLAIN &&
+    private fun roundWalled(standing: List<Face>): Boolean = (mode == Mode.PLAIN || (mode == Mode.ONWARD && !convex)) &&
         ofClosedForms &&
         listOf(edge.startVertex, edge.endVertex).all { end -> standing.any { it in endsOn(end) } }
 
@@ -293,8 +318,16 @@ internal class CarriedCut(
         }
     }
 
+    /** The [ending] faces, one of those that lie on one surface: as many pieces of a ring's groove end the wedge as one does. */
+    private val endingOnce: List<Face> by lazy {
+        ending.fold(emptyList()) { once, wall ->
+            val met = once.any { it.forward == wall.forward && it.surface.coincidesWith(wall.surface, tolerance, edge.midpoint) }
+            if (met) once else once + wall
+        }
+    }
+
     /** [tool] less what of it lies past each of the [ending] faces' surfaces; one they leave nothing of is refused. */
-    private fun ended(tool: Body): Body = ending.fold(tool) { left, wall ->
+    private fun ended(tool: Body): Body = endingOnce.fold(tool) { left, wall ->
         val plane = wall.surface as? Plane
         val kept = if (plane == null) {
             endedRound(left, wall)
@@ -356,6 +389,38 @@ internal class CarriedCut(
     private fun cleanResult(out: Outcome<Tried>?): Body? = (out as? Outcome.Done)?.value?.takeIf { !it.pastLow && !it.pastHigh }?.made
 
     /**
+     * Whether the wedge, carried on past both ends of the edge, ends flat in the midst of the part it cuts away, or, filling, of
+     * the air, on the near side of every wall that ends it: that end then stands in the fillet. Asked at places all over its
+     * section, each on a way out from the ball's centre between the ball and the two faces' tangents, and far cheaper than a cut.
+     */
+    fun endsStanding(): Boolean {
+        val carry = carry(stopLow = false, stopHigh = false)
+        val taken = if (convex) Containment.INSIDE else Containment.OUTSIDE
+        return listOfNotNull(carry.low.takeIf { it < carry.from }, carry.high.takeIf { it > carry.to }).any { at ->
+            val centre = path.point(at)
+            val (one, other) = listOf(ball.firstContact, ball.secondContact).map { (it.point(it.parameter(centre)) - centre).normalized() }
+            sectionWays.map { (by, across) -> (one * by + other * across).normalized() }.any { way ->
+                val out = 1.0 / maxOf(way dot one, way dot other) - 1.0
+                sectionShares.any { share ->
+                    val place = centre + way * (size * (1.0 + out * share))
+                    ending.all { stopsPast(it, place) } && body.locate(place, tolerance) == taken
+                }
+            }
+        }
+    }
+
+    private val sectionWays = listOf(1.0 to 1.0, 2.0 to 1.0, 1.0 to 2.0, 5.0 to 1.0, 1.0 to 5.0)
+    private val sectionShares = listOf(0.5, 0.15, 0.85)
+
+    /** Whether the wedge reaches [place] before the [wall] that ends it. */
+    private fun stopsPast(wall: Face, place: Vec3): Boolean =
+        corners[wall]?.let { !it.holdsBack(place, tolerance) } ?: (ahead(wall, place) > 0.0)
+
+    /** How far [p] lies before [wall], on the side the wedge comes from. */
+    private fun ahead(wall: Face, p: Vec3): Double =
+        wall.surface.signedDistance(p) * (if (wall.forward) 1.0 else -1.0) * (if (convex) 1.0 else -1.0)
+
+    /**
      * [on] with the edge filleted. The wedge is carried on past each free end; where the lump it then takes reaches
      * further past that end than the ball's own radius, it has run on into the volume there, and the cut is made again
      * with the wedge stopped at that end.
@@ -365,7 +430,8 @@ internal class CarriedCut(
         if (!ball.turns) CarriedRevolvedRing(ball, blendName, tolerance).build(on)?.let { return it }
         val log = AttemptLog()
         if (!convex) {
-            tryConcaveStopped(on, log)?.let { return it }
+            // Of a fillet in pieces, what one leaves standing of its wedge the next may cover.
+            tryConcaveStopped(on, log)?.takeUnless { mode == Mode.ONWARD && joints.isEmpty() && wedgeFaces(it) > 0 }?.let { return it }
         }
         val firstTry = tryRun(on, log, stopLow = false, stopHigh = false)
         val picked = resolveCarried(on, log, firstTry)
@@ -378,8 +444,18 @@ internal class CarriedCut(
         }
     }
 
+    /** [on] with what of the wedge, carried on past both ends of the edge, lies in [hollow] added; null where none does. */
+    fun filledWithin(on: Body, hollow: Body): Body? {
+        val carry = carry(stopLow = false, stopHigh = false)
+        val filling = Booleans.intersect(hollow, wedgeBuilder.wedge(carry.low, carry.high), tolerance).orFail()
+        return filling.takeUnless { it.isEmpty }?.let { Booleans.union(on, it, tolerance).orFail() }
+    }
+
     private fun tryConcaveStopped(on: Body, log: AttemptLog): Body? {
         val stopped = cleanResult(tryRun(on, log, stopLow = true, stopHigh = true)) ?: return null
+        if (mode == Mode.ONWARD && wedgeFaces(stopped) > 0) {
+            return (tryRun(on, log, stopLow = false, stopHigh = false) as? Outcome.Done)?.value?.made ?: stopped
+        }
         if (!hasShallowCapCrease(stopped)) return stopped
         val carried = (tryRun(on, log, stopLow = false, stopHigh = false) as? Outcome.Done)?.value
         val better = carried?.takeIf { it.isolated && !hasShallowCapCrease(it.made) && withinBox(on, it.made) }?.made
@@ -481,7 +557,8 @@ internal class CarriedCut(
     private fun tried(on: Body, stopLow: Boolean, stopHigh: Boolean): Tried {
         val carry = carry(stopLow, stopHigh)
         val whole = wholeRim(carry)
-        val tool = ended(if (whole) wedgeBuilder.ring() else wedgeBuilder.wedge(carry.low, carry.high))
+        val wedge = ended(if (whole) wedgeBuilder.ring() else wedgeBuilder.wedge(carry.low, carry.high))
+        val tool = grown?.ended(wedge, tolerance) ?: wedge
         val (made, lumps) = cut(on, tool)
         val mine = lumps.filter(::holdsEdge)
         if (mine.isEmpty() && lumps.isNotEmpty()) aside()
@@ -493,7 +570,7 @@ internal class CarriedCut(
     }
 
     private fun pastFlags(carry: Carry, ends: List<Double>, whole: Boolean): Pair<Boolean, Boolean> {
-        if (mode == Mode.ONWARD) return false to false
+        if (mode.onward) return false to false
         val slack = { at: Double -> (size + maxOf(tolerance.linear, body.fit)) / speed(at) }
         val pastLow = !whole && carry.freeLow && ends.any { it < carry.from - slack(carry.from) }
         val pastHigh = !whole && carry.freeHigh && ends.any { it > carry.to + slack(carry.to) }
@@ -536,6 +613,26 @@ internal class CarriedCut(
         return min(size * quarter, gap * gapShare).takeIf { it > tolerance.linear * two }
     }
 
+    /**
+     * [on], where the edge is blended up to its [end], with the wedge carried on past there: only the lump it holds next to that
+     * end, however much further it runs through the part.
+     */
+    fun past(on: Body, end: Vertex): Body {
+        val carry = carry(stopLow = false, stopHigh = false)
+        // An edge run on past the part's corner stops off the part: there the ball is what touches it.
+        val contacts = listOf(ball.firstContact, ball.secondContact).takeIf { mode == Mode.BESIDE }.orEmpty()
+        val at = contacts.map { it.point(it.parameter(end.position)) } + end.position
+        val beside = { lump: Body -> at.any { lump.bounds.contains(it, maxOf(tolerance.linear, body.fit)) } }
+        val (made, lumps) = cut(on, ended(wedgeBuilder.wedge(carry.low, carry.high)))
+        val mine = lumps.filter(beside).ifEmpty { aside() }
+        if (mine.size == lumps.size) return made
+        val ends = reached(mine, (carry.from + carry.to) * half)
+        val (low, high) = ends.min() - size / speed(carry.from) to ends.max() + size / speed(carry.to)
+        val short = wedgeBuilder.wedge(maxOf(carry.low, min(carry.from, low)), min(carry.high, maxOf(carry.to, high)))
+        val (stopped, left) = cut(on, ended(short))
+        return if (left.all(beside)) stopped else aside()
+    }
+
     private fun again(on: Body, ends: List<Double>, carried: ClosedFloatingPointRange<Double>, whole: Boolean): Body {
         val margin = { at: Double -> size / speed(at) }
         val (lowest, highest) = ends.min().let { it - margin(it) } to ends.max().let { it + margin(it) }
@@ -571,7 +668,8 @@ internal class CarriedCut(
          * edges are no such run, or where the solid so made is not sound. Each ball rolls between its edge's two faces,
          * or, where it passes over one of them whole, on that one's far edge ([turns]) or, where that one runs smoothly
          * into the next face, on the next face ([hops]). With [trimmed], only what the part's own walls can end is made,
-         * and in one way: a wedge no wall ends keeps its flat ends however it is made.
+         * and in one way: a wedge no wall ends keeps its flat ends however it is made. Edges parted by [steps], where a ball
+         * rolls onto the next face, end there as at a joint.
          */
         fun of(
             body: Body,
@@ -582,14 +680,15 @@ internal class CarriedCut(
             turns: List<OverValley> = emptyList(),
             hops: List<Hop> = emptyList(),
             trimmed: Boolean = false,
+            steps: Set<Vertex> = emptySet(),
         ): Body? {
             val tolerance = asked.over(body)
-            val active = activeEdges(body, edges, section)?.takeUnless { list ->
+            val active = (if (steps.isEmpty()) activeEdges(body, edges, section) else edges)?.takeUnless { list ->
                 list.any { e -> body.facesOn(e).let { it.size == 2 && smoothAlong(e, it[0], it[1], tolerance) } }
             } ?: return null
             stillWanted()
             val ends = active.filterNot(Edge::isClosed).flatMap { listOf(it.startVertex, it.endVertex) }
-            val joints = ends.filterTo(LinkedHashSet()) { vertex -> ends.count { it === vertex } > 1 }
+            val joints = ends.filterTo(LinkedHashSet()) { vertex -> vertex in steps || ends.count { it === vertex } > 1 }
             val ask = CutAsk(body, joints, section, name, tolerance, Passed(turns, hops, trimmed))
             val reach = body.runOnReach((section as? Section.Round)?.radius ?: 0.0)
             val plain = outcomeOf { active.map { buildPiece(ask, it, Mode.CURVED, null, reach) } }.orNull()
@@ -616,19 +715,101 @@ internal class CarriedCut(
          * radius ([roundsRunOn]); one of any other surface that ends at its borders is not. Only where nothing of the wedge's own
          * sides and ends is left standing, and the solid is sound to the accuracy its file holds to; null otherwise.
          */
-        fun goneOn(body: Body, edge: Edge, section: Section.Round, name: String, asked: Tolerance): Body? {
-            if (edge.isClosed || body.facesOn(edge).size != 2) return null
-            val past = if (body.facesOn(edge).any { it.surface.hasBorder }) section.radius else body.bounds.size.length
-            // A round run on so far that its weights fall to nothing is no surface: that fails, and it is not followed.
-            val on = outcomeOf { body.roundsRunOn(edge, past) }.orNull() ?: return null
-            val uses = on.facesOn(edge).map { face -> face to face.loops.flatMap(Loop::coedges).first { it.edge === edge } }
-            val tolerance = asked.over(body)
-            stillWanted()
-            return outcomeOf {
-                val ball = RollingBall(edge, uses, section, name, tolerance, pastEnds = past)
-                CarriedCut(on, emptySet(), ball, name, tolerance, Mode.ONWARD).result(on).withoutCutOff(body, name)
-            }.orNull()?.takeIf {
-                !it.showsCutter(body, name) && it.keepsOtherPieces(body, listOf(edge), asked) && strictOk(body, it, asked.heldOn(body))
+        fun goneOn(body: Body, edge: Edge, section: Section.Round, name: String, asked: Tolerance): Body? =
+            if (edge.isClosed || body.facesOn(edge).size != 2) null else GoingOn(body, edge, section, name, asked).made()
+
+        /** [goneOn] for one edge, tried in turn: on faces grown back at its ends, straight on, and over the faces that follow. */
+        private class GoingOn(
+            private val body: Body,
+            private val edge: Edge,
+            private val section: Section.Round,
+            private val name: String,
+            private val asked: Tolerance,
+        ) {
+            private val tolerance = asked.over(body)
+
+            fun made(): Body? = GrownBack.of(body, edge, tolerance)?.let { gone(it.reach, it, it::runOn) } ?: runOn()
+
+            private fun runOn(): Body? {
+                val past = if (body.facesOn(edge).any { it.surface.hasBorder }) section.radius else body.bounds.size.length
+                // A round run on so far that its weights fall to nothing is no surface: that fails, and it is not followed.
+                val on = outcomeOf { body.roundsRunOn(edge, past) }.orNull() ?: return null
+                return gone(past, null) { on } ?: overHops(on, past)
+            }
+
+            /** The ball followed by [past], over the body [runOn] gives, one or both ends on faces [grown] back. */
+            private fun gone(past: Double, grown: GrownBack?, runOn: () -> Body?): Body? {
+                val on = outcomeOf(runOn).orNull() ?: return null
+                val uses = on.facesOn(edge).map { face -> face to face.loops.flatMap(Loop::coedges).first { it.edge === edge } }
+                stillWanted()
+                return outcomeOf {
+                    val ball = RollingBall(edge, uses, section, name, tolerance, pastEnds = past)
+                    val onward = CarriedCut(on, emptySet(), ball, name, tolerance, Mode.ONWARD, grown = grown)
+                    if (outcomeOf { onward.endsStanding() }.orNull() == true) return null
+                    val cut = onward.result(on)
+                    (grown?.named(cut) ?: cut).withoutCutOff(body, name)
+                }.orNull()?.takeIf { it.standsGone(body, edge, name, asked) }
+            }
+
+            /** Where the ball leaves one of its faces smoothly for the next, it rolls on over that one of [on]. */
+            private fun overHops(on: Body, past: Double): Body? {
+                val hops = on.hopsFromEnds(edge, section.radius, name, tolerance)
+                val rolled = { further: Double ->
+                    val balls = stretches(on, edge, hops).map { (piece, uses) ->
+                        RollingBall(piece, uses, section, name, tolerance, pastEnds = past)
+                    }
+                    val joints = balls.drop(1).mapTo(LinkedHashSet()) { it.edge.startVertex }
+                    balls.map { CarriedCut(on, joints, it, name, tolerance, Mode.ONWARD, further) }
+                }
+                val standing = { further: Double -> outcomeOf { rolled(further).any(CarriedCut::endsStanding) }.orNull() == true }
+                val cut = { further: Double ->
+                    stillWanted()
+                    outcomeOf { foldPieces(on, rolled(further)).withoutCutOff(body, name) }.orNull()
+                }
+                val rounds = outcomeOf { rolled(0.0).map { it.restRound } }.orNull()?.filter { it > 0.0 } ?: return null
+                if (hops.isEmpty() && rounds.isEmpty()) return null
+                // Twice as far each time round the closed paths while an end is seen to stand and the two ends of each lie apart. One
+                // cut is made, at the first length none is seen to: further on the wedge meets no more of the part's walls.
+                val round = rounds.minOrNull() ?: 0.0
+                val once = section.radius * 2
+                return generateSequence(once) { it * 2 }.takeWhile { it == once || it * 2 < round }
+                    .firstOrNull { !standing(it) }?.let(cut)?.takeIf(::standsAlone)
+            }
+
+            private fun standsAlone(made: Body): Boolean = made.standsGone(body, edge, name, asked) &&
+                made.keepsRunsPast(body, edge, section.radius, tolerance) && !made.creasedAnew(body)
+        }
+
+        /** Whether this, [edge] of [body] filleted as [name], shows nothing of its cutter, keeps the edge's other pieces and is sound. */
+        private fun Body.standsGone(body: Body, edge: Edge, name: String, asked: Tolerance): Boolean =
+            !showsCutter(body, name) && keepsOtherPieces(body, listOf(edge), asked) && strictOk(body, this, asked.heldOn(body))
+
+        /** Whether this, a fillet of [edge] of [body], left each edge that one runs on into smoothly further past its ends than [reach]. */
+        private fun Body.keepsRunsPast(body: Body, edge: Edge, reach: Double, tolerance: Tolerance): Boolean {
+            val ends = listOf(edge.startVertex.position, edge.endVertex.position)
+            return tangentChains(body, listOf(edge), { true }, smoothWithin(reach, tolerance)).filter { next ->
+                next !== edge && listOf(next.startVertex, next.endVertex).any { far -> ends.all { it.distanceTo(far.position) > reach } }
+            }.all { next ->
+                body.facesOn(next).flatMap { facesAnswering(it.name) }.flatMap { it.edges }
+                    .any { it.distanceTo(next.midpoint) <= tolerance.linear }
+            }
+        }
+
+        /** Whether two faces of this meet at a crease that met at no edge of [body]: a crease that only runs on is none. */
+        private fun Body.creasedAnew(body: Body): Boolean = creasesSince(body).any { crease ->
+            val (one, other) = facesOn(crease).map { face -> (face.origins + face.name).flatMapTo(LinkedHashSet(), body::facesAnswering) }
+            one.none { face -> face.edges.any { edge -> body.facesOn(edge).any { it !== face && it in other } } }
+        }
+
+        /** [edge] parted where its ball crosses onto the next face ([hops]), with the faces the ball rolls on along each piece. */
+        private fun stretches(body: Body, edge: Edge, hops: List<Hop>): List<Pair<Edge, List<Pair<Face, Coedge>>>> {
+            val uses = body.facesOn(edge).map { face -> face to face.loops.flatMap(Loop::coedges).first { it.edge === edge } }
+            val cuts = hops.mapNotNull { it.crossing?.from }.distinct().sorted()
+            val inner = cuts.map { it to Vertex(edge.curve.point(it)) }
+            return (listOf(edge.start to edge.startVertex) + inner + (edge.end to edge.endVertex)).zipWithNext { (from, start), (to, end) ->
+                val piece = if (cuts.isEmpty()) edge else Edge(edge.curve, from, to, start, end)
+                val onto = hops.filter { it.rollsAt(piece.midpoint) }.associate { it.left to it.onto }
+                piece to uses.map { (face, use) -> (onto[face] ?: face) to use }
             }
         }
 

@@ -111,7 +111,7 @@ object Blends {
         if (made?.showsCutter(body, name) == false) return@outcomeOf made
         carriedChamfer(body, picked, section, name, tolerance, flatly = made == null, stopping = made == null)
             ?.takeIf { made == null || it.faces.size < made.faces.size }
-            ?: direct.orFail()
+            ?: direct.orHollowBevelled(body, picked, section, name, tolerance).orFail()
     }.closedUp(on.body)
 
     /** [chamfer] of every one of [edges], for a construction that needs them all: one with no corner to cut is refused. */
@@ -297,7 +297,9 @@ object Blends {
         val joined = filletJoined(body, chained, radius, name, tolerance)
         val made = joined?.let { Outcome.Done(it) } ?: filletAsCut(body, chained, radius, name, tolerance)
         val tooLarge = (made as? Outcome.Failed)?.failure?.kind == FailureKind.INVALID_INPUT
-        val whole = if (tooLarge) cutWhole(body, chained, radius, name, tolerance) else null
+        val refused = chained.singleOrNull()?.takeIf { made is Outcome.Failed }
+        val whole = (if (tooLarge) cutWhole(body, chained, radius, name, tolerance) else null)
+            ?: refused?.let { body.hollowFilled(it, Section.Round(radius), name, tolerance) }
         (whole ?: MadeUpEnds(body, chained, radius, name, tolerance).offOrGoneOn(made.orFail())).closedUp(body)
     }
 
@@ -324,14 +326,7 @@ object Blends {
             if (made is Outcome.Done && !made.value.showsCutter(body, name)) return@outcomeOf made.value
             val section = Section.Round(radius)
             if (pastItsFaces(body, picked, section, beyond = Beyond.WIDE_FACE) != null) return@outcomeOf made.orFail()
-            // Beside one made, though with an end of its cutter showing, only a wall that trims the end leaves a better one.
-            outcomeOf { CarriedCut.of(body, picked, section, name, fit, trimmed = made is Outcome.Done) }.orNull()
-                ?.insteadOf(made, body, name)
-                ?.takeIf { staysInside(body, it, fit) && pastItsFaces(body, picked, section, it) == null }
-                ?.takeIf { it.keepsOtherPieces(body, picked, tolerance) }
-                ?.takeIf { rounded -> leftSharp(body, picked, rounded, tolerance).isEmpty() && rounded.hasRoundOf(body, picked, name) }
-                ?.let { return@outcomeOf it }
-            made.orFail()
+            CutInstead(body, picked, section, name, tolerance).of(made) ?: made.orFail()
         }
 
     /**
@@ -349,19 +344,6 @@ object Blends {
                 cut.fit <= maxOf(body.fit, within.linear) && BodyCheck.wholeSince(cut, listOf(body), within) &&
                 !CarriedCut.hasNewShallowAngle(body, cut)
         }
-    }
-
-    /**
-     * Whether this, a fillet of [edges] of [body] cut away or filled in whole, shows any of the round, or took a face beside
-     * every edge away whole, as a ledge lower than the round, with no wall of the cut left: without, it made nothing.
-     */
-    private fun Body.hasRoundOf(body: Body, edges: List<Edge>, name: String): Boolean {
-        val shown = edges.any { edge ->
-            val round = body.facesOn(edge).map { it.name.value }.sorted().joinToString("|", "$name[", "]")
-            faces.any { it.name.value.startsWith(round) }
-        }
-        if (shown || faces.any { it.name.value.startsWith("$name.") }) return shown
-        return edges.all { edge -> body.facesOn(edge).any { facesAnswering(it.name).isEmpty() } }
     }
 
     /**
@@ -591,7 +573,8 @@ object Blends {
     /**
      * The blend swept along its edges, their ends moved to make room for it; where that cannot be made, as a blend that
      * takes the whole of an edge beside it, a fillet whose ball comes to a wall's rim swept rolling over the rim
-     * ([OverRims]), one whose ball passes over a face whole cut away between the faces it touches ([rolledPast]), else
+     * ([OverRims]), one filling an inside corner stopped flat at its edge's ends ([stoppedFlat]), one whose ball passes
+     * over a face whole cut away between the faces it touches ([rolledPast]), else
      * the blend cut away from the body, and where none can, blends of both kinds made in turn
      * ([InTurn]). Where a ball comes to a rim and nothing builds the blend, what stopped the roll over the rim is said.
      * Otherwise what the sweep said stands where
@@ -610,19 +593,20 @@ object Blends {
             is Outcome.Failed -> body.rolledOff(edges, section, swept.failure.at, name, tolerance)
         }
         val overRims = if (built == null) body.overRimmed(edges, section, name, tolerance) else null
-        (built ?: (overRims as? Outcome.Done)?.value ?: acrossSpline(body, edges, section, name, tolerance))?.let { return it }
+        val reached = built ?: (overRims as? Outcome.Done)?.value ?: body.offItsRim(edges, section, swept, name, tolerance)
+        (reached ?: acrossSpline(body, edges, section, name, tolerance))?.let { return it }
         val tight = tightCorner(body, edges, section, tolerance)
         val refused = tight ?: (swept as Outcome.Failed).failure
         val made = SectionCut.of(body, edges, section, name, tolerance)?.let { outcomeOf(it::result) }
         if (made is Outcome.Done) return remaining(made.value, section, edges)
         val again = { on: Body, chosen: List<Edge> -> blended(on, chosen, section, name, tolerance) }
         return InTurn(body, edges, tolerance, again).result()
-            ?: throw FailureException(
-                refusal(overRims, made, refused).let { said ->
-                    said.takeIf { it.kind == FailureKind.INVALID_INPUT } ?: pastItsFaces(body, edges, section) ?: said
-                },
-            )
+            ?: throw FailureException(orPastItsFaces(body, edges, section, refusal(overRims, made, refused)))
     }
+
+    /** What is [said] of a blend, or, where that is not of its size, that it reaches past its faces if it does. */
+    private fun orPastItsFaces(body: Body, edges: List<Edge>, section: Section, said: Failure): Failure =
+        said.takeIf { it.kind == FailureKind.INVALID_INPUT } ?: pastItsFaces(body, edges, section) ?: said
 
     private fun remaining(body: Body, section: Section, edges: List<Edge>) = body.takeUnless { it.isEmpty } ?: fail(
         FailureKind.INVALID_INPUT,
@@ -699,64 +683,6 @@ object Blends {
     ).length
 
     /**
-     * Why the blend of [edges] is too large, where one of them is convex with a face its blend's edge would lie past the
-     * whole of: the contact on a face lies the [section]'s setback from the edge across it, and a face no wider than that
-     * holds none of it. Null where every contact may lie on its face.
-     */
-    private fun pastItsFaces(
-        body: Body,
-        edges: List<Edge>,
-        section: Section,
-        made: Body? = null,
-        beyond: Beyond = Beyond.WIDE_FACE_STAYING,
-    ): Failure? = edges.firstNotNullOfOrNull { pastEdge(body, it, section, made, beyond) }
-
-    /** Where a blend's edge past the whole of a face may lie instead ([pastItsFaces]). */
-    private enum class Beyond {
-        /** On a face beyond it at least as wide ([restsBeyond]). */
-        WIDE_FACE,
-
-        /** On a face beyond it at least as wide, the blend made staying by the edge's two faces ([staysBy]). */
-        WIDE_FACE_STAYING,
-
-        /** On any face beyond it, the blend made staying by the edge's two faces. */
-        ANY_FACE_STAYING,
-    }
-
-    private fun pastEdge(body: Body, edge: Edge, section: Section, made: Body?, beyond: Beyond): Failure? {
-        val uses = body.usesOf[edge].orEmpty()
-        val first = uses.singleOrNull { it.second.forward }?.first
-        val second = uses.singleOrNull { !it.second.forward }?.first
-        val at = edge.midpoint
-        val tangent = edge.curve.derivative(edge.curve.parameter(at))
-        if (first == null || second == null || ((first.normalAt(at) cross tangent) dot second.normalAt(at)) >= 0.0) return null
-        val turn = acos((first.normalAt(at) dot second.normalAt(at)).coerceIn(-1.0, 1.0))
-        val setback = when (section) {
-            is Section.Round -> section.radius * tan(turn / 2)
-            is Section.Flat -> minOf(section.distance, section.second)
-        }
-        val passes = { face: Face ->
-            (beyond == Beyond.ANY_FACE_STAYING || restsBeyond(body, edge, face, setback)) &&
-                (beyond == Beyond.WIDE_FACE || (made != null && staysBy(body, made, first, second)))
-        }
-        return listOf(first, second).firstOrNull { setback > it.bounds.size.length && !passes(it) }?.let { face ->
-            Failure(
-                FailureKind.INVALID_INPUT,
-                Message.say(
-                    "the ${section.noun} of {} is too large for the edge between ${first.name} and ${second.name}: its edge on " +
-                        "${face.name} would lie {} from it, past the whole face, which is {} across",
-                    Message.Size.Length(section.size),
-                    Message.Size.Length(setback),
-                    Message.Size.Length(face.bounds.size.length),
-                ),
-                at = listOf(at),
-                faces = listOf(first.name, second.name),
-                fix = Message.of("use a smaller ${section.noun}"),
-            )
-        }
-    }
-
-    /**
      * Why nothing built the blend: what stopped a ball rolling over a rim, else what the cut ran into where the sweep
      * refused the size, keeping the size the sweep fits where the cut names none, else what the sweep or the tight
      * corner said.
@@ -830,12 +756,15 @@ object Blends {
 
     /**
      * The fillet of [edges] of this body where a ball rolls off a face onto the next across a smooth edge part-way along
-     * its edge, one of those it was found to reach, by their middles [reached], made on the body with the strip it passes
-     * over carried under ([UnderHop]); null where no ball does so, or the fillet cannot be made that way either.
+     * its edge, one of those it was found to reach, by their middles [reached], or where it reached none, whichever it
+     * crosses, made on the body with the strip it passes over carried under ([UnderHop]); null where no ball does so, or
+     * the fillet cannot be made that way either.
      */
     private fun Body.rolledOff(edges: List<Edge>, section: Section, reached: List<Vec3>, name: String, tolerance: Tolerance): Body? {
         val round = section as? Section.Round ?: return null
-        val hops = hopsOf(edges, round.radius, reached, name, tolerance).ifEmpty { return null }
+        val hops = hopsOf(edges, round.radius, reached, name, tolerance)
+            .ifEmpty { crossingHopsOf(edges, round.radius, name, tolerance) }
+            .ifEmpty { return null }
         val back = outcomeOf {
             underHopAndBack(this@rolledOff, hops, round.radius, tolerance)?.let { under ->
                 BlendBuild(under.body, under.edgesFor(edges), { section }, name, tolerance, under.steps).result()
@@ -855,9 +784,7 @@ object Blends {
     private fun Body.overRimmed(edges: List<Edge>, section: Section, name: String, tolerance: Tolerance): Outcome<Body>? {
         val round = (section as? Section.Round)?.takeUnless { it.varies } ?: return null
         return when (val overs = outcomeOf { OverRims.of(this, edges, round.radius, name, tolerance) }) {
-            is Outcome.Done -> overs.value?.let { over ->
-                outcomeOf { BlendBuild(over.body, over.edges, { section }, name, tolerance, overs = over).result() }
-            }
+            is Outcome.Done -> overs.value?.let { sweptOver(it, section, name, tolerance) }
             is Outcome.Failed -> overs
         }
     }
@@ -886,6 +813,12 @@ object Blends {
                 ((a in faces[0].origins && b in faces[1].origins) || (b in faces[0].origins && a in faces[1].origins))
         }
     }
+}
+
+/** The blend swept over the rims of [over], refused as the rolls there say where it fails ([OverRims.refusedFor]). */
+private fun sweptOver(over: OverRims, section: Section, name: String, tolerance: Tolerance): Outcome<Body> {
+    val made = outcomeOf { BlendBuild(over.body, over.edges, { section }, name, tolerance, overs = over).result() }
+    return if (made is Outcome.Failed) Outcome.Failed(over.refusedFor(made.failure)) else made
 }
 
 /** One blend of [edges] on [body]. */
@@ -1021,13 +954,7 @@ private class BlendBuild(
      * the vertices a blend's corners are made at, and not for every vertex of a body of hundreds of faces.
      */
     private fun turnsAt(vertex: Vertex): List<Turn> = turns.getOrPut(vertex) {
-        body.facesAt[vertex].orEmpty().flatMap { face ->
-            face.loops.flatMap { loop ->
-                loop.coedges.indices.filter { loop.coedges[it].endVertex == vertex }.map { index ->
-                    Turn(face, loop.coedges[index], loop.coedges[(index + 1) % loop.coedges.size])
-                }
-            }
-        }.also { BlendWork.turned(it.size) }
+        body.turnsAt(vertex).also { BlendWork.turned(it.size) }
     }
     private val ended = sweeps.keys + arcs.keys + openBalls.keys + varying.keys + openBands.keys + varyingRims.keys + overRolls.keys
     private val joints: Map<Vertex, Joint> = ended.flatMap { listOf(it.startVertex, it.endVertex) }.distinct().let { vertices ->

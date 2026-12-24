@@ -10,6 +10,7 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.heldOn
 import dittocad.kernel.topology.over
 import kotlin.math.abs
 
@@ -31,11 +32,18 @@ internal class MadeUpEnds(
 
     private val was = body.faces.mapTo(LinkedHashSet()) { it.name }
 
-    /** [made] without them ([off]), or, where one edge's fillet still shows some, made anew running on past the edge ([CarriedCut.goneOn]). */
+    /**
+     * [made] without them ([off]), or, where one edge's still shows some, run on past the edge ([CarriedCut.goneOn], [hollowFilled]).
+     * One whose run ends at a tip is made for that first ([TipEnd]): the faces round its ends never close over them.
+     */
     fun offOrGoneOn(made: Body): Body {
+        val toTip = if (made.showsCutter(body, name)) TipEnd(body, edges, radius, name, tolerance).made() else null
+        if (toTip != null) return toTip
         val left = off(made)
         val alone = edges.singleOrNull()?.takeIf { left.showsCutter(body, name) }
-        return alone?.let { CarriedCut.goneOn(body, it, Section.Round(radius), name, tolerance) } ?: left
+        val round = Section.Round(radius)
+        return alone?.let { CarriedCut.goneOn(body, it, round, name, tolerance) ?: body.hollowFilled(it, round, name, tolerance) }
+            ?: OverLowWalls(body, edges, radius, name, tolerance).takeIf { left.showsCutter(body, name) }?.made() ?: left
     }
 
     /**
@@ -180,6 +188,12 @@ internal fun Body.showsCutter(body: Body, name: String): Boolean {
     return faces.any { face -> !face.answersTo(was) && face.name.value.startsWith(name) && CUTTER_SIDE.containsMatchIn(face.name.value) }
 }
 
+/** Whether this keeps such a face by its own name, whatever the faces are called that a blend's name says it runs between. */
+internal fun Body.keepsCutter(body: Body, name: String): Boolean {
+    val was = body.faces.mapTo(LinkedHashSet()) { it.name }
+    return faces.any { !it.answersTo(was) && it.name.value.startsWith(name) && CUTTER_SIDE.containsMatchIn(it.name.outsideBrackets()) }
+}
+
 /**
  * This, a fillet called [name] of [body], without what it cut off past the faces its ball rolled on: the pieces come loose
  * that keep a side of the cutter and nothing of the round. One of no more pieces than [body] is left as it is.
@@ -196,6 +210,28 @@ private fun Face.answersTo(names: Set<FaceName>): Boolean = name in names || ori
 /** This, a fillet called [name] of [body], where [made] is none, or where this keeps nothing of its cutter; null otherwise. */
 internal fun Body.insteadOf(made: Outcome<Body>, body: Body, name: String): Body? =
     takeIf { made is Outcome.Failed || !showsCutter(body, name) }
+
+/**
+ * Whether this, a fillet of [edges] of [body] cut away or filled in whole, shows any of the round, or took a face beside
+ * every edge away whole, as a ledge lower than the round, with no wall of the cut left: without, it made nothing.
+ */
+internal fun Body.hasRoundOf(body: Body, edges: List<Edge>, name: String): Boolean {
+    val shown = edges.any { edge ->
+        val round = body.facesOn(edge).map { it.name.value }.sorted().joinToString("|", "$name[", "]")
+        faces.any { it.name.value.startsWith(round) }
+    }
+    if (shown || faces.any { it.name.value.startsWith("$name.") }) return shown
+    return edges.all { edge -> body.facesOn(edge).any { facesAnswering(it.name).isEmpty() } }
+}
+
+/** This name without the faces it says in brackets, whose own names, as an extrusion's sides', may read like a cutter's. */
+private fun FaceName.outsideBrackets(): String = value.fold(0 to "") { (depth, said), char ->
+    when (char) {
+        '[' -> depth + 1 to said
+        ']' -> depth - 1 to said
+        else -> depth to (if (depth == 0) said + char else said)
+    }
+}.second
 
 /** What the ends and sides of a section swept along an edge, and of a wedge carried past it, are called after the fillet. */
 private val CUTTER_SIDE = Regex("""\.(start|end|side\d+|low|high|first|second|past\.(top|bottom|side\d+))(~|$)""")

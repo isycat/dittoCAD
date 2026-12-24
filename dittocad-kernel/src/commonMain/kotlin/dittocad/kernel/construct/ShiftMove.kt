@@ -62,6 +62,9 @@ internal class ShiftMove(
 
     val resizing: Boolean get() = shifted.isEmpty() && by == Vec3.ZERO && anew.isNotEmpty()
 
+    /** The rounds a resize makes anew: none where the move is another. */
+    val resized: Set<FaceName> get() = if (resizing) rounds.keys else emptySet()
+
     fun sectionOn(edge: Edge): Curve? = shared.value?.curves?.get(edge)
 
     fun sectionAt(vertex: Vertex): Vec3? = shared.value?.feet?.get(vertex)
@@ -118,6 +121,16 @@ internal class ShiftMove(
             ?: writtenRound(face)?.let { if (carries(face)) it.transformed(shift) else it }
             ?: surfaceWith(done, face)
 
+        override fun runsAlong(a: Face, b: Face): Boolean =
+            listOf(a to b, b to a).any { (piece, beside) -> pieceOf(piece)?.touches(beside) == true }
+
+        override fun endCarried(edge: Edge, a: Face, b: Face, end: Vertex): Vec3? = listOf(a to b, b to a)
+            .firstOrNull { (piece, beside) -> pieceOf(piece)?.endsBeside(beside) == true }
+            ?.let { (piece, beside) -> done[piece.name]?.touching(edge, beside, surfaceOf(beside)) }
+            ?.point(if (end === edge.startVertex) edge.start else edge.end)
+
+        override fun stay(faces: List<Face>): Boolean = faces.none { carries(it) || it.name in rounds }
+
         override fun touchingCurve(edge: Edge, a: Face, b: Face): Curve? = when {
             carries(a) && carries(b) -> edge.curve.transformed(shift)
             listOf(a, b).none { carries(it) || it.name in rounds } -> edge.curve
@@ -144,7 +157,7 @@ internal class ShiftMove(
     private fun touching(done: Map<FaceName, RoundAnew.Made>, faces: List<Face>): Pair<Face, Face>? {
         val madeHere = faces.filter { it.name in done }
         return madeHere.sortedWith(
-            compareBy<Face> { rounds.getValue(it.name) is BlendPatchAnew }
+            compareBy<Face> { rounds.getValue(it.name) is PatchAnew }
                 .thenBy { round -> madeHere.any { other -> other !== round && rounds.getValue(other.name).touches(round) } },
         ).firstNotNullOfOrNull { round ->
             faces.firstOrNull { it !== round && rounds.getValue(round.name).touches(it) }?.let { round to it }
@@ -186,7 +199,7 @@ internal class ShiftMove(
     private fun cornerWith(done: Map<FaceName, RoundAnew.Made>, faces: List<Face>, p: Vec3): Vec3? {
         // A patch where rounds meet places its own corners, where the lines the faces round it touch along cross.
         val pinned = faces.firstNotNullOfOrNull { (done[it.name] as? PinnedResize)?.corner(faces) }
-        val patch = faces.firstOrNull { rounds[it.name] is BlendPatchAnew }
+        val patch = faces.firstOrNull { rounds[it.name] is PatchAnew }
         val placed = pinned ?: patch?.let { done[it.name]?.footNear(p, surfaceWith(done, it)) }
             ?: ballFoot(done, faces, p)
             ?: parting(done, faces, p)?.let { (line, other) -> crossing(line, surfaceWith(done, other), p) }
@@ -284,13 +297,21 @@ internal class ShiftMove(
         }?.takeIf { abs(on.signedDistance(it)) <= tolerance.linear }
 
     override fun curveCarried(edge: Edge, a: Face, b: Face): Curve? {
-        sectionOn(edge)?.let { return it }
+        (sectionOn(edge) ?: partedPiece(edge, a, b))?.let { return it }
         val (carried, staying) = listOf(a, b).partition(::carries)
         // A face carried along one that stays and runs on along the shift meets it along the line carried: no search finds it sooner.
         val slides = staying.none { it.name in rounds } && staying.all { it.surface.runsAlong(along, tolerance, edge.midpoint) }
         return edge.curve.transformed(shift).takeIf { carried.isNotEmpty() && slides }
             ?: splineSeamOrCoaxial(edge, a to b, carried to staying, by, tolerance)
     }
+
+    /** [face]'s round, where it is a sliver of a larger one and made anew with it. */
+    private fun pieceOf(face: Face): PieceAnew? = rounds[face.name] as? PieceAnew
+
+    /** The section a sliver of a round and the round it is made anew with part along. */
+    private fun partedPiece(edge: Edge, a: Face, b: Face): Curve? = listOf(a to b, b to a)
+        .firstOrNull { (piece, whole) -> pieceOf(piece)?.whole?.face == whole.name }
+        ?.let { (_, whole) -> made.getValue(whole.name).section(edge, null) }
 
     /**
      * A smooth edge between faces the shift leaves as they were stays. One between a carried face and a face that runs
@@ -520,13 +541,31 @@ private class Remaking(
 ) {
     private val rounds: List<Face> = (carried - pieces).toList()
 
+    /**
+     * Each sliver a file cut from a larger cylinder of its own radius, to its fit, with that cylinder: one that lies on
+     * another surface than it to the resolution, or runs along a face besides the two the larger one runs between.
+     */
+    private val slivers: Map<Face, Face> = rounds.filter { it.surface is Cylinder }.let { cylinders ->
+        cylinders.mapNotNull { piece ->
+            cylinders.filter { piece.liesOn(it.surface, tolerance) && extent(it) > extent(piece) }.maxByOrNull(::extent)
+                ?.takeIf { !coincident(it, piece, tolerance) || bySurface(sidesOf(listOf(it, piece), it), tolerance).size > 2 }
+                ?.let { piece to it }
+        }.toMap()
+    }
+
     /** Each round with the faces it runs between and an edge it runs into each along, its own pieces left out. */
     private val sides: Map<Face, List<Pair<Edge, Face>>> = rounds.associateWith { round ->
-        val whole = rounds.filter { it === round || coincident(it, round, tolerance) || oneRound(it, round, tolerance) }
-        whole.flatMap { piece ->
-            beside(piece).filter { (edge, other) -> other !in whole && lengthwise(edge, piece, other, tolerance) }
-        }.distinctBy { it.second }.let { found -> if (round.surface is Cylinder) outermost(round, found) else found }
+        val main = slivers[round] ?: round
+        val whole = rounds.filter { it === main || (it !in slivers && coincident(it, main, tolerance)) || oneRound(it, main, tolerance) }
+        alongEach(whole, whole + slivers.filterValues { it in whole }.keys, main)
     }
+
+    private fun sidesOf(pieces: List<Face>, main: Face): List<Face> = alongEach(pieces, pieces, main).map { it.second }
+
+    /** The faces [whole], the pieces of the round of [main], runs between, none of [pieces] among them, each with an edge it runs into it along. */
+    private fun alongEach(whole: List<Face>, pieces: List<Face>, main: Face): List<Pair<Edge, Face>> = whole.flatMap { piece ->
+        beside(piece).filter { (edge, other) -> other !in pieces && lengthwise(edge, piece, other, tolerance) }
+    }.distinctBy { it.second }.let { found -> if (main.surface is Cylinder) outermost(main, found) else found }
 
     /** The rounds that cannot go whole: those a face that stays holds where the move would part them, and those that run along such a round. */
     private val held: Set<Face> = generateSequence(
@@ -557,11 +596,16 @@ private class Remaking(
         val ball = if (between.size >= BallAnew.SIDES) BallAnew.sphereOf(round) else null
         if (ball != null) return BallAnew(round, ball, between, tolerance)
         if (round.surface is BSplineSurface && between.size != 2) {
-            return BlendPatchAnew(round, beside(round).filter { it.second !== round }, around, tolerance)
+            val neighbours = beside(round).filter { it.second !== round }
+            return BlendPatchAnew(round, neighbours, around, tolerance, neighbours.any { it.second in slivers })
         }
         if (between.size != 2) notBuilt(round)
-        return RoundAnew.of(round, between[0] to between[1], tolerance)
+        val sides = between[0] to between[1]
+        val whole = RoundAnew.of(slivers[round] ?: round, sides, tolerance)
+        return if (round in slivers) PieceAnew(whole, round, between.flatten(), tolerance) else whole
     }
+
+    private fun extent(face: Face): Double = face.bounds.size.length
 
     private fun notBuilt(round: Face): Nothing = fail(
         FailureKind.UNSUPPORTED_GEOMETRY,
@@ -674,9 +718,10 @@ internal fun Face.writtenRound(tolerance: Tolerance): Surface? =
 
 /** Whether [a] and [b] are pieces of one round written as B-splines: the cylinder or torus each stands for is the other's. */
 private fun oneRound(a: Face, b: Face, tolerance: Tolerance): Boolean = listOf(a, b).all { it.surface is BSplineSurface } &&
-    a.writtenRound(tolerance)?.let { written ->
-        b.edges.flatMap { listOf(it.curve.point(it.start), it.midpoint) }.all { abs(written.signedDistance(it)) <= fit(tolerance) }
-    } == true
+    a.writtenRound(tolerance)?.let { written -> b.liesOn(written, tolerance) } == true
+
+private fun Face.liesOn(round: Surface, tolerance: Tolerance): Boolean =
+    edges.flatMap { listOf(it.curve.point(it.start), it.midpoint) }.all { abs(round.signedDistance(it)) <= fit(tolerance) }
 
 /** How near a file's round written as a B-spline lies to what it stands for. */
 private fun fit(tolerance: Tolerance): Double = maxOf(tolerance.linear, LOOSEST_FIT)

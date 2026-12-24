@@ -13,6 +13,7 @@ import dittocad.model.document.Document
 import dittocad.model.document.Part
 import dittocad.model.document.ProjectFiles
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -43,8 +44,12 @@ class ProjectRecoveryTest {
         home.toFile().deleteRecursively()
     }
 
-    /** A window of the program, its run named [name], running until it is [killed]. */
-    private inner class Window(private val name: String) {
+    /** A window of the program, its run named [name], running until it is [killed]; its files read on [reading]. */
+    private inner class Window(
+        private val name: String,
+        shown: CoroutineDispatcher = Dispatchers.Unconfined,
+        reading: CoroutineDispatcher = Dispatchers.Unconfined,
+    ) {
         val files = DesktopFiles()
         val workspace = Workspace(documentFiles = files)
         private val job = SupervisorJob()
@@ -53,8 +58,8 @@ class ProjectRecoveryTest {
             HostExtensions.of(listOf(DittoCadModule(workspace))),
             Log(),
             NoDialogs,
-            CoroutineScope(Dispatchers.Unconfined + job),
-            platform = DesktopHost(Dispatchers.Unconfined),
+            CoroutineScope(shown + job),
+            platform = DesktopHost(reading),
         )
         private val store = HostRecovery(
             copies.filePath,
@@ -299,6 +304,24 @@ class ProjectRecoveryTest {
         assertEquals(listOf("Lid", "Pin"), opened.parts)
         opened.session.undo()
         assertEquals(listOf("Lid"), opened.parts)
+    }
+
+    @Test
+    fun workTwoRunsLeftOfAProjectOpensInOneTab() = runBlocking {
+        val root = project("hinge")
+        for (name in listOf("1", "2")) {
+            val crashed = Window(name)
+            crashed.opened(root).adding("Pin")
+            crashed.recovery.keep()
+            crashed.killed()
+        }
+        // Read beside the interface's thread, as the app reads them: both are under way at once.
+        val next = Window("3", shown = Dispatchers.Default.limitedParallelism(1), reading = Dispatchers.IO)
+        next.openLeft()
+        val back = assertIs<HostedDocument>(next.documents.documents.single(), "never two tabs saving over each other")
+        assertEquals(listOf("Lid", "Pin"), back.parts)
+        back.session.undo()
+        assertEquals(listOf("Lid"), back.parts, "the same work twice is one step")
     }
 
     @Test

@@ -22,10 +22,14 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemTheFaceOffsetThisFar(a[0]) },
     "the face {} to offset is not a face of the body" to
         { s, a -> s.problemTheFaceToOffsetIs(a[0]) },
+    "the faces beside an edge part past its end" to
+        { s, a -> s.problemTheFacesBesideAnEdge() },
     "the faces beside {} are too short for rounds that run into each other across it" to
         { s, a -> s.problemTheFacesBesideAreTooShort(a[0]) },
     "draft it by a smaller angle or about another neutral plane" to
         { s, a -> s.problemDraftItByASmaller() },
+    "the fillet the face {} is a strip of is not sound where it is offset to" to
+        { s, a -> s.problemTheFilletTheFaceIs(a[0]) },
     "this draft ends the face at a wall the part does not have, which is not built yet" to
         { s, a -> s.problemThisDraftEndsTheFace() },
     "this draft leaves part of the face as it was, which is not built yet" to
@@ -105,6 +109,8 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemABacklashOfIsNot(a[0], a[1]) },
     "a ball corner of blends sweeping a {} is not built yet" to
         { s, a -> s.problemABallCornerOfBlends(a[0]) },
+    "a ball leaving its sides in the other order is not rolled here yet" to
+        { s, a -> s.problemABallLeavingItsSides() },
     "a ball rolling along a blend cutter's side is not built yet" to
         { s, a -> s.problemABallRollingAlongA() },
     "a ball rolling along a chamfer's edge is not built yet" to
@@ -173,6 +179,8 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemAChamferSEdgeHas() },
     "a chamfer's edge runs along the normal of a face beside it" to
         { s, a -> s.problemAChamferSEdgeRuns() },
+    "a chamfer's side passes over two borders in one place" to
+        { s, a -> s.problemAChamferSSidePasses() },
     "a circle of radius {} is a point" to
         { s, a -> s.problemACircleOfRadiusIs(a[0]) },
     "a convex and a concave blend on curved edges or of varying radius meeting at a corner are " +
@@ -200,6 +208,8 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemADeflateCodeThatNo() },
     "a draft's angle lies between nothing and a right angle" to
         { s, a -> s.problemADraftSAngleLies() },
+    "a face cut through does not close up again" to
+        { s, a -> s.problemAFaceCutThroughDoes() },
     "a face drafted must run along the pull, square to the neutral plane" to
         { s, a -> s.problemAFaceDraftedMustRun() },
     "a face that lies along the neutral plane crosses it nowhere, so has no line to turn about" to
@@ -349,7 +359,7 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemARoundThatCrosses() },
     "a round wall of a cut into it runs out of it" to
         { s, a -> s.problemARoundWallOfA() },
-    "a round's end is found only on a cylinder or a torus" to
+    "a round's end is found only on a cylinder, a torus or a pipe" to
         { s, a -> s.problemARoundSEndIs() },
     "a scale of {} turns the volumes inside out or to nothing" to
         { s, a -> s.problemAScaleOfTurnsThe(a[0]) },
@@ -406,6 +416,8 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemActOnVolumesThatAre() },
     "an arc of a sweep's path is off its circle" to
         { s, a -> s.problemAnArcOfASweep() },
+    "an arm parted by a slot is not run on yet" to
+        { s, a -> s.problemAnArmPartedByA() },
     "an edge along a {} would be drawn in {} pieces, more than {}" to
         { s, a -> s.problemAnEdgeAlongAWould(a[0], a[1], a[2]) },
     "an edge it runs along is not there any more" to
@@ -1184,6 +1196,8 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemTheFacesToOpenAre(a[0]) },
     "the faces at this edge meet flat or fold onto each other, so there is no corner to blend" to
         { s, a -> s.problemTheFacesAtThisEdge() },
+    "the faces beside an edge do not go on into each other at its end" to
+        { s, a -> s.problemTheFacesBesideAnEdge2() },
     "the faces beside the edges turn so far towards each other that the {}'s section cannot be " +
         "carried along them" to
         { s, a -> s.problemTheFacesBesideTheEdges(a[0]) },

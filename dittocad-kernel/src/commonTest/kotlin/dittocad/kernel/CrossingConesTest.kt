@@ -14,6 +14,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.locate
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.test.Test
@@ -63,6 +64,40 @@ class CrossingConesTest {
             assertEquals(Containment.OUTSIDE, after.locate(middle + side, fit))
             assertEquals(Containment.INSIDE, after.locate(middle - side, fit))
             assertEquals(Containment.INSIDE, after.locate(middle + Vec3.X * distance, fit))
+            seen
+        }
+        assertTrue(counts.first() > 0)
+        assertEquals(counts.first(), counts.last())
+    }
+
+    @Test
+    fun aRoundedBranchOpensTheWallBetweenItsTangentSides() {
+        val frame = Frame(Vec3.ZERO, Vec3.X, Vec3.Z)
+        val stem = turn(frame, "stem", base)
+        val origin = middle - Vec3.Y * 3.0
+        val outline = Profile.polygon(listOf(Vec2(-2.0, 0.0), Vec2(2.0, 0.0), Vec2(2.6, 6.0), Vec2(-2.6, 6.0)))
+        val flats = Solids.extrude(outline, Frame(origin, -Vec3.Z, Vec3.Y), 12.0, "flats").orThrow()
+        val end = Frame(origin + Vec3.X * 12.0, Vec3.Z, Vec3.Y)
+        val section = Profile.polygon(listOf(Vec2(0.0, 0.0), Vec2(2.0, 0.0), Vec2(2.6, 6.0), Vec2(0.0, 6.0)))
+        val cap = Solids.revolve(section, end, Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0)), PI, "cap").orThrow()
+        val branch = Booleans.union(flats, cap).orThrow()
+        val stock = Booleans.union(stem, branch).orThrow()
+        val parent = stock.faces.single { face ->
+            val cone = face.surface as? Cone
+            cone != null && abs(cone.frame.z.z) > fit.angular
+        }
+        val wall = turn(frame, "wall", base, base - radial)
+        val counts = listOf(10, 1000).map { count ->
+            val far = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (20.0 + it * 2), "far$it").faces }
+            val group = Body(stock.faces + far)
+            var seen = 0
+            val branches = CrossingCones(emptySet(), fit) { edge -> group.facesOn(edge).also { seen++ } }
+            val after = assertNotNull(branches.clear(wall, listOf(parent), thickness))
+            val near = Vec3.X * (base + slope * middle.z - radial / 2.0)
+            assertEquals(Containment.OUTSIDE, after.locate(middle + near, fit))
+            assertEquals(Containment.INSIDE, after.locate(middle - near, fit))
+            assertEquals(Containment.INSIDE, after.locate(middle + near + Vec3.Z * 2.0, fit))
+            checkedProperties(after)
             seen
         }
         assertTrue(counts.first() > 0)

@@ -7,6 +7,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.cos
+import kotlin.math.pow
 import kotlin.math.sqrt
 import kotlin.math.ulp
 
@@ -45,6 +46,39 @@ internal fun BSplineSurface.wallLainOn(within: Double, between: Double = within)
     val tolerance = Tolerance(between)
     return walls.firstOrNull { off(it) <= within && liesOn(it, tolerance) }
 }
+
+/**
+ * The cone nearest this surface, weighed evenly over its parameters, or null where some of the surface is not proven to
+ * lie within [within] of it. A patch drawn to a corner has no normals there to find the cone by: it is found from the
+ * nearest cylinder instead, at ever closer points until the cone holds still.
+ */
+internal fun BSplineSurface.coneLainOn(within: Double): Cone? {
+    val cones = generateSequence(1) { it * 2 }.map { parts ->
+        val across = weighed(knotsV, spanV, parts)
+        val stations = weighed(knotsU, spanU, parts).flatMap { (u, a) -> across.map { (v, b) -> Vec2(u, v) to a * b } }
+        val points = stations.map { point(it.first) }
+        val weights = stations.map { it.second }
+        val normals = stations.map { normal(it.first) }
+        leastSpread(normals)?.let { onAxis(it, points, normals) }?.let { (frame, _, radii) ->
+            val round = nearest(Cone(frame, radii.average(), 0.0), points, CONE_MOVES.dropLast(1), weights)
+            val cone = nearest(round, points, CONE_MOVES, weights, HALVED)
+            // The nearest cone strays on the whole no further than any other: past [within], no cone lies that near.
+            val strays = points.indices.sumOf { weights[it] * cone.signedDistance(points[it]).pow(2) } / weights.sum()
+            (cone to points).takeIf { strays <= within * within }
+        }
+    }
+    val settled = cones.takeWhile { it != null }.filterNotNull().zipWithNext().firstOrNull { (coarse, fine) ->
+        fine.second.all { p -> abs(coarse.first.signedDistance(p) - fine.first.signedDistance(p)) <= Tolerance.DEFAULT.linear }
+    }
+    return settled?.second?.first?.takeIf { liesOn(it, Tolerance(within)) }
+}
+
+/** The nodes, with their weights, a sum over each of the [parts] of every span between two knots of [knots] within [span] is taken at. */
+private fun weighed(knots: List<Double>, span: ClosedFloatingPointRange<Double>, parts: Int): List<Pair<Double, Double>> =
+    knots.filter { it in span }.distinct().sorted().zipWithNext().flatMap { (from, to) ->
+        val half = (to - from) / parts / 2
+        (0 until parts).flatMap { part -> GAUSS.map { (node, weight) -> from + half * (2 * part + 1 + node) to half * weight } }
+    }
 
 /** A frame about the line along [axis] the lines through [points] along [normals] pass, each point's height along it and distance from it. */
 private fun onAxis(axis: Vec3, points: List<Vec3>, normals: List<Vec3>): Triple<Frame, List<Double>, List<Double>>? {
@@ -135,11 +169,19 @@ private fun evenGrowth(heights: List<Double>, radii: List<Double>): Pair<Double,
 
 /**
  * [cone] moved to where the sum of the squares of [points]' distances from it is least, by the moves of [moving], with
- * Gauss–Newton steps for as long as each brings that sum down.
+ * Gauss–Newton steps for as long as each brings that sum down, each square counted by its
+ * one of [weights], and each step the first of [shares] of it that does.
  */
-private fun nearest(cone: Cone, points: List<Vec3>, moving: List<(Cone, Double) -> Cone>): Cone {
+private fun nearest(
+    cone: Cone,
+    points: List<Vec3>,
+    moving: List<(Cone, Double) -> Cone>,
+    weights: List<Double> = points.map { 1.0 },
+    shares: Sequence<Double> = sequenceOf(1.0),
+): Cone {
+    val pulls = weights.map(::sqrt)
     fun moved(from: Cone, by: DoubleArray): Cone = moving.foldIndexed(from) { move, so, one -> one(so, by[move]) }
-    fun offs(of: Cone): DoubleArray = DoubleArray(points.size) { of.signedDistance(points[it]) }
+    fun offs(of: Cone): DoubleArray = DoubleArray(points.size) { of.signedDistance(points[it]) * pulls[it] }
     fun squares(of: DoubleArray): Double = of.sumOf { it * it }
     val moves = moving.indices
     var best = cone
@@ -155,13 +197,15 @@ private fun nearest(cone: Cone, points: List<Vec3>, moving: List<(Cone, Double) 
         val system = moves.map { r -> DoubleArray(columns.size) { c -> points.indices.sumOf { columns[r][it] * columns[c][it] } } }
         val right = DoubleArray(columns.size) { r -> -points.indices.sumOf { columns[r][it] * here[it] } }
         val by = solved(system, right) ?: return best
-        val next = moved(best, by)
-        val sum = squares(offs(next))
-        if (!(sum < least)) return best
+        val (next, sum) = shares.map { share -> moved(best, by.map { it * share }.toDoubleArray()).let { it to squares(offs(it)) } }
+            .firstOrNull { it.second < least } ?: return best
         best = next
         least = sum
     }
 }
+
+/** A step whole, then half of it and so on for as long as a share of it adds anything to one. */
+private val HALVED: Sequence<Double> = generateSequence(1.0) { it / 2 }.takeWhile { 1.0 + it > 1.0 }
 
 /** What a cone may move by: its axis turned two ways, shifted two ways across itself, its radius and, last, its slope. */
 private val CONE_MOVES: List<(Cone, Double) -> Cone> = listOf(

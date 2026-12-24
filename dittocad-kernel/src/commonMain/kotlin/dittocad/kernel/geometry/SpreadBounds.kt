@@ -10,6 +10,10 @@ internal fun interface SpreadPoint {
     fun at(i: Int, j: Int): Vec3
 }
 
+internal fun interface SeedPoint {
+    fun at(i: Int, j: Int, offset: Double): Vec3
+}
+
 /** How much nearer than the [i]-th point along u and the [j]-th along v of a spread a point of the surface beside it may come: asked with no number boxed. */
 internal fun interface SpreadReach {
     fun at(i: Int, j: Int): Double
@@ -361,15 +365,14 @@ internal fun length(a: Double, b: Double): Double = sqrt(a * a + b * b)
 internal class SpreadRows(
     private val basisU: Basis,
     private val basisV: Basis,
-    private val pointAt: SpreadPoint,
+    private val pointAt: SeedPoint,
     private val reachAt: SpreadReach,
 ) {
-    // Worked out by whichever thread asks first: two that ask at once work out the same numbers. Each kept in an object
-    // of its own, so a thread that reads it from another sees every number of it ([Laid]).
+    // Each piece holds only its last offset, published together with the boxes it gives.
     private val known = arrayOfNulls<Laid>(basisU.pieces.size * basisV.pieces.size)
 
     /** A piece's boxes, once laid out, held where every thread that finds them sees them whole. */
-    private class Laid(val boxes: DoubleArray)
+    private class Laid(val offset: Double, val boxes: DoubleArray)
 
     /**
      * How far off [p] a point of the surface beside a point of piece [at] may come, at the least: the box of all its
@@ -389,14 +392,14 @@ internal class SpreadRows(
      * The first of the points of piece [at] a search starts from ([Basis.samplesOf] each way) that none is nearer [p]
      * than, with how far it is; where every one lies further than [ceiling], one no nearer than that ([scan]).
      */
-    fun nearest(at: Int, p: Vec3, ceiling: Double): Pair<Vec2, Double> {
+    fun nearest(at: Int, p: Vec3, ceiling: Double, offset: Double = 0.0): Pair<Vec2, Double> {
         val found = IntArray(2)
-        val least = scan(boxesOf(at), p, ceiling, found)
+        val least = scan(boxesOf(at, offset), p, ceiling, found)
         return Vec2(basisU.samples[found[0]], basisV.samples[found[1]]) to least
     }
 
     /** How far [nearest] finds the nearest lies, with no pair or point made: asked of every piece a search weighs, most of which lie further than the ceiling. */
-    fun least(at: Int, p: Vec3, ceiling: Double): Double = scan(boxesOf(at), p, ceiling, null)
+    fun least(at: Int, p: Vec3, ceiling: Double, offset: Double = 0.0): Double = scan(boxesOf(at, offset), p, ceiling, null)
 
     /**
      * How far the first of the points a search starts from of a piece's [boxes] that none is nearer [p] than lies, its
@@ -485,7 +488,7 @@ internal class SpreadRows(
     // Where a piece's points start among its numbers, after its rows and columns.
     private fun pointsAt(boxes: DoubleArray): Int = HEADER + (boxes[ROWS].toInt() + boxes[WIDE_AT].toInt()) * ROW
 
-    private fun boxesOf(at: Int): DoubleArray = known[at]?.boxes ?: run {
+    private fun boxesOf(at: Int, offset: Double = 0.0): DoubleArray = known[at]?.takeIf { it.offset == offset }?.boxes ?: run {
         val (along, across) = basisU.endsAsRange(at / basisV.pieces.size) to basisV.endsAsRange(at % basisV.pieces.size)
         val (count, wide) = (along.last - along.first + 1) to (across.last - across.first + 1)
         DoubleArray(HEADER + (count + wide) * ROW + count * wide * AXES).also { boxes ->
@@ -508,7 +511,7 @@ internal class SpreadRows(
             for (i in along) {
                 val k = rowAt(boxes, i)
                 for (j in across) {
-                    val point = pointAt.at(i, j)
+                    val point = pointAt.at(i, j, offset)
                     val m = pointsAt(boxes) + ((i - along.first) * wide + j - across.first) * AXES
                     val c = columnAt(boxes, j)
                     for ((axis, value) in listOf(point.x, point.y, point.z).withIndex()) {
@@ -526,7 +529,7 @@ internal class SpreadRows(
                 }
                 boxes[PIECE + REACH] = maxOf(boxes[PIECE + REACH], boxes[k + REACH])
             }
-        }.also { known[at] = Laid(it) }
+        }.also { known[at] = Laid(offset, it) }
     }
 
     private companion object {

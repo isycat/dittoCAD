@@ -1,5 +1,6 @@
 package dittocad.kernel.construct
 
+import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
@@ -67,6 +68,10 @@ internal class CrossingCones(private val open: Set<FaceName>, private val fit: T
     private class Side(val face: Face, val tangent: Boolean)
 
     private inner class Trimming(private val faces: List<Face>, private val thickness: Double) {
+        private val main = (faces.firstOrNull()?.surface as? Cone)?.takeIf { cone ->
+            faces.all { face -> (face.surface as? Cone)?.let { sameBranch(cone, it) } == true }
+        }
+
         fun clear(wall: Body): Body? {
             val branches = faces.filter { it.forward && it.name !in open }.flatMap(::sides).groupBy { it.face }
             return branches.entries.fold(wall) { solid, (face, contacts) ->
@@ -89,7 +94,10 @@ internal class CrossingCones(private val open: Set<FaceName>, private val fit: T
             val a = radius + low * cone.slope
             val b = radius + high * cone.slope
             if (high - low <= fit.linear || minOf(a, b) <= fit.linear) return null
-            return frustum(cone, Vec2(a, low), Vec2(b, high), fit)
+            val start = Vec2(a, low)
+            val end = Vec2(b, high)
+            val passage = main?.takeIf { inset > 0.0 }?.let { TangentPassage(it, cone, thickness) }
+            return passage?.tool(face, start, end) ?: frustum(cone, start, end, fit)
         }
 
         // A cut can leave a piece of the revolved wall beyond every trim of its source.
@@ -138,6 +146,61 @@ internal class CrossingCones(private val open: Set<FaceName>, private val fit: T
         return abs(first.slope - other.slope * (axis dot second)) <= fit.angular && abs(radius - other.radius) <= fit.linear
     }
 
+    private inner class TangentPassage(private val main: Cone, private val side: Cone, private val thickness: Double) {
+        private val along = main.frame.z
+        private val axis = side.frame.z
+        private val origin = side.frame.origin
+        private val cross = along cross axis
+        private val distance = (main.frame.origin - origin) dot cross
+        private val into = if (distance > 0) cross else -cross
+
+        fun tool(face: Face, low: Vec2, high: Vec2): Body? {
+            if (abs(along dot axis) > fit.angular || abs(distance) <= fit.linear) return null
+            val planes = face.loops.singleOrNull()?.coedges?.mapNotNull { tangent(face, it) } ?: return null
+            if (planes.size != 2) return null
+            val (a, b) = planes.sortedBy { it dot along }
+            if ((a dot along) >= -fit.angular || (b dot along) <= fit.angular) return null
+            val bottom = end(low, a, b)
+            val top = end(high, a, b)
+            if (!clear(bottom + top)) return null
+            val panels = listOf(a, into, b, -into).mapIndexed { i, normal ->
+                val j = (i + 1) % bottom.size
+                listOf(bottom[i], bottom[j], top[j], top[i]) to normal
+            }
+            return buildPolyhedronBody(panels + listOf(bottom to -axis, top to axis), fit)
+                ?.takeIf { BodyCheck.findings(it, fit).isEmpty() }
+        }
+
+        private fun tangent(face: Face, use: Coedge): Vec3? {
+            val edge = use.edge
+            val line = edge.curve as? Line ?: return null
+            val plane = incident(edge).singleOrNull { it !== face && it.name !in open && it.surface is Plane } ?: return null
+            val normal = plane.normalAt(edge.midpoint)
+            val radial = face.normalAt(edge.midpoint)
+            val aligned = (normal dot radial) > 0.0 && (normal cross radial).length <= fit.angular
+            val away = normal cross (if (use.forward) -line.direction else line.direction)
+            return normal.takeIf { aligned && (away dot into) > fit.angular * away.length && (normal dot into) <= fit.angular }
+        }
+
+        private fun end(section: Vec2, a: Vec3, b: Vec3): List<Vec3> {
+            val centre = origin + axis * section.y
+            val offset = section.x / hypot(1.0, side.slope)
+            fun on(n: Vec3, x: Double): Vec3 {
+                val height = (offset - x * (n dot into)) / (n dot along)
+                return centre + into * x + along * height
+            }
+            return listOf(on(a, 0.0), on(a, abs(distance)), on(b, abs(distance)), on(b, 0.0))
+        }
+
+        // The end by the branch axis stays outside the wall and the opposite end stays inside its bore.
+        private fun clear(points: List<Vec3>): Boolean {
+            val offsets = points.map { it - main.frame.origin }
+            val radii = offsets.map { main.radius + main.slope * (it dot along) }
+            val margin = thickness * hypot(1.0, main.slope) + fit.linear
+            return radii.max() + margin < abs(distance) && radii.min() - margin > offsets.maxOf { abs(it dot axis) }
+        }
+    }
+
     private class Passage(private val main: Cone, private val side: Cone, private val thickness: Double, private val fit: Tolerance) {
         private val axis = side.frame.z
         private val offset = side.frame.origin - main.frame.origin
@@ -170,7 +233,7 @@ internal class CrossingCones(private val open: Set<FaceName>, private val fit: T
     }
 }
 
-private fun frustum(side: Cone, low: Vec2, high: Vec2, fit: Tolerance): Body? {
+internal fun frustum(side: Cone, low: Vec2, high: Vec2, fit: Tolerance): Body? {
     val section = Profile.polygon(listOf(Vec2(0.0, low.y), low, high, Vec2(0.0, high.y)))
     val frame = Frame(side.frame.origin, side.frame.x, side.frame.z)
     val turn = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))

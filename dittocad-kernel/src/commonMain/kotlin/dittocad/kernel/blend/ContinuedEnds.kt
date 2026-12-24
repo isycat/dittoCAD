@@ -71,7 +71,7 @@ internal fun BSplineSurface.continued(us: List<Double>, vs: List<Double>, radius
  * This surface run on by [radius] past its borders nearest [us] and [vs], by its end spans' own polynomials; null where it
  * has none to go past. A direction it closes on itself in has none.
  */
-private fun BSplineSurface.ranOn(us: List<Double>, vs: List<Double>, radius: Double): BSplineSurface? {
+internal fun BSplineSurface.ranOn(us: List<Double>, vs: List<Double>, radius: Double): BSplineSurface? {
     val columns = net.first().indices.map { j -> BSplineCurve(degreeU, knotsU, net.map { it[j] }, weights?.map { it[j] }) }
     val along = if (periodU == null) columns.past(us, radius) else columns
     val rows = along.first().points.indices.map { i ->

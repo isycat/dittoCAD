@@ -40,6 +40,13 @@ class PipeRingBoundTest {
         assertEquals(Double.POSITIVE_INFINITY, pipe.curvatureBound(folded, REACH), "unbounded where the tube folds")
     }
 
+    /** On the far side of the path from the middle it bends round, the tube is drawn apart and not together. */
+    @Test
+    fun awayFromWhereItsPathBendsToThePipeBendsAsItsBallDoes() {
+        val outside = pipe.curvatureBound(start + Vec3(RADIUS, 0.0, 0.0), REACH)
+        assertEquals(1.0 / RADIUS, outside, REACH, "round its ball, and less along its path")
+    }
+
     @Test
     fun eachPieceOfThePathIsReadOnce() {
         val p = start + (Vec3(1.0, 0.0, 1.0) / sqrt(2.0)) * RADIUS

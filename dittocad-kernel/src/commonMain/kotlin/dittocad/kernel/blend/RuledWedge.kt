@@ -24,8 +24,8 @@ internal class RuledWedge(private val ctx: CarriedChamferContext) {
     private val half = 0.5
     private val linearKnots = listOf(0.0, 0.0, 1.0, 1.0)
 
-    /** The closed ring between the rails [railsA] from [from] to [mid] and [railsB] on to [to]; null where it is no whole solid. */
-    fun ring(from: Double, mid: Double, to: Double, railsA: List<BSplineCurve>, railsB: List<BSplineCurve>): Body? {
+    /** The closed ring between the rails [railsA] from [from] to [mid] and [railsB] on to [to], not yet asked whether it [isWhole]. */
+    fun ring(from: Double, mid: Double, to: Double, railsA: List<BSplineCurve>, railsB: List<BSplineCurve>): Body {
         val v0 = railsA.map { Vertex(it.point(from)) }
         val v1 = railsA.map { Vertex(it.point(mid)) }
         val seam0 = triangleEdges(v0)
@@ -34,7 +34,7 @@ internal class RuledWedge(private val ctx: CarriedChamferContext) {
         val edgesB = (0..2).map { i -> Edge(railsB[i], mid, to, v1[i], v0[i]) }
         val midA = (from + mid) * half
         val midB = (mid + to) * half
-        val ring = Body(
+        return Body(
             listOf(
                 ruledPrismSide(railsA[0], railsA[1], listOf(edgesA[0], edgesA[1], seam0[0], seam1[0]), midA, "faceA"),
                 ruledPrismSide(railsA[1], railsA[2], listOf(edgesA[1], edgesA[2], seam0[1], seam1[1]), midA, "side1A"),
@@ -44,7 +44,6 @@ internal class RuledWedge(private val ctx: CarriedChamferContext) {
                 ruledPrismSide(railsB[2], railsB[0], listOf(edgesB[2], edgesB[0], seam1[2], seam0[2]), midB, "side2B"),
             ),
         )
-        return ring.takeIf { BodyCheck.findings(it, fit).isEmpty() }
     }
 
     private fun ruledPrismSide(ca: BSplineCurve, cb: BSplineCurve, edges: List<Edge>, midU: Double, tag: String): Face {
@@ -89,7 +88,13 @@ internal class RuledWedge(private val ctx: CarriedChamferContext) {
     }
 
     /** The wedge between [rails] from [low] to [high], flat at both ends; null where it is no whole solid. */
-    fun between(low: Double, high: Double, rails: List<BSplineCurve>): Body? {
+    fun between(low: Double, high: Double, rails: List<BSplineCurve>): Body? = shape(low, high, rails)?.takeIf(::isWhole)
+
+    /** Whether [wedge] is a whole solid: its rails' sides may pass through each other, or fold over. */
+    fun isWhole(wedge: Body): Boolean = BodyCheck.findings(wedge, fit).isEmpty()
+
+    /** The wedge [between] rails, not yet asked whether it [isWhole], which takes longer than to see one of its ends would stand. */
+    fun shape(low: Double, high: Double, rails: List<BSplineCurve>): Body? {
         if (!ctx.convex && foldsOver(rails)) return null
         val (r0, r1, r2) = rails
         val lowVerts = listOf(Vertex(r0.point(low)), Vertex(r1.point(low)), Vertex(r2.point(low)))
@@ -106,7 +111,7 @@ internal class RuledWedge(private val ctx: CarriedChamferContext) {
         val nHigh = ((highVerts[1].position - highVerts[0].position) cross (highVerts[2].position - highVerts[0].position)).normalized()
         val lowCap = capFace(lowVerts[0].position, -nLow, Loop(lowEdges.map { Coedge(it, true) }).reversed(), "low")
         val highCap = capFace(highVerts[0].position, nHigh, Loop(highEdges.map { Coedge(it, true) }), "high")
-        val wedge = Body(
+        return Body(
             listOf(
                 lowCap,
                 highCap,
@@ -115,7 +120,6 @@ internal class RuledWedge(private val ctx: CarriedChamferContext) {
                 ruledPrismSide(r2, r0, listOf(sideEdges[2], sideEdges[0], lowEdges[2], highEdges[2]), midU, "side2"),
             ),
         )
-        return wedge.takeIf { BodyCheck.findings(it, fit).isEmpty() }
     }
 
     private fun triangleEdges(verts: List<Vertex>): List<Edge> = listOf(

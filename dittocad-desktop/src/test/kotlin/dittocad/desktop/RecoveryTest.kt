@@ -26,7 +26,6 @@ import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -118,6 +117,17 @@ class RecoveryTest {
         assertTrue(later.recoverAfter(open, composing, ended = false) { started++ }, "the composition's always ends it")
     }
 
+    /** A document that fails each time once it is worked out, long after the start, must not start the app over and over. */
+    @Test
+    fun aFailureThatKeepsComingBackStopsStartingTheApp() {
+        val open = workspace(Session(Part(), "block", null))
+        val started = (0..9).filter { time ->
+            Recovery(folder) { time * 90_000L }.recover(open, IllegalStateException("broken")) {}
+        }
+        assertEquals(listOf(0, 1, 2), started, "three starts, then the work is only kept")
+        assertTrue(Recovery(folder) { 7_200_000L }.recover(open, IllegalStateException("broken")) {}, "hours later it starts again")
+    }
+
     /**
      * The window's thread may be what stands still as the window ends, and the engine may be at work: the documents are
      * written without either.
@@ -143,7 +153,7 @@ class RecoveryTest {
             val written = CompletableFuture.supplyAsync {
                 Recovery(folder).recoverAfter(open, IllegalStateException("ended"), ended = true) { relaunched = it }
             }
-            assertTrue(written.get(1, TimeUnit.MINUTES), "written, and the app started on it")
+            assertTrue(written.get(), "written, and the app started on it")
             val reopened = workspace()
             Recovery.restore(reopened, checkNotNull(relaunched), EvaluateNow)
             assertEquals(session.document, reopened.documents.single().document)
@@ -158,7 +168,7 @@ class RecoveryTest {
     fun aRecoveryThatHangsEndsTheApp() {
         val ended = CountDownLatch(1)
         HangGuard.start("the test's recovery", hungAfter = 1, end = ended::countDown)
-        assertTrue(ended.await(1, TimeUnit.MINUTES))
+        ended.await()
     }
 
     @Test

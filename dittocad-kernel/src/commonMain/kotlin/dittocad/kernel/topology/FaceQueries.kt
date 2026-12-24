@@ -37,6 +37,7 @@ import dittocad.kernel.geometry.TorusSection
 import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.TubeSeam
 import dittocad.kernel.geometry.chords
+import dittocad.kernel.geometry.closings
 import dittocad.kernel.geometry.curvatureBound
 import dittocad.kernel.geometry.ends
 import dittocad.kernel.geometry.endsDrawn
@@ -295,12 +296,22 @@ internal fun Face.holds(p: Vec3, tolerance: Tolerance): Boolean {
         else -> null
     }?.let { return it }
     val scan = surface.scan(surface.scanLevel(uv))
-    val cut = if (surface is Torus) tubeCut?.across else null
+    val spindle = (surface as? Torus)?.takeIf { it.minor > it.major }
+    val cut = when {
+        spindle != null -> -PI
+        surface is Torus -> tubeCut?.across
+        else -> null
+    }
     val height = if (cut == null) scan.height(p) else wrapped(scan.height(p), cut, TWO_PI)
     // A cone's scan is one of its lines, which ends at its apex: the edges are counted the way it runs on without end.
     val apex = (surface as? Cone)?.ends()?.singleOrNull()
     // A sphere's scan is a meridian, which ends at both poles: the edges are counted towards the one the face does not hold.
-    val up = if (surface is Sphere) heldPole()?.highest != true else apex == null || scan.runsUpFrom(apex, height, tolerance)
+    val up = when {
+        surface is Sphere -> heldPole()?.highest != true
+        // A spindle's scan ends where the tube meets the axis, either way: the edges are counted away from a corner there.
+        spindle != null -> pointedAt(spindle.closings()).none { wrapped(it.level, -PI, TWO_PI) > 0.0 }
+        else -> apex == null || scan.runsUpFrom(apex, height, tolerance)
+    }
     val beyond = edgeTree.where { !scan.clears(it, tolerance.linear) }.sumOf { at ->
         EdgesWeighed.count++
         edges[at].crossings(scan).count {
@@ -345,6 +356,11 @@ private fun Face.heldPole(): Closing? {
     return surface.ends().singleOrNull { turns != 0 && it.highest == (turns > 0) }
 }
 
+/** Those of [closings] the face has a corner at. */
+private fun Face.pointedAt(closings: List<Closing>): List<Closing> = closings.filter { closing ->
+    edges.any { edge -> listOf(edge.startVertex, edge.endVertex).any { it.position.distanceTo(closing.point) <= Tolerance.DEFAULT.linear } }
+}
+
 /** The points [Face.interiorPoints] gives, found anew. */
 internal fun interiorOf(face: Face): List<Vec3> = with(face) {
     if (tiled) return tiles.flatMap { it.interiorPoints() }
@@ -357,7 +373,7 @@ internal fun interiorOf(face: Face): List<Vec3> = with(face) {
         val crossings = edges.filterNot { scan.clears(it.box, Tolerance.DEFAULT.linear) }.flatMap { it.crossings(scan) }
         // A scan that crosses the boundary an odd number of times runs out of the face at a point the surface closes
         // to, as a cone's apex the face holds.
-        val closed = (heldPole()?.let(::listOf) ?: surface.ends()).map {
+        val closed = (heldPole()?.let(::listOf) ?: surface.ends().ifEmpty { pointedAt(surface.closings()) }).map {
             scan.height(it.point)
         }.takeIf { crossings.size % 2 == 1 }.orEmpty()
         chordPoints(crossings + closed.take(1), scan::pointAt)

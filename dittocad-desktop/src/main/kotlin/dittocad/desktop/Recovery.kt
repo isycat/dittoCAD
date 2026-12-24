@@ -28,7 +28,8 @@ import kotlin.io.path.writeText
  * its tab, its whole history to undo and redo, what was hidden, the element open and what was picked, and the app is
  * started again on them ([relaunch]), its window where it was. Reopened ([restore]), each document is as it was, still
  * to save where it was saved, and undo and redo walk the same steps as before. Failing again within
- * [AGAIN_WITHIN_MILLIS], the documents are written but the app is not started again: it would only fail again.
+ * [AGAIN_WITHIN_MILLIS], or after [RESTARTS_MOST] such starts within [RESTARTS_WITHIN_MILLIS], as where a document fails each
+ * time once it is worked out, the documents are written but the app is not started again: it would only fail again.
  */
 internal class Recovery(private val folder: Path, private val now: () -> Long = System::currentTimeMillis) {
     /**
@@ -45,9 +46,11 @@ internal class Recovery(private val folder: Path, private val now: () -> Long = 
     fun recover(workspace: Workspace, fault: Throwable, relaunch: (Path) -> Unit): Boolean {
         Files.createDirectories(folder)
         val manifest = write(workspace, fault)
-        val last = folder.resolve(LAST).takeIf(Files::exists)?.readText()?.toLongOrNull()
-        if (last != null && now() - last < AGAIN_WITHIN_MILLIS) return false
-        folder.resolve(LAST).writeText(now().toString())
+        val at = now()
+        val restarts = folder.resolve(RESTARTS).takeIf(Files::exists)?.readText().orEmpty().lines()
+            .mapNotNull(String::toLongOrNull).filter { at - it < RESTARTS_WITHIN_MILLIS }
+        if (restarts.size >= RESTARTS_MOST || restarts.any { at - it < AGAIN_WITHIN_MILLIS }) return false
+        folder.resolve(RESTARTS).writeText((restarts + at).joinToString("\n"))
         relaunch(manifest)
         return true
     }
@@ -144,7 +147,7 @@ internal class Recovery(private val folder: Path, private val now: () -> Long = 
         }
 
         private const val MANIFEST = "recovery.properties"
-        private const val LAST = "relaunched-at"
+        private const val RESTARTS = "relaunched-at"
         private const val RUN = "run"
         private const val COUNT = "count"
         private const val FRONT = "front"
@@ -161,6 +164,8 @@ internal class Recovery(private val folder: Path, private val now: () -> Long = 
         private const val PITCH = 5
         private const val FIELD_OF_VIEW = 6
         private const val AGAIN_WITHIN_MILLIS = 60_000L
+        private const val RESTARTS_MOST = 3
+        private const val RESTARTS_WITHIN_MILLIS = 1_800_000L
     }
 }
 

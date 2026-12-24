@@ -138,15 +138,19 @@ class ProjectRecovery(private val documents: HostDocuments, private val recovery
             .onFailure { documents.log.warning("Could not delete kept work: ${it.message}") }
     }
 
+    /** One piece of work opens at a time, so that two runs' of one project find the tab the first of them opened. */
+    private val opening = Mutex()
+
     /** Opens [work] as its project with that work unsaved, one step to undo; in its tab where the project is open already. */
-    private suspend fun open(work: DocumentRecovery.Kept) {
+    private suspend fun open(work: DocumentRecovery.Kept) = opening.withLock {
         val open = documents.documents.filterIsInstance<HostedDocument>()
             .firstOrNull { document -> work.file != null && document.session.place?.let(FilePath::of) == work.file }
         val context = documents.moduleContext
         withContext(documents.platform.opening) {
             ended { if (open == null) type.recover(context, work.copy, work.file) to null else open to type.kept(context, work.copy) }
         }.onSuccess { (document, kept) ->
-            kept?.let { (document as HostedDocument).session.changeDocument(it) }
+            val session = (document as HostedDocument).session
+            if (kept != null && kept != session.document) session.changeDocument(kept)
             documents.show(document, type)
         }.onFailure { failure ->
             val aside = withContext(documents.platform.opening) { ended { recovery.setAside(work) } }.getOrDefault(work.copy)

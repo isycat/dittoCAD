@@ -54,6 +54,7 @@ internal class DraftShapes(
                 listOfNotNull(
                     runCatching { move.surfaceOf(face) }.getOrNull(),
                     runCatching { move.carriedOn(face, about)?.first }.getOrNull(),
+                    runCatching { move.carriedRound(face, body.bounds) }.getOrNull(),
                 )
             }
         }
@@ -94,8 +95,14 @@ internal class DraftShapes(
         }
     }
 
-    /** Whether the draft itself cuts [made] apart: each piece is solid, and ends only at surfaces the draft has to give, at no step. */
-    private fun cutApart(made: Body): Boolean = made.shells.all { MassProperties.of(Body(it)).volume > 0.0 } && made.faces.all(::given)
+    /**
+     * Whether the draft itself cuts [made] apart: each piece is solid, and ends only at surfaces the draft has to give, at
+     * no step. One it cut ends at a drafted face; another is loose otherwise, as the floor of a pocket in the face is.
+     */
+    private fun cutApart(made: Body): Boolean = made.shells.all { MassProperties.of(Body(it)).volume > 0.0 } && made.faces.all(::given) &&
+        made.shells.count { piece -> piece.none(::isDrafted) } < body.shells.size
+
+    private fun isDrafted(face: Face): Boolean = face.interiorPoints().any { p -> sloped.any { on(it, p) } }
 
     private fun smooth(face: Face, edge: Edge, users: List<Face>): Boolean = users.any { other ->
         val (a, b) = face.surface.gradient(edge.midpoint).normalized() to other.surface.gradient(edge.midpoint).normalized()

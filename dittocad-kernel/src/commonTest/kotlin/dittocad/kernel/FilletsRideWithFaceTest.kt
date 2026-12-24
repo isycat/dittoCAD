@@ -108,6 +108,22 @@ class FilletsRideWithFaceTest {
         assertEquals(body.faces.map { it.name }.toSet(), made.faces.map { it.name }.toSet())
     }
 
+    /** A leaning wall whose top edge a notch parts in two runs on along both: a step there would lean against it at a shallow edge. */
+    @Test
+    fun aWallMetAlongTwoEdgesRunsOn() {
+        val outline = listOf(Vec2(-1.0, LONG / 3), Vec2(2.0, LONG / 3), Vec2(2.0, LONG / 2), Vec2(-1.0, LONG / 2))
+        val past = Frame(Vec3.Y * (HIGH + 1.0), Vec3.X, Vec3.Z)
+        val notch = Solids.extrude(Profile.polygon(outline), past, 2.0, "notch").orThrow()
+        val body = Booleans.subtract(bar(0.0, inset = 0.1), notch).orThrow()
+        val top = body.top()
+        val beside = top.edges.flatMap(body::facesOn).map { it.name }
+        val wall = body.faces.single { face -> face.name != top.name && beside.count { it == face.name } == 2 }
+        val made = assertNotNull(moved(body, STEP))
+        assertTrue(BodyCheck.findings(made).isEmpty())
+        assertEquals(body.faces.map { it.name }.toSet(), made.faces.map { it.name }.toSet())
+        assertEquals(wall.surface, made.faces.single { it.name == wall.name }.surface)
+    }
+
     /** A shaft cut down to a floor, a fillet along its foot and one chamfer round the floor, the fillet and the wall. */
     @Test
     fun aChamferRidesWhereItBendsAlongTheFillet() {

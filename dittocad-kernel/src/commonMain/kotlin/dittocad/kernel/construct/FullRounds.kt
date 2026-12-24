@@ -1,7 +1,10 @@
 package dittocad.kernel.construct
 
 import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.orFail
+import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.topology.Body
@@ -32,9 +35,21 @@ object FullRounds {
             val round = Rounds.roundOf(on, face, tolerance)
                 ?: fail(FailureKind.INVALID_RESULT, "the full round $face is gone after another moved")
             val by = (radius - round.radius) * if (round.arc.convex) 1.0 else -1.0
-            if (abs(by) <= tolerance.over(on).linear) on else FaceMoves.moved(on, face, by, tolerance) { true }
+            if (abs(by) <= tolerance.over(on).linear) return@fold on
+            widened(on, face, radius, tolerance) { FaceMoves.moved(on, face, by, tolerance) { true } }
         }
         return moved.takeIf { made -> rounds.all { isFull(made, it.face, tolerance) } }
+    }
+
+    /**
+     * [body] with the full round [face] at [radius] by its faces [moved]; where they cannot be, or the walls do not follow
+     * it, and it grows, by the whole rib or slot laid anew ([WidenedRound]).
+     */
+    private fun widened(body: Body, face: FaceName, radius: Double, tolerance: Tolerance, moved: () -> Body): Body {
+        val made = outcomeOf(moved)
+        if (made.orNull()?.let { isFull(it, face, tolerance) } == true) return made.orFail()
+        val round = body.faceCalled(face)
+        return outcomeOf { round?.let { WidenedRound.of(body, it, tolerance) }?.made(radius) }.orNull() ?: made.orFail()
     }
 
     /**

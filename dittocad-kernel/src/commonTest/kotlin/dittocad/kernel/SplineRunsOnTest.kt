@@ -6,6 +6,7 @@ import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.SplineRunsOnWork
 import dittocad.kernel.geometry.asSpline
+import dittocad.kernel.geometry.coneLainOn
 import dittocad.kernel.geometry.wallLainOn
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
@@ -35,6 +36,14 @@ class SplineRunsOnTest {
     fun aSplineWrittenOverACylinderIsReadAsThatCylinder() {
         val cylinder = assertNotNull(wall(LOW, LOW, FIT).wallLainOn(FILE) as? Cylinder, "the wall is read as a cylinder")
         assertTrue(abs(cylinder.radius - LOW) < FILE, "its radius is the wall's, got ${cylinder.radius}")
+    }
+
+    @Test
+    fun theConeNearestASplineIsTheOneItWasWrittenOver() {
+        val cone = assertNotNull(wall(LOW, HIGH, FIT).coneLainOn(FILE), "the wall is read as a cone")
+        assertTrue(abs(abs(cone.slope) - (HIGH - LOW) / HEIGHT) < FILE, "its slope is the wall's, got ${cone.slope}")
+        assertTrue(abs(abs(cone.frame.z dot AXIS) - 1.0) < FIT, "its axis is the wall's, got ${cone.frame.z}")
+        assertNull(wall(LOW, HIGH, COARSE).coneLainOn(FILE * FILE), "a wall fitted coarsely lies on none that finely")
     }
 
     @Test

@@ -7,6 +7,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Vertex
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.acos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -89,6 +90,9 @@ internal class Bend private constructor(private val turning: Turning, parting: D
     fun carried(p: Vec3, by: Double): Vec3 = if (bends) Transform.rotation(axis, by * tightness, centre).point(p) else p + along * by
 
     fun direction(p: Vec3): Vec3 = if (bends) (axis cross (p - centre)) * tightness else along
+
+    /** How far on what stands [depth] out of the bend has come down to the line it started along. */
+    fun sunkBy(depth: Double): Double = acos(1.0 / (1.0 + depth * tightness)) / tightness
 
     /** The curvature [by] further on round the bend. */
     fun turned(by: Double): Vec3 = Transform.rotation(axis, by * tightness, Vec3.ZERO).point(turning.curvature)

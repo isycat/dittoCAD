@@ -3,6 +3,7 @@ package dittocad.exchange.step
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.MassProperties
+import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
@@ -109,6 +110,50 @@ class BlendExportTest {
         assertWrittenOnTheirSurfaces(blended, blended.faces.count { it.surface is SetbackPatch })
     }
 
+    /**
+     * A slab with a round side let into a boss, its foot filleted by 1.5 and the boss's bottom edge rounded by 0.3 after it: the
+     * small round fades out over the end of the fillet, so that its tube has three sides.
+     */
+    private val faded: Body = run {
+        val boss = Solids.extrude(Profile.circle(25.3, Vec2(0.0, 0.0)), Frame(Vec3.ZERO, Vec3.X, Vec3.Y), 33.0, "boss").orThrow()
+        val slab = Solids.box(Vec3(11.5, 32.25, 7.0), "slab", Frame.WORLD).orThrow()
+        val side = Solids.extrude(Profile.circle(3.5, Vec2(11.5, 3.5)), Frame(Vec3.Y * 32.25, Vec3.X, Vec3.Z), 32.25, "side").orThrow()
+        val whole = Booleans.union(boss, Booleans.union(slab, side).orThrow()).orThrow()
+        val cut = Solids.box(Vec3(60.0, 120.0, 80.0), "cut", Frame(Vec3(-60.0, -60.0, -20.0), Vec3.X, Vec3.Y)).orThrow()
+        val sharp = Booleans.subtract(whole, cut).orThrow()
+        val foot = sharp.edges.filter { edge ->
+            val beside = sharp.facesOn(edge).map { it.name.value }
+            beside.any { it.startsWith("boss.side") } && beside.any { it.startsWith("slab") || it.startsWith("side") }
+        }
+        val footed = Blends.fillet(sharp, foot, 1.5, "foot").orThrow()
+        val low = footed.edges.filter { edge ->
+            abs(edge.midpoint.z) < 1e-6 &&
+                footed.facesOn(edge).any { it.name.value.startsWith("foot") || it.name.value.startsWith("boss.side") }
+        }
+        Blends.fillet(footed, low, 0.3, "low").orThrow()
+    }
+
+    /** A tube's face of three sides is written with no pinched spot: along every edge its B-spline runs two ways that part widely. */
+    @Test
+    fun aThreeSidedFilletIsWrittenWithoutAPinchedSpot() {
+        val three = faded.faces.filter { it.surface is Pipe && it.edges.size == 3 }
+        assertTrue(three.isNotEmpty(), "the small round has three sides where it fades out")
+        assertWrittenOnTheirSurfaces(faded, faded.faces.count { it.surface is Pipe })
+        val file = StepFile.parse(StepExport.write("blended", listOf(StepSolid("blended", faded)), "2026-11-10T00:00:00"))
+        for (face in three) {
+            val entry = file.ofType("ADVANCED_FACE").single { it.attributes()[0].text() == face.name.value }
+            val spline = StepSplines.surface(file[entry.attributes()[2]], file, 1.0)
+            val least = face.edges.minOf { edge ->
+                // At the corner it closes to, the B-spline has one way across alone, as a ball has at its pole.
+                (1 until ALONG).minOf { k ->
+                    val (du, dv) = spline.derivatives(spline.parameters(edge.curve.point(edge.start + (edge.end - edge.start) * k / ALONG)))
+                    (du cross dv).length / (du.length * dv.length)
+                }
+            }
+            assertTrue(least >= SPREAD, "${face.name}'s B-spline is pinched: its two ways across part by a sine of $least alone")
+        }
+    }
+
     /** A block whose top's rim runs line, arc, line: a blend on the arc alone runs out to nothing along the lines. */
     private val rounded: Body = Solids.box(Vec3(40.0, 30.0, 20.0), "box", Frame.WORLD).orThrow().let { box ->
         Blends.fillet(box, Blends.edgesBetween(box, FaceName("box.side0"), FaceName("box.side1")), 8.0, "u").orThrow()
@@ -176,5 +221,11 @@ class BlendExportTest {
 
         /** The share of its volume a solid read back may differ by: the B-splines' fit is within [tolerance]. */
         const val VOLUME = 1e-4
+
+        /** Places looked at along an edge, its middle among them. */
+        const val ALONG = 100
+
+        /** The least sine the two ways across a tube's B-spline part by. */
+        const val SPREAD = 0.5
     }
 }

@@ -595,10 +595,21 @@ internal class FaceSlabs(private val thickness: Double, private val tolerance: T
         val turned = CircularCorners(thickness, tolerance, body).joins(local, open) { edge ->
             hollow.edgesMeeting(edge.bounds, thickness + tolerance.linear)
         } ?: return null
+        val steps = CylindricalSteps(thickness, tolerance, body).joins(local, open) { edge ->
+            hollow.edgesMeeting(edge.bounds, thickness + tolerance.linear)
+        } ?: return null
         val tapered = TaperedFlats(thickness, tolerance, body::facesOn).joins(local, open) { edge ->
             hollow.edgesMeeting(edge.bounds, tolerance.linear).any { it.distanceTo(edge.midpoint) <= tolerance.linear }
         } ?: return null
-        return curved + flat + turned + tapered
+
+        fun exposed(vertex: Vertex): Boolean {
+            val at = vertex.position
+            return hollow.edgesMeeting(Aabb(at, at), tolerance.linear).any { it.distanceTo(at) <= tolerance.linear }
+        }
+
+        val ends = RoundedEnds(thickness, tolerance, body).joins(local, open, ::exposed) ?: return null
+        val pairs = RoundIntersections(thickness, tolerance, body).joins(local, open, ::exposed) ?: return null
+        return curved + flat + turned + tapered + ends + pairs + steps
     }
 
     // A finite seam contributes a circular arc of radius thickness between the two normal offsets.

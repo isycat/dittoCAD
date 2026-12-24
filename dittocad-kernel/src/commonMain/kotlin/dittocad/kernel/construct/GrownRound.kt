@@ -39,7 +39,9 @@ fun Rounds.grownInPlace(body: Body, faces: Set<FaceName>, radius: Double, tolera
 /**
  * A straight fillet in an inside corner made larger where it lies: its face drawn to the new radius, and every face it
  * ends on run on out to it. On each wall the new end follows the wall's own edges from the old one, past however many
- * narrow faces stand there, to where the new fillet touches the wall: what the walls lose the end faces gain.
+ * narrow faces stand there, to where the new fillet touches the wall. A face there that goes on from the end's last one,
+ * the two with an edge from the wall between them, runs on out to the new fillet with it; past any other the last one
+ * gains what the wall loses.
  */
 internal class GrownRound private constructor(
     private val body: Body,
@@ -57,6 +59,22 @@ internal class GrownRound private constructor(
     /** The edges each face gains, or loses where it has them already. */
     private val changed = LinkedHashMap<Face, MutableList<Edge>>()
 
+    /** The surfaces of the end faces that are run on past their borders. */
+    private val onward = LinkedHashMap<Face, Surface>()
+
+    /** A stretch [edge] of the new end's way along a wall, from [at], with the end face [cap] that runs on there. */
+    private class Stretch(val edge: Edge, val at: Vertex, val cap: Face) {
+        val to = if (edge.startVertex === at) edge.endVertex else edge.startVertex
+    }
+
+    /** The end faces that follow the last one along a wall, each from the corner it shares with the one before, up to [to]. */
+    private class Passed(val turns: List<Pair<Face, Vertex>>, val to: Vertex)
+
+    /** The surface of this end face, a B-spline run on past its borders as far as the new fillet can reach. */
+    private fun Face.onward(): Surface = onward.getOrPut(this) {
+        (surface as? BSplineSurface)?.runOnPastBorders(body.runOnReach(now.radius - was.radius), tolerance) ?: surface
+    }
+
     private fun change(face: Face, edge: Edge) {
         changed.getOrPut(face) { mutableListOf() } += edge
     }
@@ -67,30 +85,31 @@ internal class GrownRound private constructor(
     }
 
     /**
-     * The corner on [wall] of the new fillet's end on [cap], the way there from the old one's corner [from] given to the
-     * cap and taken from the wall: along the wall's own edges where they keep to the cap's surface, else across the wall
-     * where that surface cuts it. Null where it does neither.
+     * The corner on [wall] of the new fillet's end on [cap], with the end faces passed on the way there from the old one's
+     * corner [from]: along the wall's own edges where the end faces keep to them, else across the wall where [cap] cuts
+     * it. The way is given to the end faces and taken from the wall. Null where it goes neither way.
      */
-    private fun cornerOn(wall: Face, rail: Edge, from: Vertex, cap: Face): Vertex? {
-        val (way, to) = alongEdges(wall, rail, from, cap) ?: across(wall, from, cap) ?: return null
-        way.forEach { edge ->
-            change(wall, edge)
-            change(cap, edge)
+    private fun cornerOn(wall: Face, rail: Edge, from: Vertex, cap: Face): Passed? {
+        val way = alongEdges(wall, rail, from, cap) ?: across(wall, from, cap) ?: return null
+        way.forEach { stretch ->
+            change(wall, stretch.edge)
+            change(stretch.cap, stretch.edge)
         }
-        return to
+        val turns = (listOf(cap) + way.map { it.cap }).zip(way).filter { (before, stretch) -> before !== stretch.cap }
+        return Passed(turns.map { (_, stretch) -> stretch.cap to stretch.at }, way.last().to)
     }
 
-    private fun across(wall: Face, from: Vertex, cap: Face): Pair<List<Edge>, Vertex>? {
+    private fun across(wall: Face, from: Vertex, cap: Face): List<Stretch>? {
         val axis = now.frame.z
         val touching = footOn(wall, now)
-        val to = Vertex(on(cap.surface, Line(touching + axis * ((from.position - touching) dot axis), axis)) ?: return null)
-        val side = joined(wall.surface, cap.surface, from, to) ?: return null
+        val to = Vertex(on(cap.onward(), Line(touching + axis * ((from.position - touching) dot axis), axis)) ?: return null)
+        val side = joined(wall.surface, cap.onward(), from, to) ?: return null
         val within = listOf(side.midpoint, to.position).all { wall.locate(it, tolerance) == Containment.INSIDE }
-        return (listOf(side) to to).takeIf { within }
+        return listOf(Stretch(side, from, cap)).takeIf { within }
     }
 
-    /** The edges of [wall] from [from], away from its rail [rail], to where the new fillet touches it; null where they leave [cap] first. */
-    private fun alongEdges(wall: Face, rail: Edge, from: Vertex, cap: Face): Pair<List<Edge>, Vertex>? {
+    /** The edges of [wall] from [from], away from its rail [rail], to where the new fillet touches it; null where the end leaves them. */
+    private fun alongEdges(wall: Face, rail: Edge, from: Vertex, cap: Face): List<Stretch>? {
         val edges = wall.loops.single { loop -> loop.coedges.any { it.edge === rail } }.coedges.map { it.edge }
         val turned = edges.indexOf(rail).let { edges.drop(it + 1) + edges.take(it) }
         val way = if (turned.first().let { it.startVertex === from || it.endVertex === from }) turned else turned.asReversed()
@@ -100,14 +119,20 @@ internal class GrownRound private constructor(
         val whole = way.takeWhile { edge -> maxOf(beyond(edge.startVertex.position), beyond(edge.endVertex.position)) < 0.0 }
         val last = way.getOrNull(whole.size)?.takeIf { it !in parted } ?: return null
         val pieces = partedAt(last, beyond)
-        val passing = whole + pieces.minBy { beyond(it.midpoint) }
-        val held = passing.all { edge ->
-            val along = listOf(edge.startVertex.position, edge.midpoint, edge.endVertex.position)
-            along.all { abs(cap.surface.signedDistance(it)) <= met.linear }
+        val passing = whole.map { it to it } + (last to pieces.minBy { beyond(it.midpoint) })
+        val stretches = passing.fold(emptyList<Stretch>()) { done, (edge, passed) ->
+            val at = done.lastOrNull()?.to ?: from
+            val before = done.lastOrNull()?.cap ?: cap
+            val beside = body.facesOn(edge).singleOrNull { it !== wall }?.takeIf { edgeOf(before, it, at) != null }
+            done + Stretch(passed, at, beside ?: before)
+        }
+        val held = stretches.all { stretch ->
+            val along = stretch.edge.let { listOf(it.startVertex.position, it.midpoint, it.endVertex.position) }
+            along.all { abs(stretch.cap.onward().signedDistance(it)) <= met.linear }
         }
         if (!held) return null
         parted[last] = pieces
-        return passing to pieces.first().endVertex
+        return stretches
     }
 
     /** [edge] in two pieces, parted where [beyond] is nothing. */
@@ -123,19 +148,23 @@ internal class GrownRound private constructor(
         return listOf(Edge(edge.curve, edge.start, near, edge.startVertex, at), Edge(edge.curve, near, edge.end, at, edge.endVertex))
     }
 
+    /** The one edge between [a] and [b] that ends at [at]; null where there is none. */
+    private fun edgeOf(a: Face, b: Face, at: Vertex): Edge? =
+        body.edgesEnding(at).singleOrNull { edge -> body.facesOn(edge).let { a in it && b in it } }
+
     /**
      * The edge the end faces [a] and [b] meet in, run on from the old fillet's corner [at] to the new one: straight the
      * way it comes to the corner where both run on so, as two that meet smoothly there do, else where they cross.
      */
     private fun between(a: Face, b: Face, at: Vertex): Pair<Edge, Vertex>? {
-        val edge = body.edgesEnding(at).singleOrNull { edge -> body.facesOn(edge).let { a in it && b in it } } ?: return null
+        val edge = edgeOf(a, b, at) ?: return null
         val way = if (edge.startVertex === at) -edge.curve.derivative(edge.start) else edge.curve.derivative(edge.end)
         val straight = on(now, Line(at.position, way.normalized()))?.takeIf { end ->
-            listOf(end, (at.position + end) / 2.0).all { p -> listOf(a, b).all { abs(it.surface.signedDistance(p)) <= tolerance.linear } }
+            listOf(end, (at.position + end) / 2.0).all { p -> listOf(a, b).all { abs(it.onward().signedDistance(p)) <= tolerance.linear } }
         }
         if (straight != null) return Vertex(straight).let { segment(at, it) to it }
-        val end = Vertex(meetingOf(listOf(a.surface, b.surface, now), at.position, tolerance) ?: return null)
-        return joined(a.surface, b.surface, at, end)?.let { it to end }
+        val end = Vertex(meetingOf(listOf(a.onward(), b.onward(), now), at.position, tolerance) ?: return null)
+        return joined(a.onward(), b.onward(), at, end)?.let { it to end }
     }
 
     /** Where [line] meets [surface] near its origin; null where it comes to none. */
@@ -149,18 +178,18 @@ internal class GrownRound private constructor(
         val caps = rims.map { rim -> body.facesOn(rim.edge).singleOrNull { it !== old } ?: return null }
         val first = cornerOn(walls[0], rails[0], rims.first().startVertex, caps.first()) ?: return null
         val last = cornerOn(walls[1], rails[1], rims.last().endVertex, caps.last()) ?: return null
-        val inner = (1 until rims.size).map { i ->
-            val (side, corner) = between(caps[i - 1], caps[i], rims[i].startVertex) ?: return null
-            change(caps[i - 1], side)
-            change(caps[i], side)
+        rims.zip(caps).forEach { (rim, cap) -> change(cap, rim.edge) }
+        val all = first.turns.asReversed().map { it.first } + caps + last.turns.map { it.first }
+        val starts = first.turns.asReversed().map { it.second } + rims.drop(1).map { it.startVertex } + last.turns.map { it.second }
+        val inner = all.zipWithNext().zip(starts) { (a, b), at ->
+            val (side, corner) = between(a, b, at) ?: return null
+            change(a, side)
+            change(b, side)
             corner
         }
-        val corners = listOf(first) + inner + last
-        val fresh = caps.mapIndexed { i, cap ->
-            val edge = joined(cap.surface, now, corners[i], corners[i + 1]) ?: return null
-            change(cap, rims[i].edge)
-            change(cap, edge)
-            edge
+        val corners = listOf(first.to) + inner + last.to
+        val fresh = all.zip(corners.zipWithNext()) { cap, (from, to) ->
+            joined(cap.onward(), now, from, to)?.also { change(cap, it) } ?: return null
         }
         return fresh to corners
     }
@@ -207,7 +236,7 @@ internal class GrownRound private constructor(
         }
         val (cut, whole) = loops.partition { loop -> loop.any { it.edge in gains } }
         val outline = if (cut.isEmpty()) emptyList() else listOf(outlineOf(cut.flatten(), gains) ?: return null)
-        return Face(face.surface, face.forward, (whole + outline).map(::Loop), face.name, face.origins)
+        return Face(onward[face] ?: face.surface, face.forward, (whole + outline).map(::Loop), face.name, face.origins)
     }
 
     /** The outline of [had] with those of [gains] it has not, and without those it has, the way round it ran. */
@@ -240,8 +269,7 @@ internal class GrownRound private constructor(
             val walls = round.sides.toList().map { side -> body.faceCalled(side.singleOrNull() ?: return null) ?: return null }
             if (round.arc.convex || radius <= round.radius || !walls.all { it.runsAlong(was.frame.z, tolerance) }) return null
             val now = rolled(was, walls, radius, tolerance) ?: return null
-            val ready = body.endsRunOn(old, walls, body.runOnReach(radius - round.radius), tolerance)
-            return GrownRound(ready, old, walls, now, tolerance).made()
+            return GrownRound(body, old, walls, now, tolerance).made()
         }
 
         /** Whether this face is straight along [axis]: a plane or a cylinder that runs that way. */
@@ -269,18 +297,5 @@ internal class GrownRound private constructor(
             val square = Plane(Frame.fromZ(centre, was.frame.z))
             return meetingOf(offset + square, centre, tolerance)?.let { Cylinder(Frame(it, was.frame.x, was.frame.y), radius) }
         }
-
-        /** This body with the B-spline faces [old] ends on, those beside it but its [walls], run on past their borders by [reach]. */
-        private fun Body.endsRunOn(old: Face, walls: List<Face>, reach: Double, tolerance: Tolerance): Body {
-            val ends = old.edges.flatMapTo(LinkedHashSet()) { facesOn(it) } - old - walls.toSet()
-            return Body(
-                faces.map { face ->
-                    val surface = face.surface as? BSplineSurface
-                    if (surface == null || face !in ends) face else face.on(surface.runOnPastBorders(reach, tolerance))
-                },
-            )
-        }
-
-        private fun Face.on(surface: Surface): Face = Face(surface, forward, loops, name, origins)
     }
 }

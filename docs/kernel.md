@@ -388,6 +388,14 @@ At the cap the balls pivot on the top edge's end: the tube's u there runs as the
 a point's nearest place on a traced curve is closed in on by the offset along the curve, which still falls there where
 the distance barely changes, and a curve on a tube is summed by a variable that leaves each end as its square.
 
+Where the top edge runs into the edge itself and touches it there, as the end of a slot that comes to touch a wall, the
+face between them narrows to nothing, and so does the fillet: both its contacts end on that point, where the ball stands
+square off the floor (`tipOf`, `OverRoll.lastBall`). A run of edges that ends at such a tip is filleted as any other as far as
+that face is as wide as the contact, up to a flat end, and the ball over the top edge takes that end's place (`TipEnd`).
+This is asked only where the fillet made the ordinary way keeps a side of its cutter: where the next face, run on, ends it, it
+stays as it was. At its other end the run is carried on past the last edge as the fillet of one edge is, and over a round the face
+beside it runs on into within the ball's radius (`RunEnds`).
+
 A blend picked on part of a tangent chain, its edge running on smoothly at a vertex into an edge not blended along a
 flat face, runs out along that edge, its size easing to nothing (`FadedEnd`): a fillet or a chamfer, on a straight
 edge, an arc or any curved edge. Where a sloping flat face makes a curved chamfer's cut come to the edge between the

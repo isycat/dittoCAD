@@ -1,5 +1,7 @@
 package dittocad.kernel.blend
 
+import dittocad.kernel.diagnostics.Failure
+import dittocad.kernel.diagnostics.FailureException
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.outcomeOf
@@ -11,6 +13,7 @@ import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.TWO_PI
@@ -112,11 +115,18 @@ internal class OverRoll(
     /** The floor's offset by the radius, on the side the ball is. */
     val offset: Surface = floor.surface.offset(size * (if (floor.forward) 1.0 else -1.0))
 
+    /** The end of the rim and of the edge where the blend narrows to nothing; null where it does at none. */
+    val tip: Vertex? = over.tip
+
+    /** The rim's parameter there. */
+    private val last: Double? = tip?.let { if (it === rim.startVertex) rim.start else rim.end }
+
     /** The ball's centre path: as far as its radius from the floor and from the rim, the branch through [nearCentre]. */
     val path: Curve = run {
         val straight = (rim.curve as? Line)?.takeIf { edge.curve is Line && floor.surface is Plane }
         // Along a spline rim no path is closed form: where it runs only part of the way it is fitted there at once.
-        val part = if (known.isNotEmpty() && rim.curve is BSplineCurve) fittedPath() else null
+        // Nor does a ball that narrows to nothing pass its last place but on a path that crosses itself there, which none traces.
+        val part = if (tip != null || (known.isNotEmpty() && rim.curve is BSplineCurve)) fittedPath() else null
         if (straight != null && abs(floor.normalAt(middle) dot straight.direction) <= tolerance.angular) {
             Line(nearCentre, straight.direction)
         } else if (part != null) {
@@ -157,7 +167,7 @@ internal class OverRoll(
      * plane guess ([centreThrough]), with its exact derivative along `v × n` where `v = c - q` and `n` is [offset]'s normal.
      */
     private fun fittedPath(): Curve? = outcomeOf {
-        val stateAt = { t: Double ->
+        val between = { t: Double ->
             val q = rim.curve.point(t)
             val dc = rim.curve.derivative(t)
             val speed = dc.length
@@ -182,6 +192,7 @@ internal class OverRoll(
             val scale = speed * (1.0 - (v dot rim.curve.curvature(t))) / rate
             c to (dir * scale)
         }
+        val stateAt = { t: Double -> if (t == last) lastBall(t) else between(t) }
         val rolls = { t: Double -> outcomeOf { stateAt(t) }.orNull() != null }
         val (low, high) = known.takeIf { it.size > 1 }?.let { it.min() to it.max() }
             ?: (pastEnd(minOf(rim.start, rim.end), -1.0, rolls) to pastEnd(maxOf(rim.start, rim.end), 1.0, rolls))
@@ -214,6 +225,40 @@ internal class OverRoll(
             List(spline.degree) { high } + List(spline.degree + 1) { t1 }
         BSplineCurve(spline.degree, newKnots, beforePts + spline.points + afterPts)
     }.orNull()
+
+    /** The ball's centre as it swings round [end], an end of the rim, resting on the floor there: from [from] all round. */
+    fun swingRound(end: Vec3, from: Vec3): Curve {
+        val region = Aabb(end, end).grown(2 * size)
+        val round = intersect(offset, Sphere(Frame.fromZ(end, floor.normalAt(end)), size), tolerance, region)
+        return (round as? SurfaceIntersection.Curves)?.curves.orEmpty().minByOrNull { it.point(it.parameter(from)).distanceTo(from) }
+            ?: noRoll("it cannot swing round the rim's end", end)
+    }
+
+    /** The arc of the ball at [centre] between two points of it, the one whose middle lies nearer [near]. */
+    fun arcThrough(centre: Vec3, from: Vertex, to: Vertex, near: Vec3): Edge {
+        val axis = (from.position - centre) cross (to.position - centre)
+        return along(Circle(Frame.fromZ(centre, axis, from.position - centre), size), from, to, near)
+    }
+
+    /**
+     * The ball's centre and its way at the rim's end [t] on a plane floor where the rim touches it ([tip]): square off the
+     * floor there. A rim that bends k off the floor over a length s has risen k s² / 2 there and the ball's angle round it,
+     * from square to the floor, is a s with (a s)² / 2 = k s² / (2 r) - (k s)² / 2, the second for the rim's own turn.
+     */
+    private fun lastBall(t: Double): Pair<Vec3, Vec3> {
+        val q = rim.curve.point(t)
+        val dc = rim.curve.derivative(t)
+        val d = dc.normalized()
+        val n = floor.normalAt(q)
+        val bend = rim.curve.curvature(t) dot n
+        val turn = sqrt((bend / size - bend * bend).coerceAtLeast(0.0))
+        if (floor.surface !is Plane || turn <= tolerance.angular) noRoll("its ball cannot touch the floor and pass through the rim", q)
+        val middle = (rim.start + rim.end) / 2
+        val across = rim.curve.derivative(middle).normalized() cross n
+        val risen = ((nearCentre - rim.curve.point(middle)) dot across) * (middle - t)
+        val rise = (d cross n) * (if (risen > 0.0) size * turn else -size * turn)
+        return (q + n * size) to ((d * (1.0 - size * bend) + rise) * dc.length)
+    }
 
     val floorContact: Curve = footOf(path, floor.surface, tolerance)
 
@@ -328,12 +373,39 @@ internal class OverRims private constructor(
     val taken: Map<Face, Set<Edge>> = over.entries.groupBy({ it.value.wall }, { setOf(it.key, it.value.rim) })
         .mapValues { (_, sets) -> sets.flatten().toSet() }
 
+    private val corners = Corners(
+        emptyMap(),
+        emptyMap(),
+        emptyMap(),
+        name,
+        tolerance,
+        fit = tolerance.over(body),
+        turnsAt = body::turnsAt,
+        stray = { looselyLaid(body, it) },
+    )
+
     private val stoppedOnWall = LinkedHashMap<Face, MutableSet<Edge>>()
 
     /** All edges of [face] taken by the rolled-over fillet, including wall-side edges shared with stopped end caps. */
     fun takenOn(face: Face): Set<Edge> = taken[face].orEmpty() + stoppedOnWall[face].orEmpty()
 
     private val joints = LinkedHashMap<Vertex, Joint?>()
+
+    /** Where the ball swings round a rim's end ([swungEnd]). */
+    private val swung = LinkedHashSet<Vertex>()
+
+    /**
+     * Why the blend was refused with [failure]: where the ball swings round a rim's end, that such an end is not built.
+     * What does not fit there is that way of ending it, which says nothing of the radius.
+     */
+    fun refusedFor(failure: Failure): Failure = swung.firstOrNull()?.let(::notEnded) ?: failure
+
+    private fun notEnded(vertex: Vertex): Failure = Failure(
+        FailureKind.UNSUPPORTED_GEOMETRY,
+        "a fillet rolling over the top of a wall ending at this corner is not built yet",
+        listOf(vertex.position),
+        rolls.getValue(body.edgesEnding(vertex).first { it in rolls }).let { listOf(it.floor.name, it.wall.name) },
+    )
 
     /**
      * The surface of [roll]'s blend: round its path from the centre at one end to the one at the other, the centres
@@ -355,17 +427,20 @@ internal class OverRims private constructor(
             vertex in switches -> switched(vertex, here.single())
             vertex in split.handovers -> handedOver(vertex, here)
             vertex in split.caps -> capped(vertex, rolls.getValue(here.single()))
+            here.size == 1 && rolls.getValue(here.single()).tip === vertex -> narrowed(vertex, rolls.getValue(here.single()))
             here.size == 2 -> metOverRims(vertex, rolls.getValue(here[0]), rolls.getValue(here[1]))
             else -> cutBySide(vertex, rolls.getValue(here.single()))
                 ?: stoppedSide(vertex, rolls.getValue(here.single()))
-                ?: fail(
-                    FailureKind.UNSUPPORTED_GEOMETRY,
-                    "a fillet rolling over the top of a wall ending at this corner is not built yet",
-                    listOf(vertex.position),
-                    rolls.getValue(here.first()).let { listOf(it.floor.name, it.wall.name) },
-                )
+                ?: corners.swungEnd(vertex, rolls.getValue(here.single()))?.also { swung += vertex }
+                ?: throw FailureException(notEnded(vertex))
         }
     }
+
+    /** Where the wall under a stretch rolled over its rim narrows to nothing: so does the blend, both its contacts ending there. */
+    private fun narrowed(vertex: Vertex, roll: OverRoll): Joint = Joint(
+        contacts = mapOf((roll.edge to roll.floor) to vertex, (roll.edge to roll.wall) to vertex),
+        blendEnds = mapOf(roll.edge to emptyList()),
+    )
 
     /**
      * Where a stretch rolled over a rim ends at a corner of its floor, its wall and a third face the rim also ends on, as
@@ -381,9 +456,9 @@ internal class OverRims private constructor(
         val up = edges.singleOrNull { edge -> body.usesOf[edge].orEmpty().map { it.first }.let { roll.wall in it && side in it } }
         val top = up?.let { if (it.startVertex === vertex) it.endVertex else it.startVertex }
             ?.takeIf { it === roll.rim.startVertex || it === roll.rim.endVertex }
-        val met = across?.let { crossing(roll.floorContact, roll.floorContact.parameter(vertex.position), side.surface, tolerance) }
+        val met = across?.let { cutOnFloor(vertex, roll, side, it) }
         if (top == null || met == null) return null
-        val onFloor = Vertex(roll.floorContact.point(met))
+        val onFloor = Vertex(met)
         val centres = listOf(onFloor.position + roll.floor.normalAt(onFloor.position) * radius, roll.centreAt(top.position))
         val ends = listOf(onFloor.position, top.position)
         val surface = roll.surfaceOver(centres)
@@ -398,6 +473,14 @@ internal class OverRims private constructor(
             gone = setOf(up),
         )
     }
+
+    /** Where [side] cuts the contact on the floor; null where it stands on the floor and only its surface run back over the edge does. */
+    private fun cutOnFloor(vertex: Vertex, roll: OverRoll, side: Face, across: Edge): Vec3? =
+        crossing(roll.floorContact, roll.floorContact.parameter(vertex.position), side.surface, tolerance)?.let(roll.floorContact::point)
+            ?.takeUnless { met ->
+                val back = ((met - vertex.position) dot outward(roll.edge, vertex).normalized()) < -tolerance.linear
+                back && concaveFaces(across, body.usesOf[across].orEmpty()) != null
+            }
 
     /**
      * Where a stretch rolled over a rim ends at a corner where [roll]'s wall runs on smoothly into a third face not
@@ -491,7 +574,7 @@ internal class OverRims private constructor(
         val onRim = switches.getValue(vertex)
         val centre = roll.centreAt(onRim.position)
         val onFloor = Vertex(roll.floor.surface.point(roll.floor.surface.parameters(centre)))
-        val arc = arcThrough(centre, onFloor, onRim, vertex.position)
+        val arc = roll.arcThrough(centre, onFloor, onRim, vertex.position)
         return Joint(
             contacts = mapOf(
                 (rolled to roll.floor) to onFloor,
@@ -522,7 +605,7 @@ internal class OverRims private constructor(
         }
         val centre = a.centreAt(top.position)
         val onFloor = Vertex(a.floor.surface.point(a.floor.surface.parameters(centre)))
-        val arc = arcThrough(centre, onFloor, top, vertex.position)
+        val arc = a.arcThrough(centre, onFloor, top, vertex.position)
         return Joint(
             contacts = mapOf(
                 (a.edge to a.floor) to onFloor,
@@ -545,7 +628,7 @@ internal class OverRims private constructor(
         val handover = split.handovers.getValue(vertex)
         val across = body.edgesEnding(vertex).single { it !in here }
         val onFloor = Vertex(across.curve.point(across.curve.parameter(handover.centre)))
-        val arc = arcThrough(handover.centre, onFloor, handover.onRim, vertex.position)
+        val arc = a.arcThrough(handover.centre, onFloor, handover.onRim, vertex.position)
         return Joint(
             ends = mapOf(across to onFloor),
             contacts = mapOf(
@@ -627,15 +710,13 @@ internal class OverRims private constructor(
         listOf(roll.floor.name, roll.wall.name),
     )
 
-    private fun arcThrough(centre: Vec3, from: Vertex, to: Vertex, near: Vec3): Edge {
-        val axis = (from.position - centre) cross (to.position - centre)
-        return along(Circle(Frame.fromZ(centre, axis, from.position - centre), radius), from, to, near)
-    }
-
     companion object {
-        /** The rolls over rims of a [radius] fillet of [edges] of [body]; null where no ball reaches a rim. */
-        fun of(body: Body, edges: List<Edge>, radius: Double, name: String, tolerance: Tolerance): OverRims? {
-            val found = edges.distinct().flatMap { edge -> reaches(body, edge, radius, name, tolerance) }
+        /**
+         * The rolls over rims of a [radius] fillet of [edges] of [body]; null where no ball reaches a rim. Down to nothing at [tip],
+         * where that is given and a rim runs into its edge there ([tipOf]); else such an edge is left to other ways.
+         */
+        fun of(body: Body, edges: List<Edge>, radius: Double, name: String, tolerance: Tolerance, tip: Vertex? = null): OverRims? {
+            val found = edges.distinct().flatMap { edge -> reaches(body, edge, Section.Round(radius) to name, tip, tolerance) }
             if (found.isEmpty()) return null
             return Splitting(body, found, radius, tolerance).let { split ->
                 OverRims(edges.flatMap(split::piecesOf), split, radius, name, tolerance)
@@ -643,10 +724,10 @@ internal class OverRims private constructor(
         }
 
         /** Where [edge]'s ball, rolled between its faces, reaches past a rim of either. */
-        private fun reaches(body: Body, edge: Edge, radius: Double, name: String, tolerance: Tolerance): List<Reach> {
+        private fun reaches(body: Body, edge: Edge, round: Pair<Section.Round, String>, tip: Vertex?, tolerance: Tolerance): List<Reach> {
+            val (section, name) = round
             val uses = body.usesOf[edge].orEmpty()
             val (first, second) = concaveFaces(edge, uses) ?: return emptyList()
-            val section = Section.Round(radius)
             val straight = edge.curve is Line && first.surface is Plane && second.surface is Plane
             val contactOn: (Face) -> Curve = if (straight) {
                 Sweep(edge, first, second, section, tolerance)::contact
@@ -655,7 +736,8 @@ internal class OverRims private constructor(
             }
             return listOf(first to second, second to first).flatMap { (floor, wall) ->
                 rimsOf(body, wall, edge, tolerance).flatMap { (rim, beyond) ->
-                    reach(edge, Over(floor, wall, rim), beyond, contactOn(wall), tolerance)
+                    val last = tip?.takeIf { tipOf(edge, rim, it, section.radius, tolerance) }
+                    reach(edge, Over(floor, wall, rim, last) to beyond, contactOn(wall), tolerance)
                 }
             }
         }
@@ -683,10 +765,11 @@ internal class OverRims private constructor(
             }
 
         /**
-         * Where [contact], the ball's contact on [wall] along [edge], lies past [rim], beyond the face [beyond] there: each
+         * Where [contact], the ball's contact on the wall along [edge], lies past the rim [rolled] over, beyond the face there: each
          * stretch of the contact's parameter that does, between where it reaches the rim or an end of the edge.
          */
-        private fun reach(edge: Edge, over: Over, beyond: Face, contact: Curve, tolerance: Tolerance): List<Reach> {
+        private fun reach(edge: Edge, rolled: Pair<Over, Face>, contact: Curve, tolerance: Tolerance): List<Reach> {
+            val (over, beyond) = rolled
             val middle = contact.parameter(edge.curve.point((edge.start + edge.end) / 2))
             val near = { p: Vec3 ->
                 contact.parameter(p).let { t -> contact.period?.let { middle + wrapped(t - middle, -it / 2, it) } ?: t }
@@ -700,7 +783,10 @@ internal class OverRims private constructor(
                 .filter(atRim)
             // A rim that comes to the edge's own end is passed whole or not at all: where the contact comes to the face
             // beyond only towards that end, the blend is cut by that face there, as any blend ending on it.
-            val touches = listOf(over.rim.startVertex, over.rim.endVertex).any { it === edge.startVertex || it === edge.endVertex }
+            // One that runs into the edge, touching it, leaves the wall narrower and narrower: that is passed from anywhere on.
+            val touches = listOf(over.rim.startVertex, over.rim.endVertex).any { end ->
+                (end === edge.startVertex || end === edge.endVertex) && end !== over.tip
+            }
             return when {
                 touches -> whole.takeIf { crossings.isEmpty() }.orEmpty()
                 crossings.isEmpty() -> whole
@@ -765,8 +851,18 @@ internal class OverRims private constructor(
     }
 }
 
-/** A ball's [floor], the [wall] it rolls over and the [rim] of the wall it rolls on. */
-internal data class Over(val floor: Face, val wall: Face, val rim: Edge)
+/**
+ * Whether [rim], an edge of a face [edge] bounds too, runs into it at [vertex] and touches it there: the face between them
+ * narrows to nothing at that end, and so does the blend of [size] that rolls over the rim.
+ */
+internal fun tipOf(edge: Edge, rim: Edge, vertex: Vertex, size: Double, tolerance: Tolerance): Boolean {
+    val ends = listOf(edge, rim).all { it.startVertex === vertex || it.endVertex === vertex }
+    if (!ends || edge.isClosed || rim.isClosed) return false
+    return (outward(edge, vertex).normalized() - outward(rim, vertex).normalized()).length <= smoothWithin(size, tolerance)
+}
+
+/** A ball's [floor], the [wall] it rolls over and the [rim] of the wall it rolls on, and the rim's end where the blend narrows to nothing. */
+internal data class Over(val floor: Face, val wall: Face, val rim: Edge, val tip: Vertex? = null)
 
 /**
  * Where a ball rolled along [edge] lies [over] its rim: from [from] to [to], each a split where its contact reaches the
@@ -822,6 +918,7 @@ private class Splitting(
         val others = all.filter { it !== one && (it.piece.startVertex === vertex || it.piece.endVertex === vertex) }
         val sharing = others.singleOrNull { it.reach.over.rim === rim }
         return when {
+            vertex === one.reach.over.tip -> null
             sharing != null -> (handovers[vertex] ?: handover(vertex, one, sharing)).onRim
             others.size == 1 -> ends.firstOrNull {
                 it === others.single().reach.over.rim.startVertex ||
@@ -963,7 +1060,7 @@ private class Splitting(
                 )
             }
         }
-        over.entries.forEach { it.setValue(Over(made.getValue(it.value.floor), made.getValue(it.value.wall), it.value.rim)) }
+        over.entries.forEach { it.setValue(it.value.copy(floor = made.getValue(it.value.floor), wall = made.getValue(it.value.wall))) }
         Body(source.faces.map(made::getValue))
     }
 

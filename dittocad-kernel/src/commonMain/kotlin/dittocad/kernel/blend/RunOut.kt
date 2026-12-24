@@ -66,7 +66,7 @@ internal fun Corners.runOutBetween(vertex: Vertex, ending: Ending, onward: List<
  * Where the blend has narrowed to nothing the meeting is hard to follow in its turn, and the section holds. Fails where
  * neither lies on both surfaces.
  */
-private fun Corners.cutBy(face: Face, ending: Ending, from: Vertex, to: Vertex, near: Vec3): Edge {
+internal fun Corners.cutBy(face: Face, ending: Ending, from: Vertex, to: Vertex, near: Vec3): Edge {
     val ends = from.position to to.position
     val ways = listOf<() -> Curve>(
         { sectionNear(ending.surface, face.surface, ends.first, ending.size, tolerance, ends.toList()) },
@@ -90,22 +90,28 @@ private fun Corners.crossingOn(edge: Edge, ending: Ending, at: Vertex): Vec3? =
     tried { curveSurfaceContact(edge.curve, edge.start, edge.end, ending.surface, tolerance) }?.parameters.orEmpty()
         .map(edge.curve::point).filter { it.distanceTo(at.position) > fit.linear }.minByOrNull { it.distanceTo(at.position) }
 
-/** What the blend does at the far end of each [steps]' border it covers whole; null where it covers none. */
-private fun passed(steps: List<RunOut.Step>): Past? = steps.zipWithNext().foldRight(null as Past?) { (here, next), onward ->
-    val crossed = checkNotNull(here.crossed)
-    val ends = mapOf(crossed to here.to)
-    val last = next.crossed == null
-    Past(
-        at = checkNotNull(here.border.otherVertex(here.at)),
-        gone = setOf(here.border),
-        ends = if (last) ends + (next.border to next.to) else ends,
-        links = mapOf(here.face to listOf(here.cut), next.face to listOf(next.cut)),
-        onward = onward,
-    )
-}
+/** What the blend does past each of [steps]' borders it covers whole, [last] the links past the last; null where it covers none. */
+internal fun passed(steps: List<RunOut.Step>, last: Map<Face, List<Edge>> = emptyMap()): Past? =
+    steps.zipWithNext().foldRight(null as Past?) { (here, next), onward ->
+        val crossed = checkNotNull(here.crossed)
+        val ends = mapOf(crossed to here.to)
+        val ending = next.crossed == null
+        Past(
+            at = checkNotNull(here.border.otherVertex(here.at)),
+            gone = setOf(here.border),
+            ends = if (ending) ends + (next.border to next.to) else ends,
+            links = mapOf(here.face to listOf(here.cut), next.face to listOf(next.cut)) + last.takeIf { ending }.orEmpty(),
+            onward = onward,
+        )
+    }
 
 /** The faces a blend running out ([runOut]) is cut by in turn, along its [other] face's border. */
-private class RunOut(private val corners: Corners, private val ending: Ending, private val other: Face) {
+internal class RunOut(
+    private val corners: Corners,
+    private val ending: Ending,
+    private val other: Face,
+    private val cutBy: (Face, Vertex, Vertex, Vec3) -> Edge = { face, from, to, near -> corners.cutBy(face, ending, from, to, near) },
+) {
     /**
      * [face]'s [cut] of the blend, which came along [border], [face]'s edge with the blend's other face, from [at]: up to
      * [to] on the edge [crossed] into the next face, or, where that is null, at its end on [border].
@@ -136,13 +142,14 @@ private class RunOut(private val corners: Corners, private val ending: Ending, p
         }
     }
 
-    private fun cut(face: Face, from: Vertex, to: Vertex, near: Vertex): Edge = corners.cutBy(face, ending, from, to, near.position)
+    private fun cut(face: Face, from: Vertex, to: Vertex, near: Vertex): Edge = cutBy(face, from, to, near.position)
 
     /** Where the blend's contact on its other face leaves it over [border], ahead of [at]; null where it does not. */
     private fun outOn(at: Vertex, face: Face, border: Edge): Vec3? {
         val near = at.position
+        val onBorder = maxOf(corners.fit.linear, corners.stray(border))
         return tried { crossings(ending.contactOn(other), face.surface, near, ending.size, corners.tolerance) }.orEmpty()
-            .filter { border.distanceTo(it) <= corners.fit.linear && it.distanceTo(near) > corners.fit.linear }
+            .filter { border.distanceTo(it) <= onBorder && it.distanceTo(near) > corners.fit.linear }
             .minByOrNull { it.distanceTo(near) }
     }
 

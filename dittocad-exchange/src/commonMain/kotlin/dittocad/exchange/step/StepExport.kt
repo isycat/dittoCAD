@@ -315,12 +315,23 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
         }
     }
 
+    /**
+     * The name of [face] as the file has it: a piece cut from a piece is called by the face it came from and its number
+     * among such, for its own name grows with every cut and some readers read no file with a text of 16,384 characters.
+     */
+    private fun called(face: Face): String = face.name.value.let { name ->
+        val of = name.substringBefore(PIECE)
+        if (PIECE in name.removePrefix(of + PIECE)) "$of$PIECE${++shortened}]" else name
+    }
+
+    private var shortened = 0
+
     private fun face(face: Face, solid: StepSolid, turned: Boolean): String {
         val loops = face.loops.map { if (turned) it.reversed() else it }
         val bounds = if (face.isWhole) wholeBounds(face.surface) else seamed(face.surface, loops) ?: loops.map(::bound)
         val (surface, against) = surface(face.surface, face, solid.name)
         val sense = (face.forward != turned) != against
-        return w.add("ADVANCED_FACE", text(face.name.value), list(bounds), surface, flag(sense))
+        return w.add("ADVANCED_FACE", text(called(face)), list(bounds), surface, flag(sense))
             .also { written -> solid.faceColours[face.name]?.let { styled += written to it } }
     }
 
@@ -588,5 +599,8 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
     private companion object {
         /** Samples along each edge of a loop, to tell whether it reaches where a seam would run. */
         const val SEAM_SAMPLES = 32
+
+        /** What a Boolean writes between a face's name and what cut the piece from it. */
+        const val PIECE = "~["
     }
 }

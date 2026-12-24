@@ -24,6 +24,9 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.sign
 
+// Axial displacement toward the narrow end of a bore when its conical wall moves along its normal.
+internal fun boreReach(cone: Cone, thickness: Double): Double = thickness * (cone.slope / hypot(1.0, cone.slope))
+
 internal class TaperedRims(private val open: Set<FaceName>, private val fit: Tolerance, facesOn: (Edge) -> List<Face>) {
     class Section(val profile: Profile, val start: Double, val sweep: Double)
 
@@ -35,6 +38,26 @@ internal class TaperedRims(private val open: Set<FaceName>, private val fit: Tol
     val lands = BoreLands(open, fit, incident)
     val shoulders = ConeShoulders(open, fit, incident)
     val slots = BallSlots(open, fit, incident)
+
+    // At a split lip a small flat between the two conical faces can lie wholly inside the wall.
+    fun underCorners(face: Face, cone: Cone, t: Double): List<Vec3> = face.edges.flatMap { arc ->
+        val rim = circle(arc, cone)
+        val across = incident(arc).singleOrNull { it !== face && it.name !in open && !it.forward && it.surface is Cone }
+        if (rim == null || arc.isClosed || across == null) emptyList() else underCorners(arc, rim, across, t)
+    }
+
+    private fun underCorners(arc: Edge, rim: Circle, across: Face, t: Double): List<Vec3> {
+        val ends = setOf(arc.startVertex, arc.endVertex)
+        val triangle = 3
+        val sides = across.edges.filter { it !== arc && (it.startVertex in ends || it.endVertex in ends) }
+        val flats = sides.flatMap(incident).distinct().filter { it.surface is Plane && it.edges.size == triangle && it.name !in open }
+        return flats.flatMap { flat ->
+            val points = flat.edges.map { it.startVertex.position } + flat.edges.map { it.endVertex.position }
+            points.distinct().takeIf {
+                it.all { p -> arc.distanceTo(p) <= t && abs((p - rim.frame.origin) dot rim.frame.z) <= fit.linear }
+            }.orEmpty()
+        }
+    }
 
     private class Rim(val edge: Edge, val circle: Circle, val cone: Cone) {
         val use = Coedge(edge, (circle.frame.z dot cone.frame.z) > 0.0)

@@ -80,16 +80,18 @@ class DocumentType(private val workspace: Workspace, private val files: PartFile
             }
         } ?: throw kotlinx.coroutines.CancellationException("${file.name} was not opened: the user cancelled")
         // A file read for its geometry alone, or imported, is saved where the user says, never over what was read.
-        val saved = session.place?.let(FilePath::of)
-        return HostedDocument(context, workspace, files, session, saved ?: untitledFile(context, session))
+        return onInterface(context) { hosted(context, session, session.place?.let(FilePath::of)) }
     }
 
-    override fun new(context: DocumentContext): EditorDocument {
-        val session = workspace.newSession()
-        // One of the window's documents at once, so the next made is named apart from it.
-        return HostedDocument(context, workspace, files, session, untitledFile(context, session))
+    override fun new(context: DocumentContext): EditorDocument = hosted(context, workspace.newSession(), null)
+
+    /**
+     * [session] as a document of the host, of [file], and one of the window's at once: the next made is named apart from
+     * it, and of several opened together each is kept should the window fail, not only the last, in front.
+     */
+    private fun hosted(context: DocumentContext, session: Session, file: FilePath?): EditorDocument =
+        HostedDocument(context, workspace, files, session, file ?: untitledFile(context, session))
             .also { workspace.open(Tab.Part(session), told = false) }
-    }
 
     /**
      * The work [copy] kept of [file], as a document with that work unsaved, one step to undo back to [file] as it is saved,
@@ -100,11 +102,12 @@ class DocumentType(private val workspace: Workspace, private val files: PartFile
         val saved = file?.takeIf {
             context.files.kind(it) == FileKind.FILE
         }?.let { OpenedFile.of(it.name, context.files.read(it), it.shown) }
-        val session = onInterface(context) {
-            (saved?.let { files.sessionOf(it, kept = true) } ?: Session(Part(), untitledTitle(), evaluations = workspace.evaluations))
-                .also { it.changeDocument(kept) }
+        return onInterface(context) {
+            val session = saved?.let { files.sessionOf(it, kept = true) }
+                ?: Session(Part(), untitledTitle(), evaluations = workspace.evaluations)
+            session.changeDocument(kept)
+            hosted(context, session, file)
         }
-        return HostedDocument(context, workspace, files, session, file ?: untitledFile(context, session))
     }
 
     /** The document [copy] kept against a crash. */

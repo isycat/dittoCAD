@@ -1,6 +1,7 @@
 package dittocad.kernel.construct
 
 import dittocad.kernel.geometry.BSplineCurve
+import dittocad.kernel.geometry.GAUSS
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.math.Vec2
 import kotlin.math.PI
@@ -209,12 +210,3 @@ private fun sweptArea(curve: BSplineCurve): Double = curve.knots.distinct().zipW
         weight * (p.x * d.y - p.y * d.x) / 2 * (b - a) / 2
     }
 }
-
-// Five-point Gauss-Legendre nodes and weights on [-1, 1]: exact for polynomials up to degree 9, as x y' is for a quintic.
-private val GAUSS: List<Pair<Double, Double>> = listOf(
-    0.0 to 128.0 / 225,
-    -0.5384693101056831 to 0.4786286704993665,
-    0.5384693101056831 to 0.4786286704993665,
-    -0.9061798459386640 to 0.2369268850561891,
-    0.9061798459386640 to 0.2369268850561891,
-)

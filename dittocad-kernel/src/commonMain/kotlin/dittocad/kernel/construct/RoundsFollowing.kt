@@ -1,5 +1,6 @@
 package dittocad.kernel.construct
 
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.topology.Body
@@ -11,9 +12,14 @@ import dittocad.kernel.topology.FaceName
  * The fillets of [body] that follow [pieces] of a curved face once those are offset, each to be rolled again at its
  * radius: those that run from the pieces into faces that stay, as a boss's foot ring, not one between two of the
  * pieces; and those that run along one of these in turn, as the inside fillet an arm springs from a wall with, which
- * goes round the fillets along the arm's own rim.
+ * goes round the fillets along the arm's own rim. The pieces go out for a [sign] of 1 and in for -1.
  */
-internal class RoundsFollowing(private val body: Body, private val pieces: Set<FaceName>, private val tolerance: Tolerance) {
+internal class RoundsFollowing(
+    private val body: Body,
+    private val pieces: Set<FaceName>,
+    private val sign: Double,
+    private val tolerance: Tolerance,
+) {
     private val named: Map<FaceName, Face> = body.faces.associateBy { it.name }
 
     private val facesOf: Map<Edge, List<Face>> = facesOfEdges(body)
@@ -42,21 +48,53 @@ internal class RoundsFollowing(private val body: Body, private val pieces: Set<F
      * One that goes on along that face ([goesOnAs]) does not.
      */
     private fun rolled(rounds: Map<FaceName, Round>): List<RoundAnew>? {
+        val balls = ballsAmong(rounds.keys)
         val parts = rounds.values.any { round ->
             val face = named.getValue(round.face)
             face.edges.any { edge ->
                 facesOf.getValue(edge).any { other ->
-                    val stays = other !== face && other.name !in rounds && other.name !in pieces &&
+                    val stays = other !== face && other.name !in rounds && other.name !in balls && other.name !in pieces &&
                         round.walls().none { other.name in it }
                     stays && smoothAlong(edge, face, other, tolerance) && !goesOnAs(round, other.name, rounds)
                 }
             }
         }
-        val inTurn = if (parts) null else ordered(emptyList(), rounds.values.toList())
+        val inTurn = if (parts) null else ordered(emptyList(), (rounds + goingOn(rounds)).values.toList())
         return inTurn?.map { round ->
             val sides = round.sides.first.map(named::getValue) to round.sides.second.map(named::getValue)
-            RoundAnew.of(named.getValue(round.face), sides, tolerance)
+            RoundAnew.of(named.getValue(round.face), sides, tolerance, exact = true)
+        }?.plus(balls.values)
+    }
+
+    /** The balls where one of [rounds] meets two rounds more, each made anew where their middle lines then meet. */
+    private fun ballsAmong(rounds: Set<FaceName>): Map<FaceName, BallAnew> = rounds.flatMap { facesBeside(named.getValue(it)) }.distinct()
+        .filter { it.name !in rounds && it.name !in pieces }
+        .mapNotNull { face ->
+            val met = facesBeside(face)
+            val runsOn = face.edges.size == met.size && face.edges.all { edge ->
+                facesOf.getValue(edge).all { it === face || smoothAlong(edge, face, it, tolerance) }
+            }
+            val sphere = if (runsOn && met.size == BallAnew.SIDES) BallAnew.sphereOf(face) else null
+            sphere?.let { BallAnew(face, it, met.map(::listOf), tolerance) }
+        }.associateBy { it.face }
+
+    /**
+     * The fillets a file wrote as B-splines that the balls of [rounds] go on as ([goesOnAs]) and that the move makes longer:
+     * rolled again between their walls, which stay, they run on past where the file ended them on the line they lay on.
+     * One made shorter stays on the surface it had.
+     */
+    private fun goingOn(rounds: Map<FaceName, Round>): Map<FaceName, Round> = rounds.values.flatMap { round ->
+        val face = named.getValue(round.face)
+        facesBeside(face).filter {
+            it.surface is BSplineSurface && it.name !in rounds && it.name !in pieces &&
+                goesOnAs(round, it.name, rounds) && lengthened(it, face)
         }
+    }.distinct().mapNotNull(::roundOf).associateBy { it.face }
+
+    /** Whether the pieces draw the end that [fillet] shares with [round] away from [fillet]. */
+    private fun lengthened(fillet: Face, round: Face): Boolean = fillet.edges.first { it in round.edges }.let { end ->
+        val way = named.getValue(pieces.first()).normalAt(end.midpoint) * sign
+        (fillet.justInside(end, tolerance) - end.midpoint) dot way < 0.0
     }
 
     /**
