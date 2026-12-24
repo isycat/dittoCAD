@@ -12,6 +12,7 @@ import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.ContactCurve
+import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
@@ -89,6 +90,19 @@ internal object DraftBoolean {
         val face = body.faceCalled(name)?.takeIf { it.edges.isNotEmpty() } ?: return null
         val (target, targetForward) = outcomeOf { move.surfaceOf(face) to move.forwardOf(face) }.orNull() ?: return null
         return through(body, face, fit) { it.deeper(made, target, targetForward) }?.calledAsBefore(body, face, target, fit)
+    }
+
+    /**
+     * The draft of the round face [name] with its surface carried on through the body along the face's own, until the
+     * body's faces close the cut off; null where they do not, or the face has no such surface.
+     */
+    fun carriedThrough(body: Body, name: FaceName, angle: Double, neutral: Frame, asked: Tolerance): Body? {
+        val fit = asked.over(body)
+        val face = body.faceCalled(name)?.takeIf { it.edges.isNotEmpty() } ?: return null
+        val about = body.bounds.grown(face.bounds.size.length)
+        val (target, forward) = outcomeOf { DraftMove(setOf(name), angle, neutral, fit).carriedOn(face, about) }.orNull() ?: return null
+        return outcomeOf { RuledDraft(body, face, target, forward, fit).draftThrough() }.orNull()
+            ?.takeIf { BodyCheck.wholeSince(it, listOf(body), fit) }?.calledAsBefore(body, face, target, fit)
     }
 
     /** What [draft] makes of the face's whole plane; null too where it stops on a fault, for the draft it betters is made. */
@@ -1099,7 +1113,7 @@ private class WedgeDraft(
 
     private fun wedgePanel(use: Coedge, topVerts: Pair<Vertex, Vertex>, spec: PanelSpec, railOf: (Vertex) -> Edge?): Pair<Coedge, Face>? {
         val e = use.edge
-        val projCurve = projectedTopCurve(e, topVerts, spec) ?: ContactCurve(e.curve, target)
+        val projCurve = projectedTopCurve(e, topVerts, spec) ?: projected(e) ?: return null
         val topEdge = if (e.isClosed) {
             Vertex(projCurve.point(e.start)).let { v -> Edge(projCurve, e.start, e.end, v, v) }
         } else {
@@ -1119,6 +1133,13 @@ private class WedgeDraft(
         val fn = FaceName("${face.name.value}.draft.s${spec.index}")
         val finalLoops = if (spec.out) panelLoops else panelLoops.map { it.reversed() }
         return topUse to Face(panelSurf, if (spec.out) panelFwd else !panelFwd, finalLoops, fn, setOf(fn))
+    }
+
+    /** [e] carried onto the target: fitted on a spline one, where the turn of the exact curve far off it has no useful bound. */
+    private fun projected(e: Edge): Curve? {
+        val exact = ContactCurve(e.curve, target)
+        if (target !is BSplineSurface || e.isClosed) return exact
+        return outcomeOf { hermiteThrough(exact::point, exact::derivative, min(e.start, e.end), max(e.start, e.end), fit.linear) }.orNull()
     }
 
     private fun projectedTopCurve(e: Edge, topVerts: Pair<Vertex, Vertex>, spec: PanelSpec): BSplineCurve? {
@@ -1326,7 +1347,15 @@ private class RuledDraft(
             buildRuledSlabBody(ruled, patch, dir, depth)?.let { clipRuledSlab(it, samples, face.bounds.size.length + depth) }
         } ?: return null
         whileWanted(::wantedStill)
-        return if (out) Booleans.union(body, clipped, fit).orNull() else Booleans.subtract(body, clipped, fit).orNull()
+        val made = (if (out) Booleans.union(body, clipped, fit) else Booleans.subtract(body, clipped, fit)).orNull()
+        return made?.takeIf { clearOf(clipped, ruled, it) }
+    }
+
+    /** Whether [made] stands on no side of [slab] but [near], the surface it is laid on, and flat ends: a far side shows where the slab ran short. */
+    private fun clearOf(slab: Body, near: Surface, made: Body): Boolean {
+        val far = slab.faces.map { it.surface }.filterTo(LinkedHashSet()) { it != near && it::class == near::class }
+        val new = made.faces.map { it.surface }.filterTo(LinkedHashSet()) { it in far }
+        return new.isEmpty() || body.faces.mapTo(LinkedHashSet()) { it.surface }.containsAll(new)
     }
 
     /**
@@ -1379,7 +1408,8 @@ private class RuledDraft(
         val slabDir = if (out) -outDir else outDir
         val ruledSlab = buildRuledSlabBody(ruled, patch, slabDir, depth) ?: return null
         val piece = Booleans.intersect(faceSlab, ruledSlab, fit).orNull()?.takeIf { it.faces.isNotEmpty() } ?: return on
-        return (if (out) Booleans.union(on, piece, fit) else Booleans.subtract(on, piece, fit)).orNull()
+        val made = (if (out) Booleans.union(on, piece, fit) else Booleans.subtract(on, piece, fit)).orNull()
+        return made?.takeIf { clearOf(ruledSlab, ruled, it) && clearOf(faceSlab, face.surface, it) }
     }
 
     private fun ruledSectors(ruled: BSplineSurface, samples: List<Vec3>): List<Pair<UvPatch, Pair<Vec3, Double>>> {

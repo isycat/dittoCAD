@@ -747,4 +747,5 @@ problem-pick-one-region-there = 그곳에서 영역 하나를 고르세요
 problem-profiles-of-the-loft-holes = 로프트의 프로파일 1에는 구멍이 { $a1 }개, 프로파일 { $a2 }에는 { $a3 }개 있지만 구멍은 끝까지 이어집니다
 problem-give-each-profile-same-holes = 각 프로파일의 구멍 수를 같게 하세요
 problem-this-draft-ends-the-face = 이 구배는 면이 부품에 없는 벽에서 끝나게 하며, 이는 아직 구현되지 않았습니다
+problem-this-draft-leaves-part-of = 이 구배는 면의 일부를 원래대로 남겨 두며, 이는 아직 구현되지 않았습니다
 problem-this-draft-leaves-the-part = 이 구배는 부품을 조각으로 나누거나 빈 공간을 가두며, 이는 아직 구현되지 않았습니다

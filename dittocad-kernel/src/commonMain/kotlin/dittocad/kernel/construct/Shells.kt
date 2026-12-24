@@ -1,6 +1,7 @@
 package dittocad.kernel.construct
 
 import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.boolean.withHalvesJoined
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.check.area
@@ -29,6 +30,8 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.LOOSEST_FIT
+import dittocad.kernel.topology.editedOn
+import dittocad.kernel.topology.facesCalledAll
 import dittocad.kernel.topology.facesCalledAny
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.over
@@ -60,16 +63,27 @@ object Shells {
      * the pull that every face it runs smoothly into along its straight edges is drafted, as a rounded upright between
      * two drafted sides, is carried with them, drafted alike, so it meets them smoothly still ([roundsCarried]). An angle
      * of 0 leaves the body as it is. A fillet's own face a draft does not take is refused as that ([sayingFillets]), and a
-     * draft that comes out a wrong shape is refused ([DraftShapes]).
+     * draft that comes out a wrong shape is refused ([DraftShapes]). A round wall a file writes in halves is drafted whole.
      */
-    fun draft(body: Body, faces: Set<FaceName>, angle: Double, neutral: Frame, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
-        outcomeOf {
-            checkDraftInputs(body, faces, angle)
-            if (angle == 0.0) return@outcomeOf body
-            val shapes = DraftShapes(body, faces, angle, neutral, tolerance)
-            fastSingleFaceDraft(body, faces, angle, neutral, tolerance)?.let { return@outcomeOf shapes.checked(it) }
-            shapes.checked(sayingFillets(body, faces, tolerance) { resurfaceOrFallbackDraft(body, faces, angle, neutral, tolerance) })
-        }.closedUp(body)
+    fun draft(body: Body, faces: Set<FaceName>, angle: Double, neutral: Frame, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> {
+        val whole = if (angle == 0.0) body else body.withHalvesJoined(body.facesCalledAll(faces), tolerance)
+        // A half that is now part of a whole wall goes by the wall's name.
+        val names = faces.flatMapTo(LinkedHashSet()) { name ->
+            if (whole.facesCalled(name).isEmpty()) whole.facesAnswering(name).map(Face::name).ifEmpty { listOf(name) } else listOf(name)
+        }
+        return whole.editedOn(whole.facesCalledAll(names), tolerance) {
+            drafted(it.body, names, angle, neutral, it.tolerance).closedUp(it.body)
+        }
+    }
+
+    private fun drafted(body: Body, faces: Set<FaceName>, angle: Double, neutral: Frame, tolerance: Tolerance): Outcome<Body> = outcomeOf {
+        checkDraftInputs(body, faces, angle)
+        if (angle == 0.0) return@outcomeOf body
+        val shapes = DraftShapes(body, faces, angle, neutral, tolerance)
+        fastSingleFaceDraft(body, faces, angle, neutral, tolerance)?.let { return@outcomeOf shapes.checked(it) }
+        val made = sayingFillets(body, faces, tolerance) { resurfaceOrFallbackDraft(body, faces, angle, neutral, tolerance) }
+        shapes.checkedOr(made) { faces.singleOrNull()?.let { DraftBoolean.carriedThrough(body, it, angle, neutral, tolerance) } }
+    }
 
     private fun checkDraftInputs(body: Body, faces: Set<FaceName>, angle: Double) {
         if (angle < 0.0 || angle >= PI / 2) {
@@ -178,13 +192,15 @@ object Shells {
      * meet is refused, saying so.
      */
     fun turnFace(body: Body, face: FaceName, hinge: Line, angle: Double, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
-        outcomeOf {
-            if (body.facesCalled(face).isEmpty()) fail(FailureKind.INVALID_INPUT, "the face $face to turn is not a face of the body")
-            if (abs(angle) >= PI / 2) {
-                fail(FailureKind.INVALID_INPUT, "a face turns by less than a right angle", remedy = "turn it by fewer degrees")
-            }
-            Resurfacing(body, TurnMove(face, hinge, angle, tolerance), tolerance).result()
-        }.closedUp(body)
+        body.editedOn(body.facesCalled(face), tolerance) { near ->
+            outcomeOf {
+                if (body.facesCalled(face).isEmpty()) fail(FailureKind.INVALID_INPUT, "the face $face to turn is not a face of the body")
+                if (abs(angle) >= PI / 2) {
+                    fail(FailureKind.INVALID_INPUT, "a face turns by less than a right angle", remedy = "turn it by fewer degrees")
+                }
+                Resurfacing(near.body, TurnMove(face, hinge, angle, near.tolerance), near.tolerance).result()
+            }.closedUp(near.body)
+        }
 
     /**
      * [body] with its face [face] carried by [by], its surface moved whole and unturned, as a hole moved across a plate:
@@ -206,7 +222,9 @@ object Shells {
      * into another, which is not built yet; [moveRange] says how far that is.
      */
     fun moveFace(body: Body, face: FaceName, distance: Double, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
-        outcomeOf { FaceMoves.moved(body, face, distance, tolerance) { true } }
+        body.editedOn(body.facesCalled(face), tolerance) { near ->
+            outcomeOf { FaceMoves.moved(near.body, face, distance, near.tolerance) { true } }
+        }
 
     /**
      * [moveFace] for as long as [going] says the body is still wanted, asked before each move begun and through each
@@ -218,7 +236,13 @@ object Shells {
         distance: Double,
         tolerance: Tolerance = Tolerance.DEFAULT,
         going: () -> Boolean,
-    ): Outcome<Body>? = unlessDropped { wanting(going) { outcomeOf { FaceMoves.moved(body, face, distance, tolerance, going = going) } } }
+    ): Outcome<Body>? = unlessDropped {
+        wanting(going) {
+            body.editedOn(body.facesCalled(face), tolerance) { near ->
+                outcomeOf { FaceMoves.moved(near.body, face, distance, near.tolerance, going = going) }
+            }
+        }
+    }
 
     /**
      * How far [face] of [body] moves along its outward normal, in and out, as [moveFace] moves it: the stretch round
@@ -296,6 +320,11 @@ object Shells {
      * ([FaceSlabs.fill]). Walls grown outward round the body are [OutwardShells]'.
      */
     fun shell(body: Body, thickness: Double, open: Set<FaceName>, name: String, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> {
+        val made = shellResult(body, thickness, open, name, tolerance)
+        return checkedShell(body, made)
+    }
+
+    private fun shellResult(body: Body, thickness: Double, open: Set<FaceName>, name: String, tolerance: Tolerance): Outcome<Body> {
         val valid = outcomeOf { checkOpening(body, thickness, open, tolerance) }
         if (valid is Outcome.Failed) return valid
         val picked = open.singleOrNull()?.let { body.facesCalled(it).singleOrNull() }
@@ -552,11 +581,13 @@ fun Shells.shiftFaceWhile(
     going: () -> Boolean,
 ): Outcome<Body>? = unlessDropped {
     wanting(going) {
-        outcomeOf {
-            val shifted = body.faceCalled(face)
-                ?: fail(FailureKind.INVALID_INPUT, "the face $face to move is not a face of the body")
-            if (by.length <= tolerance.linear) return@outcomeOf body
-            wentItsWay(body, shifted, by, tolerance, shiftedAny(body, shifted, by, tolerance, going))
+        body.editedOn(body.facesCalled(face), tolerance) { near ->
+            outcomeOf {
+                val shifted = near.body.faceCalled(face)
+                    ?: fail(FailureKind.INVALID_INPUT, "the face $face to move is not a face of the body")
+                if (by.length <= tolerance.linear) return@outcomeOf near.body
+                wentItsWay(near.body, shifted, by, near.tolerance, shiftedAny(near.body, shifted, by, near.tolerance, going))
+            }
         }
     }
 }

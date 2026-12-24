@@ -59,6 +59,44 @@ class ValueKeysTest {
         assertEquals("25 mm", sample.part.parameters.single { it.name == "thickness" }.expression, "Enter takes it")
     }
 
+    /** Clicked, a value is selected but for its unit: typed whole, a letter at a time, its own unit takes that one's place. */
+    @Test
+    fun aUnitTypedTakesThePlaceOfTheOneShown() = uiTest {
+        sample.view.select(Selection.Part(sample.active))
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
+        val field = onNodeWithTag("$NUMBER_FIELD:thickness")
+        fun thickness() = sample.part.parameters.single { it.name == "thickness" }.expression
+        listOf("25 mm" to "25 mm", "2.5cm" to "2.5cm", "1 in" to "1 in", "26" to "26 in").forEach { (typed, taken) ->
+            field.performClick()
+            waitForIdle()
+            typed.forEach {
+                field.performTextInput(it.toString())
+                waitForIdle()
+            }
+            field.press(Key.Enter)
+            waitForIdle()
+            assertEquals(taken, thickness(), "$typed typed")
+        }
+    }
+
+    @Test
+    fun onlyAUnitTypedAfterANumberTakesThePlaceOfTheOneShown() {
+        fun after(typed: String, shown: String) = (typed + shown).let { all ->
+            unitTypedOver(all, typed.length)?.let { all.removeRange(it.min, it.max) } ?: all
+        }
+        assertEquals("25 mm", after("25 mm", " mm"))
+        assertEquals("-2.5cm", after("-2.5cm", " mm"))
+        assertEquals("(a + 2) * 3 in", after("(a + 2) * 3 in", " mm"))
+        assertEquals("(1 + 2) cm", after("(1 + 2) cm", " mm"))
+        assertEquals("45°", after("45°", " deg"))
+        assertEquals("50%", after("50%", "%"))
+        assertEquals("ffffff", after("#", "#ffffff").removePrefix("#"), "a colour's hash typed again")
+        listOf("25", "25 ", "2 * hole", "part2m", "wall_1in", "2 * room").forEach { typed ->
+            assertEquals("$typed mm", after(typed, " mm"), "$typed keeps the unit shown")
+        }
+        assertEquals("5 mm + 3 mm", after("5 mm", " + 3 mm"), "a unit within a sum")
+    }
+
     @Test
     fun enterTakesTheValueAndLeavesTheField() = uiTest {
         sample.view.select(Selection.Part(sample.active))

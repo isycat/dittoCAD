@@ -20,6 +20,7 @@ import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.withEdgesOnTheirFaces
 import kotlin.math.abs
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -27,6 +28,9 @@ private const val MAIN = 10.0
 private const val BRANCH = 4.0
 private const val HEIGHT = 40.0
 private const val CHORDS = 64
+
+/** The side of a plate the pipe stands on, wide enough that its corners lie clear of it. */
+private const val PLATE = 60.0
 
 /** As far off its faces as NIST's CTC-01 has its edges, beyond what a solid of the model's resolution may stray. */
 private const val FILE_FIT = 0.02
@@ -43,8 +47,10 @@ class LooseFitEdgeTest {
         Solids.cylinder(BRANCH, 2 * MAIN, "branch", Frame(Vec3(0.0, 0.0, HEIGHT / 2), Vec3.Y, Vec3.Z)).orThrow(),
     ).orThrow()
 
+    private val loose: Body = chorded(exact)
+
     /** [exact] with each edge on both cylinders, where they meet, a chain of chords through points of it. */
-    private val loose: Body = run {
+    private fun chorded(exact: Body): Body {
         val joints = exact.edges.filter { edge ->
             exact.faces.filter { edge in it.edges }.map { it.surface }.let { on -> on.size == 2 && on.all { it is Cylinder } }
         }
@@ -54,7 +60,7 @@ class LooseFitEdgeTest {
             val knots = listOf(0.0) + (0..CHORDS).map { it.toDouble() / CHORDS } + 1.0
             Edge(BSplineCurve(1, knots, points), 0.0, 1.0, joint.startVertex, joint.endVertex)
         }
-        Body(
+        return Body(
             exact.faces.map { face ->
                 val loops = face.loops.map { loop ->
                     Loop(loop.coedges.map { use -> chords[use.edge]?.let { Coedge(it, use.forward) } ?: use })
@@ -68,9 +74,23 @@ class LooseFitEdgeTest {
     fun readAsWrittenItFailsItsCheck() {
         assertTrue(loose.fit > LOOSEST_FIT && loose.fit < FILE_FIT, "the chords stray ${loose.fit} mm, as a file's fit does")
         assertTrue(BodyCheck.findings(loose).isNotEmpty(), "read as written, the solid fails its check")
-        // A fillet away from the joint carries the joint over as it was, and fails for nothing it made (report 405).
-        val round = assertIs<Outcome.Done<Body>>(Blends.fillet(loose, listOf(top(loose)), 1.0, "round"), "a fillet away from it").value
+    }
+
+    @Test
+    fun anEditAwayFromTheJointCarriesItOverAsItWas() {
+        val plate = Solids.box(Vec3(PLATE, PLATE, PLATE / 4), "plate", Frame.WORLD.copy(origin = Vec3(-PLATE / 2, -PLATE / 2, -PLATE / 4)))
+        val stood = chorded(Booleans.union(exact, plate.orThrow()).orThrow())
+        val upright = stood.edges.first { edge -> abs(edge.startVertex.position.z - edge.endVertex.position.z) == PLATE / 4 }
+        // The fillet fails for nothing it made (report 405).
+        val round = assertIs<Outcome.Done<Body>>(Blends.fillet(stood, listOf(upright), 1.0, "round"), "a fillet away from it").value
         assertTrue(BodyCheck.findings(round).isNotEmpty(), "the fillet's solid still holds the joint as it was read")
+    }
+
+    @Test
+    fun anEditMadeWellOfAFaceTheJointLiesOnLeavesItAsItWas() {
+        val round = assertIs<Outcome.Done<Body>>(Blends.fillet(loose, listOf(top(loose)), 1.0, "round"), "a fillet beside it").value
+        assertTrue(BodyCheck.findingsSince(round, listOf(loose), Tolerance.DEFAULT).isEmpty(), "the fillet adds no finding")
+        assertEquals(loose.fit, round.fit, "and the joint lies as the file wrote it")
     }
 
     @Test

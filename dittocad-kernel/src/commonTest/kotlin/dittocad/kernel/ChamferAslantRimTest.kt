@@ -114,7 +114,7 @@ class ChamferAslantRimTest {
         val body = holed(3.0, 0.2)
         val checked = CheckWork.solids
         chamfered(body, SIZE)
-        assertEquals(5, CheckWork.solids - checked)
+        assertEquals(4, CheckWork.solids - checked)
     }
 
     private companion object {

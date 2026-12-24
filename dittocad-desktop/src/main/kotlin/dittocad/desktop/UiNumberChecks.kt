@@ -277,11 +277,15 @@ internal fun UiRun.numbersReopened(): String {
 
 /** What the inspector shows with a number in it as [block], its volume and its top are picked in turn. */
 private fun UiRun.inspected(session: Session, block: BodyId, numbers: NumbersSeen, stage: String): List<List<String>> = listOf(
-    "the block" to { Selection.Feature(block.creator) },
-    "its volume" to { Selection.Body(block) },
-    "its top" to { Selection.Faces(listOfNotNull(topOf(session, block))) },
-).map { (what, pick) ->
+    Triple("the block", null) { Selection.Feature(block.creator) },
+    Triple("its volume", "mm³") { Selection.Body(block) },
+    Triple("its top", "mm²") { Selection.Faces(listOfNotNull(topOf(session, block))) },
+).map { (what, measure, pick) ->
     step("picking $what") { session.view.select(pick()) }
+    // What is measured shows once it is worked out, off the window's thread: read before that, it would be missing.
+    if (measure != null && !settles("$what measured") { nodesTagged(INSPECTOR_PANEL).flatMap(::textsOf).any { measure in it } }) {
+        fail("$name: the inspector does not say $what in $measure $stage")
+    }
     numbers.read("$what $stage")
     step("the inspector") { nodesTagged(INSPECTOR_PANEL).flatMap(::textsOf).filter { DIGIT.containsMatchIn(it) } }
         .ifEmpty { fail("$name: the inspector shows no number of $what $stage") }

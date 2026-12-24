@@ -122,7 +122,7 @@ fun main(args: Array<String>) {
     // The model drawn into pictures the host's interface shows, on the same GPU; or read back into the interface.
     val drawing = if (launch.gpuReadback) gpuDrawing() else sharedDrawing()
     logOrbitStarts(launch, kept, drawing)
-    val program = DittoProgram(offScreen = launch.checking)
+    val program = DittoProgram(offScreen = launch.checking, restored = launch.recover?.let { Recovery.runOf(Path.of(it)) })
     val window = HostedWindow()
     val workspace =
         desktopWorkspace(kept, engine, drawing, reportsIn(kept, window), program)
@@ -131,17 +131,23 @@ fun main(args: Array<String>) {
     val recovery = Recovery(kept.resolve("recovery"))
     val (warm, warmed) = warmUpAndOpen(launch, workspace, engine)
     card?.step(OPENING_WINDOW)
-    // A failure in the window's composition ends the window for good: the documents are written and the app started
-    // again on them ([Recovery]). The host tells one in its main window's content as any other thread's fault.
-    val failed = { fault: Throwable ->
+    // Whatever ends the window writes the documents and starts the app again on them; a fault its thread alone tells
+    // leaves the window open, unless it is the composition's ([Recovery.recoverAfter]).
+    val told = { fault: Throwable, ended: Boolean ->
+        // Its window gone, the app never stays behind unseen: the next start offers the unsaved work kept as it was
+        // edited only where this run no longer runs.
+        if (ended) HangGuard.start("dittoCAD's recovery", RECOVERY_MOST_MILLIS)
         workspace.caught(fault)
-        if (fault.inComposition() && recovery.recover(workspace, fault, ::relaunch)) exitProcess(0)
+        if (recovery.recoverAfter(workspace, fault, ended, ::relaunch)) exitProcess(0)
     }
-    runOnHost(program, workspace, window, hostArgs(launch), failed, failed) {
+    runOnHost(program, workspace, window, hostArgs(launch), { told(it, true) }, { told(it, false) }) {
         Opened(workspace, drawing, card, warm, warmed, laidOut = LocalWindowLaidOut.current)
         launch.orbitCheck?.let { seconds -> OrbitCheck(workspace, drawing, seconds) }
     }
 }
+
+/** How long the documents may take to be written, and the app to start on them, once its window is gone. */
+private const val RECOVERY_MOST_MILLIS = 120_000L
 
 /** The host's own arguments for [launch]: a check runs where nobody sees it. */
 private fun hostArgs(launch: Launch): List<String> = if (launch.orbitCheck != null) listOf(OFF_SCREEN_RUN) else emptyList()

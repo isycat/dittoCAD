@@ -145,12 +145,16 @@ internal fun Surface.curvatureBound(p: Vec3, reach: Double): Double = when (this
         Double.POSITIVE_INFINITY
     } else {
         val spineBend = spine.curvatureNear(p, reach + radius)
-        when {
-            spineBend * radius < 1.0 -> maxOf(1.0 / radius, spineBend / (1.0 - spineBend * radius))
-            // A traced spine that may bend tighter than the radius folds the tube only off the arc between its contacts.
-            spine is IntersectionCurve -> ringBound(spine, p, reach)
-            else -> Double.POSITIVE_INFINITY
+        val along = if (spineBend * radius < 1.0) spineBend / (1.0 - spineBend * radius) else Double.POSITIVE_INFINITY
+        // A ball nearly as wide as its spine bends, or wider, draws the tube together only off the arc between its
+        // contacts: there it bends without bound, on the arc no more than the surfaces a traced spine runs between allow.
+        val own = when {
+            along <= 1.0 / radius -> along
+            spine is IntersectionCurve -> minOf(along, ringBound(spine, p, reach))
+            spine is Ellipse && along.isInfinite() -> spine.bendAlongTube(p, reach)
+            else -> along
         }
+        maxOf(1.0 / radius, own)
     }
     is Ruled -> bendBound(p, reach)
     is SetbackPatch -> notCrossable()

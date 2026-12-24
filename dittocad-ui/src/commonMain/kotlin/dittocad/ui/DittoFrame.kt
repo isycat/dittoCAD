@@ -177,6 +177,18 @@ fun DittoKeyed(
         }
     }
     if (hosted) LaunchedEffect(home, shown) { if (shown) home.requestFocus() }
+    // A dialog or anything else drawn over the window that had the keyboard and closed leaves it with nothing, and the
+    // content, which lost it when that opened, hears nothing of it: the keyboard comes home from there too. From a dialog
+    // it does at once, in the frame the dialog goes, so a key pressed right after is not lost.
+    val inLayer = workspace.keysInLayer
+    if (hosted) LaunchedEffect(inLayer) { if (!inLayer) regain() }
+    if (hosted && shown) {
+        DisposableEffect(workspace, home) {
+            val back = { if (!holds[0] && !toolkit.ui.TextFocus.typing) home.requestFocus() }
+            workspace.popups.modalGone = back
+            onDispose { if (workspace.popups.modalGone === back) workspace.popups.modalGone = null }
+        }
+    }
     DittoLocals(workspace) {
         val typingPlace = LocalTypingPlace.current
         val drag = LocalWindowDrag.current

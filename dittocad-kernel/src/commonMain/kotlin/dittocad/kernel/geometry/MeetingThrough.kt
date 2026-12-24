@@ -11,7 +11,8 @@ import kotlin.math.abs
  * of [through], as a blend's cap does through its two ends. Every pair is met as [intersect] meets it, in closed form
  * where it has one; a pair that would be traced is followed from the first point alone, with no search of the region
  * for every branch ([branchThrough]). A branch that cannot be followed, as one lost on the way, is searched for, unless
- * [missed], told whether it was lost, gives what to take instead or fails.
+ * [missed], told whether it was lost, gives what to take instead or fails. Where only the [shortWay] from the first of
+ * two points to the second is wanted, no more than that is followed where it can be ([branchBetween]).
  */
 internal fun meetingThrough(
     a: Surface,
@@ -19,11 +20,12 @@ internal fun meetingThrough(
     tolerance: Tolerance,
     region: Aabb,
     through: List<Vec3>,
+    shortWay: Boolean = false,
     missed: ((lost: Boolean) -> SurfaceIntersection.Curves?)? = null,
 ): SurfaceIntersection {
     val whole = Meet(a, b, tolerance, region, null)
     remembered(whole)?.let { return it }
-    val key = Through(through, missed != null)
+    val key = Through(through, missed != null, shortWay)
     val followed = TracingWork.followedThrough
     var instead = false
     val otherwise = { lost: Boolean ->
@@ -34,7 +36,7 @@ internal fun meetingThrough(
         Meet(a, b, tolerance, region, null, key),
         Wanted(key, {
             false
-        }, through = through, missed = otherwise),
+        }, through = through, shortWay = shortWay, missed = otherwise),
     ) { true }.also {
         // Not followed, nor anything taken instead, it is the whole meeting, as asked of the region alone.
         if (TracingWork.followedThrough == followed && !instead) remember(whole, it)
@@ -43,9 +45,9 @@ internal fun meetingThrough(
 
 /**
  * The points a curve wanted runs through, as a value: a meeting asked through them is not the one asked of its whole
- * region, nor one that may take something [instead] of it.
+ * region, nor one that may take something [instead] of it, nor one of the [shortWay] between them alone.
  */
-private data class Through(val points: List<Vec3>, val instead: Boolean)
+private data class Through(val points: List<Vec3>, val instead: Boolean, val shortWay: Boolean)
 
 /**
  * The branch where [a] and [b] meet that runs through every point of [through], followed through [region] from the
@@ -105,6 +107,26 @@ internal fun Meeting.offCurve(p: Vec3): Double? = outcomeOf { nearest(p) }.orNul
 
 /** The sine of the angle the unit normals of the meeting's surfaces make at [p]. */
 internal fun Meeting.unitSine(p: Vec3): Double = (first.gradient(p).normalized() cross second.gradient(p).normalized()).length
+
+/**
+ * The stretch of the branch where [a] and [b] meet that runs from the first of [ends] to the second the way that heads
+ * for it, walked no further: beyond them the branch may run on many times as far, past the surfaces' borders, or come
+ * to touch. For ends less than half a turn apart, as the two contacts of a blend are: on a closed branch the other way
+ * round is not told of. Null where the two do not cross steeply at each end and all along, where that way turns back
+ * before it reaches the second end, and where it sets out square to it, when the other way round may as well be meant.
+ */
+internal fun branchBetween(a: Surface, b: Surface, tolerance: Tolerance, ends: Pair<Vec3, Vec3>): IntersectionCurve? {
+    val meeting = Meeting(a, b)
+    val crossing = { p: Vec3 -> meeting.unitSine(p) >= CROSSING }
+    val (from, to) = ends
+    val apart = from.distanceTo(to) > tolerance.linear && crossing(from) && crossing(to)
+    if (!apart) return null
+    val tangent = meeting.tangentAt(from, a.gradient(from) cross b.gradient(from))
+    if (abs(tangent.normalized() dot (to - from).normalized()) <= tolerance.angular) return null
+    val past = maxOf(a.beyond(from), b.beyond(from), a.beyond(to), b.beyond(to))
+    val stretch = outcomeOf { towardShallowEnd(meeting, from, to, tolerance, past) }.orNull()
+    return stretch?.takeIf { it.trace.points.all(crossing) }?.also { TracingWork.followedThrough++ }
+}
 
 /**
  * The branch from [from], where the surfaces cross steeply, to [to], where they cross at a shallow angle, as a blend's

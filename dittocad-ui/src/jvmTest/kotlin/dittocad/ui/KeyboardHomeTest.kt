@@ -1,12 +1,18 @@
 package dittocad.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.withKeyDown
+import androidx.compose.ui.unit.dp
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -31,5 +37,32 @@ class KeyboardHomeTest {
         mainClock.advanceTimeByFrame()
         onNodeWithTag(APP_ROOT).performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.N) } }
         assertEquals(open + 1, workspace.documents.size, "Ctrl+N pressed the frame the search went made a document")
+    }
+
+    /**
+     * Over a document of the host's, a dialog is drawn beside the document, not in it: the document loses the keyboard as
+     * the dialog opens and hears nothing as it closes, which left F, F12 and every key with nothing held dead.
+     */
+    @Test
+    fun aDialogOverAHostsDocumentLeavesTheKeyboardWithIt() = uiTest {
+        val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
+        setContent {
+            DittoLocals(workspace) {
+                Box {
+                    DittoKeyed(workspace, Modifier, hosted = true) { Box(Modifier.size(10.dp)) }
+                    Box(Modifier.onFocusChanged { workspace.keysInLayer = it.hasFocus }) { DittoLayers(workspace) }
+                }
+            }
+        }
+        waitForIdle()
+        onNodeWithTag(APP_ROOT).assertIsFocused()
+        workspace.git.pendingDialog = GitDialogState.NewBranch(startPoint = null)
+        waitForIdle()
+        onNodeWithTag(APP_ROOT).assertIsNotFocused()
+        // In the very frame the dialog goes: two frames later, a key pressed right after it was lost.
+        mainClock.autoAdvance = false
+        workspace.git.pendingDialog = null
+        mainClock.advanceTimeByFrame()
+        onNodeWithTag(APP_ROOT).assertIsFocused()
     }
 }

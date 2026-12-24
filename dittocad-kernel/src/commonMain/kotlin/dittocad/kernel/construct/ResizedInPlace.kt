@@ -33,9 +33,17 @@ import kotlin.math.abs
 internal object ResizedInPlace {
     /**
      * [faces] at [radius] in place. With [crossed], a round that crosses two others is rolled along them and ends where
-     * its ball leaves each ([CrossedRounds]), every round beside it at its exact radius.
+     * its ball leaves each ([CrossedRounds]), every round beside it at its exact radius. Where it [runsOut], a round may
+     * cross a face it only ends on, though it ran smoothly into it ([ShiftMove.parts]).
      */
-    fun of(body: Body, faces: Set<FaceName>, radius: Double, tolerance: Tolerance, crossed: Boolean = false): Outcome<Body> = outcomeOf {
+    fun of(
+        body: Body,
+        faces: Set<FaceName>,
+        radius: Double,
+        tolerance: Tolerance,
+        crossed: Boolean = false,
+        runsOut: Boolean = false,
+    ): Outcome<Body> = outcomeOf {
         val worked = tolerance.over(body)
         val facesOf = facesOfEdges(body)
         val roundOf = reading(body, tolerance, crossed)
@@ -51,7 +59,8 @@ internal object ResizedInPlace {
         val continued = if (asked.size > 1) RoundSections(body, asked.associateBy { it.face }, radius, worked).continued() else body
         val corners = if (crossed) PartedBalls.of(continued, asked, radius, roundOf, worked) else null
         val whole = balls.filter { corners?.roundOf(it) == null }
-        roll(corners?.body ?: continued, faces, radius, tolerance, Selection(asked, whole, patches, crossed, corners?.rolled.orEmpty()))
+        val selection = Selection(asked, whole, patches, crossed, corners?.rolled.orEmpty(), runsOut)
+        roll(corners?.body ?: continued, faces, radius, tolerance, selection)
     }
 
     /** The fillets of [body] as read; [parted] where one is crossed by others, which are rolled along it and are no sides of it. */
@@ -75,6 +84,7 @@ internal object ResizedInPlace {
         val patches: List<Face>,
         val crossed: Boolean,
         val corners: List<PartedBalls.Rolled>,
+        val runsOut: Boolean,
     )
 
     private fun roll(body: Body, faces: Set<FaceName>, radius: Double, tolerance: Tolerance, selection: Selection): Body {
@@ -125,7 +135,8 @@ internal object ResizedInPlace {
         } + patches.map(patchAnew) + (balls + atCorners).map { ball ->
             ballAnew(ball, facesOf, remadeNames, worked, radius)
         } + keptBalls.map { it.second }
-        val (whole, move) = parted(body, rolling(body, requested, radius, worked, anew), remade.filter(crosses), roundOf, worked)
+        val rolling = rolling(body, requested, radius, worked, anew, selection.runsOut)
+        val (whole, move) = parted(body, rolling, remade.filter(crosses), roundOf, worked)
         val joined = if (pinned.isEmpty()) whole else EdgeCollapses(whole, pinned.values.map { it.rail }).result()
         val result = Resurfacing(joined, move, tolerance).result()
         val neighbours = (remadeFaces + patches + balls + atCorners + keptBalls.map { it.first })
@@ -172,9 +183,16 @@ internal object ResizedInPlace {
         return parted.body to rolling.with(parted.anew, parted.sections)
     }
 
-    private fun rolling(body: Body, asked: Map<FaceName, Round>, radius: Double, worked: Tolerance, anew: List<RoundAnew>): ShiftMove {
+    private fun rolling(
+        body: Body,
+        asked: Map<FaceName, Round>,
+        radius: Double,
+        worked: Tolerance,
+        anew: List<RoundAnew>,
+        runsOut: Boolean = false,
+    ): ShiftMove {
         val sections = if (asked.size > 1) RoundSections(body, asked, radius, worked) else null
-        return ShiftMove(emptySet(), Vec3.ZERO, worked, body.bounds.size.length, anew = anew, sections = sections)
+        return ShiftMove(emptySet(), Vec3.ZERO, worked, body.bounds.size.length, anew = anew, sections = sections, runsOut = runsOut)
     }
 
     private fun checkNoSeam(face: Face, facesOf: Map<Edge, List<Face>>) {

@@ -747,4 +747,5 @@ problem-pick-one-region-there = Välj ett område där
 problem-profiles-of-the-loft-holes = Profil 1 i övergången har { $a1 } hål och profil { $a2 } har { $a3 }, men ett hål går hela vägen igenom
 problem-give-each-profile-same-holes = Ge varje profil lika många hål
 problem-this-draft-ends-the-face = Den här släppvinkeln låter ytan sluta vid en vägg som delen inte har, vilket inte är byggt än
+problem-this-draft-leaves-part-of = Den här släppvinkeln lämnar en del av ytan som den var, vilket inte är byggt än
 problem-this-draft-leaves-the-part = Den här släppvinkeln lämnar delen i bitar eller stänger in ett hålrum, vilket inte är byggt än

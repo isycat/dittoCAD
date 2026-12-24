@@ -1,5 +1,6 @@
 package dittocad.kernel.construct
 
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
@@ -67,7 +68,11 @@ internal class TaperedRims(private val open: Set<FaceName>, private val fit: Tol
             val neck = (height == span.start) == (cone.slope > 0.0)
             limit(wall, end, thickness, neck)
         }
-        if (limits.isEmpty()) return bores.shoulder(wall, cone, thickness, profile) ?: profile
+        if (limits.isEmpty()) {
+            val lip = if (cone.slope > 0) span.endInclusive else span.start
+            val end = circles.filter { abs(it.height - lip) <= fit.linear }
+            return splitLip(wall, end, profile, thickness) ?: bores.shoulder(wall, cone, thickness, profile) ?: profile
+        }
         val outline = trimmed(profile, span, limits) ?: return profile
         return seated(wall, cone, thickness, outline, limits)
     }
@@ -163,6 +168,30 @@ internal class TaperedRims(private val open: Set<FaceName>, private val fit: Tol
         }
     }
 
+    private fun splitLip(wall: Face, end: List<Rim>, profile: List<Vec2>, thickness: Double): List<Vec2>? {
+        if (wall.forward || end.size < 2 || abs(end.sumOf { it.sweep } - TWO_PI) > fit.angular) return null
+        val rim = end.first()
+        val cone = rim.cone
+        val mates = end.map { rimUse -> incident(rimUse.edge).singleOrNull { it !== wall && it.name !in open } ?: return null }
+        val tube = mates.any { it.surface is Cylinder }
+        val lid = mates.any { it.surface is Plane }
+        if (!tube || !lid || !end.indices.all { fitsLip(end[it], mates[it]) }) return null
+        // The shifted cone meets the tube within one wall thickness, where the flat sector is already solid.
+        return bores.atTube(profile, cone, thickness, rim.radius, rim.height)
+    }
+
+    private fun fitsLip(rim: Rim, mate: Face): Boolean {
+        val cone = rim.cone
+        val radius = cone.radius + cone.slope * rim.height
+        if (abs(radius - rim.radius) > fit.linear) return false
+        val normal = mate.normalAtMiddleOf(rim.edge)
+        return when (val side = mate.surface) {
+            is Cylinder -> !mate.forward && (side.frame.z cross cone.frame.z).length <= fit.angular && coaxial(side, rim.circle)
+            is Plane -> (normal cross cone.frame.z).length <= fit.angular && (normal dot cone.frame.z) * cone.slope > 0.0
+            else -> false
+        }
+    }
+
     private fun ordered(points: List<Vec2>): Boolean =
         points.all { it.x > fit.linear } && points.first().y < points.last().y && points[1].y < points[2].y
 
@@ -207,19 +236,59 @@ internal class TaperedRims(private val open: Set<FaceName>, private val fit: Tol
     }
 
     private fun reachesCylinder(rim: Rim, side: Face, thickness: Double): Boolean {
-        val tube = side.surface as? Cylinder ?: return false
         val cone = rim.cone
-        val parallel = (tube.frame.z cross cone.frame.z).length <= fit.angular
-        if (!parallel || !coaxial(tube, rim.circle)) return false
         val slope = abs(cone.slope)
         val reach = thickness * slope / (hypot(1.0, slope) + 1.0)
         val radius = cone.radius + cone.slope * rim.height
         if (reach <= fit.linear || abs(radius - rim.radius) > fit.linear) return false
+        val tube = side.surface as? Cylinder ?: return extrudedRim(side, rim, reach)
+        return alongTube(tube, side, rim, thickness, reach)
+    }
+
+    private fun alongTube(tube: Cylinder, side: Face, rim: Rim, thickness: Double, reach: Double): Boolean {
+        val cone = rim.cone
+        val parallel = (tube.frame.z cross cone.frame.z).length <= fit.angular
+        if (!parallel || !coaxial(tube, rim.circle)) return false
         val limit = shaftLimit(side, rim, thickness)
         return if (limit == null) {
             coversBand(side, rim, reach)
         } else {
             direction(side, cone) * (limit - rim.height) > reach + fit.linear
+        }
+    }
+
+    private fun extrudedRim(side: Face, rim: Rim, reach: Double): Boolean {
+        if (!rim.edge.isClosed) return false
+        val surface = side.surface as? BSplineSurface ?: return false
+        val far = side.edges.singleOrNull { it !== rim.edge && it.isClosed } ?: return false
+        val other = circle(far, rim.cone) ?: return false
+        if (!boundedByRims(side, rim.edge, far)) return false
+        val axis = rim.cone.frame.z * direction(side, rim.cone)
+        val depth = (other.frame.origin - rim.circle.frame.origin) dot axis
+        val same = abs(other.radius - rim.radius) <= fit.linear && depth > reach + fit.linear
+        return same && translates(surface, rim.circle.frame.origin, axis, depth)
+    }
+
+    private fun boundedByRims(side: Face, near: Edge, far: Edge): Boolean {
+        val ends = setOf(near, far)
+        if (side.loops.size == ends.size) return side.loops.all { it.coedges.singleOrNull()?.edge in ends }
+        val loop = side.loops.singleOrNull() ?: return false
+        val seam = loop.coedges.filter { it.edge !in ends }
+        return seam.isEmpty() || (seam.size == 2 && seam.first().edge === seam.last().edge)
+    }
+
+    // Equal weights along every generator carry the whole circular trim to the other end.
+    private fun translates(surface: BSplineSurface, origin: Vec3, axis: Vec3, depth: Double): Boolean {
+        if (surface.degreeV != 1) return false
+        val start = surface.net.first().first()
+        val height = (start - origin) dot axis
+        if (abs(height) > fit.linear && abs(height - depth) > fit.linear) return false
+        val travel = axis * if (abs(height) <= fit.linear) depth else -depth
+        return surface.net.indices.all { i ->
+            val row = surface.net[i]
+            val weights = surface.weights?.get(i)
+            val straight = row.size == 2 && weights?.first() == weights?.last()
+            straight && (row.last() - row.first()).distanceTo(travel) <= fit.linear && abs((row.first() - start) dot axis) <= fit.linear
         }
     }
 

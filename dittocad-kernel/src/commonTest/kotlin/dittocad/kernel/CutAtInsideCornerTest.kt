@@ -45,6 +45,36 @@ class CutAtInsideCornerTest {
     @Test
     fun twoFilletsCutWhereBothWallsSlopeInwardMeetInAMitre() = cutTakesWhatTheFilletDoes(sloped(-2.0))
 
+    /** The side of one fillet's cutter that lies clear of its edge ran just past the other end of a short edge there. */
+    @Test
+    fun aFilletWiderThanTheShortEdgeItMeetsLeavesNoSliver() {
+        val fit = Tolerance(FIT)
+        val grazed = mouth(GRAZED + FIT / 2)
+        val cut = assertNotNull(SectionCut.of(grazed, lip(grazed), Section.Round(1.0), "f", fit)).result()
+        assertEquals(emptyList(), BodyCheck.findings(cut).map { it.message })
+        val clear = mouth(GRAZED - 2 * FIT)
+        val beside = assertNotNull(SectionCut.of(clear, lip(clear), Section.Round(1.0), "f", fit)).result()
+        assertEquals(beside.faces.size, cut.faces.size)
+        val taken = grazed.properties.volume - cut.properties.volume
+        assertEquals(clear.properties.volume - beside.properties.volume, taken, FIT)
+    }
+
+    /** A block with a pocket whose mouth ends on short edges, [deep] long, where the block's side turns away below. */
+    private fun mouth(deep: Double): Body {
+        val side = listOf(Vec2(-10.0, -10.0), Vec2(6.0, -10.0), Vec2(0.0, -deep), Vec2(0.0, 5.0), Vec2(-10.0, 5.0))
+        val hollow = listOf(Vec2(-4.0, -4.0), Vec2(-4.0, -9.0), Vec2(9.0, -9.0), Vec2(9.0, 9.0))
+        val block = Solids.extrude(Profile.polygon(side), across(30.0), 30.0, "b").orThrow()
+        return Booleans.subtract(block, Solids.extrude(Profile.polygon(hollow), across(20.0), 10.0, "p").orThrow()).orThrow()
+    }
+
+    private fun across(y: Double): Frame = Frame(Vec3.Y * y, Vec3.X, Vec3.Z)
+
+    /** The pocket's edges on the block's upright side: the one along its mouth and the short one at each end of it. */
+    private fun lip(body: Body): List<Edge> = body.edges.filter { edge ->
+        val middle = edge.midpoint
+        abs(middle.x) < NEAR && middle.z < NEAR && middle.z > -1.0 && middle.y > 10.0 - NEAR && middle.y < 20.0 + NEAR
+    }
+
     private fun cutTakesWhatTheFilletDoes(body: Body) =
         assertSameCut(Blends.fillet(body, rim(body), SIZE, "f").orThrow(), cut(body, Section.Round(SIZE)))
 
@@ -110,5 +140,9 @@ class CutAtInsideCornerTest {
         const val SIZE = 0.8
         const val BEND = 2.0
         const val NEAR = 1e-6
+        const val FIT = 1e-5
+
+        /** How long a short edge is that the far side of a cutter for a radius of one passes the end of, at 45 degrees. */
+        const val GRAZED = 0.2346331352698
     }
 }

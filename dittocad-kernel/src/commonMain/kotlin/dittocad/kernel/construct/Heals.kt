@@ -12,6 +12,8 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.editedOn
+import dittocad.kernel.topology.facesCalledAll
 import dittocad.kernel.topology.facesCalledAny
 import dittocad.kernel.topology.over
 
@@ -34,6 +36,13 @@ object Heals {
         tolerance: Tolerance = Tolerance.DEFAULT,
         alone: Set<FaceName> = emptySet(),
     ): Outcome<Body> {
+        // The faces round the gap run on to close it, so they change too.
+        val gone = body.facesCalledAll(faces)
+        val changing = gone.flatMapTo(LinkedHashSet(gone), body::facesBeside)
+        return body.editedOn(changing, tolerance) { withoutFaces(it.body, faces, it.tolerance, alone) }
+    }
+
+    private fun withoutFaces(body: Body, faces: Set<FaceName>, tolerance: Tolerance, alone: Set<FaceName>): Outcome<Body> {
         val rounds = roundsOf(body, tolerance)
         val fillets = alone.takeIf { it.isNotEmpty() && it.all { face -> rounds.value[face] == face } }
         // A whole chain comes off as chains do.

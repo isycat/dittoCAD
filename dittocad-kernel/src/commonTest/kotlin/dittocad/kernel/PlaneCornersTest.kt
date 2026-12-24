@@ -77,6 +77,27 @@ class PlaneCornersTest {
     }
 
     @Test
+    fun aTrimmedFloorStillNeedsTheCornerUnderTheSocketWall() {
+        val remaining = box(1.0, 2.0, 1.0, Vec3(1.0, 3.0, 2.75), "inside")
+        val corners = PlaneCorners(wall, precision, stock)
+        val slabs = FaceSlabs(wall, precision)
+        val counts = listOf(10, 1000).map { count ->
+            val others = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (10.0 + it * 2), "other$it").faces }
+            val group = Body(remaining.faces + others)
+            var seen = 0
+            val joins = corners.joins(stock.faces, emptySet(), slabs) { edge ->
+                group.edgesMeeting(edge.bounds, wall + precision.linear).also { seen += it.size }
+            }
+            val join = assertNotNull(joins).single()
+            assertEquals(Containment.INSIDE, join.locate(Vec3(1.75, 4.0, 3.75), precision))
+            assertEquals(Containment.OUTSIDE, join.locate(Vec3(1.25, 4.0, 3.75), precision))
+            seen
+        }
+        assertTrue(counts.first() > 0)
+        assertEquals(counts.first(), counts.last())
+    }
+
+    @Test
     fun theFourSidesAndFourFloorEdgesReadOnlyTheirNeighbours() {
         val corners = PlaneCorners(wall, precision, stock)
         val slabs = FaceSlabs(wall, precision)

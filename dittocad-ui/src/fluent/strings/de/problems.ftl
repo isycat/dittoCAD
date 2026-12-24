@@ -747,4 +747,5 @@ problem-pick-one-region-there = Dort einen Bereich wählen
 problem-profiles-of-the-loft-holes = Profil 1 der Ausformung hat { $a1 } Löcher und Profil { $a2 } hat { $a3 }, ein Loch verläuft aber durch die ganze Ausformung
 problem-give-each-profile-same-holes = Jedem Profil gleich viele Löcher geben
 problem-this-draft-ends-the-face = Diese Formschräge lässt die Fläche an einer Wand enden, die das Teil nicht hat; das ist noch nicht umgesetzt
+problem-this-draft-leaves-part-of = Diese Formschräge lässt einen Teil der Fläche, wie er war; das ist noch nicht umgesetzt
 problem-this-draft-leaves-the-part = Diese Formschräge lässt das Teil in Stücke zerfallen oder schließt einen Hohlraum ein; das ist noch nicht umgesetzt

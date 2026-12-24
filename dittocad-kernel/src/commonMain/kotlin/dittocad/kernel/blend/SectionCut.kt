@@ -116,8 +116,7 @@ private fun wallLeft(cut: Body, wedges: List<Wedge>, blendName: (Wedge) -> FaceN
 /** Fails for [wall], left by [wedge]'s cutter ([wallLeft]). */
 private fun notched(wedge: Wedge, wall: Face): Nothing = fail(
     FailureKind.UNSUPPORTED_GEOMETRY,
-    "the ${wedge.noun} of the edge between ${wedge.first.name.value} and ${wedge.second.name.value} cut away as one piece " +
-        "runs on past the edge's end into the solid there, and would cut a notch into it",
+    "the ${wedge.noun} of the edge between ${wedge.first.name.value} and ${wedge.second.name.value} cut away as one piece $NOTCHES",
     listOf(wall.bounds.center),
     listOf(wedge.first.name, wedge.second.name),
     remedy = "use a ${wedge.noun} that ends within the faces at the edge's ends",
@@ -175,8 +174,9 @@ private fun curvingBack(face: Face, end: Pair<Vec3, Vec3>, samples: List<Vec3>, 
  * it. A face facing on along the edge holds the cut behind it; a wall the edge runs into, as a boss's edge runs into
  * the round side of the part it stands out from, holds it in front, where the edge lies. A curved face holds the cut
  * by its whole surface, so only where the edge lies all along on the side it keeps: a groove's round the edge ends on,
- * its surface curving back across the edge's own stretch, holds nothing. None for a concave one, nor at an end the cut
- * goes [onward] past.
+ * its surface curving back across the edge's own stretch, holds nothing. A curved face the edge's line only touches
+ * holds the cut in front of it where it is a wall across one of the edge's two faces ([standsAcross]). None for a
+ * concave one, nor at an end the cut goes [onward] past.
  */
 private fun heldEnds(body: Body, wedge: Wedge, onward: CutOnward, tolerance: Tolerance): List<HeldEnd> = if (wedge.concave) {
     emptyList()
@@ -193,12 +193,28 @@ private fun heldEnds(body: Body, wedge: Wedge, onward: CutOnward, tolerance: Tol
             val front = facing < 0.0
             val samples = edge.samples(EDGE_SAMPLES)
             when {
-                abs(facing) <= tolerance.angular -> null
+                abs(facing) <= tolerance.angular ->
+                    HeldEnd(face, front = true)
+                        .takeIf { samples.any { inFront(face, it, tolerance) } && body.standsAcross(wedge, vertex, face) }
                 face.surface is Plane || samples.none { inFront(face, it, tolerance, behind = front) } -> HeldEnd(face, front)
                 else -> curvingBack(face, vertex.position to out, samples, front, tolerance)?.let { HeldEnd(face, front, it) }
             }
         }
     }.distinctBy { it.face }
+}
+
+/**
+ * Whether [wall] stands up from one of [wedge]'s faces at the end [at] of its edge, the two meeting in a concave edge
+ * there: as the round side of a tube does from the end of a plate whose under side runs on smoothly into it.
+ */
+private fun Body.standsAcross(wedge: Wedge, at: Vertex, wall: Face): Boolean = listOf(wedge.first, wedge.second).any { side ->
+    side.loops.flatMap { it.coedges }.any { use ->
+        val edge = use.edge
+        val ends = edge !== wedge.edge && (edge.startVertex === at || edge.endVertex === at) && wall in facesOn(edge)
+        val tangent = edge.curve.derivative(if (edge.startVertex === at) edge.start else edge.end).normalized()
+        val outward = (if (use.forward) tangent else -tangent) cross side.normalAt(at.position)
+        ends && (outward dot wall.normalAt(at.position)) < 0.0
+    }
 }
 
 /**
@@ -272,14 +288,15 @@ private const val HALF = 0.5
  * on there and the other has turned away from the body, as a wall does that runs on smoothly into a round turning
  * outwards. The edge has ended and its blend ends with it, square to it: swept on, the section would cut a groove
  * along the face for as long as the body goes on under it. Past an end where the line leaves the body, or runs on
- * along an edge between the same two surfaces, the blend runs on.
+ * along an edge between the same two surfaces, the blend runs on, but for a piece of one edge drawn in several, whose
+ * blend ends at the split ([splitAt]).
  */
 internal fun Body.endsInFace(piece: Wedge, end: Vertex, tolerance: Tolerance): Boolean {
     val (past, on) = facesPast(piece, end, tolerance)
     val sameEdge = on.size == 2 && listOf(piece.first, piece.second).all { own ->
         on.any { it.surface.coincidesWith(own.surface, tolerance, past) }
     }
-    return on.isNotEmpty() && !sameEdge
+    return on.isNotEmpty() && (!sameEdge || splitsAt(piece, end, tolerance))
 }
 
 /** The edge of this body the line of straight [piece] runs on along past [end]; null where it runs along none. */
@@ -630,13 +647,14 @@ internal class SectionCut private constructor(
      * [cut], or where a cutter's end is left standing in it, inside the solid past its edge's end, the cut carried on
      * there along the edge's line or circle until it comes out of the solid, so that the blend ends on the body's own
      * faces. [cut] as it is where it does not come out, and where a straight edge's line runs on along no other edge or
-     * on past that one's end: the cut would be a groove across the faces there, or take other edges in line.
+     * on past that one's end: the cut would be a groove across the faces there, or take other edges in line. An end at
+     * the split of an edge drawn in pieces stays: the blend ends there.
      */
     private fun onwardFrom(cut: Body): Body {
         // Only a straight piece's cut and a round one's go on past their ends: with neither, a cut made again would be
         // this one less the faces it is held to, its cutters' ends where they stand.
         if (wedges.none { it.goesOn }) return cut
-        val standing = endsLeftBy(cut, wedges.filterNot { it.concave }, ::blendName).ifEmpty { return cut }
+        val standing = body.endsStanding(cut, wedges, ::blendName, tolerance).ifEmpty { return cut }
         val left = standing.mapTo(LinkedHashSet()) { it.second }
         val runs = wedges.filter { it.edge.curve is Line }.flatMap { listOf(it to it.edge.startVertex, it to it.edge.endVertex) }
             .filter { it.second in left }.map { (piece, end) -> body.edgePast(piece, end, tolerance)?.let { RunOn(piece, end, it) } }
@@ -647,7 +665,7 @@ internal class SectionCut private constructor(
         val (next, held) = passed[reaching] to (heldAtEnds || passed.take(reaching + 1).any { it.held })
         return outcomeOf { SectionCut(body, wedges, radius, name, tolerance, held, next).held() }.orNull()
             ?.takeIf { made ->
-                endsLeft(made, wedges.filterNot { it.concave }, ::blendName).isEmpty() &&
+                body.endsStanding(made, wedges, ::blendName, tolerance).isEmpty() &&
                     runs.filterNotNull().all { run ->
                         made.faces.filter { it.name.value.startsWith(blendName(run.piece).value) }.all(run::holds)
                     }
@@ -1015,12 +1033,12 @@ internal class SectionCut private constructor(
         return Profile(ProfileLoop.Path(first, listOf(Segment.LineTo(outside), Segment.LineTo(last), closing)))
     }
 
-    /** The section of [wedge] swept from [low] to [high] along the edge's line. */
-    private fun sweptAlong(wedge: Wedge, low: Double, high: Double): Body {
+    /** The section of [wedge], drawn [reach] out past its edge, swept from [low] to [high] along the edge's line. */
+    private fun sweptAlong(wedge: Wedge, low: Double, high: Double, reach: Double = wedge.size): Body {
         val direction = (wedge.edge.curve as Line).direction
         val frame = Frame.fromZ(wedge.start + direction * low, direction, wedge.onFirst - wedge.start)
         val blend = blendName(wedge)
-        return made(Solids.extrude(section(wedge, wedge.start, frame.x, frame.y), frame, high - low, blend.value, tolerance))
+        return made(Solids.extrude(section(wedge, wedge.start, frame.x, frame.y, reach), frame, high - low, blend.value, tolerance))
             .blendNamed(blend)
     }
 

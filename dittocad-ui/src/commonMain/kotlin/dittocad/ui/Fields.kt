@@ -352,22 +352,6 @@ fun NumberField(
     }
 }
 
-/**
- * What focusing a value selects in [text]: all of it but its unit, as "18" of "18 mm", "60" of "60%" and "e1e2ea" of
- * "#e1e2ea", so what is typed replaces the value and the unit stays.
- */
-internal fun valueRange(text: String): TextRange {
-    val start = if (text.startsWith(LEADING_UNIT)) LEADING_UNIT.length else 0
-    val end = TRAILING_UNIT.matchEntire(text)?.groups?.get(1)?.range?.let { it.last + 1 } ?: text.length
-    return TextRange(start, end.coerceAtLeast(start))
-}
-
-// A value with a unit after a space, or a percent sign after it, the value first.
-private val TRAILING_UNIT = Regex("""(.*\S)(?:\s+[A-Za-z°µ]+|\s*%)""")
-
-// A colour's code stands after its hash, as a value after its unit.
-private const val LEADING_UNIT = "#"
-
 /** Marks each number field, by its label. */
 const val NUMBER_FIELD = "number-field"
 

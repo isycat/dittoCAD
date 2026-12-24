@@ -2,6 +2,7 @@ package dittocad.kernel.blend
 
 import dittocad.kernel.boolean.coincident
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.construct.InterruptedRim
 import dittocad.kernel.construct.RoundBorders
 import dittocad.kernel.construct.chainedLoops
 import dittocad.kernel.diagnostics.FailureKind
@@ -233,4 +234,13 @@ internal class ChamferLand(private val body: Body, asked: Tolerance, private val
             }
         }
     }
+}
+
+/** The chamfer of [picked] over a narrow land, floor or flute beside it that its width runs past; null where none of them is there. */
+internal fun acrossLand(body: Body, picked: List<Edge>, section: Section.Flat, name: String, tolerance: Tolerance): Body? {
+    if (!section.even) return null
+    val edge = picked.singleOrNull() ?: return InterruptedRim.trim(body, picked, section, name, tolerance)
+    return ReachedFloor(body, tolerance).made(edge, section.size, name)
+        ?: FluteBevel(body, tolerance).cut(edge, section.size, name)
+        ?: ChamferLand(body, tolerance).made(edge, section.size, name)
 }

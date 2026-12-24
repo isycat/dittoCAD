@@ -80,15 +80,32 @@ object FaceOffsets {
     private fun stepped(body: Body, face: Face, distance: Double, tolerance: Tolerance): Body {
         val ways = listOf(
             { RadialStep(body, face, tolerance).moved(distance) },
-            { NormalSteps(body, face, tolerance.meeting(body)).moved(distance) },
+            { NormalSteps(body, face, tolerance.meeting(body), tolerance).moved(distance) },
             { TurnedOffset(body, face, tolerance).moved(distance) },
             { RimSections(body, face, tolerance).moved(distance) },
             { RadialSector(body, face, tolerance).moved(distance) },
-            { CurvedOffsetSlab.moved(body, face.name, distance, tolerance) },
         )
-        return ways.firstNotNullOfOrNull { way ->
+        fun kept(way: () -> Body?): Body? =
             outcomeOf { way() }.orNull()?.takeIf { alone(it, body, face, tolerance) && sound(it, body, tolerance) }
-        } ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, "the faces round the fillet do not meet it where it is offset to")
+        ways.firstNotNullOfOrNull(::kept)?.let { return it }
+        val slab = kept { CurvedOffsetSlab.moved(body, face.name, distance, tolerance) }
+        if (slab != null && standing(slab, body, face, tolerance)) return slab
+        return kept { NormalSteps(body, face, tolerance.meeting(body), tolerance, everyEdge = true).moved(distance) }
+            ?: slab
+            ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, "the faces round the fillet do not meet it where it is offset to")
+    }
+
+    /**
+     * Whether every face [made] has anew stands on the border [face] had. One clear of it is the underside of the slab
+     * the offset was laid on as, left hanging where a face at its end falls away from it.
+     */
+    private fun standing(made: Body, body: Body, face: Face, tolerance: Tolerance): Boolean {
+        val fit = tolerance.over(body).linear
+        val was = body.faces.mapTo(LinkedHashSet()) { it.name }
+        val border = face.edges.flatMap { listOf(it.startVertex.position, it.midpoint, it.endVertex.position) }
+        return made.faces.filter { now -> now.name !in was && now.origins.none { it in was } }.all { wall ->
+            border.any { wall.surface.point(wall.surface.parameters(it)).distanceTo(it) <= fit }
+        }
     }
 
     private fun sound(made: Body, body: Body, tolerance: Tolerance): Boolean =

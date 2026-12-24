@@ -248,10 +248,10 @@ iterations	dittocad-drawing/src/commonMain/kotlin/dittocad/drawing/Outline.kt	MO
 iterations	dittocad-drawing/src/commonMain/kotlin/dittocad/drawing/Projection.kt	MOST_HALVINGS	64
 iterations	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/step/SurfaceFit.kt	HALVINGS	60
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/blend/BallCorner.kt	CENTRE_STEPS	40
-iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/blend/Blends.kt	ARC_STEPS	24
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/blend/ChainCut.kt	SETTLING	40
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/blend/ChainCut.kt	SETTLING_STEP	1e-7
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/blend/ChamferApex.kt	APEX_STEPS	40
+iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/blend/ClearOfItself.kt	ARC_STEPS	24
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/blend/Crossings.kt	CROSSING_STEPS	40
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/blend/Ending.kt	MEETING_STEPS	64
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/blend/Pinned.kt	STEPS	32
@@ -1369,6 +1369,7 @@ thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/BodyQu
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/BodyQueries.kt	SAMPLED_POINTS	4
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/Closings.kt	CLOSING_SIDES	4
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/Closings.kt	CLOSING_STEP	1e-4
+thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/EdgesNearEdit.kt	ROUNDINGS	64
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/EdgesOnFaces.kt	GAUGES	8
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/EdgesOnFaces.kt	PAST	0.1
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/EdgesOnFaces.kt	REACH	1.0

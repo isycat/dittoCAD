@@ -9,6 +9,8 @@ import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
@@ -27,7 +29,7 @@ internal class CylinderStops(private val open: Set<FaceName>, private val fit: T
         if (!face.forward || face.name in open || face.loops.size != 1) return null
         if (roll.radius <= thickness) return null
         val (rails, ends) = face.edges.partition { it.curve is Line }
-        if (rails.size != 2 || ends.size != 2) return null
+        if (rails.size != 2) return null
         if (rails.any { ((it.curve as Line).direction cross roll.frame.z).length > fit.angular }) return null
         return end(roll, ends, thickness, back)
     }
@@ -82,10 +84,41 @@ internal class CylinderStops(private val open: Set<FaceName>, private val fit: T
 
     private fun end(roll: Cylinder, ends: List<Edge>, thickness: Double, back: Double): Stop? {
         val rim = ends.singleOrNull { it.curve is Circle }?.curve as? Circle ?: return null
-        val joint = ends.singleOrNull { it.curve is BSplineCurve || it.curve is IntersectionCurve } ?: return null
         val square = (rim.frame.z cross roll.frame.z).length <= fit.angular
         if (!square || roll.frame.offAxis(rim.frame.origin) > fit.linear) return null
-        return junction(roll, rim, joint, thickness, back)
+        val edges = ends.filterNot { it.curve === rim }
+        return when (edges.size) {
+            1 -> edges.single().takeIf { it.curve is BSplineCurve || it.curve is IntersectionCurve }
+                ?.let { junction(roll, rim, it, thickness, back) }
+            2 -> clipped(roll, rim, edges, thickness, back)
+            else -> null
+        }
+    }
+
+    private fun clipped(roll: Cylinder, rim: Circle, edges: List<Edge>, thickness: Double, back: Double): Stop? {
+        val pair = edges.mapNotNull { edge -> across(roll, edge)?.let { edge to it } }
+        val floor = pair.singleOrNull { it.second.surface is Plane } ?: return null
+        val joint = pair.singleOrNull { it.second.surface is Cylinder }?.first ?: return null
+        val normal = floor.second.normalAtMiddleOf(floor.first)
+        return tangentTip(roll, joint, floor.first)?.let { tip ->
+            junction(roll, rim, joint, thickness, back)?.extended(roll, tip, normal, thickness, back)
+        }
+    }
+
+    private fun across(roll: Cylinder, edge: Edge): Face? {
+        if (edge.curve !is Ellipse && edge.curve !is BSplineCurve && edge.curve !is IntersectionCurve) return null
+        return incident(edge).singleOrNull { it.surface !== roll && it.name !in open }
+    }
+
+    private fun tangentTip(roll: Cylinder, joint: Edge, floor: Edge): Vec3? {
+        val tip = listOf(joint.startVertex, joint.endVertex).singleOrNull { it !== floor.startVertex && it !== floor.endVertex }
+            ?: return null
+        val rail = incident(joint).singleOrNull { it.surface === roll }?.edges?.singleOrNull {
+            it.curve is Line && (it.startVertex === tip || it.endVertex === tip)
+        } ?: return null
+        val flat = incident(rail).singleOrNull { it.surface is Plane && it.name !in open } ?: return null
+        val radial = roll.normal(roll.parameters(tip.position))
+        return tip.position.takeIf { (radial - flat.normalAt(it)).length <= fit.angular }
     }
 
     private fun junction(roll: Cylinder, rim: Circle, joint: Edge, thickness: Double, back: Double): Stop? {
@@ -121,9 +154,34 @@ internal class CylinderStops(private val open: Set<FaceName>, private val fit: T
         return Stop(tube, radius, height, end)
     }
 
-    inner class Stop(private val tube: Cylinder, private val radius: Double, private val from: Double, private val to: Double) {
+    inner class Stop(
+        private val tube: Cylinder,
+        private val radius: Double,
+        private val from: Double,
+        private val to: Double,
+        private val extension: Body? = null,
+    ) {
+        // The tangent plane continues between the tilted rail and the end of the support's straight side.
+        fun extended(roll: Cylinder, tip: Vec3, floor: Vec3, thickness: Double, back: Double): Stop? {
+            val normal = roll.normal(roll.parameters(tip))
+            val axis = roll.frame.z
+            val h = (tip - roll.frame.origin) dot axis
+            val direction = if (to > h) axis else -axis
+            if ((floor cross tube.frame.z).length > fit.angular || (direction dot floor) <= fit.angular) return null
+            val tangent = (normal cross direction).normalized()
+            if (abs(tangent dot floor) <= fit.angular || abs(normal dot floor) > fit.angular) return null
+            val reach = abs(to - h)
+            val width = -reach * (direction dot floor) / (tangent dot floor)
+            val triangle = listOf(Vec2(0.0, 0.0), Vec2(reach, 0.0), Vec2(reach, width))
+            val path = Profile.polygon(if (width > 0) triangle else triangle.reversed())
+            val base = Frame(tip - normal * thickness, direction, tangent)
+            val leg = Solids.extrude(path, base, thickness + back, "shell.foot", fit).orNull()
+            return leg?.let { Stop(tube, radius, from, to, it) }
+        }
+
         fun wall(sector: (Double, Double) -> Body?): Body? {
-            val slab = sector(min(from, to), max(from, to)) ?: return null
+            val raw = sector(min(from, to), max(from, to)) ?: return null
+            val slab = if (extension == null) raw else Booleans.union(raw, extension, fit).orNull() ?: return null
             val frame = tube.frame
             val high = slab.bounds.reachAlong(frame.origin, frame.z) + radius
             val low = -slab.bounds.reachAlong(frame.origin, -frame.z) - radius

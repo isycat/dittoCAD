@@ -789,7 +789,8 @@ internal class Resurfacing(
         val faces = facesAt.getValue(vertex)
         val found = meetings.within(
             touching.corner(vertex, faces) ?: alongKept(vertex) ?: carriedSnap.onSeam(vertex, seams, edgesAt, facesAt)
-                ?: (tried { meeting(faces, vertex.position, reachAt(vertex)) } ?: carriedSnap.knifeCorner(vertex, faces, edgesAt))
+                ?: touching.runOut.nearest(vertex, faces) { meeting(faces, vertex.position, reachAt(vertex)) }
+                ?: carriedSnap.knifeCorner(vertex, faces, edgesAt)
                 ?: meeting(faces, vertex.position, reachAt(vertex)),
             vertex.position,
         )
@@ -797,9 +798,8 @@ internal class Resurfacing(
         val kept = edgesAt.getValue(vertex).firstOrNull { edge -> facesOf.getValue(edge).let { it.size == 2 && it.all(::stays) } }
         val third = kept?.let { edge -> faces.singleOrNull { it !in facesOf.getValue(edge) } }
         if (kept == null || third == null || carriedSnap.sameHand(faces, vertex.position, found)) return found
-        val on = { at: Vec3 -> faces.all { abs(surfaces.getValue(it).signedDistance(at)) <= tolerance.linear } }
         return crossingsEitherWay(kept.curve, surfaces.getValue(third), found, body.bounds.size.length)
-            .filter { at -> on(at) && carriedSnap.sameHand(faces, vertex.position, at) }
+            .filter { at -> surfaces.hold(faces, at, tolerance) && carriedSnap.sameHand(faces, vertex.position, at) }
             .minByOrNull { it.distanceTo(found) }
             ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, UNMET, listOf(vertex.position))
     }
@@ -1044,9 +1044,7 @@ internal class Resurfacing(
         val middle = meetingSteps(listOf(first, second), seed, MEETING_STEPS)
         val reach = edge.box.size.length + start.distanceTo(edge.startVertex.position) + end.distanceTo(edge.endVertex.position) +
             tolerance.linear
-        val region = Aabb.of(listOf(start, end, middle)).let {
-            Aabb(it.min - Vec3(reach, reach, reach), it.max + Vec3(reach, reach, reach))
-        }
+        val region = about(listOf(start, end, middle), reach)
         // Along a curve the two only touch on, the steps towards a middle point crawl and stop short: its ends place it.
         val miss = { curve: Curve, byEnds: Set<Curve> ->
             val placed = if (curve in byEnds) listOf(start, end) else listOf(start, end, middle)
@@ -1067,10 +1065,13 @@ internal class Resurfacing(
                 else -> miss(curve, byEnds + curve) <= tolerance.linear * ENDS
             }
         }
-        val parts = (move as? ShiftMove)?.parts(a, b, edge in anew) == true
+        val parts = (move as? ShiftMove)?.parts(edge, a, b, edge in anew) == true
         val searching = Searching(region, tolerance, going, ::reachOf, followed.on(first, second, listOf(a, b).all(::stays)), parts)
         val (curves, byEnds) = meetingIn(edge, first to second, Triple(start, end, middle), searching) { reaches(it, emptySet()) }
-        val reached = curves.filter { reaches(it, byEnds) }
+        val reached = curves.filter { reaches(it, byEnds) }.ifEmpty {
+            // No search reaches a corner the two touch at: their branch is followed out of it.
+            listOfNotNull(leavingTouch(edge, first to second, start to end, searching.parting())?.takeIf { reaches(it, setOf(it)) })
+        }
         if (reached.isEmpty()) unsearched(edge, a to b, start to end)?.let { return it }
         val found = pickReached(reached, edge.isClosed, middle) { miss(it, byEnds) } ?: unfound(edge)
         val between = (a.surface to b.surface) to (surfaces.getValue(a) to surfaces.getValue(b))
@@ -1882,6 +1883,11 @@ private class Branches(private val read: () -> List<Curve>, private val kept: (C
 /** How many branches are kept where two surfaces whose faces stay meet ([Followed]). */
 private const val KEPT_MEETINGS = 4
 
+/** The box of [points] with [reach] more on every side. */
+private fun about(points: List<Vec3>, reach: Double): Aabb = Aabb.of(points).let {
+    Aabb(it.min - Vec3(reach, reach, reach), it.max + Vec3(reach, reach, reach))
+}
+
 /**
  * A region a meeting is searched for in, to a tolerance, while the search is [going]; [parts] where the two surfaces may
  * touch at one corner of the edge and cross at the other ([leavingTouch]). The curve wanted passes each corner of the edge
@@ -1894,7 +1900,10 @@ private class Searching(
     val reach: (Vertex) -> Double,
     val followed: Branches = mutableListOf<Curve>().let { Branches({ it }, it::add) },
     val parts: Boolean = false,
-)
+) {
+    /** The same search where the two surfaces are held to part so. */
+    fun parting(): Searching = Searching(region, tolerance, going, reach, followed, parts = true)
+}
 
 /**
  * The branch of [surfaces]' meeting that leaves the corner of [ends] where [branch], [edge]'s curve, left the point
@@ -2092,10 +2101,11 @@ private fun passedOn(edge: Edge, found: Curve, forward: Boolean, ends: Pair<Vec3
     return abs(now - was) > HALF
 }
 
-/** Whether [tangent] runs along the cross product of [faces]' normals at [p]; null where they lie too nearly along each other. */
+/** Whether [tangent] runs along the cross product of [faces]' normals at [p]; null where they lie too nearly along each other, or one has none. */
 private fun sideOf(tangent: Vec3, faces: Pair<Surface, Surface>, p: Vec3): Boolean? {
-    val across = faces.first.gradient(p).normalized() cross faces.second.gradient(p).normalized()
-    return if (across.length <= CROSSING) null else (tangent dot across) > 0.0
+    val (first, second) = faces.first.gradient(p) to faces.second.gradient(p)
+    val across = first cross second
+    return if (across.length <= CROSSING * first.length * second.length) null else (tangent dot across) > 0.0
 }
 
 /** Stretches an edge between two faces that stay is searched in for where a moved face crosses it. */

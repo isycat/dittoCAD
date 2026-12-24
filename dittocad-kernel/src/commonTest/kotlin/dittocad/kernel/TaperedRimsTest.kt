@@ -10,18 +10,22 @@ import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.construct.TaperedRims
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.asSpline
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.withLoops
@@ -332,6 +336,50 @@ class TaperedRimsTest {
             assertNear(t, join.x - 4.0)
             assertNear(t, (join.x - 4.05 - (height - 3.15) * 0.75) / 1.25)
             assertNull(rims.atBore(tapers, cone, span, outline, 0.125))
+            seen
+        }
+        assertTrue(counts.first() > 0)
+        assertEquals(counts.first(), counts.last())
+    }
+
+    @Test
+    fun aCircularBoreWrittenAsASplineStillMeetsTheOffsetCountersink() {
+        val section = listOf(Vec2(1.5, 0.0), Vec2(6.0, 0.0), Vec2(6.0, 4.5), Vec2(3.0, 4.5), Vec2(1.5, 3.0))
+        val axis = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
+        val stock = Solids.revolve(Profile.polygon(section), Frame(Vec3.ZERO, Vec3.X, Vec3.Z), axis, 2 * PI, "hole").orThrow()
+        val tube = stock.faces.single { it.surface is Cylinder && !it.forward }
+        val bevel = stock.faces.single { it.surface is Cone }
+        val cone = bevel.surface as Cone
+        val circle = Circle(Frame(Vec3.ZERO, Vec3.X, Vec3.Y), 1.5).asSpline(0.0, 2 * PI, fit.linear)
+        val rows = circle.points.map { listOf(it, it + Vec3.Z * 3.0) }
+        val weights = circle.weights?.map { listOf(it, it) }
+        val surface = BSplineSurface(circle.degree, 1, circle.knots, listOf(0.0, 0.0, 1.0, 1.0), rows, weights)
+        val spline = Face(surface, false, tube.loops, tube.name)
+        val (a, b) = tube.loops.map { it.coedges.single() }
+        val from = a.startVertex
+        val to = b.startVertex
+        val line = Line(from.position, (to.position - from.position).normalized())
+        val seam = Edge(line, 0.0, from.position.distanceTo(to.position), from, to)
+        val loop = Loop(listOf(a, Coedge(seam, true), b, Coedge(seam, false)))
+        val seamed = spline.withLoops(listOf(loop))
+        val part = stock.faces.map { if (it === tube) spline else it }
+        val end = listOf(3.0, 4.5).map { (it - cone.frame.origin.z) * cone.frame.z.z }
+        val span = end.min()..end.max()
+        fun rim(h: Double): List<Vec2> {
+            val r = cone.radius + cone.slope * h
+            return listOf(Vec2(r, h), Vec2(r + t * sqrt(2.0), h))
+        }
+        val profile = rim(span.start) + rim(span.endInclusive).asReversed()
+        val counts = listOf(10, 1000).map { count ->
+            val others = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (20.0 * it), "far$it").faces }
+            val group = Body(part + others)
+            var seen = 0
+            val rims = TaperedRims(emptySet(), fit) { group.facesOn(it).also { seen++ } }
+            val result = rims.joined(bevel, span, profile, t)
+            val meet = result.single { abs(it.x - 2.0) <= fit.linear }
+            val sewn = TaperedRims(emptySet(), fit) { edge -> group.facesOn(edge).map { if (it === spline) seamed else it } }
+            assertEquals(result, sewn.joined(bevel, span, profile, t))
+            assertNear(3.0 - t * (sqrt(2.0) - 1.0), cone.frame.origin.z + meet.y * cone.frame.z.z)
             seen
         }
         assertTrue(counts.first() > 0)

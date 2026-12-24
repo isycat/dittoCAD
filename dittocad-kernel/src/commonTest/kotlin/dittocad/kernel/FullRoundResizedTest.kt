@@ -10,6 +10,7 @@ import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
@@ -18,6 +19,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.over
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.tan
@@ -33,7 +35,7 @@ import kotlin.test.assertTrue
 class FullRoundResizedTest {
     /** [body] with its one round of [from] made [to]: sound, the round's axis where it was and every face named as it was. */
     private fun resized(body: Body, from: Double, to: Double): Body {
-        val round = body.faces.single { (it.surface as? Cylinder)?.radius?.let { r -> kotlin.math.abs(r - from) < 1e-9 } == true }
+        val round = body.faces.single { (it.surface as? Cylinder)?.radius?.let { r -> abs(r - from) < 1e-9 } == true }
         assertTrue(FullRounds.isFull(body, round.name), "a full round")
         val made = Rounds.resize(body, setOf(round.name), to).orThrow()
         assertEquals(emptyList(), BodyCheck.findingsSince(made, listOf(body), Tolerance.DEFAULT.over(body)), "sound")
@@ -109,6 +111,32 @@ class FullRoundResizedTest {
     fun aLeaningRibsFullRoundMadeSmallerThinsTheRib() {
         val made = resized(rib(2.5), 2.5, 1.5)
         assertNear(checkedProperties(rib(1.5)).volume, checkedProperties(made).volume, what = "the volume:")
+    }
+
+    /** [rib] of [radius] on a pad 12.8 wide, its feet filleted onto the pad at 1. */
+    private fun onAPad(radius: Double): Body {
+        val pad = box(12.8, length, 5.0, Vec3(-6.4, -length, -5.0), "pad")
+        val stood = Booleans.union(rib(radius), pad).orThrow()
+        val feet = stood.edges.filter { edge ->
+            edge.bounds.size.y > length / 2.0 && abs(edge.midpoint.z) < 1e-9 && stood.facesOn(edge).any { it.name.value.startsWith("rib") }
+        }
+        assertEquals(2, feet.size, "a foot either side")
+        return Blends.fillet(stood, feet, 1.0, "feet").orThrow()
+    }
+
+    @Test
+    fun aRibWithRoomForItsFeetThickensWithItsRound() {
+        val made = resized(onAPad(2.5), 2.5, 2.7)
+        assertNear(checkedProperties(onAPad(2.7)).volume, checkedProperties(made).volume, what = "the volume:")
+    }
+
+    @Test
+    fun aRibWhoseWallsCannotFollowItsRoundIsRefusedNotMadeLower() {
+        val body = onAPad(2.5)
+        val round = body.faces.single { (it.surface as? Cylinder)?.radius?.let { r -> abs(r - 2.5) < 1e-9 } == true }
+        val refused = Rounds.resize(body, setOf(round.name), 3.5)
+        assertTrue(refused is Outcome.Failed, "refused: its feet have no room on the pad")
+        assertTrue("cannot follow it" in refused.failure.message, refused.failure.message)
     }
 
     /** A plate of [half] each side of z 0, 20 by 15 past its corner at x and y 0, its two edges there round, a ball where they meet. */
@@ -192,13 +220,13 @@ class FullRoundResizedTest {
         val arm = Solids.extrude(outline, Frame(Vec3.ZERO, Vec3.X, Vec3.Y), 8.0, "arm").orThrow()
         val boss = Solids.cylinder(20.0, 40.0, "boss", Frame(Vec3(0.0, -20.0, 0.0), Vec3.Z, Vec3.X)).orThrow()
         val bare = Booleans.union(boss, arm).orThrow()
-        val rim = bare.edges.filter { it.midpoint.x > 21.0 && kotlin.math.abs(it.midpoint.z - 8.0) < 1e-9 }
+        val rim = bare.edges.filter { it.midpoint.x > 21.0 && abs(it.midpoint.z - 8.0) < 1e-9 }
         val drill = Solids.cylinder(1.5, 30.0, "drill", Frame(Vec3(18.0, 0.0, 4.0), Vec3.X, Vec3.Y)).orThrow()
         val eased = Booleans.subtract(Blends.fillet(bare, rim, 1.0, "rim").orThrow(), drill).orThrow()
         val root = eased.edges.filter { edge ->
             val at = edge.midpoint
             val out = kotlin.math.hypot(at.x, at.z)
-            kotlin.math.abs(out - 20.0) < 1e-6 && at.x > 0.0 && at.z > 1e-6 && at.z < 9.0 && at.y > 0.0 && at.y < half + 1.0
+            abs(out - 20.0) < 1e-6 && at.x > 0.0 && at.z > 1e-6 && at.z < 9.0 && at.y > 0.0 && at.y < half + 1.0
         }
         return Blends.fillet(eased, root, 1.0, "root").orThrow()
     }

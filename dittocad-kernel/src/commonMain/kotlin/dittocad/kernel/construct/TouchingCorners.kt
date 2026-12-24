@@ -42,6 +42,9 @@ internal class TouchingCorners(
     private val facesOf: Map<Edge, List<Face>>,
     private val edgesAt: Map<Vertex, List<Edge>>,
 ) : Seams {
+    /** The corners where a round made anew runs out over an edge. */
+    val runOut = RunOutCorners(move, tolerance, surfaces, stays, facesOf, edgesAt)
+
     private val crossings = LinkedHashSet<Vec3>()
 
     fun retained(corner: Vertex, three: List<Face>, at: Vec3): Vec3? {
@@ -62,7 +65,7 @@ internal class TouchingCorners(
     fun stillMeets(vertex: Vertex, faces: List<Face>) =
         faces.size == CORNER && holds(faces, vertex.position) && onCurves(vertex, vertex.position)
 
-    private fun holds(faces: List<Face>, at: Vec3) = faces.all { abs(surfaces.getValue(it).signedDistance(at)) <= tolerance.linear }
+    private fun holds(faces: List<Face>, at: Vec3) = surfaces.hold(faces, at, tolerance)
 
     /**
      * Where the one face of [three] round [vertex] that moves crosses the edge there between the two that stay: their
@@ -177,7 +180,7 @@ internal class TouchingCorners(
         val section = (move as? ShiftMove)?.sectionAt(vertex)?.takeIf { p ->
             faces.all { abs(surfaces.getValue(it).signedDistance(p)) <= tolerance.linear } && onCurves(vertex, p)
         }
-        (section ?: onRemadeRail(vertex, faces) ?: onTouchingSeam(vertex, faces))?.let { return it }
+        (section ?: onRemadeRail(vertex, faces) ?: onRailAmongWalls(vertex, faces) ?: onTouchingSeam(vertex, faces))?.let { return it }
         val holds = { at: Vec3 -> faces.all { abs(surfaces.getValue(it).signedDistance(at)) <= tolerance.linear } }
         val seams = fewSurfaces(faces, vertex.position)
         val lines = curves(vertex, faces, offsets = seams)
@@ -279,6 +282,33 @@ internal class TouchingCorners(
             val line = tried { move.smooth(edge, wall, pipe, p, p) } ?: return@firstNotNullOfOrNull null
             tried { crossingOn(line, plane, p, STEPS) }?.takeIf { at ->
                 onRim(fixed, at) && holds(at)
+            }
+        }
+    }
+
+    /**
+     * Where [vertex], a corner of a round made anew and three walls that stay, goes along the rail the round touches one
+     * of them along: where another of them crosses it from the side it did. The walls may all share the line they meet
+     * on, as where a groove runs out to nothing, and steps towards where all four meet slide off it. Null where no such
+     * crossing lies on all four.
+     */
+    private fun onRailAmongWalls(vertex: Vertex, faces: List<Face>): Vec3? {
+        val round = faces.singleOrNull { !stays(it) }?.takeIf { move is ShiftMove && faces.size == CORNER + 1 } ?: return null
+        if (surfaces.getValue(round) !is Pipe) return null
+        val p = vertex.position
+        return edgesAt.getValue(vertex).firstNotNullOfOrNull { edge ->
+            val wall = facesOf.getValue(edge).takeIf { round in it }?.singleOrNull(stays) ?: return@firstNotNullOfOrNull null
+            if (!smoothAlong(edge, wall, round, tolerance)) return@firstNotNullOfOrNull null
+            val rail = tried { move.smooth(edge, wall, round, p, p) } ?: return@firstNotNullOfOrNull null
+            val was = edge.curve.derivative(edge.curve.parameter(p))
+            (faces - wall - round).firstNotNullOfOrNull { other ->
+                val side = was dot other.surface.gradient(p)
+                // The rail may cross the wall twice close by, and the nearer crossing hides the other.
+                val crossings = { from: Vec3 -> crossingsEitherWay(rail, other.surface, from, round.bounds.size.length) }
+                crossings(p).flatMap { listOf(it) + crossings(it) }.filter { at ->
+                    val runs = rail.derivative(rail.parameter(at)).let { if ((it dot was) < 0.0) it * -1.0 else it }
+                    (runs dot other.surface.gradient(at)) * side > 0.0 && holds(faces, at) && onCurves(vertex, at)
+                }.minByOrNull { it.distanceTo(p) }
             }
         }
     }
@@ -492,7 +522,7 @@ internal class TouchingCorners(
     private fun crosses(curve: Curve, surface: Surface, at: Vec3): Boolean =
         abs(surface.gradient(at).normalized() dot curve.derivative(curve.parameter(at)).normalized()) > CROSSING
 
-    private companion object {
+    internal companion object {
 
         /** How many steps a crossing is sought in. */
         const val STEPS = 12

@@ -747,4 +747,5 @@ problem-pick-one-region-there = pick one region there
 problem-profiles-of-the-loft-holes = profile 1 of the loft has { $a1 } holes and profile { $a2 } has { $a3 }, and a hole runs the whole way through
 problem-give-each-profile-same-holes = give each profile the same number of holes
 problem-this-draft-ends-the-face = this draft ends the face at a wall the part does not have, which is not built yet
+problem-this-draft-leaves-part-of = this draft leaves part of the face as it was, which is not built yet
 problem-this-draft-leaves-the-part = this draft leaves the part in pieces or closes a hollow in, which is not built yet

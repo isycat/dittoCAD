@@ -19,6 +19,7 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.startOfMoving
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
@@ -122,9 +123,14 @@ internal data class ClosedRim(
     }
 }
 
+/** This solid as the move of the one face answering to [name] that made [made] started from it ([startOfMoving]). */
+private fun Body.startOf(name: FaceName, made: Body, tolerance: Tolerance): Body =
+    facesAnswering(name).singleOrNull()?.let { startOfMoving(it.name, made, tolerance) } ?: this
+
 // A blend on a closed rim has no edge to trim until the face move exposes that rim again.
-internal fun Volume.afterMove(before: Body, move: FaceMoveFeature, distance: Double, tolerance: Tolerance): Volume {
+internal fun Volume.afterMove(from: Body, move: FaceMoveFeature, distance: Double, tolerance: Tolerance): Volume {
     val name = move.faces.singleOrNull()?.let { FaceName(it.value) } ?: return this
+    val before = from.startOf(name, solid, tolerance)
     val picked = before.facesAnswering(name).singleOrNull() ?: return this
     val surface = picked.surface as? Cylinder
     val reachesAxis = surface != null && !picked.forward && distance >= surface.radius - tolerance.linear
@@ -145,9 +151,11 @@ internal fun Volume.afterMove(before: Body, move: FaceMoveFeature, distance: Dou
 }
 
 // An edge shared by two erased faces cannot be rebound to a surviving wall of the recess.
-internal fun Volume.afterShift(before: Body, location: FaceLocation, tolerance: Tolerance): Volume {
+internal fun Volume.afterShift(from: Body, location: FaceLocation, tolerance: Tolerance): Volume {
     val name = FaceName(location.face.value)
-    val picked = before.facesAnswering(name).singleOrNull()?.takeIf { solid !== before && it.surface is Plane } ?: return this
+    if (solid === from) return this
+    val before = from.startOf(name, solid, tolerance)
+    val picked = before.facesAnswering(name).singleOrNull()?.takeIf { it.surface is Plane } ?: return this
     val slot = RefilledSlot.of(before, solid, picked, tolerance)
     return when {
         slot != null -> afterClosure(ClosedRim(name, emptySet(), emptyMap(), RimPaths(slot = slot)))

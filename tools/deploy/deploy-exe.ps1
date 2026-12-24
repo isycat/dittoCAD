@@ -154,9 +154,11 @@ function Start-Java($name, $limit, [string[]]$more, [switch]$OnPrivateDesktop, [
     $own = Join-Path $homes $name
     New-Item -ItemType Directory -Force $own | Out-Null
     # The check's own hang guard ends it first, naming what it waited on and every thread's stack, where it hangs.
-    $guard = "-Ddittocad.hungAfterSeconds=$([Math]::Max(1, $limit - 30))"
+    # Where every thread is to stop at once and one does not within 10 s, the JVM names it in the check's log: the guard's
+    # own report of the stacks waits on that stop.
+    $guard = "-Ddittocad.hungAfterSeconds=$([Math]::Max(1, $limit - 30))"; $stops = @('-XX:+SafepointTimeout', '-XX:SafepointTimeoutDelay=10000')
     $base = if ($Uncapped) { @($jvm | Where-Object { $_ -notlike '-XX:ActiveProcessorCount=*' }) } else { $jvm }
-    $arguments = $base + @("-Duser.home=`"$own`"", $guard) + $more
+    $arguments = $base + $stops + @("-Duser.home=`"$own`"", $guard) + $more
     $p = if ($OnPrivateDesktop) {
         Start-Process $desktop -ArgumentList (@("`"$java`"") + $arguments) -PassThru -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError "$out.err"
     } else {
@@ -166,21 +168,39 @@ function Start-Java($name, $limit, [string[]]$more, [switch]$OnPrivateDesktop, [
     if (-not $Uncapped) { Limit-Cores $p }
     [pscustomobject]@{ Name = $name; Process = $p; Limit = $limit; Started = Get-Date; Out = $out }
 }
+# How a check's process stands as it is stopped at its limit, for a hang its own guard could not report: busy or still, by
+# the processor time it takes in a second, what its threads wait on, its memory, and the crash report Windows holds it for.
+function Standing($run) {
+    try {
+        $p = $run.Process; $p.Refresh(); $before = $p.TotalProcessorTime
+        Start-Sleep -Seconds 1
+        $p.Refresh(); $busy = [int]($p.TotalProcessorTime - $before).TotalMilliseconds
+        $threads = @($p.Threads | ForEach-Object { if ("$($_.ThreadState)" -eq 'Wait') { "$($_.WaitReason)" } else { "$($_.ThreadState)" } } | Group-Object | ForEach-Object { "$($_.Count) $($_.Name)" }) -join ', '
+        $reports = @(Get-Process WerFault -ErrorAction SilentlyContinue).Count
+        "$busy ms of processor time in its last second, $([int]($p.PrivateMemorySize64 / 1MB)) MB private memory, threads: $threads, crash reports being written on this PC: $reports"
+    } catch { "how it stood could not be read: $_" }
+}
 function Wait-Java($run) {
+    if (-not $run.Process) { return "$($run.Name) FAILED: it did not start" }
     $left = [Math]::Max(0, [int]($run.Limit * 1000 - ((Get-Date) - $run.Started).TotalMilliseconds))
-    if (-not $run.Process.WaitForExit($left)) { Stop-Tree $run.Process; return "$($run.Name) TIMEOUT after $($run.Limit)s" }
+    if (-not $run.Process.WaitForExit($left)) { $how = Standing $run; Stop-Tree $run.Process; return "$($run.Name) TIMEOUT after $($run.Limit)s, $how" }
     $run.Process.WaitForExit()
     if ($run.Process.ExitCode -ne 0) { return "$($run.Name) FAILED exit $($run.Process.ExitCode): $((Get-Content "$($run.Out).err" | Select-String '(?i)check failed|error' | Select-Object -Last 2 | ForEach-Object Line) -join ' ')" }
     return $null
 }
 function Run-Java($name, $limit, [string[]]$more) { Wait-Java (Start-Java $name $limit $more) }
-# Runs [jobs] (each Name, Limit, Args and, called with its failure or null, Done), [width] of them at a time.
+# Runs [jobs] (each Name, Limit, Args), [width] of them at a time. Each keeps what came of it in its Result, whose Failure
+# is null where it passed; one left with no Result was never judged, and fails the deploy.
 function Run-Pool($jobs, $width) {
     $queue = New-Object Collections.Queue
     $jobs | ForEach-Object { $queue.Enqueue($_) }
     $running = @()
     while ($queue.Count -or $running.Count) {
-        while ($queue.Count -and $running.Count -lt $width) { $j = $queue.Dequeue(); $running += , @{ Job = $j; Run = (Start-Java $j.Name $j.Limit $j.Args -Uncapped) } }
+        while ($queue.Count -and $running.Count -lt $width) {
+            $j = $queue.Dequeue(); $run = Start-Java $j.Name $j.Limit $j.Args -Uncapped
+            if ($run.Process) { $running += , @{ Job = $j; Run = $run } } else { $j.Result = @{ Failure = (Wait-Java $run) } }
+        }
+        if (-not $running.Count) { continue }
         # Woken by the first to end, or by the first one's limit.
         $handles = @($running | ForEach-Object {
             $h = New-Object Threading.ManualResetEvent $false
@@ -193,8 +213,7 @@ function Run-Pool($jobs, $width) {
         foreach ($r in $running) {
             $over = ((Get-Date) - $r.Run.Started).TotalSeconds -ge $r.Run.Limit
             if (-not ($r.Run.Process.HasExited -or $over)) { $still += , $r; continue }
-            $f = Wait-Java $r.Run
-            & $r.Job.Done $f
+            $r.Job.Result = @{ Failure = (Wait-Java $r.Run) }
         }
         $running = $still
     }
@@ -310,18 +329,8 @@ $passedFile = Join-Path $home_ 'passed-checks.txt'
 $core = @(Get-Content "$wt\tools\deploy\core-checks.txt" -ErrorAction SilentlyContinue | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') })
 $passed = @(Get-Content $passedFile -ErrorAction SilentlyContinue | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 function Blocks($name) { ($core -contains $name) -or ($passed -contains $name) }
-function Check-Job($name, $limit, [string[]]$jobArgs) { @{ Name = $name; Limit = $limit; Args = $jobArgs; Done = { param($f) if ($f) { [void]$blocking.Add($f) } }.GetNewClosure() } }
-# A run of edits: a name this build's app does not know (its code not on dev yet) blocks nothing unless it is a core check.
-function Edit-Job($name, $limit, [string[]]$jobArgs, [string[]]$edits, $blocks) {
-    $log = Join-Path $home_ "$name.log"
-    @{ Name = $name; Limit = $limit; Args = $jobArgs; Done = {
-        param($f)
-        $unknown = $f -and (Select-String -Path $log, "$log.err" -Pattern 'unknown --ui-edit' -Quiet -ErrorAction SilentlyContinue) -and -not ($edits | Where-Object { $core -contains $_ })
-        if ($f -and $blocks -and -not $unknown) { [void]$blocking.Add($f) }
-        elseif ($f) { [void]$probation.Add("PROBATION $($edits -join ', ') failed, not blocking: $f") }
-        elseif (-not $blocks) { [void]$promoted.Add($edits[0]); Add-Content $passedFile $edits[0] }
-    }.GetNewClosure() }
-}
+function Check-Job($name, $limit, [string[]]$jobArgs) { @{ Name = $name; Limit = $limit; Args = $jobArgs; Edits = @(); Blocks = $true; Result = $null } }
+function Edit-Job($name, $limit, [string[]]$jobArgs, [string[]]$edits, $blocks) { @{ Name = $name; Limit = $limit; Args = $jobArgs; Edits = $edits; Blocks = $blocks; Result = $null } }
 # The longest first, so the pool ends soonest: the window check waits out each file's collision search.
 $jobs = @(
     (Check-Job 'window-check' 900 ($cp + @('--window-check', "`"$model`"") + $quoted)),
@@ -339,9 +348,24 @@ foreach ($e in $runs | Where-Object { $_.Edits.Count -gt 0 }) {
 }
 # Edits made in the real window, off every screen and never focused (WindowEdits.kt): each in a process of its own,
 # on probation until it has passed on this PC, as the edits above are.
-$windowEdits = @('fillet-enter', 'menu-escape', 'bug-report', 'preferences-report', 'report-markup', 'file-pickers', 'graphics-lost')
+$windowEdits = @('fillet-enter', 'menu-escape', 'bug-report', 'preferences-report', 'report-markup', 'file-pickers', 'dialog-typing', 'graphics-lost')
 foreach ($w in $windowEdits) { $jobs += , (Edit-Job "window-edit-$w" 300 ($cp + @('--window-check', '--ui-edit', $w)) @($w) (Blocks $w)) }
 Run-Pool $jobs $width
+# Judged here, in the script's own scope: a script block kept with a job sees none of the lists above where another script
+# starts this one, as install-cloud-exe.ps1 does, and what it adds to them is lost.
+foreach ($j in $jobs) {
+    if (-not $j.Result) { [void]$blocking.Add("$($j.Name) FAILED: it gave no result"); continue }
+    $f = $j.Result.Failure
+    if (-not $f) {
+        if (-not $j.Blocks) { [void]$promoted.Add($j.Edits[0]); Add-Content $passedFile $j.Edits[0] }
+        continue
+    }
+    # A run of edits: a name this build's app does not know (its code not on dev yet) blocks nothing unless it is a core check.
+    $log = Join-Path $home_ "$($j.Name).log"
+    $unknown = $j.Edits.Count -and (Select-String -Path $log, "$log.err" -Pattern 'unknown --ui-edit' -Quiet -ErrorAction SilentlyContinue) -and -not ($j.Edits | Where-Object { $core -contains $_ })
+    if ($j.Blocks -and -not $unknown) { [void]$blocking.Add($f) }
+    else { [void]$probation.Add("PROBATION $($j.Edits -join ', ') failed, not blocking: $f") }
+}
 $surface = @(Get-Content (Join-Path $home_ 'orbit-check.log') -ErrorAction SilentlyContinue | Select-String '^frames surface: (\d+)' | ForEach-Object { [int]$_.Matches[0].Groups[1].Value })
 if ($surface.Count -eq 0 -or ($surface | Where-Object { $_ -eq 0 })) { [void]$blocking.Add("orbit-check FAILED: surface frame counts $($surface -join ', ')") }
 if ($faceChain) {

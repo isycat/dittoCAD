@@ -77,22 +77,31 @@ internal class LoneFillet(private val body: Body, private val rounds: Map<FaceNa
         }
         if (runs.size != 2 * 2 || runs[1].size != 1 || runs.last().size != 1) return null
         val outside = rim.associateWith { use -> body.facesOn(use.edge).singleOrNull { it !in closing } ?: unmet() }
-        val constant = listOf(0, 2).firstOrNull { side -> runs[side].map(outside::getValue).distinct().size == 1 } ?: unmet()
+        val constant = listOf(0, 2).firstOrNull { side -> runs[side].map(outside::getValue).distinct().size == 1 } ?: 0
         return Hole(runs.drop(constant) + runs.take(constant), outside, inner, closing.keys).takeIf { it.found() }
     }
 
-    /** The rim of the faces taken off: along the one side [a], over an end, along the other side's faces, and back over an end. */
+    /**
+     * The rim of the faces taken off: along the one side, over an end, along the other side's faces, and back over an
+     * end. The one side is one face, or changes where the other does, as round a bend between two straights.
+     */
     private inner class Hole(
         private val runs: List<List<Coedge>>,
         private val outside: Map<Coedge, Face>,
         private val inner: Set<Edge>,
         private val closing: Set<Face>,
     ) {
-        private val a = outside.getValue(runs[0].first())
         private val beside = runs[2].map(outside::getValue).distinct()
+
+        /** The face of the one side across from each of [beside]. */
+        private val across = runs[0].map(outside::getValue).distinct().reversed().let { one ->
+            if (one.size == 1) beside.map { one.single() } else one.takeIf { it.size == beside.size } ?: unmet()
+        }
         private val rim = runs.flatten().mapTo(LinkedHashSet()) { it.edge }
         private val joints = ArrayList<Ran>()
-        val ends = listOf(1 to beside.first(), runs.lastIndex to beside.last()).map { (run, side) ->
+        private val turns = ArrayList<Vertex>()
+        val ends = listOf(1 to 0, runs.lastIndex to beside.lastIndex).map { (run, piece) ->
+            val (a, side) = across[piece] to beside[piece]
             val over = runs[run].single()
             val (atA, atB) = if (run == 1) over.startVertex to over.endVertex else over.endVertex to over.startVertex
             End(over, outside.getValue(over), Corner(a, atA, spoke(atA, a)), Corner(side, atB, spoke(atB, side)), rim + inner)
@@ -103,20 +112,35 @@ internal class LoneFillet(private val body: Body, private val rounds: Map<FaceNa
             meeting.getValue(at).filter { it !in rim && it !in inner }.singleOrNull()?.takeIf { side in body.facesOn(it) }
 
         fun found(): Boolean {
-            runs[2].zipWithNext().filter { (one, next) -> outside[one] !== outside[next] }.forEach { (one, next) ->
-                val edge = spoke(one.endVertex, outside.getValue(next)) ?: return false
-                val at = edgeRuns.nearest(edge.curve, a.surface, one.endVertex.position) ?: return false
-                joints += Ran(edge, one.endVertex, Vertex(at))
-            }
-            return true
+            val changes = changesOf(runs[2]).map { (one, next) -> one.endVertex to outside.getValue(next) }
+            val opposite = changesOf(runs[0]).map { (one, next) -> one.endVertex to outside.getValue(next) }.reversed()
+            return changes.withIndex().all { (i, change) -> turned(change, opposite.getOrNull(i), i) }
+        }
+
+        private fun changesOf(run: List<Coedge>) = run.zipWithNext().filter { (one, next) -> outside[one] !== outside[next] }
+
+        /** Takes the edge between two faces of the other side on to the one side, and, where that [opposite] changes too, its own to the same point. */
+        private fun turned(change: Pair<Vertex, Face>, opposite: Pair<Vertex, Face>?, piece: Int): Boolean {
+            val edge = spoke(change.first, change.second)
+            val at = edge?.let { edgeRuns.nearest(it.curve, across[piece].surface, change.first.position) }
+            if (edge == null || at == null) return false
+            val to = Vertex(at)
+            turns += to
+            joints += Ran(edge, change.first, to)
+            if (opposite == null) return true
+            val facing = spoke(opposite.first, opposite.second)
+            val met = facing?.let { edgeRuns.nearest(it.curve, beside[piece].surface, opposite.first.position) }
+            facing?.let { joints += Ran(it, opposite.first, to) }
+            return met != null && met.distanceTo(to.position) <= tolerance.linear
         }
 
         fun closed(): Body {
             val ways = ends.map { it.way ?: unmet() }
-            val stops = listOf(ways[0].tip) + joints.map { it.to } + ways[1].tip
+            val stops = listOf(ways[0].tip) + turns + ways[1].tip
             val added = LinkedHashMap<Face, MutableList<Edge>>()
             beside.forEachIndexed { i, side ->
-                val edge = seam(side, stops[i], stops[i + 1]) ?: unmet()
+                val a = across[i]
+                val edge = seam(a, side, stops[i], stops[i + 1]) ?: unmet()
                 listOf(a, side).forEach { added.getOrPut(it) { ArrayList() } += edge }
             }
             ways.flatMap { it.cuts }.forEach { cut ->
@@ -135,7 +159,7 @@ internal class LoneFillet(private val body: Body, private val rounds: Map<FaceNa
         }
 
         /** The edge [a] and [side] meet in from [from] to [to], the way round that runs along the rim it stands in for. */
-        private fun seam(side: Face, from: Vertex, to: Vertex): Edge? {
+        private fun seam(a: Face, side: Face, from: Vertex, to: Vertex): Edge? {
             val curve = borders.crossing(a.surface, side.surface, from, to) ?: return null
             val near = borders.between(curve, from, to)?.edge ?: return null
             val period = curve.period ?: return near
@@ -233,10 +257,9 @@ internal class LoneFillet(private val body: Body, private val rounds: Map<FaceNa
         private fun crossed(): Ending? {
             val found = seams().flatMap { edgeRuns.contacts(it, face.surface, a.at.position) }
             val near = found.minOfOrNull { it.distanceTo(a.at.position) } ?: return null
-            // Of two as near, the one towards the face's far end: the face is cut back.
-            val far =
-                face.edges.firstOrNull { edge -> listOf(edge.startVertex, edge.endVertex).none { it === a.at || it === b.at } } ?: over.edge
-            val point = found.filter { it.distanceTo(a.at.position) <= near + tolerance.linear }.minBy { it.distanceTo(far.midpoint) }
+            // Of two as near, the one along the face's own side: the face is cut back.
+            val rail = face.edges.firstOrNull { it !== over.edge && (it.startVertex === a.at || it.endVertex === a.at) } ?: over.edge
+            val point = found.filter { it.distanceTo(a.at.position) <= near + tolerance.linear }.minBy { it.distanceTo(rail.midpoint) }
             return Ending(Vertex(point)).apply {
                 cuts += Cut(face, a.side, a.at, tip)
                 cuts += Cut(face, b.side, tip, b.at)

@@ -470,6 +470,24 @@ object TracingWork {
         internal set
 }
 
+private fun Meeting.coverSheets(): Pair<Surface, Surface>? {
+    drawn?.let { return it }
+    if (first.splineBase == null || second.splineBase == null) return null
+    return if (first is OffsetSurface && second is BSplineSurface && second.isStripAcross(first.base)) {
+        first to second
+    } else {
+        second to first
+    }
+}
+
+// A ruled strip covers the crossing in one span across its width, without the offset's extra reach.
+private fun BSplineSurface.isStripAcross(base: BSplineSurface): Boolean {
+    val alongU = breaksU.size - 1
+    val alongV = breaksV.size - 1
+    val ruled = (degreeU == 1 && alongU == 1) || (degreeV == 1 && alongV == 1)
+    return ruled && alongU.toLong() * alongV <= (base.breaksU.size - 1L) * (base.breaksV.size - 1)
+}
+
 private class Cover(
     private val meeting: Meeting,
     private val region: Aabb,
@@ -506,12 +524,11 @@ private class Cover(
 
     /**
      * The cells of the region the curve crosses, and the smallest that it may touch in, none yet asked for a seed. Two
-     * splines are met over the first one's parameters: a search in space fills cells along every millimetre of a curve
+     * splines are met over one sheet's parameters: a search in space fills cells along every millimetre of a curve
      * as small as the sharpest bend anywhere within reach asks, as along a thread's flank beside its crest's rounding,
      * where a patch of the flank itself bends no more than the flank does.
      */
-    fun cells(): List<Found> = meeting.drawn?.let { (formed, surface) -> overParameters(formed, surface) }
-        ?: a.takeIf { it.splineBase != null && b.splineBase != null }?.let { overParameters(b, it) }
+    fun cells(): List<Found> = meeting.coverSheets()?.let { (formed, surface) -> overParameters(formed, surface) }
         ?: cell(region)
 
     /**

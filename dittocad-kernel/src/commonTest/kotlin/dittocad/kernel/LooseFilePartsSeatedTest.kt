@@ -2,13 +2,17 @@ package dittocad.kernel
 
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.MassProperties
+import dittocad.kernel.check.area
 import dittocad.kernel.construct.Axis2
+import dittocad.kernel.construct.DeMorganShell
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -21,6 +25,7 @@ import dittocad.kernel.topology.Loop
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.test.Test
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
 
@@ -34,6 +39,21 @@ import kotlin.test.fail
  * intricate (an RC buggy's M3 screws in its chassis).
  */
 class LooseFilePartsSeatedTest {
+    @Test
+    fun aLooseEdgeAwayFromAHoleCannotLeaveASectorOutOfItsWall() {
+        val drilled = Booleans.subtract(box(20.0, 20.0, 10.0, name = "plate"), cylinder(PIN, 12.0, at(-1.0), "hole")).orThrow()
+        val plate = loosened(drilled)
+        val wall = 0.5
+        val fit = Tolerance.DEFAULT
+        val hollow = assertNotNull(DeMorganShell.hollow(plate, wall, emptySet(), "shell", fit))
+        val inside = hollow.faces.single { face ->
+            val tube = face.surface as? Cylinder
+            tube != null && abs(tube.radius - PIN - wall) <= HELD
+        }
+        assertNear(2 * PI * (PIN + wall) * (10.0 - 2 * wall), inside.area())
+        assertTrue(inside.edges.all { it.isClosed })
+    }
+
     @Test
     fun aPinInItsHoleTouchesIt() {
         val plate = loosened(Booleans.subtract(box(20.0, 20.0, 10.0, name = "plate"), cylinder(PIN, 12.0, at(-1.0), "hole")).orThrow())

@@ -231,6 +231,7 @@ internal data class FacePair(val first: Any, val second: Any) {
  * holds no point of the face on the surface it is seen from, which a trace's search of the region then leaves out.
  * Where [follow] is given, the curves are followed from the faces' stops instead of searched for ([followedBranches]);
  * where [through] is, the one curve wanted runs through each of its points and is followed from them ([meetingThrough]),
+ * no further than the [shortWay] from the first of two to the second where only that is wanted ([branchBetween]),
  * and where it cannot be, what [missed] gives, told whether the curve was lost on the way, or its failure, stands instead;
  * where [from] is, the one curve wanted is the branch through its seed, followed to its ends ([branchFrom]), and none
  * where it is not followed there wholly.
@@ -240,6 +241,7 @@ internal class Wanted(
     val holdsNone: (Cell) -> Boolean,
     val follow: Follow? = null,
     val through: List<Vec3>? = null,
+    val shortWay: Boolean = false,
     val from: Seed? = null,
     val missed: (lost: Boolean) -> SurfaceIntersection.Curves? = { null },
 )
@@ -640,7 +642,10 @@ private fun followedAsWanted(a: Surface, b: Surface, tolerance: Tolerance, regio
     wanted.follow?.let { followedBranches(a, b, region, it) }
         ?: wanted.through?.let { points ->
             var lost = false
-            branchThrough(a, b, tolerance, region, points) { lost = true } ?: wanted.missed(lost)
+            points.takeIf { wanted.shortWay && it.size == 2 }
+                ?.let { (from, to) -> branchBetween(a, b, tolerance, from to to) }?.let { SurfaceIntersection.Curves(listOf(it)) }
+                ?: branchThrough(a, b, tolerance, region, points) { lost = true }
+                ?: wanted.missed(lost)
         }
         ?: wanted.from?.let { SurfaceIntersection.Curves(listOfNotNull(branchFrom(a, b, it, region))) }
 

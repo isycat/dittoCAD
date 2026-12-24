@@ -54,9 +54,9 @@ internal object RoundReading {
      * tolerance ([Body.roundsRead]), whoever asks. Taking a file's blends off one by one, the blend tried, the delete
      * that takes a chamfer off and the next try each asked the same solid's fillets anew.
      */
-    fun of(body: Body, tolerance: Tolerance, swept: Boolean): List<Round> = body.roundsRead.of(tolerance to swept) {
+    fun of(body: Body, tolerance: Tolerance, swept: Boolean): List<Round> = body.roundsRead.of(tolerance.apartFromEdit to swept) {
         RoundWork.readings++
-        Seen(facesOfEdges(body), tolerance, swept).let { seen ->
+        Seen(facesOfEdges(body), tolerance.apartFromEdit, swept).let { seen ->
             val each = body.faces.mapNotNull { face -> roundOf(seen, face)?.let { face to it } }
             RoundsRead(overRibs(seen, each.map { it.second }), each)
         }
@@ -92,13 +92,14 @@ internal object RoundReading {
     fun roundOf(body: Body, face: FaceName, tolerance: Tolerance): Round? {
         val at = body.faceCalled(face) ?: return null
         // Read already with every fillet of the body, along curved edges too, as a file's are when its blends are found.
-        val whole = body.roundsRead.kept(tolerance to true)
+        val asked = tolerance.apartFromEdit
+        val whole = body.roundsRead.kept(asked to true)
         // A body renamed, as each part that holds a file's solid renames it into the part, asks the solid: read once there.
         val source = body.renamedFrom
         return when {
             whole != null -> whole.at(at)
-            source != null -> renamedRoundOf(source, body, at, tolerance)
-            else -> roundAlone(body, at, tolerance)
+            source != null -> renamedRoundOf(source, body, at, asked)
+            else -> roundAlone(body, at, asked)
         }
     }
 

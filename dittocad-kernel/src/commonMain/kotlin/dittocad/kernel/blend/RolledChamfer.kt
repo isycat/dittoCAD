@@ -34,6 +34,7 @@ internal class RolledChamfer(private val ctx: CarriedChamferContext, private val
         val open = !ctx.edge.isClosed && ctx.joints.isEmpty()
         val spine = if (open && ctx.convex && !ctx.isPartOfAnEdge) spine() else null
         val (tool, caps) = spine?.let { wedge(it, -reach(it, -1.0, from), reach(it, 1.0, to)) } ?: return null
+        if (StandingEnds(ctx).of(on, tool).isNotEmpty()) return null
         val (made, lumps) = ctx.cut(on, tool)
         val runsPast = lumps.any { lump ->
             lump.vertices.any { corner -> caps.any { abs(it(corner.position)) <= ctx.body.fit + fit.linear } }

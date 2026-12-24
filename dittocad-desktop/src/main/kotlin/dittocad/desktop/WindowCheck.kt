@@ -82,7 +82,7 @@ fun windowCheck(files: List<String>, edits: List<String> = emptyList()): Nothing
     val warm = InterfaceWarmUp(workspace.evaluations.warming)
     // One the host ends the process for: the check thread ends it first, as the check has run.
     val ending = { fault: Throwable ->
-        check.caught(fault)
+        check.ended(fault)
         while (true) java.util.concurrent.locks.LockSupport.park()
     }
     runOnHost(check.program, workspace, check.window, listOf(OFF_SCREEN_RUN), ending, check::caught) {
@@ -115,18 +115,22 @@ private class WindowCheckRun(private val files: List<String>, private val edits:
     private val relaunched = java.util.concurrent.atomic.AtomicReference<java.nio.file.Path?>(null)
 
     /**
-     * A fault told: one in the window's composition, as the check asks for, writes the documents and would start the app
-     * again on them, which the check catches ([relaunched]); any other fails the check.
+     * What ended the window: the failure the check asks for writes the documents and would start the app again on them,
+     * which the check catches ([relaunched]); any other fails the check.
      */
+    fun ended(fault: Throwable) {
+        if (!failed.get()) return caught(fault)
+        workspace.caught(fault)
+        recovery.recoverAfter(workspace, fault, ended = true) { relaunched.set(it) }
+        // The window is gone, and with it every event that would have the check look again.
+        Happenings.happened()
+    }
+
+    /** A fault told while the check runs, which fails it. */
     fun caught(fault: Throwable) {
-        if (fault.inComposition()) {
-            workspace.caught(fault)
-            recovery.recover(workspace, fault) { relaunched.set(it) }
-        } else {
-            faults += fault
-            fault.printStackTrace()
-            Happenings.happened()
-        }
+        faults += fault
+        fault.printStackTrace()
+        Happenings.happened()
     }
 
     /** The check's steps, on a thread of its own once the window composes; ends the process. */
@@ -174,8 +178,11 @@ private fun recovered(
     val titles = workspace.documents.map { it.title }
     WindowWaits.onWindow { failing.value = true }
     val manifest = waitFor("the documents written after a failure in the window's composition") { relaunched.get() }
+    println("Window check: a failure in the window's composition wrote ${titles.size} documents")
     val reopened = Workspace(null, FilePreferences(kept.resolve("reopened.properties")), DesktopFiles(), EvaluateNow, null, null)
-    WindowWaits.onWindow { Recovery.restore(reopened, manifest, EvaluateNow) }
+    HangGuard.waitingFor({ "the documents written reopening" }) {
+        WindowWaits.onWindow { Recovery.restore(reopened, manifest, EvaluateNow) }
+    }
     val again = reopened.documents.map { it.title }
     if (again != titles) stop("after a failure in the window's composition the documents reopened as $again, not $titles")
     println("Window check: a failure in the window's composition wrote ${titles.size} documents and reopened them: $again")
@@ -211,6 +218,7 @@ private fun windowEdits(workspace: Workspace, surface: ViewedSurface, files: Des
             PREFERENCES_REPORT -> preferencesReport(workspace, window, target, WindowSteps(onWindow, awaitUntil) { stop("$edit: $it") })
             OWNER_LOOK -> ownerLook(workspace, window, onWindow, awaitUntil) { stop("$edit: $it") }
             REPORT_MARKUP -> reportMarkup(workspace, window, target, WindowSteps(onWindow, awaitUntil) { stop("$edit: $it") })
+            DIALOG_TYPING -> dialogTyping(workspace, window, target, WindowSteps(onWindow, awaitUntil) { stop("$edit: $it") })
             GRAPHICS_LOST -> {
                 val picture = { windowPicture(window).getOrElse { stop("$edit: the window's pixels could not be taken: ${it.message}") } }
                 val steps = WindowSteps(onWindow, awaitUntil) { stop("$edit: $it") }

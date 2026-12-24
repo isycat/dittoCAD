@@ -161,6 +161,19 @@ meet (`withEdgesOnTheirFaces`), so it lies on both exactly. What still strays is
 run at the coarser resolution its own edges keep (`Tolerance.over`), up to one micron (`LOOSEST_FIT`). An edge further
 off is held as loosely as it lies, and the rest of the solid is worked at the accuracy it keeps (below).
 
+The edges a file wrote less than a micron off their faces are left as written on reading, and laid only where an edit
+needs them (`editedOn`). An edit is made of the solid as written; where that is refused, or its new edges lie as loose as
+the file's there, it is made again of the solid laid near it, which is taken where its edges lie nearer and it leaves
+fewer creases, or as many with no more faces. It is made once where laying changes neither the solid nor its accuracy, and
+where a blend is refused for its size or for the way the solid runs on past its ends (`isOfLooseEdges`). A solid fitted loosely all round agrees with itself: worked more finely than
+the rest of it was written, faces that touch look like faces that cross. Laid (`laidBeside`) are those of the faces the edit changes and of the faces beside them, where they lie between two
+surfaces of closed form, each on the curve the two meet in, and a vertex of such edges where the surfaces round it meet.
+A fitted B-spline is laid on whatever curve that is, a line or a conic only on another line or conic. No edge moves
+further than twice its stray, and an edge is left as written where no curve of its faces follows it, beside a B-spline
+face, or where its ends would then lie further from its vertices. The two faces of an edge take it together, so an
+edited face and a neighbour left as the file wrote it still share their edges. Opening costs nothing more, the solid as
+read never changes, what is laid is kept for a drag's next step, and nothing of it is stored.
+
 ### Loose solids
 
 A loose solid is worked at the resolution its own edges keep, and its looseness is not spread to the rest of the
@@ -168,7 +181,12 @@ model. Three rules apply this in a Boolean or a face edit:
 
 - **The working resolution.** `Tolerance.over(bodies)` takes the largest distance by which any operand's edges stray
   from their faces. If that is within `LOOSEST_FIT` (10⁻³ mm), a face edit runs at twice that distance. Otherwise it
-  runs at the model resolution, the edges further off held each as loosely as it lies (below). Where solids meet in a
+  runs at the model resolution, the edges further off held each as loosely as it lies (below). An edit made of
+  edges laid is held to the accuracy kept near the faces it changes where that is finer (`Tolerance.beside`): one loose edge at the far end of a
+  part does not make the edges of a new fillet loose. A file's edge between a wall and the round it runs into may lie
+  on both to within that accuracy and yet microns to the side of the line they touch along, where they stand at a small
+  angle: a fillet ending there takes them for touching where neither passes the other by more than the accuracy
+  (`smoothInto`, `FilletEndsAtALooseCornerTest`). Where solids meet in a
   Boolean, `Tolerance.meeting(bodies)` takes instead the largest stray within `LOOSEST_FIT` (`Body.heldFit`), its
   angular resolution coarsened in proportion: faces of different solids share no edge to be held loosely, and a file
   seats its parts one in another (a screw in its hole, its surfaces a tenth of a micron off the hole's) no closer than
@@ -290,7 +308,8 @@ with a Boolean:
   fillets on straight edges between planes differ in radius there, each of one radius or varying (`SetbackCorner`,
   made where one blend gives its edges radii of their own, `Blends.filletEach`), the point three chamfers' surfaces
   share where they meet on curved faces or edges, each two meeting in a ridge from where their contacts cross up to it (`ChamferApex`), a shared section where a blend runs on
-  smoothly into the next (`SmoothRun`), a cut by the
+  smoothly into the next (`SmoothRun`; `SmoothPass` where both its faces run on into others there, with a piece of its own
+  between the two sections where the ball comes to one of those edges before the other, `StaggeredPass`), a cut by the
   third face where a blend ends. Where that third face runs on smoothly from one of the blend's two, as a corner's round
   from a wall, the blend runs on past its edge's end until the round has cut it off (`Ending.cutEnd`); in an inside
   corner, a blend round a round's foot is cut off by the flat face the round comes to touch, where it stands out past it.
@@ -302,6 +321,16 @@ with a Boolean:
   inside the rib's wall, and that contact crosses the third face's surface only past the crease, the blend runs on over
   the crease: its end is cut by the third face up to the crease and by the fourth from there, the short edge is covered
   whole, and the crease edge runs on to the cut (`overCrease`).
+  A fillet of one edge that would still end in a face of its cutter is made again with the ball carried on past both ends
+  of the edge, as far as its path goes over the body (`CarriedCut.goneOn`): its one face runs on until the body's own faces
+  cut it, as along the rest of a side that a rib takes up part of. Only the picked edge is rounded, and only between faces
+  whose surfaces go on past their borders, so not beside a B-spline, a ruled face or a fillet (`hasBorder`). A rational
+  B-spline writes arcs and is the exception: it is run on past its borders as the same round, by the ball's radius
+  (`roundsRunOn`). What the ball cuts off past the faces it rolls on, and comes loose, goes (`withoutCutOff`). A blend of one
+  piece of an edge drawn in several ends flat at the split: whatever carries it on over the next piece is turned down
+  (`keepsOtherPieces`).
+  Blends run on into each other as nearly as the file's edges within `LOOSEST_FIT` hold to its faces (`Tolerance.heldOn`),
+  so one edge laid further off elsewhere stops none.
 
 A ball touching a convex round of its own radius from the round's centre side has its centre on the round's spine, so
 along an edge beside such a round it cannot roll. Where a fillet runs along F1|F2 into a corner of three faces whose

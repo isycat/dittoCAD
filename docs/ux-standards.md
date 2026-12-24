@@ -809,6 +809,9 @@ Already built, each held by its test:
   keyboard with the window unless it lands in a text field, so no button, row or card keeps it, and Space or Enter held
   with a modifier never presses one (ShortcutsTest: a press on a card cancelled by moving off it, then Ctrl+Space, opens
   the palette and nothing else).
+- **A dialog closed gives the keyboard back.** However it closes, every key of the window's own, with nothing held too (F,
+  F12), acts again without a click (KeyboardHomeTest). `--window-check --ui-edit dialog-typing` types into every dialog
+  that asks for text, a key at a time in the real window, and presses F after each: a new dialog with a field joins it.
 - Unlink, by its button or Ctrl+Alt+G, cuts the one link of what is selected at once; an element or a feature with
   several links, which is valid, opens the list of them, each named by what it follows, to pick which to cut, or All
   links: UnlinkChoiceTest (owner, 2026-11-16). Ungroup is Ctrl+Shift+G, as Ctrl+G groups (owner, 2026-11-20): GroupCommandsTest. A pattern's copies are its
@@ -1091,6 +1094,11 @@ for a usual value and its unit) nor wider than `VALUE_MOST`. It is sized as it s
 not resize while it is typed in, pointed at or selected. Every typed value, in the inspector, the settings and a box on
 the model, is laid out by one row (`ValueRow`): its label on one line, then its box at the row's end; no row sizes its
 box itself (`ValueRowsShareOneLayoutTest`). A box on the model is as wide as its label and value need, nothing more.
+
+**A unit typed takes the place of the one shown** (2026-12-24). A value's box that takes the keyboard selects its value
+and leaves its unit, so a number typed alone keeps the unit: 25 over 20 mm is 25 mm. A unit typed after the number
+replaces the one shown, never stands beside it: 2.5 cm over 20 mm is 2.5 cm, and 25 mm is 25 mm. It is done once, in
+`ValueBox`, for every typed value (ValueKeysTest).
 
 **A click on a value lands on the value** (2026-12-10). Buttons inside a value's box, as a parameter's Remove, lock and
 Resolve, stand at its end, and the value's own room is never narrower than the room they take (`FieldLook.endWidth`),

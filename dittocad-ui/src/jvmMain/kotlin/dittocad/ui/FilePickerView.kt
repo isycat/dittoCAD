@@ -113,8 +113,8 @@ fun FilePickerView(picker: FilePicker) {
     val keysFor = LocalKeys.current
     val keys by rememberUpdatedState(keysFor)
     // Escape, the keys that reach the window and the mouse's back and forward buttons go to the picker alone while it
-    // shows: nothing behind it acts.
-    ModalSurface(picker::back, keys = { pressed -> picker.key(pressed, keys) || true }) { back ->
+    // shows: nothing behind it acts. A key that types in its field is left alone, or the window would not type it.
+    ModalSurface(picker::back, keys = { pressed -> picker.keeps(pressed, keys) }) { back ->
         picker.act(if (back) PickerAction.BACK else PickerAction.FORWARD)
     }
     val browser = now.browser

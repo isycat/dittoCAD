@@ -661,7 +661,9 @@ object BodyCheck {
         } else {
             (gone.flatMap { it.edges } + fresh.flatMap { it.edges }).filter { it in uses }.toSet().sortedWith(body.inEdgeOrder)
         }
-        return edges.mapNotNull { edge -> edgeUse(edge, uses.getValue(edge), tolerance, kept?.before.orEmpty()) }
+        val findings = edges.mapNotNull { edge -> edgeUse(edge, uses.getValue(edge), tolerance, kept?.before.orEmpty()) }
+        if (findings.isEmpty() && edges.size == uses.size) body.answers.paired = true
+        return findings
     }
 
     private fun edgeUse(edge: Edge, users: List<Pair<Face, Coedge>>, tolerance: Tolerance, before: List<Body>): Finding? = when {

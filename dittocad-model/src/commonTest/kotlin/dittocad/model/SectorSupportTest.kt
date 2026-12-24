@@ -7,12 +7,19 @@ import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Coedge
+import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.Loop
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
@@ -30,6 +37,9 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+
+/** How far the file's edge lies off its faces, mm: well within the loosest fit. */
+private const val OFF = 1e-5
 
 class SectorSupportTest {
     private val id = BodyId("F1")
@@ -70,6 +80,30 @@ class SectorSupportTest {
         assertNull(rim.rounded(shifted, BodyId("F4"), round, "F3") { error("another volume") })
         val bevel = round.copy(shape = BlendShape.CHAMFER)
         assertNull(rim.rounded(shifted, id, bevel, "F3") { error("another blend") })
+    }
+
+    /** A file's edge off its faces far from the face moved: the fillet after the move puts faces back that still share it. */
+    @Test
+    fun aSupportPutBackSharesTheEdgesTheMoveLeft() {
+        val far = Blends.edgesBetween(before, FaceName("F1.side1"), FaceName("F1.bottom")).single()
+        val circle = assertIs<Circle>(far.curve)
+        val off = Circle(circle.frame.copy(origin = circle.frame.origin + Vec3(0.0, 0.0, OFF)), circle.radius)
+        val written = Edge(off, far.start, far.end, far.startVertex, far.endVertex)
+        val loose = Body(
+            before.faces.map { face ->
+                val loops = face.loops.map { loop ->
+                    Loop(loop.coedges.map { if (it.edge === far) Coedge(written, it.forward) else it })
+                }
+                Face(face.surface, face.forward, loops, face.name, face.origins)
+            },
+        )
+        val moved = Shells.moveFace(loose, cone.name, 0.5, tolerance).orThrow()
+        val rim = assertNotNull(Volume.of(moved).afterMove(loose, move, 0.5, tolerance).closed).copy(paths = RimPaths())
+        for (side in listOf("F1.side0", "F1.side1", "F1.side2")) {
+            val blend = round.copy(edges = listOf(EdgeReference(move.face, FaceReference(side))))
+            val made = assertNotNull(rim.rounded(moved, id, blend, "F3") { 1.0 }, side)
+            assertEquals(emptyList(), BodyCheck.findingsSince(made, listOf(moved), tolerance), side)
+        }
     }
 
     @Test

@@ -16,6 +16,7 @@ import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.asCubic
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -33,6 +34,9 @@ internal class NormalSteps(
     private val body: Body,
     private val face: Face,
     asked: Tolerance,
+    private val made: Tolerance = asked,
+    /** Whether walls stand on the edges where the face meets another at an angle too, as where that one falls away from it. */
+    private val everyEdge: Boolean = false,
     private val neighbours: (Edge) -> List<Face> = body::facesOn,
 ) {
     private val tolerance = asked.over(body)
@@ -46,7 +50,7 @@ internal class NormalSteps(
     }
 
     private fun joined(landing: Surface, uses: List<Coedge>, rails: Map<Vertex, Edge>, advance: Double): Body? {
-        val sheets = (landing as? OffsetSurface)?.let { SplineSheets(it, tolerance) }
+        val sheets = (landing as? OffsetSurface)?.let { SplineSheets(it, tolerance, made) }
         if (sheets != null && !sheets.regular()) return null
         val sides = uses.associateWith { use -> strip(use, rails, advance, sheets) ?: ruled(use, rails, landing) ?: return null }
         val loops = face.loops.map { loop -> Loop(loop.coedges.map { sides.getValue(it).top }) }
@@ -71,7 +75,7 @@ internal class NormalSteps(
     private fun boundary(distance: Double): List<Coedge>? {
         if (abs(distance) <= tolerance.linear || face.edges.isEmpty()) return null
         val uses = face.loops.flatMap { it.coedges }
-        return uses.takeIf { uses.size == face.edges.size && uses.all { smooth(it.edge) } }
+        return uses.takeIf { uses.size == face.edges.size && (everyEdge || uses.all { smooth(it.edge) }) }
     }
 
     private fun smooth(edge: Edge): Boolean {
@@ -101,8 +105,13 @@ internal class NormalSteps(
     /** The wall over an edge that is no circle or line: along the face's normals from the edge itself up to the face offset, [landing]. */
     private fun ruled(use: Coedge, rails: Map<Vertex, Edge>, landing: Surface): Strip? {
         val edge = use.edge
-        val curve = edge.curve
-        if (landing is OffsetSurface || (curve !is Ellipse && curve !is BSplineCurve)) return null
+        val curve = when (val drawn = edge.curve) {
+            is Ellipse, is BSplineCurve -> drawn
+            is Circle, is Line -> return null
+            // A traced curve is searched for at each point asked: the wall runs along a spline through it.
+            else -> drawn.asCubic(edge.start, edge.end, tolerance.linear)
+        }
+        if (landing is OffsetSurface) return null
         val rim = ContactCurve(curve, landing)
         val top = Edge(rim, edge.start, edge.end, rails.getValue(edge.startVertex).endVertex, rails.getValue(edge.endVertex).endVertex)
         return standing(use, top, Ruled(curve, rim, edge.start..edge.end))

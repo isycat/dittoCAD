@@ -7,9 +7,11 @@ import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.extendedTo
+import dittocad.kernel.geometry.hasBorder
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.carriedBody
 
 internal fun Outcome<Body>.retryAtEnds(body: Body, edges: List<Edge>, radius: Double, blend: (Body) -> Body): Body {
@@ -17,6 +19,18 @@ internal fun Outcome<Body>.retryAtEnds(body: Body, edges: List<Edge>, radius: Do
     val retry = outcomeOf { body.continuedEnds(edges, radius)?.let(blend) }
     if (retry is Outcome.Failed && retry.failure.trace != null) throw FailureException(retry.failure)
     return retry.orNull() ?: orFail()
+}
+
+/**
+ * This, a fillet of [edges] of [body], or where it leaves a crease [body] did not have, the fillet of [body] with the
+ * splines at its ends continued ([continuedEnds]), if that leaves none and lies no further off its faces than the file: a
+ * file's spline trimmed right at a corner can hold the fillet's end only aslant.
+ */
+internal fun Body.smoothAtEnds(body: Body, edges: List<Edge>, radius: Double, blend: (Body) -> Body): Body {
+    if (!CarriedCut.hasNewShallowAngle(body, this)) return this
+    val grown = body.continuedEnds(edges, radius) ?: return this
+    return outcomeOf { blend(grown) }.orNull()
+        ?.takeIf { it.fit <= maxOf(body.fit, LOOSEST_FIT) && !CarriedCut.hasNewShallowAngle(body, it) } ?: this
 }
 
 internal fun Body.continuedEnds(edges: List<Edge>, radius: Double): Body? {
@@ -34,14 +48,43 @@ internal fun Body.continuedEnds(edges: List<Edge>, radius: Double): Body? {
     return changed.takeIf { it.isNotEmpty() }?.let { carriedBody(this, it, emptyList()) }
 }
 
-internal fun BSplineSurface.continued(us: List<Double>, vs: List<Double>, radius: Double): BSplineSurface? {
-    if (weights != null || periodU != null || periodV != null) return null
-    val columns = net.first().indices.map { j -> BSplineCurve(degreeU, knotsU, net.map { it[j] }) }
-    val along = columns.past(us, radius)
-    val rows = along.first().points.indices.map { i -> BSplineCurve(degreeV, knotsV, along.map { it.points[i] }) }
-    val across = rows.past(vs, radius)
+/**
+ * This body with the faces beside [edge] that end at their borders run on [by] that much past them at both its ends. Only
+ * rational B-splines are: those write arcs, which run on as the same round, where the polynomials of any other bend away
+ * from the wall they follow. Null where a face is of another surface with borders; this body where none has any.
+ */
+internal fun Body.roundsRunOn(edge: Edge, by: Double): Body? {
+    val run = facesOn(edge).filter { it.surface.hasBorder }.associateWith { face ->
+        val round = (face.surface as? BSplineSurface)?.takeIf { it.weights != null } ?: return null
+        val ends = listOf(edge.startVertex, edge.endVertex).map { round.parameters(it.position) }
+        val on = round.ranOn(ends.map { it.x }, ends.map { it.y }, by) ?: round
+        listOf(Face(on, face.forward, face.loops, face.name, face.origins))
+    }
+    return if (run.isEmpty()) this else carriedBody(this, run, emptyList())
+}
+
+/** This surface run on as [ranOn] does, where it is a polynomial one open both ways; null otherwise. */
+internal fun BSplineSurface.continued(us: List<Double>, vs: List<Double>, radius: Double): BSplineSurface? =
+    if (weights != null || periodU != null || periodV != null) null else ranOn(us, vs, radius)
+
+/**
+ * This surface run on by [radius] past its borders nearest [us] and [vs], by its end spans' own polynomials; null where it
+ * has none to go past. A direction it closes on itself in has none.
+ */
+private fun BSplineSurface.ranOn(us: List<Double>, vs: List<Double>, radius: Double): BSplineSurface? {
+    val columns = net.first().indices.map { j -> BSplineCurve(degreeU, knotsU, net.map { it[j] }, weights?.map { it[j] }) }
+    val along = if (periodU == null) columns.past(us, radius) else columns
+    val rows = along.first().points.indices.map { i ->
+        BSplineCurve(degreeV, knotsV, along.map { it.points[i] }, weights?.let { _ -> along.map { it.weights.orEmpty()[i] } })
+    }
+    val across = if (periodV == null) rows.past(vs, radius) else rows
     if (along === columns && across === rows) return null
-    return copy(knotsU = along.first().knots, knotsV = across.first().knots, net = across.map { it.points })
+    return copy(
+        knotsU = along.first().knots,
+        knotsV = across.first().knots,
+        net = across.map { it.points },
+        weights = weights?.let { across.map { it.weights.orEmpty() } },
+    )
 }
 
 private fun List<BSplineCurve>.past(parameters: List<Double>, radius: Double): List<BSplineCurve> {

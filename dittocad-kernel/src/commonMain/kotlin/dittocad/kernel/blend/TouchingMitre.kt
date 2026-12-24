@@ -25,6 +25,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.locate
 import kotlin.math.abs
@@ -230,18 +231,24 @@ internal fun touchingSeam(first: Surface, second: Surface, start: Vec3, to: Vec3
     val high = Vec3(maxOf(start.x, to.x), maxOf(start.y, to.y), maxOf(start.z, to.z)) + margin
     val meeting = Meeting(first, second)
     val touch = Touch(first, second, start)
-    return try {
+    val branch = try {
         branchToward(meeting, touch, to - start, Aabb(low, high), to)
     } catch (_: IllegalArgumentException) {
         null
     }
+    // Two tubes that all but touch along a curve may part along it and cross at [to] on another branch.
+    val on = maxOf(abs(first.signedDistance(to)), abs(second.signedDistance(to))) <= tolerance.linear
+    if (branch != null && on && branch.point(branch.parameter(to)).distanceTo(to) > LOOSEST_FIT) unjoined(start, to)
+    return branch
         ?: fittedTouchingSeam(first to second, touch, start to to, tolerance)
-        ?: fail(
-            FailureKind.UNSUPPORTED_GEOMETRY,
-            "two blends at a corner do not meet along one curve between their ends",
-            listOf(start, to),
-        )
+        ?: unjoined(start, to)
 }
+
+private fun unjoined(start: Vec3, to: Vec3): Nothing = fail(
+    FailureKind.UNSUPPORTED_GEOMETRY,
+    "two blends at a corner do not meet along one curve between their ends",
+    listOf(start, to),
+)
 
 private fun fittedTouchingSeam(surfaces: Pair<Surface, Surface>, touch: Touch, ends: Pair<Vec3, Vec3>, tolerance: Tolerance): Curve? {
     val (first, second) = surfaces

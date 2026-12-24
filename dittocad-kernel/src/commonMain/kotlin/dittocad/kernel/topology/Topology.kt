@@ -408,8 +408,8 @@ fun Face.withLoops(loops: List<Loop>): Face = Face(surface, forward, loops, name
 
 /**
  * What is worked out of [face]'s surface and loops alone, and of nothing else of it, kept by each face made again on
- * them ([withLoops]): its extent, its rim on its surface, how far its edges stray off it, and whether it is a fillet
- * along a curved edge or the ball where fillets meet.
+ * them ([withLoops]): its extent, what it adds to its solid's volume, area and moments, its rim on its surface, how far
+ * its edges stray off it, and whether it is a fillet along a curved edge or the ball where fillets meet.
  */
 internal class FaceWork(internal val face: Face, private val moved: Moved? = null) : Forgettable {
     /** How many faces of bodies in use made from [face] share it ([Face.workShared]): counted at rest alone. */
@@ -449,9 +449,17 @@ internal class FaceWork(internal val face: Face, private val moved: Moved? = nul
     @Volatile
     private var holdingKept: Aabb? = null
 
+    @Volatile
+    private var measureKept: Integrals? = null
+
     val extent: Aabb get() = extentKept ?: extentOf(face).also { extentKept = it }
 
     val holding: Aabb get() = holdingKept ?: extentOf(face, face.box).also { holdingKept = it }
+
+    val measure: Integrals get() = measureKept ?: measureOf(face).also { measureKept = it }
+
+    /** Whether the face is measured already. */
+    val measureKnown: Boolean get() = measureKept != null
 
     val rim: ParameterRim get() = rimKept ?: (moved?.rim?.invoke() ?: ParameterRim.of(face)).also {
         rimKept = it
@@ -615,9 +623,6 @@ class Face internal constructor(
 
     @Volatile
     private var reachKept: Double? = null
-
-    @Volatile
-    private var measureKept: Integrals? = null
 
     @Volatile
     private var aloneKept: BodyCheck.Alone? = null
@@ -786,11 +791,11 @@ class Face internal constructor(
     internal val reach: Double get() = reachKept
         ?: (strays.values.filter { it > Tolerance.DEFAULT.linear }.maxOrNull() ?: 0.0).also { reachKept = it }
 
-    /** What the face adds to its solid's volume, area and moments ([measureOf]), integrated once whichever solids hold it. */
-    internal val measure: Integrals get() = measureKept ?: measureOf(this).also { measureKept = it }
+    /** What the face adds to its solid's volume, area and moments ([measureOf]), integrated once whichever faces share its work. */
+    internal val measure: Integrals get() = work.measure
 
     /** Whether the face is measured already ([measure]): its area and moments are then had at once. */
-    val measured: Boolean get() = measureKept != null
+    val measured: Boolean get() = workHeld?.measureKnown == true
 
     /** What a check finds of the face alone ([BodyCheck.alone]), found once whichever solids hold it. */
     internal val alone: BodyCheck.Alone get() = aloneKept ?: BodyCheck.alone(this).also { aloneKept = it }
@@ -972,6 +977,12 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
      * reach, so a range's trial moves, which run them on to many, keep the one a drag's next step asks.
      */
     internal val runOnAmong = KeptAmong<Body>(RUN_ON_REACHES)
+
+    /**
+     * This solid as an edit of some of its faces works on it, the edges near them laid on their faces ([laidBeside]), kept
+     * with those faces and the tolerance: each step of a drag starts from the solid as it was.
+     */
+    internal val laidAmong = KeptAmong<NearEdit>()
 
     /**
      * The bodies this makes with a face carried whole ([dittocad.kernel.construct.Shells.shiftFace]), kept with the face,
@@ -1212,6 +1223,10 @@ internal class KeptAnswer(val value: Any, val read: Array<Face>)
  * body's own, so which body was read is told by it without holding the body.
  */
 internal class Answers {
+    // Every edge has two opposite uses, independent of any geometric tolerance.
+    @Volatile
+    var paired = false
+
     @Volatile
     var kept: Map<Any, KeptAnswer> = emptyMap()
 }

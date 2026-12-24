@@ -18,7 +18,7 @@ internal class PlaneCorners(private val thickness: Double, private val precision
         val lines = local.asSequence().filter { it.surface is Plane && it.name !in open }.flatMap { it.edges }
             .filter { it.curve is Line }.distinct()
         val steps = lines.mapNotNull { edge ->
-            slabs.stepSides(edge, body.usesOf.getValue(edge), open)?.takeIf { reaches(edge, nearby) }?.let { edge to it }
+            slabs.stepSides(edge, body.usesOf.getValue(edge), open)?.takeIf { reaches(edge, it, nearby) }?.let { edge to it }
         }.toMap()
         val vertices = steps.keys.flatMap { listOf(it.startVertex, it.endVertex) }.distinct()
         val corners = vertices.mapNotNull { corner(it, steps) }
@@ -52,9 +52,23 @@ internal class PlaneCorners(private val thickness: Double, private val precision
         return buildPolyhedronBody(sides, precision)?.takeIf { BodyCheck.findings(it, precision).isEmpty() }
     }
 
-    private fun reaches(edge: Edge, nearby: (Edge) -> List<Edge>): Boolean = nearby(edge).any { rim ->
-        rim.curve is Line && edge.distanceTo(rim.startVertex.position) <= precision.linear &&
-            edge.distanceTo(rim.endVertex.position) <= precision.linear
+    // A clipped slab can leave a rim on its end strip even when none of the original edge survives.
+    private fun reaches(edge: Edge, sides: Pair<Face, Face>, nearby: (Edge) -> List<Edge>): Boolean {
+        val normals = sides.toList().map { -it.normalAt(edge.midpoint) }
+        val from = edge.startVertex.position
+        val delta = edge.endVertex.position - from
+        val along = delta.normalized()
+
+        fun within(point: Vec3, inward: Vec3): Boolean {
+            val d = point - from
+            val h = (d dot along).coerceIn(0.0, delta.length)
+            val depth = (d dot inward).coerceIn(0.0, thickness)
+            return (d - along * h - inward * depth).length <= precision.linear
+        }
+
+        return nearby(edge).any { rim ->
+            rim.curve is Line && normals.any { within(rim.startVertex.position, it) && within(rim.endVertex.position, it) }
+        }
     }
 
     private fun extended(edge: Edge, steps: Map<Edge, Pair<Face, Face>>): Edge {

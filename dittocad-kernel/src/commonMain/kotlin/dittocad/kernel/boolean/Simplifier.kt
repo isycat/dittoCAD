@@ -441,6 +441,20 @@ fun Body.withSeamsMerged(tolerance: Tolerance): Body {
     return if (merged.size == faces.size) this else Body(merged)
 }
 
+/**
+ * This solid with each of [touched], faces round a closed surface, one face with those beside it on the very same surface:
+ * a file may write a wall in halves whose rims it drew too loosely to join them on opening ([withSeamsMerged]). Every
+ * other face stays as it is; a solid with no such halves is this very solid.
+ */
+internal fun Body.withHalvesJoined(touched: Collection<Face>, tolerance: Tolerance): Body {
+    val walls = touched.map { it.surface }.filter { it is Cylinder || it is Cone || it is Sphere || it is Torus }.ifEmpty { return this }
+    val whole = { face: Face -> walls.any { oneSurface(it, face.surface) } }
+    val simplifier = Simplifier(tolerance, across = { a, b -> whole(a) && whole(b) }, bySurface = true)
+    val merged = simplifier.mergeFaces(faces).takeIf { it.size < faces.size } ?: return this
+    val corners = merged.filter(whole).flatMap(Face::edges).flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) }
+    return Body(simplifier.joinEdgesFrom(merged, corners))
+}
+
 internal fun usesOf(faces: List<Face>): Map<Edge, List<Pair<Face, Coedge>>> =
     faces.flatMap { face -> face.loops.flatMap { loop -> loop.coedges.map { face to it } } }.groupBy { it.second.edge }
 

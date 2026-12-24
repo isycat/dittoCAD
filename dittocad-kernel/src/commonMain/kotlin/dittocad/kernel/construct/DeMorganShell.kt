@@ -398,8 +398,10 @@ private class Session(
 
     fun build(opening: RimOpening? = null, flush: Face? = null, asked: Tolerance = fit): Body? {
         val slot = openedFaces.singleOrNull()
-        if (slot?.surface is Cylinder && slot.forward && bore == null) {
-            outcomeOf { openedBetweenEnds(slot) }.orNull()?.let { return it }
+        if (slot != null && bore == null) {
+            outcomeOf {
+                finisher.fromInset(slot, asked) { Session(body, thickness, emptySet(), name, fit).trimmed(body, body.faces, null) }
+            }.orNull()?.let { return it }
         }
         val kept = body.faces.filter { it.name !in open }
         if ((open.isNotEmpty() && openedFaces.isEmpty()) || kept.isEmpty()) return null
@@ -407,15 +409,6 @@ private class Session(
         val made = deferred ?: buildStandard(kept, opening, flush)
         return finisher.verified(made, asked) { Session(body, thickness, open, name, fit).trimmed(body, kept, null) }
             ?.takeIf { bore == null || bore.opens(body, it, thickness, fit) }
-    }
-
-    private fun openedBetweenEnds(slot: Face): Body? {
-        val round = RoundOpening(body, thickness, fit)
-        val passage = round.betweenEnds(slot, name) {
-            Session(body, thickness, emptySet(), name, fit).trimmed(body, body.faces, null)
-        } ?: return null
-        val closed = finisher.finishClosedCavity(passage.core) ?: return null
-        return cutCavity(closed, passage.tool, fit)?.takeIf(passage.opens)?.let { finisher.checked(it, fit) }
     }
 
     private fun coveredSlot(slot: Face, kept: List<Face>): Body? {
@@ -436,7 +429,9 @@ private class Session(
         slot?.let { coveredSlot(it, kept) }?.let { return it }
         val start = if (flush != null || bore != null) body else extendOpened(openedFaces) ?: return null
         return trimmed(start, kept, opening)?.let { cavity ->
-            finisher.finishCavity(cavity, flush)?.takeIf { !it.isEmpty && (flush == null || PlaneOpening.opens(cavity, flush, it, fit)) }
+            val core = if (slot == null) cavity else RoundLips(thickness, fit, body::facesOn).trim(slot, cavity)
+            core?.let { finisher.finishCavity(it, flush) }
+                ?.takeIf { !it.isEmpty && (flush == null || PlaneOpening.opens(cavity, flush, it, fit)) }
         }
     }
 
@@ -1076,6 +1071,25 @@ private class CavityFinisher(
     private val name: String,
     private val fit: Tolerance,
 ) {
+    fun fromInset(slot: Face, asked: Tolerance, hollow: () -> Body?): Body? = when {
+        slot.surface is Cylinder && slot.forward -> openedBetweenEnds(slot, hollow)
+        slot.surface is Plane && open.size == 1 -> throughBlend(slot, asked, hollow)
+        else -> null
+    }
+
+    private fun openedBetweenEnds(slot: Face, hollow: () -> Body?): Body? {
+        val passage = RoundOpening(body, thickness, fit).betweenEnds(slot, name, hollow) ?: return null
+        val closed = finishClosedCavity(passage.core) ?: return null
+        return cutCavity(closed, passage.tool, fit)?.takeIf(passage.opens)?.let { checked(it, fit) }
+    }
+
+    private fun throughBlend(slot: Face, asked: Tolerance, hollow: () -> Body?): Body? {
+        val lip = InsetOpening(thickness, fit, body::facesOn)
+        if (!lip.consumesBlend(slot)) return null
+        val mouth = hollow()?.let { lip.extend(slot, it) } ?: return null
+        return verified(finishCavity(mouth), asked) { null }?.takeIf { lip.opens(slot, mouth, it) }
+    }
+
     fun verified(made: Body?, asked: Tolerance, onPlanes: () -> Body?): Body? {
         val valid = made?.let { cut ->
             val trimmed = OpeningCorners(body, cut, fit).trimmed(open)
@@ -2054,6 +2068,8 @@ private class AnalyticWalls(
     }
 
     fun zExtendedCylinderWall(face: Face, cyl: Cylinder, widenSector: Boolean = false): Body? {
+        // A closed coaxial circle proves a full turn before sampling can put a gap between consecutive points.
+        if (widenSector && hasCoaxialCircle(face.edges, cyl.frame.z, fit)) return null
         val samples = edgeSamples(listOf(face))
         val rawAxial = samples.takeIf { it.size >= 2 }?.let { axialExtentOf(it, cyl.frame, fit) } ?: return null
         val rawLon = if (widenSector) angularSpan(samples, cyl.frame, fit) else resolveLongitude(face.edges, samples, cyl.frame)

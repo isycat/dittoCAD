@@ -47,7 +47,9 @@ internal class RoundOpening(
         val side = slot.surface as? Cylinder ?: return null
         if (!slot.forward || slot.loops.size != 1) return null
         if (side.radius <= wall + tolerance.linear) return null
-        val ends = ends(slot, side) ?: return null
+        val ends = ends(slot, side) ?: return CurvedShoulders(wall, tolerance)
+            .opening(slot, side, body::facesOn, name, hollow)
+            ?.let { cut -> Passage(cut.core, cut.tool) { opens(it, cut.floor, slot, tolerance) } }
         val core = hollow() ?: return null
         val floor = core.facesMeeting(slot.bounds, wall + tolerance.linear).singleOrNull { face ->
             face.forward && face.surface is Cylinder && ends.match(face)

@@ -55,11 +55,7 @@ internal val Wedge.goesOn: Boolean get() = edge.curve is Line || edge.curve is C
 /** What a swept section's two ends are named after the blend, along a line and round a circle. */
 private val ENDS = setOf("bottom", "top", "start", "end")
 
-/** The ends of [wedges]' edges at which a cutter's own end is left standing in [cut], its faces named after [blendName]. */
-internal fun endsLeft(cut: Body, wedges: List<Wedge>, blendName: (Wedge) -> FaceName): Set<Vertex> =
-    endsLeftBy(cut, wedges, blendName).mapTo(LinkedHashSet()) { it.second }
-
-/** Each of [wedges] with the end of its edge its cutter's own end is left standing at in [cut] ([endsLeft]). */
+/** Each of [wedges] with the end of its edge its cutter's own end is left standing at in [cut], its faces named after [blendName]. */
 internal fun endsLeftBy(cut: Body, wedges: List<Wedge>, blendName: (Wedge) -> FaceName): List<Pair<Wedge, Vertex>> =
     wedges.flatMap { wedge ->
         val blend = "${blendName(wedge).value}."
@@ -67,6 +63,14 @@ internal fun endsLeftBy(cut: Body, wedges: List<Wedge>, blendName: (Wedge) -> Fa
             .map { face -> listOf(wedge.edge.startVertex, wedge.edge.endVertex).minBy { face.bounds.center.distanceTo(it.position) } }
             .map { end -> wedge to end }
     }.distinct()
+
+/** The ends of [endsLeftBy] but for those at the split of an edge drawn in pieces, where a blend of one piece ends. */
+internal fun Body.endsStanding(cut: Body, wedges: List<Wedge>, blendName: (Wedge) -> FaceName, tolerance: Tolerance) =
+    endsLeftBy(cut, wedges.filterNot { it.concave }, blendName).filterNot { (piece, end) -> splitsAt(piece, end, tolerance) }
+
+/** Whether the edge of [piece] is one piece of an edge drawn in several, the next of them starting at [end] ([splitAt]). */
+internal fun Body.splitsAt(piece: Wedge, end: Vertex, tolerance: Tolerance): Boolean =
+    edgesEnding(end).any { it !== piece.edge && splitAt(piece.edge, it, end, tolerance) }
 
 /**
  * Whether [cut], with convex [wedges] cut from this body, took past an end of one's edge some of the next edge on its

@@ -1,6 +1,7 @@
 package dittocad.kernel.blend
 
 import dittocad.kernel.boolean.disambiguated
+import dittocad.kernel.boolean.subtractMeeting
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.Finding
 import dittocad.kernel.check.closedUp
@@ -21,7 +22,6 @@ import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.diagnostics.tried
-import dittocad.kernel.exact.Predicates
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
@@ -37,7 +37,6 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.runBack
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
-import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
@@ -46,10 +45,15 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.NearEdit
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.carriedBody
+import dittocad.kernel.topology.editedOn
 import dittocad.kernel.topology.facesAnsweringAny
 import dittocad.kernel.topology.facesCalledAny
+import dittocad.kernel.topology.facesOnAll
+import dittocad.kernel.topology.heldOn
+import dittocad.kernel.topology.meeting
 import dittocad.kernel.topology.over
 import dittocad.numbers.Message
 import dittocad.numbers.Rational
@@ -76,7 +80,14 @@ object Blends {
         chain: Boolean = false,
         second: Double = distance,
         along: Set<FaceName> = emptySet(),
-    ): Outcome<Body> = outcomeOf {
+    ): Outcome<Body> = body.editedOn(body.facesOnAll(edges), tolerance, Failure::isOfLooseEdges) { near ->
+        val picked = edges.map(near::edge)
+        near.orWithSidesJoined(picked) { chamfered(it, picked, Section.Flat(distance, second, along), name, chain) }
+    }
+
+    private fun chamfered(on: NearEdit, edges: List<Edge>, section: Section.Flat, name: String, chain: Boolean): Outcome<Body> = outcomeOf {
+        val (body, tolerance) = on.body to on.tolerance
+        val (distance, second) = section.distance to section.second
         if (distance == 0.0 || second == 0.0) return@outcomeOf body
         if (distance < 0.0 || second < 0.0) {
             fail(
@@ -89,7 +100,6 @@ object Blends {
         val chained = if (chain) tangentChains(body, edges, { true }, within()) else edges
         val picked = sharp(body, chained, tolerance)
         if (picked.isEmpty() && chained.isNotEmpty()) return@outcomeOf body
-        val section = Section.Flat(distance, second, along)
         outrightChamfer(body, picked, section, name, tolerance)?.takeUnless { leftSharp(body, picked, it, tolerance).isNotEmpty() }
             ?.let { return@outcomeOf it }
         val built = outcomeOf { blended(body, picked, section, name, tolerance) }
@@ -99,10 +109,10 @@ object Blends {
         val direct = directChamfer(body, picked to section, name, tolerance, built)
         val made = direct.orNull()
         if (made?.showsCutter(body, name) == false) return@outcomeOf made
-        carriedChamfer(body, picked, section, name, tolerance, flatly = made == null)
+        carriedChamfer(body, picked, section, name, tolerance, flatly = made == null, stopping = made == null)
             ?.takeIf { made == null || it.faces.size < made.faces.size }
             ?: direct.orFail()
-    }.closedUp(body)
+    }.closedUp(on.body)
 
     /** [chamfer] of every one of [edges], for a construction that needs them all: one with no corner to cut is refused. */
     internal fun chamferAll(body: Body, edges: List<Edge>, distance: Double, name: String, tolerance: Tolerance): Outcome<Body> =
@@ -132,7 +142,8 @@ object Blends {
     /**
      * The chamfer cut away as the wedge between its faces' surfaces, carried past its free ends ([CarriedChamfer]). Its
      * edge on a face narrower than its distance runs on across the faces beyond, however narrow, as the plane of a
-     * chamfer cuts through them, so long as the cut meets only faces about the two beside its edge ([staysBy]).
+     * chamfer cuts through them, so long as the cut meets only faces about the two beside its edge ([staysBy]). Where none
+     * comes of it one [stopping] flat at its ends may.
      */
     private fun carriedChamfer(
         body: Body,
@@ -141,20 +152,15 @@ object Blends {
         name: String,
         tolerance: Tolerance,
         flatly: Boolean = true,
+        stopping: Boolean = false,
     ): Body? {
         if (tightCorner(body, picked, section, tolerance) != null) return null
         val fit = tolerance.over(body)
-        return CarriedChamfer.of(body, picked, section, name, fit, flatly)
-            ?.takeIf { staysInside(body, it, fit) && pastItsFaces(body, picked, section, it, Beyond.ANY_FACE_STAYING) == null }
-            ?.takeIf { leftSharp(body, picked, it, tolerance).isEmpty() }
-    }
-
-    private fun acrossLand(body: Body, picked: List<Edge>, section: Section.Flat, name: String, tolerance: Tolerance): Body? {
-        if (!section.even) return null
-        val edge = picked.singleOrNull() ?: return InterruptedRim.trim(body, picked, section, name, tolerance)
-        return ReachedFloor(body, tolerance).made(edge, section.size, name)
-            ?: FluteBevel(body, tolerance).cut(edge, section.size, name)
-            ?: ChamferLand(body, tolerance).made(edge, section.size, name)
+        return listOfNotNull(false, true.takeIf { stopping }).firstNotNullOfOrNull { stops ->
+            CarriedChamfer.of(body, picked, section, name, fit, flatly, stops)
+                ?.takeIf { staysInside(body, it, fit) && pastItsFaces(body, picked, section, it, Beyond.ANY_FACE_STAYING) == null }
+                ?.takeIf { leftSharp(body, picked, it, tolerance).isEmpty() }
+        }
     }
 
     /** The chamfer of [picked] made in one step: of pieces of edges that go on unpicked, or of one edge; null elsewhere. */
@@ -186,7 +192,12 @@ object Blends {
         name: String,
         tolerance: Tolerance = Tolerance.DEFAULT,
         chain: Boolean = false,
-    ): Outcome<Body> = outcomeOf {
+    ): Outcome<Body> = body.editedOn(body.facesOnAll(edges), tolerance, Failure::isOfLooseEdges) { near ->
+        filletOf(near, edges.map(near::edge), radius, name, chain)
+    }
+
+    private fun filletOf(on: NearEdit, edges: List<Edge>, radius: Double, name: String, chain: Boolean): Outcome<Body> = outcomeOf {
+        val (body, tolerance) = on.body to on.tolerance
         val picked = filletEdges(body, edges, radius, chain, tolerance)
         acrossSteps(body, picked.associateWith { radius }, name, tolerance)?.let { met ->
             return@outcomeOf onwards(met) { on, left -> filleted(on, left, radius, name, tolerance).orFail() }
@@ -221,9 +232,15 @@ object Blends {
         return if (chain) tangentChains(body, edges, { true }, smoothWithin(radius, tolerance.over(body))) else edges
     }
 
-    /** The fillet of [picked]: turned on a narrow face's far edge where a ball passes over one ([turned]), else [rolled]. */
-    private fun filleted(body: Body, picked: List<Edge>, radius: Double, name: String, tolerance: Tolerance): Outcome<Body> =
-        outcomeOf { turned(body, picked, radius, name, tolerance) ?: rolled(body, picked, radius, name, tolerance).orFail() }
+    /**
+     * The fillet of [picked]: turned on a narrow face's far edge where a ball passes over one ([turned]), else [rolled];
+     * refused so, rolled with the edges it ends on that are split a little further on in one piece ([withSidesJoined]).
+     */
+    private fun filleted(body: Body, picked: List<Edge>, radius: Double, name: String, tolerance: Tolerance): Outcome<Body> {
+        val made = outcomeOf { turned(body, picked, radius, name, tolerance) ?: rolled(body, picked, radius, name, tolerance).orFail() }
+        if (made is Outcome.Done) return made
+        return body.withSidesJoined(picked, tolerance)?.let { rolled(it, picked, radius, name, tolerance) as? Outcome.Done } ?: made
+    }
 
     /** The round of [edge] picked alone, where it is one of those made outright; null elsewhere. */
     private fun alone(body: Body, edge: Edge, radius: Double, name: String, tolerance: Tolerance): Body? =
@@ -237,18 +254,17 @@ object Blends {
         picked.singleOrNull()?.let { alone(body, it, radius, name, tolerance) }?.let { return@outcomeOf it }
         val smooth = smoothOf(body, picked, tolerance)
         if (smooth.isEmpty()) {
-            val made = outcomeOf { inside(body, picked, Section.Round(radius), tolerance) { blended(body, picked, it, name, tolerance) } }
+            val roll = { on: Body -> inside(on, picked, Section.Round(radius), tolerance) { blended(on, picked, it, name, tolerance) } }
+            val made = outcomeOf { roll(body) }
             // Where the ball cannot rest inside an inside corner's tighter round it runs along, and the corner is not built
             // otherwise, the round is made again with it, the fillet easing into it.
-            if (made is Outcome.Done) return@outcomeOf made.value
+            if (made is Outcome.Done) return@outcomeOf made.value.smoothAtEnds(body, picked, radius, roll)
             acrossStrips(body, picked, radius, name, tolerance)?.let { return@outcomeOf it }
             if ((made as Outcome.Failed).failure.kind == FailureKind.UNSUPPORTED_GEOMETRY) {
                 closedRing(body, picked, radius, name, tolerance)?.let { return@outcomeOf it }
             }
             overTighterRounds(body, picked, radius, name, tolerance)?.let { return@outcomeOf it }
-            return@outcomeOf made.retryAtEnds(body, picked, radius) { grown ->
-                inside(grown, picked, Section.Round(radius), tolerance) { blended(grown, picked, it, name, tolerance) }
-            }
+            return@outcomeOf made.retryAtEnds(body, picked, radius, roll)
         }
         val resized = rounder(body, smooth, radius, tolerance)
         val rest = (picked - smooth.mapTo(LinkedHashSet()) { it.first }).flatMap { edge ->
@@ -270,12 +286,19 @@ object Blends {
         name: String,
         tolerance: Tolerance = Tolerance.DEFAULT,
         chain: Boolean = false,
-    ): Outcome<Body> = outcomeOf {
+    ): Outcome<Body> = body.editedOn(body.facesOnAll(edges), tolerance, Failure::isOfLooseEdges) { near ->
+        filletMadeOf(near, edges.map(near::edge), radius, name, chain)
+    }
+
+    private fun filletMadeOf(on: NearEdit, edges: List<Edge>, radius: Double, name: String, chain: Boolean): Outcome<Body> = outcomeOf {
+        val (body, tolerance) = on.body to on.tolerance
         if (radius == 0.0) return@outcomeOf body
         val chained = filletEdges(body, edges, radius, chain, tolerance)
-        MadeUpEnds(body, chained, radius, name, tolerance).off(
-            filletJoined(body, chained, radius, name, tolerance) ?: filletAsCut(body, chained, radius, name, tolerance).orFail(),
-        ).closedUp(body)
+        val joined = filletJoined(body, chained, radius, name, tolerance)
+        val made = joined?.let { Outcome.Done(it) } ?: filletAsCut(body, chained, radius, name, tolerance)
+        val tooLarge = (made as? Outcome.Failed)?.failure?.kind == FailureKind.INVALID_INPUT
+        val whole = if (tooLarge) cutWhole(body, chained, radius, name, tolerance) else null
+        (whole ?: MadeUpEnds(body, chained, radius, name, tolerance).offOrGoneOn(made.orFail())).closedUp(body)
     }
 
     /** This fillet with the pieces a file split an edge into joined ([withPiecesJoined]); null where there are none, or it is not made so. */
@@ -305,10 +328,28 @@ object Blends {
             outcomeOf { CarriedCut.of(body, picked, section, name, fit, trimmed = made is Outcome.Done) }.orNull()
                 ?.insteadOf(made, body, name)
                 ?.takeIf { staysInside(body, it, fit) && pastItsFaces(body, picked, section, it) == null }
+                ?.takeIf { it.keepsOtherPieces(body, picked, tolerance) }
                 ?.takeIf { rounded -> leftSharp(body, picked, rounded, tolerance).isEmpty() && rounded.hasRoundOf(body, picked, name) }
                 ?.let { return@outcomeOf it }
             made.orFail()
         }
+
+    /**
+     * The fillet of [chained], convex edges, refused as too large for the faces it rests on, cut off in one piece where it
+     * runs out past the far border of one ([BlendTool]). Null where that is no sound fillet of them.
+     */
+    private fun cutWhole(body: Body, chained: List<Edge>, radius: Double, name: String, tolerance: Tolerance): Body? {
+        val picked = chained - smoothAlongNoRound(body, chained, radius, tolerance)
+        val section = Section.Round(radius)
+        if (pastItsFaces(body, picked, section, beyond = Beyond.WIDE_FACE) != null) return null
+        val within = tolerance.meeting(body)
+        return outcomeOf { BlendBuild(body, picked, { section }, name, tolerance).cutAway() }.orNull()?.takeIf { cut ->
+            staysInside(body, cut, tolerance.over(body)) && leftSharp(body, picked, cut, tolerance).isEmpty() &&
+                pastItsFaces(body, picked, section, cut) == null &&
+                cut.fit <= maxOf(body.fit, within.linear) && BodyCheck.wholeSince(cut, listOf(body), within) &&
+                !CarriedCut.hasNewShallowAngle(body, cut)
+        }
+    }
 
     /**
      * Whether this, a fillet of [edges] of [body] cut away or filled in whole, shows any of the round, or took a face beside
@@ -443,7 +484,12 @@ object Blends {
      * a corner of three planar faces their balls there differ and the corner is set back ([SetbackCorner]). Of one radius
      * throughout, it is [fillet].
      */
-    fun filletEach(body: Body, radii: Map<Edge, Double>, name: String, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> {
+    fun filletEach(body: Body, radii: Map<Edge, Double>, name: String, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
+        body.editedOn(body.facesOnAll(radii.keys), tolerance, Failure::isOfLooseEdges) { near ->
+            filletEachOf(near.body, radii.mapKeys { near.edge(it.key) }, name, near.tolerance)
+        }
+
+    private fun filletEachOf(body: Body, radii: Map<Edge, Double>, name: String, tolerance: Tolerance): Outcome<Body> {
         val sizes = radii.values.distinct()
         if (sizes.size == 1) return fillet(body, radii.keys.toList(), sizes.single(), name, tolerance).closedUp(body)
         return outcomeOf {
@@ -711,38 +757,6 @@ object Blends {
     }
 
     /**
-     * Whether a blend whose edge on [face] would lie [setback] from [edge], past the whole face, may run on onto a face
-     * beyond it instead: one across an edge of [face] that does not touch [edge] (or any other edge of [face] on a two-
-     * or three-edge face), at least that wide, as a blend passes a strip narrower than its size.
-     */
-    private fun restsBeyond(body: Body, edge: Edge, face: Face, setback: Double): Boolean {
-        val ends = setOf(edge.startVertex, edge.endVertex)
-        val across = face.edges.filter { it.startVertex !in ends && it.endVertex !in ends }.ifEmpty {
-            face.edges.filter { it !== edge }
-        }
-        return across.flatMap { body.facesOn(it) }.any { it !== face && it.bounds.size.length >= setback }
-    }
-
-    /**
-     * Whether the faces [result] made, a blend past the whole of a face of [body], meet only faces about the two faces
-     * [first] and [second] beside its edge: those at their corners. Split pieces of [body]'s own faces carry their
-     * original face names in [Face.origins] and are not treated as new blend faces.
-     */
-    private fun staysBy(body: Body, result: Body, first: Face, second: Face): Boolean {
-        val about = listOf(first, second).flatMapTo(LinkedHashSet()) { face ->
-            val corners = face.edges.flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) }
-            face.edges.flatMap { body.facesOn(it) }.flatMap { it.edges }
-                .filter { it.startVertex in corners || it.endVertex in corners }
-                .flatMap { body.facesOn(it) }
-                .map { it.name }
-        }
-        val fromBody = { other: Face -> body.faceNamed(other.name) != null || other.origins.any { body.faceNamed(it) != null } }
-        val near = { other: Face -> other.name in about || other.origins.any(about::contains) }
-        val added = result.descent?.takeIf { it.from === body.answers }?.added ?: result.faces.filterNot(fromBody)
-        return added.all { blend -> blend.edges.flatMap { result.facesOn(it) }.all { !fromBody(it) || near(it) } }
-    }
-
-    /**
      * Why nothing built the blend: what stopped a ball rolling over a rim, else what the cut ran into where the sweep
      * refused the size, keeping the size the sweep fits where the cut names none, else what the sweep or the tight
      * corner said.
@@ -784,18 +798,6 @@ object Blends {
                 remedy = "use smaller distances",
             )
             is Outcome.Failed -> throw FailureException(made.failure)
-        }
-    }
-
-    /**
-     * Whether [edges] are straight and every face at them and round their ends is a plane: there the sweep meets a
-     * chamfer of two distances by the planes of the chamfers at each corner, each face cut back by its own distance.
-     */
-    private fun amongPlanes(body: Body, edges: List<Edge>): Boolean {
-        val picked = edges.toCollection(LinkedHashSet())
-        val ends = edges.flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) }
-        return edges.all { it.curve is Line } && body.faces.all { face ->
-            face.surface is Plane || face.edges.none { edge -> edge in picked || edge.startVertex in ends || edge.endVertex in ends }
         }
     }
 
@@ -871,7 +873,7 @@ object Blends {
      * [edges] with every edge of [body] each runs on into smoothly, through corners where it carries on tangent, as a
      * click on one with "Select tangent edges" on picks them ([tangentChains]); none past an edge [joins] refuses.
      */
-    fun tangentEdges(body: Body, edges: List<Edge>, joins: (Edge) -> Boolean = { true }): List<Edge> = tangentChains(body, edges, joins)
+    fun tangentEdges(body: Body, edges: List<Edge>, joins: (Edge) -> Boolean = { true }): List<Edge> = looseChains(body, edges, joins)
 
     /** The edges between faces descended from [a] and from [b]: every piece of the edge the two faces had when named. */
     fun edgesBetween(body: Body, a: FaceName, b: FaceName): List<Edge> {
@@ -1031,7 +1033,8 @@ private class BlendBuild(
     private val joints: Map<Vertex, Joint> = ended.flatMap { listOf(it.startVertex, it.endVertex) }.distinct().let { vertices ->
         val alone = openBalls.mapValues { it.value.ending } + varying.mapValues { it.value.ending } +
             openBands.mapValues { it.value.ending } + varyingRims.mapValues { it.value.ending }
-        val corners = Corners(sweeps, arcs, alone, name, tolerance, tolerance.over(body), ::turnsAt) { looselyLaid(body, it) }
+        val (fit, held) = tolerance.over(body) to tolerance.heldOn(body)
+        val corners = Corners(sweeps, arcs, alone, name, tolerance, fit, held, ::turnsAt) { looselyLaid(body, it) }
         (vertices + heldJoints.keys + stop?.joints.orEmpty().keys).distinct().associateWith { vertex ->
             heldJoints[vertex] ?: steps.firstNotNullOfOrNull { it.jointAt(vertex) } ?: overs?.jointAt(vertex)
                 ?: passedOver.values.firstNotNullOfOrNull { it.jointAt(body, vertex, balls.getValue(it.edge), tolerance) }
@@ -1142,17 +1145,7 @@ private class BlendBuild(
         val changing = changing()
         val replaced = replacedAmong(changing)
         val flat = changing.filter { it.surface is Plane && touched(it) }.mapTo(LinkedHashSet()) { it.name }
-        val closed =
-            rims.values.filter { it.edge.isClosed }.map(Rim::face) + balls.values.filter { it.edge.isClosed }.map(RollingBall::band) +
-                bands.values.filter { it.edge.isClosed }.map(ChamferBand::band)
-        val straight = sweeps.values.map { sweptFace(it.edge, it.forward, it.backward, it.surface, it.surfaceForward) }
-        val round = arcs.values.map { sweptFace(it.edge, it.plane, it.wall, it.surface, it.surfaceForward) }
-        val rolled = openBalls.values.map { sweptFace(it.edge, it.first, it.second, it.surface, it.surfaceForward) }
-        val conical = varying.values.map { sweptFace(it.edge, it.forward, it.backward, it.surface, it.surfaceForward) }
-        val chamfered = openBands.values.map { sweptFace(it.edge, it.first, it.second, it.surface, it.forward) }
-        val canals = varyingRims.values.map { sweptFace(it.edge, it.plane, it.wall, it.surface, it.surfaceForward) }
-        val overRims = overRolls.values.map { sweptFace(it.edge, it.first, it.second, checkNotNull(overs).surfaceOf(it), false) }
-        val swept = named(straight + round + rolled + conical + chamfered + canals + overRims + closed)
+        val swept = sweptFaces()
         // Blends that meet across a face leave it no room: what each made where they meet is made one.
         val appended = swept + joints.values.flatMap(Joint::corners)
         val blended = MetAcross(
@@ -1164,7 +1157,7 @@ private class BlendBuild(
         ).result()
         // A flat face the blends changed is whole once what met across it is one: one left with contacts that run on
         // into its boundary elsewhere has no room for the blend.
-        blended.facesCalledAny(flat).filter { it.surface is Plane }.forEach(::requireSimple)
+        blended.facesCalledAny(flat).filter { it.surface is Plane }.forEach(ClearOfItself(tolerance, section.noun)::require)
         val findings = foundOn(blended)
         if (findings.isNotEmpty()) {
             // Each fault said once, however many places have it: where, by the points and faces given with it.
@@ -1179,6 +1172,35 @@ private class BlendBuild(
             )
         }
         return blended
+    }
+
+    /** The blend's own faces, but those at its corners. */
+    private fun sweptFaces(): List<Face> {
+        val closed =
+            rims.values.filter { it.edge.isClosed }.map(Rim::face) + balls.values.filter { it.edge.isClosed }.map(RollingBall::band) +
+                bands.values.filter { it.edge.isClosed }.map(ChamferBand::band)
+        val straight = sweeps.values.map { sweptFace(it.edge, it.forward, it.backward, it.surface, it.surfaceForward) }
+        val round = arcs.values.map { sweptFace(it.edge, it.plane, it.wall, it.surface, it.surfaceForward) }
+        val rolled = openBalls.values.map { sweptFace(it.edge, it.first, it.second, it.surface, it.surfaceForward) }
+        val conical = varying.values.map { sweptFace(it.edge, it.forward, it.backward, it.surface, it.surfaceForward) }
+        val chamfered = openBands.values.map { sweptFace(it.edge, it.first, it.second, it.surface, it.forward) }
+        val canals = varyingRims.values.map { sweptFace(it.edge, it.plane, it.wall, it.surface, it.surfaceForward) }
+        val overRims = overRolls.values.map { sweptFace(it.edge, it.first, it.second, checkNotNull(overs).surfaceOf(it), false) }
+        return named(straight + round + rolled + conical + chamfered + canals + overRims + closed)
+    }
+
+    /** The body less what the blend takes off it ([BlendTool]), its faces run on past their borders where the blend ends past them. */
+    fun cutAway(): Body {
+        if (balls.isEmpty() || balls.values.any { !it.convex }) {
+            fail(
+                FailureKind.UNSUPPORTED_GEOMETRY,
+                "only a fillet rolled along convex edges is cut off in one piece",
+                chosen.map { it.midpoint },
+            )
+        }
+        val taken = BlendTool(body, chosen.toSet(), contactEdges, reEnded, joints)
+        val tool = taken.solid(sweptFaces() + joints.values.flatMap(Joint::corners))
+        return subtractMeeting(body, tool, tolerance.over(body), taken.meeting(tool)).orFail()
     }
 
     /** The two uses of [edge], one each way, by the faces either side of it. */
@@ -1515,126 +1537,6 @@ private class BlendBuild(
             same.sortedWith(compareBy({ it.bounds.minX }, { it.bounds.minY }, { it.bounds.minZ }))
                 .mapIndexed { index, face -> Face(face.surface, face.forward, face.loops, FaceName("$base#$index")) }
         }
-    }
-
-    /** A rebuilt planar face must not cross itself, as a contact line running into another part of a non-convex face would. */
-    private fun requireSimple(face: Face) {
-        val plane = face.surface as Plane
-        val rings = face.loops.map { loop -> loop.coedges.flatMap { use -> drawn(use, plane) } }
-        val segments = rings.flatMapIndexed { ring, points ->
-            points.indices.map { index -> Triple(ring, index, points[index] to points[(index + 1) % points.size]) }
-        }
-        val owners by lazy {
-            face.loops.map { loop ->
-                loop.coedges.flatMap { use ->
-                    val count = steps(use)
-                    val edge = use.edge
-                    (0 until count).map { step ->
-                        val f0 = step.toDouble() / count
-                        val f1 = (step + 1).toDouble() / count
-                        val span = if (use.forward) {
-                            (edge.start + (edge.end - edge.start) * f0) to (edge.start + (edge.end - edge.start) * f1)
-                        } else {
-                            (edge.end - (edge.end - edge.start) * f0) to (edge.end - (edge.end - edge.start) * f1)
-                        }
-                        edge to span
-                    }
-                }
-            }
-        }
-        fun arc(i: Int): RoundChord {
-            val (ring, index, line) = segments[i]
-            val (edge, span) = owners[ring][index]
-            return RoundChord(edge, line, ARC_STEPS, span)
-        }
-
-        val crossing = boxesMeeting(segments.map { it.third }).firstOrNull { (i, j) ->
-            val a = segments[i].third
-            val b = segments[j].third
-            when {
-                adjacent(segments[i], segments[j], rings) -> false
-                crosses(a, b) -> !arcsApart(arc(i), arc(j), plane, tolerance)
-                else -> overlaps(a, b) && runsAlong(arc(i).edge, arc(j).edge)
-            }
-        }
-        if (crossing != null) {
-            fail(
-                FailureKind.INVALID_INPUT,
-                "the ${section.noun} does not fit on ${face.name}: the blend's edge there runs into another part of the face's boundary",
-                crossing.toList().map { arc(it).edge.midpoint },
-                listOf(face.name),
-                remedy = "use a smaller ${section.noun}",
-            )
-        }
-    }
-
-    private fun steps(use: Coedge): Int = if (use.edge.curve is Line) 1 else ARC_STEPS
-
-    private fun drawn(use: Coedge, plane: Plane): List<Vec2> {
-        val edge = use.edge
-        val steps = steps(use)
-        val parameters = (0 until steps).map { step ->
-            val fraction = step.toDouble() / steps
-            if (use.forward) edge.start + (edge.end - edge.start) * fraction else edge.end - (edge.end - edge.start) * fraction
-        }
-        return parameters.map { plane.parameters(edge.curve.point(it)) }
-    }
-
-    private fun adjacent(a: Triple<Int, Int, Pair<Vec2, Vec2>>, b: Triple<Int, Int, Pair<Vec2, Vec2>>, rings: List<List<Vec2>>): Boolean {
-        if (a.first != b.first) return false
-        val size = rings[a.first].size
-        return (a.second + 1) % size == b.second || (b.second + 1) % size == a.second
-    }
-
-    /**
-     * The pairs of [segments], by index, whose boxes meet: swept along x in order of their left ends, each against those
-     * that start before it ends, so a face's boundary of n segments asks the exact test of the few that lie near each
-     * other, not of all n² (report 403). Counted in [BlendWork].
-     */
-    private fun boxesMeeting(segments: List<Pair<Vec2, Vec2>>): Sequence<Pair<Int, Int>> = sequence {
-        val order = segments.indices.sortedBy { minOf(segments[it].first.x, segments[it].second.x) }
-        val low = { i: Int -> minOf(segments[i].first.x, segments[i].second.x) }
-        val high = { i: Int -> maxOf(segments[i].first.x, segments[i].second.x) }
-        val bottom = { i: Int -> minOf(segments[i].first.y, segments[i].second.y) }
-        val top = { i: Int -> maxOf(segments[i].first.y, segments[i].second.y) }
-        for ((at, i) in order.withIndex()) {
-            for (k in at + 1 until order.size) {
-                val j = order[k]
-                if (low(j) > high(i) + tolerance.linear) break
-                if (bottom(j) <= top(i) + tolerance.linear && bottom(i) <= top(j) + tolerance.linear) {
-                    BlendWork.count()
-                    yield(i to j)
-                }
-            }
-        }
-    }
-
-    // An edge used both ways is where two blends met across the face, already made one there ([MetAcross]).
-    private fun runsAlong(a: Edge, b: Edge): Boolean = a !== b && a.curve is Line && b.curve is Line
-
-    // A lengthened side can meet another along a span. The section cut then splits the floor at both ends.
-    private fun overlaps(a: Pair<Vec2, Vec2>, b: Pair<Vec2, Vec2>): Boolean {
-        val along = a.second - a.first
-        val other = b.second - b.first
-        if (abs(along cross other) > tolerance.angular * along.length * other.length) return false
-        val from = b.first - a.first
-        val to = b.second - a.first
-        val gap = tolerance.linear * along.length
-        if (abs(along cross from) > gap || abs(along cross to) > gap) return false
-        val first = along dot from
-        val last = along dot to
-        return minOf(along dot along, maxOf(first, last)) - maxOf(0.0, minOf(first, last)) > gap
-    }
-
-    private fun crosses(a: Pair<Vec2, Vec2>, b: Pair<Vec2, Vec2>): Boolean {
-        val (p, q) = a
-        val (r, s) = b
-        return Predicates.orient2d(p, q, r) * Predicates.orient2d(p, q, s) < 0 &&
-            Predicates.orient2d(r, s, p) * Predicates.orient2d(r, s, q) < 0
-    }
-
-    private companion object {
-        const val ARC_STEPS = 24
     }
 }
 

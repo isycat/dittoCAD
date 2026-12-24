@@ -25,6 +25,7 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.beyond
+import dittocad.kernel.geometry.hasBorder
 import dittocad.kernel.geometry.runOnPastBorders
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
@@ -35,6 +36,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.heldOn
 import dittocad.kernel.topology.meeting
 import dittocad.kernel.topology.over
 import kotlin.math.PI
@@ -66,6 +68,9 @@ internal class CarriedCut(
         CURVED(true, false),
         SPLINE(false, true),
         CURVED_SPLINE(true, true),
+
+        /** Carried on as far as the path goes, however much further than the ball it takes of the solid past an end ([goneOn]). */
+        ONWARD(true, false),
     }
 
     private val curvedCarry: Boolean get() = mode.curvedCarry
@@ -129,9 +134,20 @@ internal class CarriedCut(
         }
         rest != null && edge.curve.period != null ->
             if (ending.isNotEmpty()) rest / two else periodicCarry(at, rest)
+        mode == Mode.ONWARD && path is IntersectionCurve && path.period == null -> goingOver(path.knots, at, way)
         curvedCarry && path is Parabola -> speed(at).takeIf { it > tolerance.linear }?.let { size * four / it } ?: 0.0
         curvedCarry && path is IntersectionCurve && path.period == null -> clearOf(path.knots, at, way)
         else -> 0.0
+    }
+
+    /**
+     * How far past [at] the path goes at all, or, beside a face that ends at its borders, its own radius if that is less:
+     * past them such a face is known by its last span alone, and is followed no further than the ball needs to clear the end.
+     */
+    private fun goingOver(knots: List<Double>, at: Double, way: Double): Double {
+        val left = if (way > 0) knots.last() - at else at - knots.first()
+        val bordered = listOf(ball.first, ball.second).any { it.surface.hasBorder }
+        return if (bordered) min(left, size / speed(at)) else left
     }
 
     /**
@@ -477,6 +493,7 @@ internal class CarriedCut(
     }
 
     private fun pastFlags(carry: Carry, ends: List<Double>, whole: Boolean): Pair<Boolean, Boolean> {
+        if (mode == Mode.ONWARD) return false to false
         val slack = { at: Double -> (size + maxOf(tolerance.linear, body.fit)) / speed(at) }
         val pastLow = !whole && carry.freeLow && ends.any { it < carry.from - slack(carry.from) }
         val pastHigh = !whole && carry.freeHigh && ends.any { it > carry.to + slack(carry.to) }
@@ -589,6 +606,29 @@ internal class CarriedCut(
                 ofPipe(ask, uncurved, curvedReady, runsOut, reach)
             } else {
                 ofAnalytic(ask, uncurved, curvedReady)
+            }
+        }
+
+        /**
+         * [body] with [edge] filleted, the ball carried on past its ends as far as its path goes over the body: the fillet's
+         * one face runs on until the part's own faces cut it, over the next piece of a side a notch parts or the far branch
+         * of an edge that comes back. A round face written as a rational B-spline is followed past its borders by the ball's
+         * radius ([roundsRunOn]); one of any other surface that ends at its borders is not. Only where nothing of the wedge's own
+         * sides and ends is left standing, and the solid is sound to the accuracy its file holds to; null otherwise.
+         */
+        fun goneOn(body: Body, edge: Edge, section: Section.Round, name: String, asked: Tolerance): Body? {
+            if (edge.isClosed || body.facesOn(edge).size != 2) return null
+            val past = if (body.facesOn(edge).any { it.surface.hasBorder }) section.radius else body.bounds.size.length
+            // A round run on so far that its weights fall to nothing is no surface: that fails, and it is not followed.
+            val on = outcomeOf { body.roundsRunOn(edge, past) }.orNull() ?: return null
+            val uses = on.facesOn(edge).map { face -> face to face.loops.flatMap(Loop::coedges).first { it.edge === edge } }
+            val tolerance = asked.over(body)
+            stillWanted()
+            return outcomeOf {
+                val ball = RollingBall(edge, uses, section, name, tolerance, pastEnds = past)
+                CarriedCut(on, emptySet(), ball, name, tolerance, Mode.ONWARD).result(on).withoutCutOff(body, name)
+            }.orNull()?.takeIf {
+                !it.showsCutter(body, name) && it.keepsOtherPieces(body, listOf(edge), asked) && strictOk(body, it, asked.heldOn(body))
             }
         }
 

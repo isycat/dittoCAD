@@ -38,7 +38,7 @@ import kotlin.math.abs
  * and meeting them anew: a hole moved across the plate it goes through, or a flat face pulled with the rounds that run
  * into it. Each of [anew] is a round made anew beside them where it cannot be carried ([RoundAnew]). A shift made in
  * steps is [onItsWay] at all but the last: a hole on its way across another crosses its rim, and only where it comes
- * to rest is asked for.
+ * to rest is asked for. Where it [runsOut], a round made anew may cross a face it only ends on ([parts]).
  */
 internal class ShiftMove(
     private val shifted: Set<FaceName>,
@@ -50,11 +50,15 @@ internal class ShiftMove(
     private val sections: RoundSections? = null,
     private val crossing: RoundSections.Index? = null,
     private val known: Map<FaceName, RoundAnew.Made> = emptyMap(),
+    private val runsOut: Boolean = false,
 ) : SurfaceMove {
     private val shift = Transform.translation(by)
     private val shared = lazy {
         listOfNotNull(sections?.let { RoundSections.Index(it.placed(::surfaceOf)) }, crossing).reduceOrNull(RoundSections.Index::plus)
     }
+
+    /** Whether a corner where a round runs out over an edge is sought on its rail too ([RunOutCorners]). */
+    val runningOut: Boolean get() = runsOut && resizing
 
     val resizing: Boolean get() = shifted.isEmpty() && by == Vec3.ZERO && anew.isNotEmpty()
 
@@ -78,16 +82,27 @@ internal class ShiftMove(
 
     /**
      * Whether a resize may leave [a] and [b] crossing where they ran smoothly into each other: two rounds made anew, one
-     * at another radius, or any two faces at a corner's new edge where one is [split] beside them.
+     * at another radius, any two faces at a corner's new [edge] where one is [split] beside them, or a round and a face it
+     * only ends on ([endsOn]).
      */
-    fun parts(a: Face, b: Face, split: Boolean = false): Boolean = resizing && (split || (a.name in rounds && b.name in rounds))
+    fun parts(edge: Edge, a: Face, b: Face, split: Boolean = false): Boolean =
+        resizing && (split || (a.name in rounds && b.name in rounds) || endsOn(edge, a, b))
+
+    /**
+     * Whether a resize makes one of [a] and [b] anew, a round the other is no side of and that crosses it somewhere along
+     * [edge]: it only ends there, as a fillet runs out over a slanted wall's foot, however shallowly, and may then touch
+     * that face at one corner of the edge and cross it at the other.
+     */
+    private fun endsOn(edge: Edge, a: Face, b: Face): Boolean = runningOut && listOf(a to b, b to a).any { (round, beside) ->
+        beside.name !in rounds && rounds[round.name]?.touches(beside) == false
+    } && listOf(edge.start, (edge.start + edge.end) / 2, edge.end).any { !smoothAt(a, b, edge.curve.point(it)) }
 
     /** [round], none of those this move makes anew, made beside them where they then lie. */
     fun madeBeside(round: RoundAnew): RoundAnew.Made = round.made(Placed(made))
 
     /** This move with [more] made anew after its own, the rounds that cross others ending as [ends] says. */
     fun with(more: List<RoundAnew>, ends: RoundSections.Index): ShiftMove =
-        ShiftMove(shifted, by, tolerance, reach, onItsWay, anew + more, sections, ends, made)
+        ShiftMove(shifted, by, tolerance, reach, onItsWay, anew + more, sections, ends, made, runsOut)
 
     /** Where the faces lie with the rounds [done] made anew: a face carried goes whole, and one that stays goes no way. */
     private inner class Placed(private val done: Map<FaceName, RoundAnew.Made>) : PatchPlacing {
@@ -281,7 +296,7 @@ internal class ShiftMove(
      * A smooth edge between faces the shift leaves as they were stays. One between a carried face and a face that runs
      * on along the shift, as a round and the wall it runs into, is carried: the two still touch along it there. One
      * between a round made anew and a face it runs between is the line the two now touch along. None where two rounds
-     * made anew no longer run smoothly into each other ([parts]).
+     * made anew no longer run smoothly into each other, or one ends on a face it runs out over ([parts]).
      */
     override fun smooth(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Curve? {
         sectionOn(edge)?.let { return it }
@@ -291,7 +306,7 @@ internal class ShiftMove(
             ?.let { (round, beside) -> made.getValue(round.name).touching(edge, beside, surfaceOf(beside)) }
             ?: listOf(a, b).firstOrNull { it.name in rounds }?.let { ended(edge, made.getValue(it.name), a, b) }
         return when {
-            anew != null || parts(a, b) -> anew
+            anew != null || parts(edge, a, b) -> anew
             staying.size == 2 -> edge.curve
             staying.all { it.surface.runsAlong(along, tolerance, edge.midpoint) } -> edge.curve.transformed(shift)
             else -> fail(
@@ -342,7 +357,7 @@ internal class ShiftMove(
     /**
      * The curve of [edge] where a round made [anew] ends smoothly beside a face it does not run between, one of [a] and
      * [b]: another round made anew, or one carried whole or left, where the two still lie on one curve there. Null where
-     * two rounds made anew cross there instead ([parts]).
+     * the two cross there instead ([parts]).
      */
     private fun ended(edge: Edge, anew: RoundAnew.Made, a: Face, b: Face): Curve? {
         val lies = { curve: Curve ->
@@ -351,7 +366,7 @@ internal class ShiftMove(
             }
         }
         val curve = endSection(edge, anew, a, b, lies)
-        if (!lies(curve) && !parts(a, b)) {
+        if (!lies(curve) && !parts(edge, a, b)) {
             fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
                 "a round made anew beside a face it ran smoothly into and no longer would is not built yet",

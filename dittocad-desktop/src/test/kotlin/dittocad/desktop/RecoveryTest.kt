@@ -7,6 +7,7 @@ import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.ProjectFiles
 import dittocad.ui.DesktopFiles
+import dittocad.ui.EngineThread
 import dittocad.ui.EvaluateNow
 import dittocad.ui.FilePreferences
 import dittocad.ui.FileRequest
@@ -19,7 +20,13 @@ import dittocad.ui.picked
 import dittocad.ui.picks
 import dittocad.viewport.Camera
 import kotlinx.coroutines.runBlocking
+import java.awt.EventQueue
 import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -27,7 +34,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * A failure in the window's composition writes every document open and starts the app again on them: each reopens as it
+ * A failure that ends the window writes every document open and starts the app again on them: each reopens as it
  * was, unsaved where it had changes, still to save where it was saved, its view, picks, undo and redo as they were;
  * failing again within a minute writes them but starts nothing.
  */
@@ -63,6 +70,8 @@ class RecoveryTest {
         var started = 0
         val recovery = Recovery(folder) { 1_000L }
         assertTrue(recovery.recover(workspace(session), IllegalStateException("broken")) { started++ }, "started again")
+        val manifest = folder.resolve("recovery.properties")
+        assertEquals(ProcessHandle.current().pid().toString(), Recovery.runOf(manifest), "the run whose copies are not offered as well")
         val reopened = workspace()
         Recovery.restore(reopened, folder.resolve("recovery.properties"), EvaluateNow)
         val again = reopened.documents.single()
@@ -87,6 +96,69 @@ class RecoveryTest {
         assertEquals(opened, again.document, "undo walks back to the document opened")
         assertFalse(Recovery(folder) { 30_000L }.recover(workspace(session), IllegalStateException("again")) { started++ }, "not again")
         assertEquals(1, started, "started once")
+    }
+
+    @Test
+    fun whateverEndedTheWindowIsRecoveredFrom() {
+        val block = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")).first
+        val open = workspace(Session(block, "block", null))
+        val manifest = folder.resolve("recovery.properties")
+        // Thrown in an effect or a background scope: nothing of the composition is in its trace.
+        val fault = IllegalStateException("broken")
+        var started = 0
+        assertFalse(Recovery(folder) { 1_000L }.recoverAfter(open, fault, ended = false) { started++ }, "the window is still open")
+        assertFalse(Files.exists(manifest), "nothing written for it")
+        assertTrue(Recovery(folder) { 1_000L }.recoverAfter(open, fault, ended = true) { started++ }, "it ended the window")
+        assertTrue(Files.exists(manifest), "the documents written")
+        assertEquals(1, started, "started once")
+        val composing = IllegalStateException("broken").apply {
+            stackTrace = arrayOf(StackTraceElement("androidx.compose.runtime.Recomposer", "performRecompose", null, 1))
+        }
+        val later = Recovery(folder) { 100_000L }
+        assertTrue(later.recoverAfter(open, composing, ended = false) { started++ }, "the composition's always ends it")
+    }
+
+    /**
+     * The window's thread may be what stands still as the window ends, and the engine may be at work: the documents are
+     * written without either.
+     */
+    @Test
+    fun theDocumentsAreWrittenWhileTheWindowsThreadAndTheEngineStandStill() {
+        val held = CountDownLatch(1)
+        val stands = CountDownLatch(2)
+        val stand = Runnable {
+            stands.countDown()
+            held.await()
+        }
+        val engine = Executors.newSingleThreadExecutor()
+        try {
+            val block = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")).first
+            val session = Session(block, "block", null, EngineThread(engine = engine))
+            val open = workspace(session)
+            EventQueue.invokeLater(stand)
+            engine.execute(stand)
+            stands.await()
+            session.change(session.part.adding("pin", ExtrudeFeature(ProfileDefinition.Rectangle("2 mm", "2 mm"), "30 mm")).first)
+            var relaunched: Path? = null
+            val written = CompletableFuture.supplyAsync {
+                Recovery(folder).recoverAfter(open, IllegalStateException("ended"), ended = true) { relaunched = it }
+            }
+            assertTrue(written.get(1, TimeUnit.MINUTES), "written, and the app started on it")
+            val reopened = workspace()
+            Recovery.restore(reopened, checkNotNull(relaunched), EvaluateNow)
+            assertEquals(session.document, reopened.documents.single().document)
+        } finally {
+            held.countDown()
+            engine.shutdownNow()
+        }
+    }
+
+    /** A recovery that never ends leaves no app running unseen: the next start offers the work kept as it was edited. */
+    @Test
+    fun aRecoveryThatHangsEndsTheApp() {
+        val ended = CountDownLatch(1)
+        HangGuard.start("the test's recovery", hungAfter = 1, end = ended::countDown)
+        assertTrue(ended.await(1, TimeUnit.MINUTES))
     }
 
     @Test

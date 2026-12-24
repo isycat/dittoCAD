@@ -2,7 +2,10 @@ package dittocad.kernel.construct
 
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.orFail
+import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
@@ -23,10 +26,10 @@ import kotlin.math.sin
 
 /**
  * Whether a body made as the draft of [body]'s [faces] is a shape a draft may give, asked of every draft before it is
- * handed on, so a wrong shape is refused and never comes out. Two things are wrong. The body is in more closed skins
+ * handed on, so a wrong shape is refused and never comes out. Three things are wrong. The body is in more closed skins
  * than it was: a hollow closed in, or a piece cut loose otherwise than by the drafted face itself. Or a drafted face
  * that met every face beside it at a real edge ends at a wall on no surface the draft has to give, where it should run
- * on to those faces. The surfaces a draft
+ * on to those faces. Or part of a drafted face still stands as it was. The surfaces a draft
  * gives are the body's own, the drafted faces' at the angle, and a round of a size the body has, laid again beside a
  * drafted face, and the cylinder or cone a face beside a drafted one follows where the file writes it as a B-spline. A
  * drafted face that ran smoothly into one beside it may end at a new step there, so is not asked, and
@@ -46,7 +49,13 @@ internal class DraftShapes(
     private val sloped: List<Surface> by lazy {
         (faces + body.roundsCarried(faces, neutral.z, tolerance)).let { drafted ->
             val move = DraftMove(drafted, angle, neutral, tolerance)
-            body.faces.filter { it.name in drafted }.mapNotNull { runCatching { move.surfaceOf(it) }.getOrNull() }
+            val about = body.bounds.grown(body.bounds.size.length)
+            body.faces.filter { it.name in drafted }.flatMap { face ->
+                listOfNotNull(
+                    runCatching { move.surfaceOf(face) }.getOrNull(),
+                    runCatching { move.carriedOn(face, about)?.first }.getOrNull(),
+                )
+            }
         }
     }
     private val radii: List<Double> by lazy { own.mapNotNull { (it as? Cylinder)?.radius ?: (it as? Torus)?.minor }.distinct() }
@@ -57,6 +66,12 @@ internal class DraftShapes(
         body.faces.filter { it.name in faces }.all { face -> face.edges.none { smooth(face, it, users[it].orEmpty()) } }
     }
 
+    /** [made] where its shape is right, else what [other] makes; refused as [made] is where that makes nothing. */
+    fun checkedOr(made: Body, other: () -> Body?): Body = when (val first = outcomeOf { checked(made) }) {
+        is Outcome.Done -> first.value
+        is Outcome.Failed -> other()?.let(::checked) ?: first.orFail()
+    }
+
     /** [made], refused where its shape is wrong. */
     fun checked(made: Body): Body {
         if (made.shells.size > body.shells.size && !cutApart(made)) {
@@ -65,7 +80,18 @@ internal class DraftShapes(
         if (sharp && made.faces.any { !given(it) && !step(it) }) {
             fail(FailureKind.UNSUPPORTED_GEOMETRY, AT_A_WALL, faces = faces.toList(), remedy = REMEDY)
         }
+        if (faces.any { left(it, made) }) {
+            fail(FailureKind.UNSUPPORTED_GEOMETRY, PART_LEFT, faces = faces.toList(), remedy = REMEDY)
+        }
         return made
+    }
+
+    /** Whether part of the face [name] still stands on its old surface in [made], where that is not the drafted one already. */
+    private fun left(name: FaceName, made: Body): Boolean {
+        val old = body.faceCalled(name)?.surface ?: return false
+        return made.facesAnswering(name).any { face ->
+            face.surface == old && face.interiorPoints().any { p -> sloped.none { on(it, p) } }
+        }
     }
 
     /** Whether the draft itself cuts [made] apart: each piece is solid, and ends only at surfaces the draft has to give, at no step. */
@@ -73,7 +99,7 @@ internal class DraftShapes(
 
     private fun smooth(face: Face, edge: Edge, users: List<Face>): Boolean = users.any { other ->
         val (a, b) = face.surface.gradient(edge.midpoint).normalized() to other.surface.gradient(edge.midpoint).normalized()
-        other !== face && (a cross b).length <= fit.angular
+        other !== face && ((a cross b).length <= fit.angular || smoothAlong(edge, face, other, tolerance))
     }
 
     /** Whether [face] lies on a surface the draft has to give, a step it leaves apart ([step]). */
@@ -104,6 +130,7 @@ internal class DraftShapes(
     private companion object {
         const val IN_PIECES = "this draft leaves the part in pieces or closes a hollow in, which is not built yet"
         const val AT_A_WALL = "this draft ends the face at a wall the part does not have, which is not built yet"
+        const val PART_LEFT = "this draft leaves part of the face as it was, which is not built yet"
         const val REMEDY = "draft it by a smaller angle or about another neutral plane"
     }
 }

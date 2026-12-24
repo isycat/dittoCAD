@@ -204,6 +204,11 @@ private class Standing(private val kept: List<Face>, private val far: Set<Face>,
 internal fun settlingEveryFace(kind: BooleanKind, target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
     outcomeOf { BooleanOperation(kind, target, tool, tolerance.meeting(target, tool), tolerance, settlingNearChange = false).run() }
 
+/** [target] less [tool], which meets the target's faces only as [near] says. */
+internal fun subtractMeeting(target: Body, tool: Body, tolerance: Tolerance, near: FacesNear): Outcome<Body> = outcomeOf {
+    BooleanOperation(BooleanKind.SUBTRACTION, target, tool, tolerance.meeting(target, tool), tolerance, near = near).run()
+}
+
 internal fun unionLocally(target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> = outcomeOf {
     BooleanOperation(BooleanKind.UNION, target, tool, tolerance.meeting(target, tool), tolerance, localTolerance = true).run()
 }

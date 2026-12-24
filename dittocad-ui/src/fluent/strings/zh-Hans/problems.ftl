@@ -747,4 +747,5 @@ problem-pick-one-region-there = 在那里选择一个区域
 problem-profiles-of-the-loft-holes = 放样的轮廓 1 有 { $a1 } 个孔，轮廓 { $a2 } 有 { $a3 } 个，而孔要贯穿始终
 problem-give-each-profile-same-holes = 让每个轮廓的孔数相同
 problem-this-draft-ends-the-face = 此拔模会使面终止于零件上没有的壁，尚未实现
+problem-this-draft-leaves-part-of = 此拔模会使面的一部分保持原样，尚未实现
 problem-this-draft-leaves-the-part = 此拔模会使零件分成几块或封住一个空腔，尚未实现

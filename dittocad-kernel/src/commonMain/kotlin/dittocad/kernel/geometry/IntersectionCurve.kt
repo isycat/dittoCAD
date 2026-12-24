@@ -531,17 +531,22 @@ class IntersectionCurve internal constructor(
      * The piece of this curve from [from] to [to], round a closed one as far as it runs, as a curve of its own: its knots
      * those of this curve between them, with a knot at each end, and each piece as bent as the piece of this curve it
      * lies on. A point beside the piece finds its nearest point on the piece alone, as a ball's rolled along part of a
-     * path that closes round a rim, where a ball on the far side would pass through the same point of the rim.
+     * path that closes round a rim, where a ball on the far side would pass through the same point of the rim. A knot no
+     * further from an end than a point settles is that end: a piece of no length has no way to run.
      */
     internal fun between(from: Double, to: Double): IntersectionCurve {
         val knots = trace.knots.take(trace.points.size)
         val turns =
             trace.period?.let { period -> (floor(from / period).toInt()..floor(to / period).toInt()).map { it * period } } ?: listOf(0.0)
-        val inner = turns.flatMap { turn -> knots.indices.map { it to knots[it] + turn } }.filter { it.second > from && it.second < to }
+        val ends = listOf(point(from), point(to))
+        val inner = turns.flatMap { turn -> knots.indices.map { it to knots[it] + turn } }.filter { (index, at) ->
+            val knot = trace.points[index]
+            at > from && at < to && ends.all { it.distanceTo(knot) > SETTLED * (1.0 + knot.largestComponent) }
+        }
         val ats = listOf(from) + inner.map { it.second } + to
         val bends = ats.zipWithNext { a, b -> trace.numbers.curvatures[trace.numbers.pieceIndexAt(trace.within((a + b) / 2))] }
         val piece = Trace(
-            listOf(point(from)) + inner.map { trace.points[it.first] } + point(to),
+            listOf(ends.first()) + inner.map { trace.points[it.first] } + ends.last(),
             listOf(derivative(from).normalized()) + inner.map { trace.tangents[it.first] } + derivative(to).normalized(),
             false,
             bends,

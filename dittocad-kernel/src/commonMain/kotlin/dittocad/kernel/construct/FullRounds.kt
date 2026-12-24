@@ -2,6 +2,7 @@ package dittocad.kernel.construct
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
@@ -34,5 +35,25 @@ object FullRounds {
             if (abs(by) <= tolerance.over(on).linear) on else FaceMoves.moved(on, face, by, tolerance) { true }
         }
         return moved.takeIf { made -> rounds.all { isFull(made, it.face, tolerance) } }
+    }
+
+    /**
+     * [made], a resize of [faces] of [body] as fillets, where every full round among them is about its axis as before.
+     * Rolled again between leaning walls that stay, a round sinks as it grows: a rib asked to be thicker comes out lower
+     * and as thin as it was, sound and smooth, so that no check of the solid tells it. That is refused.
+     */
+    internal fun aboutTheirAxes(made: Body, body: Body, faces: Set<FaceName>, tolerance: Tolerance): Body {
+        val within = tolerance.over(body)
+        val sunk = faces.filter { face ->
+            val (was, now) = listOf(body, made).map { (it.faceCalled(face)?.surface as? Cylinder)?.frame }
+            was != null && now != null && ((now.origin - was.origin) cross was.z).length > within.linear &&
+                isFull(body, face, tolerance) && isFull(made, face, tolerance)
+        }
+        if (sunk.isEmpty()) return made
+        fail(
+            FailureKind.UNSUPPORTED_GEOMETRY,
+            "a full round is as wide as its walls stand apart, and the walls of ${sunk.first()} cannot follow it to another radius here",
+            faces = sunk,
+        )
     }
 }

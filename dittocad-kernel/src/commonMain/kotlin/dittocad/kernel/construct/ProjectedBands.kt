@@ -32,7 +32,7 @@ internal class ProjectedBands(
     private val neighbours: (Edge) -> List<Face> = body::facesOn,
 ) {
     private val fit = asked.over(body)
-    private val steps = NormalSteps(body, face, fit, neighbours)
+    private val steps = NormalSteps(body, face, fit, neighbours = neighbours)
 
     fun moved(distance: Double): Body? {
         val uses = face.loops.singleOrNull()?.coedges ?: return null

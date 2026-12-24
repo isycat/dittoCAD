@@ -34,7 +34,7 @@ internal const val PREFERENCES_REPORT = "preferences-report"
 
 /** The edits `--window-check --ui-edit <name>` makes in the real window, in place of the window check's own steps. */
 internal val WINDOW_EDITS =
-    setOf(FILLET_ENTER, MENU_ESCAPE, BUG_REPORT, PREFERENCES_REPORT, REPORT_MARKUP, FILE_PICKERS, OWNER_LOOK, GRAPHICS_LOST)
+    setOf(FILLET_ENTER, MENU_ESCAPE, BUG_REPORT, PREFERENCES_REPORT, REPORT_MARKUP, FILE_PICKERS, DIALOG_TYPING, OWNER_LOOK, GRAPHICS_LOST)
 
 /**
  * `fillet-enter` (owner report: Fillet, then Enter, left the radius box open in the exe): in a new document's box, a

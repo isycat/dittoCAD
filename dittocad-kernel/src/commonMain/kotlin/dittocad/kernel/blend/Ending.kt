@@ -137,13 +137,9 @@ private fun Corners.closedUpBoth(vertex: Vertex, a: Ending, b: Ending): Joint? {
 }
 
 /** Two blends at a corner of four faces: one running on into the other, or each narrowing to nothing there. */
-internal fun Corners.passingOrClosedUp(
-    vertex: Vertex,
-    both: Pair<Ending, Ending>,
-    edges: List<Edge>,
-    facesOf: (Edge) -> List<Face>,
-): Joint? = SmoothPass(vertex, both.first, both.second, edges, facesOf, tolerance, fit).joint(::cornerName)
-    ?: closedUpBoth(vertex, both.first, both.second)
+internal fun Corners.passingOrClosedUp(vertex: Vertex, both: Pair<Ending, Ending>, edges: Map<Edge, List<Face>>): Joint? =
+    SmoothPass(vertex, both.first, both.second, edges, ::cornerName, tolerance, held).joint()
+        ?: closedUpBoth(vertex, both.first, both.second)
 
 /** [cutEnd] where one face meets the blend's two. */
 private fun Corners.thirdFaceEnd(vertex: Vertex, ending: Ending, turns: List<Turn>, faces: List<Face>): Joint {
@@ -166,7 +162,12 @@ private fun Corners.thirdFaceEnd(vertex: Vertex, ending: Ending, turns: List<Tur
         when (val found = outcomeOf { onwardPast(vertex, ending, checkNotNull(other), z, between(other, z)) }) {
             is Outcome.Done -> it to found.value
             is Outcome.Failed -> return smoothFallback(vertex, ending, turns, faces, z)
-                ?: throw FailureException(found.failure)
+                // Faces that touch only along a line beside the file's edge stand at an angle at the corner itself, and cut there.
+                ?: if (touchingAt(it, z, vertex.position, ending.size, fit)) {
+                    throw FailureException(found.failure)
+                } else {
+                    endedOn(vertex, ending, turns, z, null)
+                }
         }
     }
     return endedOn(vertex, ending, turns, z, onward)
@@ -561,7 +562,7 @@ private fun Corners.onwardPast(vertex: Vertex, ending: Ending, other: Face, z: F
     if (!cut) {
         fail(
             FailureKind.UNSUPPORTED_GEOMETRY,
-            "a blend ending where its edge runs on smoothly into an edge not blended is not built yet",
+            RUNS_ON_UNBLENDED,
             listOf(vertex.position),
             listOf(ending.first, ending.second, z).map(Face::name),
             remedy = "blend the edges it runs on into as well: the whole tangent chain",
@@ -622,7 +623,8 @@ internal fun capCurve(ending: Ending, cutter: Face, ends: Pair<Vec3, Vec3>, tole
             pipeSection(pipe, cutter.surface, ends.first, ends.second, tolerance)
                 ?: sectionNear(ending.surface, cutter.surface, ends.first, ending.size, tolerance, ends.toList())
                     .let { shortWayRound(it, cutter, ends.toList(), tolerance) }
-        else -> sectionNear(ending.surface, cutter.surface, ends.first, ending.size, tolerance, ends.toList())
+        // A blend spans less than half a turn from one contact to the other.
+        else -> sectionNear(ending.surface, cutter.surface, ends.first, ending.size, tolerance, ends.toList(), shortWay = true)
             .let { shortWayRound(it, cutter, ends.toList(), tolerance) }
     }
 }
@@ -677,6 +679,7 @@ internal fun crossings(curve: Curve, surface: Surface, near: Vec3, size: Double,
  * one face do where their contacts cross, several branches leave the touching point, and only the one that runs on to
  * the other end is the curve between the two; the nearest to one end alone may be any of them. Where only [followed]
  * from the first end, no region is searched for it when following misses; else only where nothing else tells ([withoutSearch]).
+ * Where only the [shortWay] from the first end to the second is wanted, a traced curve need run no further ([branchBetween]).
  */
 internal fun sectionNear(
     surface: Surface,
@@ -686,7 +689,9 @@ internal fun sectionNear(
     tolerance: Tolerance,
     through: List<Vec3> = listOf(near),
     followed: Boolean = false,
+    shortWay: Boolean = false,
 ): Curve {
+    if (atOneTouch(Meeting(surface, other), through, tolerance)) failUncrossed(near)
     val box = Vec3(1.0, 1.0, 1.0) * (size * SECTION_REACH)
     // The ends it runs between are known: the branch through them is followed from one, the box not searched. The box
     // holds them all, however far apart: a face that cuts a blend aslant cuts it along a curve many times its size.
@@ -694,17 +699,26 @@ internal fun sectionNear(
     val meeting = if (followed) {
         branchThrough(surface, other, tolerance, reach, through)
     } else {
-        meetingThrough(surface, other, tolerance, reach, through) { lost -> withoutSearch(surface, other, through, lost, tolerance) }
+        meetingThrough(surface, other, tolerance, reach, through, shortWay) { lost ->
+            withoutSearch(surface, other, through, lost, tolerance)
+        }
     }
     val off = { curve: Curve -> through.maxOf { curve.point(curve.parameter(it)).distanceTo(it) } }
     return (meeting as? SurfaceIntersection.Curves)?.curves?.minByOrNull(off)
         ?: pipeFallback(surface, other, through, tolerance)
-        ?: fail(
-            FailureKind.UNSUPPORTED_GEOMETRY,
-            "a blend surface does not cross the face at its corner",
-            listOf(near),
-        )
+        ?: failUncrossed(near)
 }
+
+private fun failUncrossed(near: Vec3): Nothing =
+    fail(FailureKind.UNSUPPORTED_GEOMETRY, "a blend surface does not cross the face at its corner", listOf(near))
+
+/**
+ * Whether the two ends a section is wanted between, [through], are one point, where the surfaces of [meeting] only touch:
+ * the section has no length, and a search about a touching point is the longest there is. Apart, two ends the surfaces
+ * touch at may well be joined, as those of two tubes of one size that cross.
+ */
+private fun atOneTouch(meeting: Meeting, through: List<Vec3>, tolerance: Tolerance): Boolean =
+    through.size == 2 && through[0].distanceTo(through[1]) <= tolerance.linear && through.all { meeting.unitSine(it) <= tolerance.angular }
 
 /**
  * The cap the surface of a third face cuts across a blend's surface, the two of [meeting] in that order, between the
@@ -714,7 +728,7 @@ internal fun sectionNear(
  */
 internal fun capAcross(meeting: Meeting, near: Vec3, size: Double, tolerance: Tolerance, ends: List<Vec3>): Curve {
     if (ends.all { meeting.unitSine(it) <= tolerance.angular }) {
-        fail(FailureKind.UNSUPPORTED_GEOMETRY, "a blend surface does not cross the face at its corner", listOf(near))
+        failUncrossed(near)
     }
     return sectionNear(meeting.first, meeting.second, near, size, tolerance, ends)
 }

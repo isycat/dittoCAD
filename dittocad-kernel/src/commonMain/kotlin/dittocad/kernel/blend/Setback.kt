@@ -6,8 +6,11 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.runOnPastBorders
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.locate
 import kotlin.math.abs
+import kotlin.math.max
 
 /** Where a chamfer's sides lie on the faces beside its edge, found within [fit]. */
 internal class Setback(private val fit: Tolerance) {
@@ -64,6 +67,23 @@ internal class Setback(private val fit: Tolerance) {
             abs(f1) <= fit.linear && abs(f2) <= fit.linear && abs(f3) <= fit.linear -> q to true
             abs(det) <= fit.angular -> null
             else -> (q - (c1 * f1 + (u cross ns) * f2 + (ns cross travel) * f3) / det) to false
+        }
+    }
+}
+
+/** Whether both the chamfer's sides lie on the solid's skin, their whole distance from its edge, all along it. */
+internal fun CarriedChamferContext.liesOnTheSkin(): Boolean {
+    val within = fit.copy(linear = max(fit.linear, body.fit))
+    val setback = Setback(fit)
+    val steps = listOf(0.0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1.0)
+    return steps.all { step ->
+        val t = edge.start + (edge.end - edge.start) * step
+        val p = edge.curve.point(t)
+        val travel = edge.curve.derivative(t).normalized()
+        val sides = listOf(Triple(first, first.normalAt(p) cross travel, d1), Triple(second, travel cross second.normalAt(p), d2))
+        sides.all { (face, into, distance) ->
+            val foot = into.takeIf { it.length > fit.angular }?.let { setback.at(face, p, travel, it.normalized(), distance) }
+            foot != null && body.locate(foot, within) == Containment.BOUNDARY
         }
     }
 }

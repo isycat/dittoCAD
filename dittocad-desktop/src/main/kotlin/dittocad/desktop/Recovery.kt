@@ -23,14 +23,21 @@ import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
 /**
- * The window made again after a failure in its composition, which stops the window for good (Compose keeps no way to
- * start it again): every document open is written to [folder], each as it is and as it was last saved, with the view of
+ * The window made again after a failure that ended it, in its composition, an effect or a scope (Compose keeps no way
+ * to start it again): every document open is written to [folder], each as it is and as it was last saved, with the view of
  * its tab, its whole history to undo and redo, what was hidden, the element open and what was picked, and the app is
  * started again on them ([relaunch]), its window where it was. Reopened ([restore]), each document is as it was, still
  * to save where it was saved, and undo and redo walk the same steps as before. Failing again within
  * [AGAIN_WITHIN_MILLIS], the documents are written but the app is not started again: it would only fail again.
  */
 internal class Recovery(private val folder: Path, private val now: () -> Long = System::currentTimeMillis) {
+    /**
+     * Recovers ([recover]) from a [fault] the window does not outlive: any that [ended] it, wherever it was thrown, or
+     * one in its composition. False too for one it does outlive, which writes nothing.
+     */
+    fun recoverAfter(workspace: Workspace, fault: Throwable, ended: Boolean, relaunch: (Path) -> Unit): Boolean =
+        (ended || fault.inComposition()) && recover(workspace, fault, relaunch)
+
     /**
      * Writes [workspace]'s documents and what [fault] was, and starts the app again on them through [relaunch], given
      * the manifest to open; false where it failed too recently to start again, the documents written all the same.
@@ -49,6 +56,7 @@ internal class Recovery(private val folder: Path, private val now: () -> Long = 
     fun write(workspace: Workspace, fault: Throwable): Path {
         val kept = Properties()
         kept[FAULT] = faultWords(fault)
+        kept[RUN] = ProcessHandle.current().pid().toString()
         workspace.documents.forEachIndexed { index, session ->
             val now = folder.resolve("$index-now.dittocad").also { it.writeText(DocumentFormat.encode(session.document)) }
             val saved = folder.resolve("$index-saved.dittocad").also { it.writeText(DocumentFormat.encode(session.savedDocument)) }
@@ -67,6 +75,9 @@ internal class Recovery(private val folder: Path, private val now: () -> Long = 
     }
 
     companion object {
+        /** The run that wrote [manifest], by its process, as the host names what it keeps for a run; null where unknown. */
+        fun runOf(manifest: Path): String? = Properties().apply { Files.newInputStream(manifest).use(::load) }.getProperty(RUN)
+
         /**
          * Opens in [workspace] each document [manifest] names, evaluated by [evaluations]: as it was, still to save
          * where it was saved, with its history, its view and its picks as they were; and says in the front tab what failed.
@@ -134,6 +145,7 @@ internal class Recovery(private val folder: Path, private val now: () -> Long = 
 
         private const val MANIFEST = "recovery.properties"
         private const val LAST = "relaunched-at"
+        private const val RUN = "run"
         private const val COUNT = "count"
         private const val FRONT = "front"
         private const val FAULT = "fault"

@@ -1,14 +1,17 @@
 package dittocad.kernel.topology
 
-import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.BSplineCurve
-import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.IntersectionCurve
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.branchNear
 import dittocad.kernel.geometry.intersect
@@ -34,66 +37,129 @@ private const val REACH = 1.0
  * strays from them further than [LOOSEST_FIT], laid on the curve where the two surfaces meet: the branch through its
  * vertices that the B-spline follows, kept within twice as far of it as the B-spline strays from its faces. A writer's
  * coarse fit is so read as the edge it stands for, on both faces exactly, and the solid is worked on at the model's resolution like one dittoCAD made. An edge no branch
- * follows is kept as it is written, and the check says how far off it lies.
+ * follows is kept as it is written, and the check says how far off it lies. One that strays less is kept too, till an
+ * edit changes a face near it ([laidBeside]).
  */
 fun Body.withEdgesOnTheirFaces(tolerance: Tolerance): Body {
-    val laid = facesOf.mapNotNull { (edge, on) ->
-        val surfaces = on.map(Face::surface)
-        val loose = edge.curve is BSplineCurve && surfaces.size == 2 && surfaces.none { it.splineBase != null }
-        if (!loose || surfaces.maxOf { strayOf(edge, it) } <= LOOSEST_FIT) return@mapNotNull null
-        laidOn(edge, surfaces[0], surfaces[1], surfaces.maxOf { strayOf(edge, it) }, tolerance)?.let { edge to it }
-    }.toMap()
-    if (laid.isEmpty()) return this
-    return Body(
-        faces.map { face ->
-            if (face.edges.none(laid::containsKey)) return@map face
-            val loops = face.loops.map { loop ->
-                Loop(loop.coedges.map { use -> laid[use.edge]?.let { (edge, turned) -> Coedge(edge, use.forward != turned) } ?: use })
-            }
-            Face(face.surface, face.forward, loops, face.name, face.origins)
-        },
-    )
+    val strays = LinkedHashMap<Edge, Double>()
+    facesOf.keys.filter { it.curve is BSplineCurve }.forEach { edge -> strayOf(edge)?.let { if (it > LOOSEST_FIT) strays[edge] = it } }
+    return withEdges(laidOf(strays, tolerance))
 }
 
-/** How far the B-spline [edge] strays from [surface]: at the middle of each piece, where a fit lies furthest off. */
-private fun strayOf(edge: Edge, surface: Surface): Double {
-    val curve = edge.curve as BSplineCurve
-    return curve.pieces(edge.start, edge.end).zipWithNext { a, b -> abs(surface.signedDistance(curve.point((a + b) / 2))) }.maxOrNull()
-        ?: 0.0
+/** This solid with each of its edges in [changed] become the edge there, told whether that runs against the one it was. */
+private fun Body.withEdges(changed: Map<Edge, Pair<Edge, Boolean>>): Body {
+    if (changed.isEmpty()) return this
+    return Body(faces.map { face -> if (face.edges.none(changed::containsKey)) face else face.withEdges(changed) })
+}
+
+/** This face with each of its edges in [changed] become the edge there, told whether that runs against the one it was. */
+internal fun Face.withEdges(changed: Map<Edge, Pair<Edge, Boolean>>): Face {
+    val remade = loops.map { loop ->
+        Loop(loop.coedges.map { use -> changed[use.edge]?.let { (edge, turned) -> Coedge(edge, use.forward != turned) } ?: use })
+    }
+    return Face(surface, forward, remade, name, origins)
+}
+
+/** How far [edge] strays from the two faces it bounds, both on surfaces of closed form; null for any other edge. */
+internal fun Body.strayOf(edge: Edge): Double? {
+    val on = facesOf.getValue(edge).map(Face::surface)
+    val laid = on.size == 2 && on[0] !== on[1] && on.none { it.splineBase != null }
+    return if (laid) on.maxOf { strayOf(edge, it) } else null
 }
 
 /**
- * [edge] laid on the branch of the curve where [a] and [b] meet that it follows within twice its [stray], and whether
- * the branch runs against it; null where none does. A pair is asked both ways round: a closed form may part branches
- * where the surfaces touch from one side and not from the other.
+ * Those of the edges in [strays], each with how far it strays from its two faces, that a branch of its faces' meeting
+ * follows: each laid on it between the vertices it has, and whether it then runs against the written one.
  */
-private fun laidOn(edge: Edge, a: Surface, b: Surface, stray: Double, tolerance: Tolerance): Pair<Edge, Boolean>? {
+internal fun Body.laidOf(strays: Map<Edge, Double>, tolerance: Tolerance): Map<Edge, Pair<Edge, Boolean>> {
+    val met = LinkedHashMap<Unordered, Met>()
+    return strays.mapNotNull { (edge, stray) ->
+        val (a, b) = facesOf.getValue(edge).map(Face::surface)
+        laidOn(edge, a to b, stray, tolerance, met.getOrPut(Unordered(a, b), ::Met))?.let { edge to it }
+    }.toMap()
+}
+
+/**
+ * How far [edge] strays from [surface]: at the middle of each piece of a B-spline, where a fit lies furthest off, and
+ * along any other curve.
+ */
+private fun strayOf(edge: Edge, surface: Surface): Double {
+    val curve = edge.curve
+    val at = if (curve is BSplineCurve) {
+        curve.pieces(edge.start, edge.end).zipWithNext { a, b -> (a + b) / 2 }
+    } else {
+        (0..GAUGES).map { edge.start + (edge.end - edge.start) * it / GAUGES }
+    }
+    return at.maxOfOrNull { abs(surface.signedDistance(curve.point(it))) } ?: 0.0
+}
+
+/**
+ * [edge] laid on the branch of the curve where the two surfaces [on] meet that it follows within twice its [stray], and
+ * whether the branch runs against it; null where none does. A pair is asked both ways round: a closed form may part
+ * branches where the surfaces touch from one side and not from the other. [met] holds what the pair gave its edges so far.
+ */
+private fun laidOn(edge: Edge, on: Pair<Surface, Surface>, stray: Double, tolerance: Tolerance, met: Met): Pair<Edge, Boolean>? {
+    val (a, b) = on
     val gauges = (0..GAUGES).map { edge.curve.point(edge.start + (edge.end - edge.start) * it / GAUGES) }
     val box = edge.bounds
-    val past = Vec3(1.0, 1.0, 1.0) * maxOf(box.size.length * PAST, REACH)
-    val region = Aabb(box.min - past, box.max + past)
     val within = 2 * stray + tolerance.linear
+    // An edge within the loosest fit is sought no further past its own box than it may move: its branch is followed
+    // along its own length, where a longer reach followed it far past both ends.
+    val past = Vec3(1.0, 1.0, 1.0) * maxOf(box.size.length * PAST, if (stray > LOOSEST_FIT) REACH else within)
+    val region = Aabb(box.min - past, box.max + past)
+    val fitted = edge.curve is BSplineCurve
+    val kept = { curve: Curve -> fitted || (curve !is IntersectionCurve && curve !is TouchingBranch) }
     val laid = { curves: List<Curve> ->
-        curves.firstNotNullOfOrNull { curve -> outcomeOf { stretch(edge, curve, gauges, within) }.orNull() }
+        curves.filter(kept).firstNotNullOfOrNull { curve -> outcomeOf { stretch(edge, curve, gauges, within) }.orNull() }
     }
+    val taken = { curves: List<Curve> -> curves.firstNotNullOfOrNull { curve -> laid(listOf(curve))?.also { met.followed.add(curve) } } }
+    laid(met.followed)?.let { return it }
     return listOf(a to b, b to a).firstNotNullOfOrNull { (first, second) ->
-        // A pair with a closed form is met so; one without is followed from the edge's middle along the branch there,
-        // and only where the edge does not follow that is the region covered for every branch.
-        val closed = outcomeOf { intersect(first, second, tolerance) }.orNull() as? SurfaceIntersection.Curves
-        closed?.let { laid(it.curves) }
-            ?: if (closed != null) {
-                null
-            } else {
-                outcomeOf { branchNear(first, second, gauges[GAUGES / 2], region) }.orNull()?.let { laid(listOf(it)) }
-                    ?: laid(
-                        (
-                            outcomeOf {
-                                intersect(first, second, tolerance, region)
-                            }.orNull() as? SurfaceIntersection.Curves
-                            )?.curves.orEmpty(),
-                    )
+        // A pair that meets in closed form, and one whose edge strays past the loosest fit, is met whole, once for all
+        // its edges. Any other edge is followed from its middle along the branch there, and only one past the loosest fit
+        // that does not follow that has its region covered for every branch.
+        val whole = if (stray <= LOOSEST_FIT && !meetsInClosedForm(first, second)) {
+            null
+        } else {
+            met.whole.getOrPut(first to second) {
+                (outcomeOf { intersect(first, second, tolerance) }.orNull() as? SurfaceIntersection.Curves)?.curves
             }
+        }
+        whole?.let(laid) ?: if (whole != null || !fitted) {
+            null
+        } else {
+            taken(listOfNotNull(outcomeOf { branchNear(first, second, gauges[GAUGES / 2], region) }.orNull()))
+                ?: if (stray <= LOOSEST_FIT) {
+                    null
+                } else {
+                    val covered = outcomeOf { intersect(first, second, tolerance, region) }.orNull() as? SurfaceIntersection.Curves
+                    taken(covered?.curves.orEmpty())
+                }
+        }
     }
+}
+
+/**
+ * Whether [a] and [b] meet in closed form wherever they lie: a plane and a quadric or a torus, and the pairs of spheres
+ * and cylinders.
+ */
+private fun meetsInClosedForm(a: Surface, b: Surface): Boolean {
+    val quadric = { s: Surface -> s is Plane || s is Cylinder || s is Sphere || s is Cone || s is Torus }
+    return (a is Plane && quadric(b)) || (b is Plane && quadric(a)) || (a is Sphere && (b is Sphere || b is Cylinder)) ||
+        (a is Cylinder && b is Sphere)
+}
+
+/** Two surfaces as a pair either way round. */
+private class Unordered(val a: Surface, val b: Surface) {
+    override fun equals(other: Any?) = other is Unordered && ((a === other.a && b === other.b) || (a === other.b && b === other.a))
+
+    override fun hashCode() = a.hashCode() + b.hashCode()
+}
+
+/** What one pair of surfaces gave for its edges so far: met whole either way round, and the branches followed. */
+private class Met {
+    val whole = LinkedHashMap<Pair<Surface, Surface>, List<Curve>?>()
+    val followed = ArrayList<Curve>()
 }
 
 /**
@@ -141,7 +207,7 @@ private fun alongOf(curve: Curve, points: List<Vec3>, within: Double): List<Doub
 }
 
 /** The parameters a branch of a meeting starts and ends at, where it does: one that touches the other surface may end where it began. */
-private fun endsOf(curve: Curve): List<Double> = when (curve) {
+internal fun endsOf(curve: Curve): List<Double> = when (curve) {
     is TouchingBranch -> listOf(0.0, curve.span)
     is IntersectionCurve -> if (curve.period == null) listOf(0.0, curve.knots.last()) else emptyList()
     else -> emptyList()

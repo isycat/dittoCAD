@@ -1,5 +1,6 @@
 package dittocad.kernel.construct
 
+import dittocad.kernel.construct.OffsetMove.Companion.FITTED
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
@@ -17,9 +18,19 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Vertex
 import kotlin.math.abs
 
-internal class SplineSheets(private val landing: OffsetSurface, private val tolerance: Tolerance) {
+/**
+ * The walls between a spline face and [landing], checked at the [tolerance] its solid keeps to. Their new edges are fitted
+ * [FITTED] times as closely as that, no closer than [made] asks: each piece of a closer fit is measured and checked again
+ * by every edit after.
+ */
+internal class SplineSheets(
+    private val landing: OffsetSurface,
+    private val tolerance: Tolerance,
+    private val made: Tolerance = tolerance,
+) {
     private val advance = landing.distance
     private val base = landing.base
+    private val fitted = maxOf(tolerance.linear * FITTED, minOf(made.linear, tolerance.linear))
     private val check by lazy { RailCheck(landing, tolerance.linear) }
 
     fun regular(): Boolean {
@@ -47,7 +58,7 @@ internal class SplineSheets(private val landing: OffsetSurface, private val tole
         if (curve !is Circle && curve !is BSplineCurve) return null
         val breaks = (curve as? BSplineCurve)?.knots.orEmpty()
         val sheet = Ruled(curve, ContactCurve(curve, landing), edge.start..edge.end)
-            .asSpline(edge.start, edge.end, tolerance.linear, breaks)
+            .asSpline(edge.start, edge.end, fitted, breaks)
         if (!regular(sheet) || !check.fits(curve, sheet)) return null
         val rim = BSplineCurve(sheet.degreeU, sheet.knotsU, sheet.net.map { it.last() })
         val top = Edge(rim, edge.start, edge.end, a, b)

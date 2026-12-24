@@ -77,7 +77,7 @@ internal fun reportMarkup(workspace: Workspace, window: Window, target: Componen
     )
 }
 
-private val SemanticsNode.tag: String? get() = config.getOrNull(SemanticsProperties.TestTag)
+internal val SemanticsNode.tag: String? get() = config.getOrNull(SemanticsProperties.TestTag)
 
 private val SemanticsNode.said: List<String>
     get() = config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() +
@@ -89,7 +89,7 @@ private fun <T> androidx.compose.ui.semantics.SemanticsConfiguration.getOrNull(
 
 /** The window's pixel bounds of the last node [it] finds, on the window's thread; null where none. */
 @OptIn(androidx.compose.runtime.tooling.ComposeToolingApi::class)
-private fun boundsOf(window: Window, it: (SemanticsNode) -> Boolean): Rect? {
+internal fun boundsOf(window: Window, it: (SemanticsNode) -> Boolean): Rect? {
     var found: Rect? = null
     val read: () -> Unit = {
         fun visit(node: SemanticsNode) {
@@ -103,7 +103,7 @@ private fun boundsOf(window: Window, it: (SemanticsNode) -> Boolean): Rect? {
 }
 
 /** A click at the middle of [bounds], in the window's pixels, posted to the component Compose listens on. */
-private fun click(layer: java.awt.Component, bounds: Rect, scale: Double) {
+internal fun click(layer: java.awt.Component, bounds: Rect, scale: Double) {
     val at = point(bounds, scale, 0.5f to 0.5f)
     mouse(layer, MouseEvent.MOUSE_MOVED, at)
     mouse(layer, MouseEvent.MOUSE_PRESSED, at, InputEvent.BUTTON1_DOWN_MASK)
@@ -136,7 +136,7 @@ private fun mouse(layer: java.awt.Component, id: Int, at: Pair<Int, Int>, modifi
 }
 
 /** [code] pressed, typed where it types [char], and let go, with [modifiers], as the system hands a key to [target]. */
-private fun key(target: Component, onWindow: (() -> Unit) -> Unit, code: Int, modifiers: Int = 0, char: Char = KeyEvent.CHAR_UNDEFINED) {
+internal fun key(target: Component, onWindow: (() -> Unit) -> Unit, code: Int, modifiers: Int = 0, char: Char = KeyEvent.CHAR_UNDEFINED) {
     onWindow {
         val at = System.currentTimeMillis()
         target.dispatchEvent(KeyEvent(target, KeyEvent.KEY_PRESSED, at, modifiers, code, char))

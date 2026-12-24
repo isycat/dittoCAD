@@ -16,6 +16,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.LOOSEST_FIT
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -23,6 +24,9 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+
+/** How many stretches an edge is gauged over against its face. */
+private const val POINTS = 60
 
 class SplineSheetsTest {
     private val fit = Tolerance(linear = LOOSEST_FIT)
@@ -56,6 +60,24 @@ class SplineSheetsTest {
             assertTrue(moved.surface is OffsetSurface)
             assertTrue(moved.edges.all { result.facesOn(it).size == 2 })
         }
+    }
+
+    /** How far the edges of the offset [cap] of a solid held to [fit] stand off it at most, its walls fitted as closely as [made]. */
+    private fun strayOfOffset(body: Body, cap: Face, made: Tolerance): Double {
+        val result = assertNotNull(NormalSteps(body, cap, fit, made).moved(0.5))
+        val moved = assertNotNull(result.faceCalled(cap.name))
+        return moved.edges.maxOf { edge ->
+            val step = (edge.end - edge.start) / POINTS
+            (0..POINTS).maxOf { abs(moved.surface.signedDistance(edge.curve.point(edge.start + step * it))) }
+        }
+    }
+
+    @Test
+    fun theWallsOfALooseSolidsOffsetAreFittedAsCloselyAsAsked() {
+        val (body, cap) = rounded()
+        val asked = Tolerance(linear = LOOSEST_FIT / 100)
+        assertTrue(strayOfOffset(body, cap, fit) > asked.linear)
+        assertTrue(strayOfOffset(body, cap, asked) <= asked.linear)
     }
 
     @Test

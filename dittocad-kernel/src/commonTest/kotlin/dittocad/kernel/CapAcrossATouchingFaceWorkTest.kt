@@ -1,6 +1,7 @@
 package dittocad.kernel
 
 import dittocad.kernel.blend.capAcross
+import dittocad.kernel.blend.sectionNear
 import dittocad.kernel.diagnostics.FailureException
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Cylinder
@@ -13,6 +14,7 @@ import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
 /**
  * A blend's round surface and, where it ends, a face that runs on from it smoothly: a wider round written as a
@@ -40,6 +42,26 @@ class CapAcrossATouchingFaceWorkTest {
         val before = TracingWork.cells
         assertFailsWith<FailureException> { capAcross(Meeting(blend, third), ends.first(), ROUND, Tolerance.DEFAULT, ends) }
         assertEquals(0L, TracingWork.cells - before, "places searched for a cap that is not there")
+    }
+
+    @Test
+    fun noSectionIsSearchedForBetweenTwoEndsAtOneTouchingPoint() {
+        val blend = Cylinder(Frame(Vec3.ZERO, Vec3.X, Vec3.Y), ROUND)
+        val end = Vec3(ROUND, 0.0, FROM)
+        val before = TracingWork.cells
+        assertFailsWith<FailureException> {
+            sectionNear(blend, wide(Vec3(ROUND - WIDE, 0.0, 0.0)), end, ROUND, Tolerance.DEFAULT, listOf(end, end))
+        }
+        assertEquals(0L, TracingWork.cells - before, "places searched for a section with no length")
+    }
+
+    @Test
+    fun twoTubesOfOneSizeAreJoinedBetweenThePointsTheyTouchAt() {
+        val along = Cylinder(Frame(Vec3.ZERO, Vec3.X, Vec3.Y), ROUND)
+        val across = Cylinder(Frame(Vec3.ZERO, Vec3.Y, Vec3.Z), ROUND)
+        val ends = listOf(-ROUND, ROUND).map { Vec3(0.0, it, 0.0) }
+        val section = sectionNear(along, across, ends.first(), ROUND, Tolerance.DEFAULT, ends)
+        ends.forEach { assertTrue(section.point(section.parameter(it)).distanceTo(it) <= Tolerance.DEFAULT.linear, "misses $it") }
     }
 
     private companion object {

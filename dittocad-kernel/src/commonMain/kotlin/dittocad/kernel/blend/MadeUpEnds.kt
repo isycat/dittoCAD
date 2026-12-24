@@ -31,6 +31,13 @@ internal class MadeUpEnds(
 
     private val was = body.faces.mapTo(LinkedHashSet()) { it.name }
 
+    /** [made] without them ([off]), or, where one edge's fillet still shows some, made anew running on past the edge ([CarriedCut.goneOn]). */
+    fun offOrGoneOn(made: Body): Body {
+        val left = off(made)
+        val alone = edges.singleOrNull()?.takeIf { left.showsCutter(body, name) }
+        return alone?.let { CarriedCut.goneOn(body, it, Section.Round(radius), name, tolerance) } ?: left
+    }
+
     /**
      * [made] without them. Those that touch each other are taken off together. Where the faces round them do not close,
      * or the fillet would draw back from its edge to meet them ([keepsFillet]), they stay.
@@ -47,9 +54,10 @@ internal class MadeUpEnds(
     private val closings = LinkedHashMap<Pair<Body, List<Face>>, Body?>()
     private val verdicts = LinkedHashMap<Body, Boolean>()
 
-    /** Whether [closed] stands for [made]: the fillet still there, and no new fault. */
-    private fun stands(made: Body, closed: Body): Boolean =
-        verdicts.getOrPut(closed) { keepsFillet(made, closed) && isCleaner(made, closed) }
+    /** Whether [closed] stands for [made]: the fillet still there, on its own piece of a split edge, and no new fault. */
+    private fun stands(made: Body, closed: Body): Boolean = verdicts.getOrPut(closed) {
+        keepsFillet(made, closed) && closed.keepsOtherPieces(body, edges, tolerance) && isCleaner(made, closed)
+    }
 
     /** Whether the faces run on to close [closed] bound it without faults [made] did not have, as an edge drawn across another. */
     private fun isSound(made: Body, closed: Body): Boolean = closed === made || BodyCheck.wholeSince(closed, listOf(body), fit)
@@ -170,6 +178,16 @@ internal class MadeUpEnds(
 internal fun Body.showsCutter(body: Body, name: String): Boolean {
     val was = body.faces.mapTo(LinkedHashSet()) { it.name }
     return faces.any { face -> !face.answersTo(was) && face.name.value.startsWith(name) && CUTTER_SIDE.containsMatchIn(face.name.value) }
+}
+
+/**
+ * This, a fillet called [name] of [body], without what it cut off past the faces its ball rolled on: the pieces come loose
+ * that keep a side of the cutter and nothing of the round. One of no more pieces than [body] is left as it is.
+ */
+internal fun Body.withoutCutOff(body: Body, name: String): Body {
+    if (shells.size <= body.shells.size) return this
+    val (off, kept) = shells.partition { piece -> Body(piece).showsCutter(body, name) && piece.none { it.name.value.startsWith("$name[") } }
+    return if (off.isEmpty() || kept.isEmpty()) this else Body(kept.flatten(), motion)
 }
 
 /** Whether this face is one of [names], or was made of one. */

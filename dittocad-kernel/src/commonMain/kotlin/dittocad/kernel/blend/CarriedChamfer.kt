@@ -3,6 +3,7 @@ package dittocad.kernel.blend
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.construct.creasesSince
 import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.Circle
@@ -32,14 +33,26 @@ import kotlin.math.min
  * cylinders, and cones, both closed and partial arcs), and general smooth curves.
  */
 internal object CarriedChamfer {
-    /** The chamfer of [edges]; [flatly], a curved one may be cut by one flat bevel where none that follows it comes of it. */
-    fun of(given: Body, edges: List<Edge>, section: Section.Flat, name: String, asked: Tolerance, flatly: Boolean = true): Body? {
+    /**
+     * The chamfer of [edges]; [flatly], a curved one may be cut by one flat bevel where none that follows it comes of it, and
+     * [stopping], it ends flat wherever its edge runs on into one not picked ([ChamferAsk.splits]), where all of its width
+     * lies on the solid's skin and it leaves no more shallow creases than there were.
+     */
+    fun of(
+        given: Body,
+        edges: List<Edge>,
+        section: Section.Flat,
+        name: String,
+        asked: Tolerance,
+        flatly: Boolean = true,
+        stopping: Boolean = false,
+    ): Body? {
         if (edges.isEmpty()) return null
         val fit = asked.over(given)
         val size = max(section.distance, section.second)
         val round = PlainWalls(given, edges, size, fit)
         val made = { walls: PlainWalls ->
-            cut(given, walls, edges) { body, joints -> ChamferAsk(body, edges, joints, section, name, fit, flatly) }
+            cut(given, walls, edges) { body, joints -> ChamferAsk(body, edges, joints, section, name, fit, flatly, stopping) }
         }
         return made(round) ?: PlainWalls(given, edges, size, fit, flat = true).takeIf { it.count > round.count }?.let(made)
     }
@@ -47,17 +60,20 @@ internal object CarriedChamfer {
     private fun cut(given: Body, walls: PlainWalls, edges: List<Edge>, asking: (Body, Set<Vertex>) -> ChamferAsk): Body? {
         val ends = edges.filterNot(Edge::isClosed).flatMap { listOf(it.startVertex, it.endVertex) }
         val ask = asking(walls.round, ends.filterTo(LinkedHashSet()) { vertex -> ends.count { it === vertex } > 1 })
+        if (ask.stopping && !ask.stopsAnew) return null
         val clean = { made: Body? -> made?.let(walls::written)?.takeIf { ask.isClean(it, given) } }
         return outcomeOf { clean(ask.cutEach()) }.orNull() ?: ask.left.firstNotNullOfOrNull { cut -> outcomeOf { clean(cut()) }.orNull() }
     }
 
     private fun ChamferAsk.cutEach(): Body? = edges.fold(body as Body?) { current, edge ->
         val faces = body.facesOn(edge).takeIf { it.size == 2 }
-        if (current == null || faces == null) null else CarriedChamferContext(this, edge, faces).applyTo(current)
+        val context = faces?.let { CarriedChamferContext(this, edge, it) }?.takeIf { !stopping || it.liesOnTheSkin() }
+        if (current == null) null else context?.applyTo(current)
     }
 
     private fun ChamferAsk.isClean(made: Body, before: Body): Boolean =
-        made.faces.none(::isWall) && BodyCheck.wholeSince(made, listOf(before, body), fit)
+        made.faces.none(::isWall) && BodyCheck.wholeSince(made, listOf(before, body), fit) &&
+            (!stopping || made.creasesSince(before).size <= before.creasesSince(made).size)
 
     /**
      * The chamfer of a hole's rim where a flat face cuts the hole aslant, [edge] being one round of it that runs on smoothly
@@ -122,6 +138,7 @@ internal class ChamferAsk(
     val name: String,
     val fit: Tolerance,
     val flatly: Boolean = true,
+    val stopping: Boolean = false,
 ) {
     /** What is made by taking off, or adding, one lump of a wedge alone, for the lumps too near another of theirs to part by a box. */
     val left = ArrayList<() -> Body?>()
@@ -147,14 +164,29 @@ internal class ChamferAsk(
 
     /**
      * The ends where the rest of a picked edge, drawn in pieces, goes on unpicked along the same two surfaces, each with the
-     * way the edge leaves it: the chamfer stops there, on a flat face square to the edge.
+     * way the edge leaves it: the chamfer stops there, on a flat face square to the edge. Where it is [stopping] so are the
+     * ends where the edge runs on smoothly into any other.
      */
     val splits: Map<Vertex, Vec3> by lazy {
         edges.filterNot(Edge::isClosed).flatMap { edge ->
             listOf(edge.startVertex, edge.endVertex)
-                .filter { it !in joints && body.restOf(edge, it, max(section.distance, section.second), fit) != null }
+                .filter { it !in joints && goesOn(edge, it) }
                 .map { it to edge.awayFrom(it) }
         }.toMap()
+    }
+
+    private fun goesOn(edge: Edge, end: Vertex): Boolean = isPieced(edge, end) || (stopping && onwardFrom(edge, end) != null)
+
+    private fun isPieced(edge: Edge, end: Vertex): Boolean = body.restOf(edge, end, max(section.distance, section.second), fit) != null
+
+    /** Whether it stops at an end it would go on past if it were not [stopping]: without one it is made, or not, just the same. */
+    val stopsAnew: Boolean get() = splits.keys.any { end ->
+        edges.none { edge -> (edge.startVertex === end || edge.endVertex === end) && isPieced(edge, end) }
+    }
+
+    /** The edge [from] runs on into smoothly at [end], as nearly as the body holds its edges. */
+    fun onwardFrom(from: Edge, end: Vertex): Edge? = max(section.distance, section.second).let { size ->
+        body.continuation(from, end, max(smoothWithin(size, fit), body.fit / size))
     }
 
     /**
@@ -219,7 +251,7 @@ internal class CarriedChamferContext(val ask: ChamferAsk, val edge: Edge, faces:
     fun nextFrom(end: Vertex): Edge? = if (end in joints) null else onwardFrom(edge, end)
 
     /** The edge [from] runs on into smoothly at [end], as nearly as the body holds its edges. */
-    fun onwardFrom(from: Edge, end: Vertex): Edge? = body.continuation(from, end, max(smoothWithin(size, fit), body.fit / size))
+    fun onwardFrom(from: Edge, end: Vertex): Edge? = ask.onwardFrom(from, end)
 
     /** Whether this edge runs on smoothly into one not picked at either of its ends ([nextFrom]). */
     val runsOnAtAnEnd: Boolean get() = nextFrom(edge.startVertex) != null || nextFrom(edge.endVertex) != null

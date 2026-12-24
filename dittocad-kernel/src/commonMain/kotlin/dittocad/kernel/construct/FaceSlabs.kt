@@ -590,9 +590,15 @@ internal class FaceSlabs(private val thickness: Double, private val tolerance: T
     fun joins(local: List<Face>, open: Set<FaceName>, hollow: Body, body: Body): List<Body>? {
         val curved = SplineCorners(thickness, tolerance, body::facesOn).joins(local, open, hollow, this) ?: return null
         val flat = PlaneCorners(thickness, tolerance, body).joins(local, open, this) { edge ->
-            hollow.edgesMeeting(edge.bounds, tolerance.linear).filter { rim -> hollow.facesOn(rim).all { it.surface is Plane } }
+            hollow.edgesMeeting(edge.bounds, thickness + tolerance.linear).filter { rim -> hollow.facesOn(rim).all { it.surface is Plane } }
         } ?: return null
-        return curved + flat
+        val turned = CircularCorners(thickness, tolerance, body).joins(local, open) { edge ->
+            hollow.edgesMeeting(edge.bounds, thickness + tolerance.linear)
+        } ?: return null
+        val tapered = TaperedFlats(thickness, tolerance, body::facesOn).joins(local, open) { edge ->
+            hollow.edgesMeeting(edge.bounds, tolerance.linear).any { it.distanceTo(edge.midpoint) <= tolerance.linear }
+        } ?: return null
+        return curved + flat + turned + tapered
     }
 
     // A finite seam contributes a circular arc of radius thickness between the two normal offsets.

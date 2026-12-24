@@ -40,6 +40,7 @@ import java.awt.event.KeyEvent as AwtKey
 /** The file picker drawn as the window draws it: its rows, places and foot show, and keys reach it as they are pressed. */
 @OptIn(ExperimentalTestApi::class, InternalComposeUiApi::class, kotlin.io.path.ExperimentalPathApi::class)
 class FilePickerViewTest {
+    private val popups = OpenPopups()
     private val root: Path = Files.createTempDirectory("picker-view").toRealPath()
 
     init {
@@ -77,16 +78,16 @@ class FilePickerViewTest {
         val (picker, _) = shown(root)
         val scene = (this as SkikoComposeUiTest).scene
         runOnUiThread {
-            scene.press(AwtKey.VK_L, InputEvent.CTRL_DOWN_MASK)
-            "parts".forEach(scene::type)
-            scene.press(AwtKey.VK_ENTER, 0, '\n')
+            scene.press(popups, AwtKey.VK_L, InputEvent.CTRL_DOWN_MASK)
+            "parts".forEach { scene.type(popups, it) }
+            scene.press(popups, AwtKey.VK_ENTER, 0, '\n')
         }
         val parts = root.resolve("parts")
         settleUntil("the typed location opening") { picker.asking?.browser?.let { it.folder == parts && !it.loading } == true }
         assertEquals("plate.step", picker.asking?.browser?.name, "the name kept as it was")
         runOnUiThread {
-            scene.press(AwtKey.VK_N, InputEvent.ALT_DOWN_MASK)
-            "lid".forEach(scene::type)
+            scene.press(popups, AwtKey.VK_N, InputEvent.ALT_DOWN_MASK)
+            "lid".forEach { scene.type(popups, it) }
         }
         waitForIdle()
         assertEquals("lid.step", picker.asking?.browser?.name, "the name typed over straight after Alt+N, its extension kept")
@@ -160,7 +161,7 @@ class FilePickerViewTest {
                 answer = scope.async { picker.ask(request) }
             }
             DittoTheme {
-                CompositionLocalProvider(LocalKeys provides keys::get) {
+                CompositionLocalProvider(LocalKeys provides keys::get, LocalPopups provides popups) {
                     Box(Modifier.size(1000.dp, 700.dp)) { FilePickerView(picker) }
                 }
             }
@@ -181,23 +182,26 @@ private val keySource = object : Component() {}
 
 /**
  * [code] pressed and let go with [modifiers], as the system hands keys over: each carries the system's own event, as the
- * window's do (UiCheck makes them the same way); [char] typed between, where it types one.
+ * window's do (UiCheck makes them the same way); [char] typed between, where it types one. A press the content leaves goes to the newest
+ * of [popups], as the window hands it on, and one taken there types nothing, as the host's window has it.
  */
 @OptIn(InternalComposeUiApi::class)
-private fun ComposeScene.press(code: Int, modifiers: Int, char: Char = AwtKey.CHAR_UNDEFINED) {
+private fun ComposeScene.press(popups: OpenPopups, code: Int, modifiers: Int, char: Char = AwtKey.CHAR_UNDEFINED) {
     val now = System.currentTimeMillis()
     val ctrl = modifiers and InputEvent.CTRL_DOWN_MASK != 0
     val alt = modifiers and InputEvent.ALT_DOWN_MASK != 0
-    fun send(id: Int, type: KeyEventType, keyCode: Int) {
+    fun send(id: Int, type: KeyEventType, keyCode: Int): Boolean {
         val awt = AwtKey(keySource, id, now, modifiers, keyCode, char)
         val typed = if (char == AwtKey.CHAR_UNDEFINED) 0 else char.code
-        sendKeyEvent(KeyEvent(Key(keyCode), type, typed, isCtrlPressed = ctrl, isAltPressed = alt, nativeEvent = awt))
+        val event = KeyEvent(Key(keyCode), type, typed, isCtrlPressed = ctrl, isAltPressed = alt, nativeEvent = awt)
+        if (sendKeyEvent(event)) return false
+        return type == KeyEventType.KeyDown && keysOf(event)?.let(popups::keys) == true
     }
-    send(AwtKey.KEY_PRESSED, KeyEventType.KeyDown, code)
-    if (char != AwtKey.CHAR_UNDEFINED) send(AwtKey.KEY_TYPED, KeyEventType.Unknown, AwtKey.VK_UNDEFINED)
+    val taken = send(AwtKey.KEY_PRESSED, KeyEventType.KeyDown, code)
+    if (char != AwtKey.CHAR_UNDEFINED && !taken) send(AwtKey.KEY_TYPED, KeyEventType.Unknown, AwtKey.VK_UNDEFINED)
     send(AwtKey.KEY_RELEASED, KeyEventType.KeyUp, code)
 }
 
 /** [char] typed as the system hands it over. */
 @OptIn(InternalComposeUiApi::class)
-private fun ComposeScene.type(char: Char) = press(AwtKey.getExtendedKeyCodeForChar(char.code), 0, char)
+private fun ComposeScene.type(popups: OpenPopups, char: Char) = press(popups, AwtKey.getExtendedKeyCodeForChar(char.code), 0, char)

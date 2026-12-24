@@ -294,6 +294,10 @@ internal fun ValueBox(edit: ValueEdit, modifier: Modifier, look: FieldLook) {
             InputTransformation {
                 val text = asCharSequence()
                 if (click.yields(text.contentEquals(originalText)) && !pressed.ctrl) selection = valueRange(text.toString())
+                // A unit typed takes the place of the one shown, which selecting the value left after it.
+                if (length > originalText.length || !originalSelection.collapsed) {
+                    unitTypedOver(text.toString(), selection.end)?.takeIf { selection.collapsed }?.let { replace(it.min, it.max, "") }
+                }
             }
         },
         onTextLayout = { laid.text = it },

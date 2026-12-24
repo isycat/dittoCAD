@@ -747,4 +747,5 @@ problem-pick-one-region-there = そこで領域を1つ選んでください
 problem-profiles-of-the-loft-holes = ロフトのプロファイル1には穴が{ $a1 }個、プロファイル{ $a2 }には{ $a3 }個ありますが、穴は端から端まで通ります
 problem-give-each-profile-same-holes = 各プロファイルの穴の数をそろえてください
 problem-this-draft-ends-the-face = この抜き勾配では、面が部品にない壁で終わってしまいます。これはまだ実装されていません
+problem-this-draft-leaves-part-of = この抜き勾配では、面の一部が元のまま残ってしまいます。これはまだ実装されていません
 problem-this-draft-leaves-the-part = この抜き勾配では、部品が分かれるか空洞が閉じ込められてしまいます。これはまだ実装されていません

@@ -7,6 +7,7 @@ import dittocad.kernel.construct.DeMorganShell
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.construct.TaperedRims
+import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
@@ -68,6 +69,15 @@ class BoreEndsTest {
             var seen = 0
             val ends = BoreEnds(emptySet(), fit) { edge -> group.facesOn(edge).also { seen++ } }
             val wall = assertNotNull(ends.recessed(face, cylinder, 0.0..2.0, t))
+            val floors = face.edges.filter { it.curve is Circle }.map { edge -> group.facesOn(edge).single { it !== face } }
+            assertEquals(2, floors.size)
+            floors.forEach { floor ->
+                val opened = BoreEnds(setOf(floor.name), fit) { edge -> group.facesOn(edge).also { seen++ } }
+                val sector = assertNotNull(opened.recessed(face, cylinder, 0.0..2.0, t))
+                assertNear(checkedProperties(wall).volume, checkedProperties(sector).volume)
+                assertEquals(Containment.OUTSIDE, sector.locate(Vec3(1.0, 3.0, 3.0), fit))
+                assertEquals(Containment.INSIDE, sector.locate(Vec3(2.25, 3.0, 3.0), fit))
+            }
             assertNear(1.5, wall.bounds.minZ)
             assertNear(4.5, wall.bounds.maxZ)
             assertNear(PI * (2.5 * 2.5 - 2.0 * 2.0) * 1.5, checkedProperties(wall).volume)
@@ -75,7 +85,7 @@ class BoreEndsTest {
             assertEquals(Containment.OUTSIDE, wall.locate(Vec3(-2.25, 3.0, 3.0), fit))
             seen
         }
-        assertEquals(listOf(2, 2), counts)
+        assertEquals(listOf(6, 6), counts)
     }
 
     @Test

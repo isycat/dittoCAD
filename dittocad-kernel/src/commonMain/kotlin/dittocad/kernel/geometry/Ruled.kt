@@ -150,13 +150,16 @@ class NormalFoot internal constructor(
     }
 
     /**
-     * Where the foot runs, a quarter of its stretch on past either end: on an edge that does not close, or over the
+     * Where the foot runs, a quarter of its stretch on past either end, or as far as it lies from the edge where that is
+     * more, as beside a short edge that ends in an inside corner: on an edge that does not close, or over the
      * stretch it was given of one that does, as a chamfer carried past a seam onto a face that lies beside only part of
      * the edge's turn; null over a whole turn.
      */
     internal val open: ClosedFloatingPointRange<Double>? by lazy {
         stretch.takeIf { edge.period == null || within != null }?.let {
-            ((it.endInclusive - it.start) * OPEN_REACH).let { past -> it.start - past..it.endInclusive + past }
+            val quarter = (it.endInclusive - it.start) * OPEN_REACH
+            val past = { end: Double -> maxOf(quarter, distance / edge.derivative(end).length) }
+            it.start - past(it.start)..it.endInclusive + past(it.endInclusive)
         }
     }
 

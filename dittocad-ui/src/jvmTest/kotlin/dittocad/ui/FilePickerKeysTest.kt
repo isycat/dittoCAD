@@ -186,6 +186,24 @@ class FilePickerKeysTest {
         assertEquals(root.resolve("parts/bracket.step"), chosen)
     }
 
+    /** A key press the picker takes types nothing in its field, so it leaves those that type and keeps all others. */
+    @Test
+    fun onlyWhatAFieldIsTypedWithIsLeftToIt() {
+        asking(PickerMode.SAVE, name = "plate.step") { now ->
+            for (area in listOf(PickerArea.NAME, PickerArea.LOCATION, PickerArea.SEARCH)) {
+                now.moveTo(area)
+                for (typed in listOf("P", "Shift+P", "5", "-", "+", "Shift++", "Space", "Ctrl+Alt+Q")) {
+                    assertFalse(keeps(typed, keysOn(HostOs.WINDOWS)), "$typed is typed in $area")
+                }
+                for (chord in listOf("Ctrl+Z", "Ctrl+P", "Alt+J", "Enter".takeIf { area == PickerArea.LOCATION } ?: "Ctrl+Tab")) {
+                    assertTrue(keeps(chord, keysOn(HostOs.WINDOWS)), "$chord reaches nothing behind the picker from $area")
+                }
+            }
+            now.moveTo(PickerArea.BUTTONS)
+            assertTrue(keeps("P", keysOn(HostOs.WINDOWS)), "with no field typed in, a letter reaches nothing behind")
+        }
+    }
+
     @Test
     fun typingInTheListSearchesTheFolder() {
         asking(PickerMode.OPEN) { now ->

@@ -314,6 +314,19 @@ class FilePicker(
         return true
     }
 
+    /**
+     * Whether [pressed] is the picker's: it took it ([key]), or it is kept from everything behind the picker. Only a key
+     * that types in the field that has the keyboard is not: a window types nothing for a key press taken from it.
+     */
+    fun keeps(pressed: String, keysFor: (String) -> String?): Boolean = key(pressed, keysFor) || !types(pressed)
+
+    /** Whether [pressed] may type a character in the picker's field that has the keyboard: with AltGr too, or Option on a Mac. */
+    private fun types(pressed: String): Boolean {
+        val held = pressed.split("+").dropLast(1).filter(String::isNotEmpty).toSet() - "Shift"
+        val typing = held.isEmpty() || held == setOf("Ctrl", "Alt") || (os == HostOs.MAC && held.all { it == "Option" || it == "Alt" })
+        return typing && asking?.let(::typedIn) == true
+    }
+
     /** A letter or digit pressed in the list, the side or the location's steps: the search takes it, and the keyboard. */
     private fun searches(now: Asking, pressed: String): Boolean {
         if (pressed.length != 1 || !pressed[0].isLetterOrDigit() || now.area == PickerArea.BUTTONS) return false

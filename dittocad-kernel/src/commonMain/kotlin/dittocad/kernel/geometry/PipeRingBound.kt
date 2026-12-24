@@ -5,6 +5,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.atan2
+import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.ulp
@@ -164,3 +165,33 @@ private fun sineLeast(at: Double, widened: Double): Double {
 
 /** Rounding the bound out: a few dozen roundings of the sums and quotients it is made of. */
 private val RING_ROUNDED = 1.0 + 64 * 1.0.ulp
+
+/**
+ * A bound on how sharply a tube about this ellipse bends along it within [reach] of [p]; infinite where it may fold there.
+ *
+ * In the ellipse's plane a point whose foot has the radius of curvature ρ, and that lies s from the foot towards its
+ * centre of curvature, lies g = ρ − s short of that centre, and the tube bends along the ellipse by no more than 1/g
+ * there. Going a way w across the plane s changes by no more than w, and the foot by no more than w ρ/g along the arc.
+ * Along the arc ρ changes at no more than 3(a² − b²)/(2ab), a and b the half axes. While g keeps half its size, the foot
+ * goes no further than A = 2wρ/g / (1 − 2w/g · that rate), and g loses no more than w and A times that rate. Feet pass from
+ * one side of the ellipse to the other only across the piece of its long axis between its ends' centres of curvature.
+ */
+internal fun Ellipse.bendAlongTube(p: Vec3, reach: Double): Double {
+    val (long, short) = maxOf(abs(major), abs(minor)) to minOf(abs(major), abs(minor))
+    val offset = p - frame.origin
+    val (x, y) = (offset dot frame.x) to (offset dot frame.y)
+    val (along, aside) = if (abs(major) >= abs(minor)) abs(x) to abs(y) else abs(y) to abs(x)
+    val turning = (long * long - short * short) / long
+    val foot = parameter(p)
+    val speed = derivative(foot)
+    val round = speed.length.let { it * it * it } / (long * short)
+    val towards = (frame.z cross speed).normalized() * if (major * minor < 0.0) -1.0 else 1.0
+    val gap = round - ((p - point(foot)) dot towards)
+    // Three times an angle's sine and cosine comes to no more than one and a half.
+    val rate = (turning + turning / 2.0) / short
+    val share = 1.0 - 2.0 * reach * rate / gap
+    val left = gap - reach - rate * (2.0 * reach * round / gap) / share
+    val clear = hypot(maxOf(along - turning, 0.0), aside) > reach
+    val held = minOf(gap, share) > 0.0 && left >= gap / 2.0
+    return if (clear && held) 1.0 / left else Double.POSITIVE_INFINITY
+}

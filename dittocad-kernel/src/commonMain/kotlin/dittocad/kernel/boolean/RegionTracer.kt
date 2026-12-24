@@ -183,8 +183,7 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
     private fun toldApart(sorted: List<Coedge>, reach: Double, loose: Double): List<Coedge> {
         if (sorted.size < 2) return sorted
         val apart = maxOf(2 * tolerance.linear, loose)
-        val ends = sorted.map { chordEnd(it, reach) }
-        val gap = sorted.indices.firstOrNull { ends[it].distanceTo(ends[(it + 1) % sorted.size]) > apart } ?: return sorted
+        val gap = sorted.indices.firstOrNull { partedBy(sorted[it], sorted[(it + 1) % sorted.size], reach) > apart } ?: return sorted
         val turned = sorted.indices.map { sorted[(gap + 1 + it) % sorted.size] }
         return runs(turned, reach, apart).flatMap { run -> if (run.size == 1) run else further(run, reach, apart) }
     }
@@ -202,10 +201,35 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
         val told = uses.indices.map { i -> ends[i].distanceTo(leaving[i]) > apart }
         val made = mutableListOf(mutableListOf(uses.first()))
         for (i in 1 until uses.size) {
-            val together = told[i] && told[i - 1] && ends[i].distanceTo(ends[i - 1]) <= apart
+            val together = told[i] && told[i - 1] && partedBy(uses[i - 1], uses[i], reach) <= apart
             if (together) made.last() += uses[i] else made += mutableListOf(uses[i])
         }
         return made
+    }
+
+    /**
+     * How far apart the points [reach] along [a] and [b] lie; where one is too short to reach so far, how far its point lies
+     * off the other where that is less. A cut along a hole's rim that touches it at a corner of a short piece of the rim lies
+     * beside that piece all along, though the two points as far as each reaches lie far apart, one past the other. Only the
+     * half of the other next to the vertex is asked: a closed edge comes back to it, and lies on its own way out from there.
+     */
+    private fun partedBy(a: Coedge, b: Coedge, reach: Double): Double {
+        val (runA, runB) = halfRun(a) to halfRun(b)
+        val (short, long) = if (runA <= runB) a to b else b to a
+        val p = chordEnd(short, reach)
+        val apart = p.distanceTo(chordEnd(long, reach))
+        val along = minOf(runA, runB)
+        // Pieces that leave at a wide angle lie apart as far along each as the shorter runs: neither is searched for the other.
+        if (along >= reach || p.distanceTo(chordEnd(long, along)) > along * HALF) return apart
+        val edge = long.edge
+        val middle = (edge.start + edge.end) * HALF
+        val beside = edge.parameterOf(p).let { if (long.forward) minOf(it, middle) else maxOf(it, middle) }
+        return minOf(apart, p.distanceTo(edge.curve.point(beside)))
+    }
+
+    /** Half [use]'s run at the speed it leaves its vertex at: as far as [chordEnd] goes along it. */
+    private fun halfRun(use: Coedge): Double = use.edge.let { edge ->
+        edge.curve.derivative(if (use.forward) edge.start else edge.end).length * (edge.end - edge.start) * HALF
     }
 
     /**

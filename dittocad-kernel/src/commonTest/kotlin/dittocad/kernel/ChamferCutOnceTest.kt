@@ -23,7 +23,8 @@ import kotlin.test.assertNotNull
 
 /**
  * The Booleans a swept chamfer takes on an edge tighter than it, where the first ways of ending its wedge do not serve: ways
- * that come to the same length are cut once, and a wedge that folds over itself is not made and cut off at a wall.
+ * that come to the same length are cut once, one bound to leave its flat end standing is not cut at all, and a wedge that folds over
+ * itself is not made and cut off at a wall.
  */
 class ChamferCutOnceTest {
     /** A wall round a slot, the slot's ends far tighter than the chamfer, standing on a floor, its top aslant and [high] in the middle. */
@@ -70,7 +71,7 @@ class ChamferCutOnceTest {
             edge.midpoint.x > LONG && faces.any { it.name.value.startsWith("aslant") } &&
                 faces.any { ((it.surface as? Cylinder)?.radius ?: 0.0) > THICK }
         }
-        assertEquals(5, cutsOf { CarriedChamfer.of(body, listOf(rim), Section.Flat(SIZE), "bevel", Tolerance.DEFAULT) })
+        assertEquals(1, cutsOf { CarriedChamfer.of(body, listOf(rim), Section.Flat(SIZE), "bevel", Tolerance.DEFAULT) })
     }
 
     /** Cut off at the notch's other side, the folded wedge of the finer rim had its search for where they meet run out of memory. */

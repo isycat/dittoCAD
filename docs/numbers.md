@@ -64,6 +64,17 @@ document is its detail and its honest status. It is updated in the commit that c
   quadric touch. They are tested (`ExactContactTest`) and nothing else calls them yet: no surface carries an exact
   definition, because none reaches the kernel.
 
+### A file's edges, laid where an edit needs them
+
+A file's edge that lies off its two faces is the largest source of error measured in a solid: of 12,361 edges off
+their faces after a drag in a sample of failing cases, 99.6% were that far off as the file wrote them. An edit that
+is refused, or comes out as loose, on those edges lays the ones near the faces it changes on the curve their two faces
+meet in, and is worked at the accuracy kept there (`editedOn`; kernel.md, Numbers and decisions). Laying every edge on reading instead cost 20 to 30% more time to open
+a file, and made changes to parts nobody edits.
+
+What stays off its faces: edges beside a B-spline face, which have no curve of closed form to lie on; arcs a writer
+stood in for a curve of no closed form; and edges whose faces only touch.
+
 ## What cannot be exact
 
 - A point where three curved surfaces meet is an algebraic number, and for B-spline surfaces and tori it has no closed

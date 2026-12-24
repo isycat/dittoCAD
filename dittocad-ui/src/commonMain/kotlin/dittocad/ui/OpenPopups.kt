@@ -25,8 +25,16 @@ class OpenPopups {
     }
 
     internal fun gone(close: () -> Unit) {
+        val wasModal = modal
         opened.removeAll { it.close === close }
+        if (wasModal && !modal) modalGone?.invoke()
     }
+
+    /**
+     * Told as the last modal goes, in the frame it does: a document of the host's, which the dialog stood beside and not
+     * in, takes the keyboard back by it before another key is pressed.
+     */
+    internal var modalGone: (() -> Unit)? = null
 
     /** How many are open now. */
     val open: Int get() = opened.size
@@ -60,7 +68,8 @@ fun ClosesOnEscape(close: () -> Unit, keys: ((String) -> Boolean)?) = Registered
 
 /**
  * Marks the dialog or file picker this is called in as modal while it is composed ([OpenPopups.modal]): Escape [close]s
- * it, [keys] takes the keys pressed while it is the newest open, and [steps] the mouse's back and forward buttons.
+ * it, [keys] takes the keys pressed while it is the newest open, and [steps] the mouse's back and forward buttons. A key
+ * press [keys] says it took types nothing: the window drops its character, so a key a field is typed with is never taken.
  */
 @Composable
 fun ModalSurface(close: () -> Unit, keys: ((String) -> Boolean)? = null, steps: ((Boolean) -> Unit)? = null) =

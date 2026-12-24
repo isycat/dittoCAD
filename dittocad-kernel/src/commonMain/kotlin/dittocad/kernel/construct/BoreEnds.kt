@@ -120,7 +120,7 @@ internal class BoreEnds(private val open: Set<FaceName>, private val fit: Tolera
     }
 
     private fun onFloor(face: Face, edge: Edge, up: Vec3): Boolean {
-        val floor = incident(edge).singleOrNull { it !== face && it.name !in open && it.surface is Plane } ?: return false
+        val floor = incident(edge).singleOrNull { it !== face && it.surface is Plane } ?: return false
         val normal = floor.normalAtMiddleOf(edge)
         return (normal cross up).length <= fit.angular && (normal dot up) > 0.0
     }
@@ -251,7 +251,7 @@ internal class BoreEnds(private val open: Set<FaceName>, private val fit: Tolera
         val ends = rims.size == 2 && profile.size == 2 * rims.size
         if (!ends || !follows(face, cone, rims.last())) return null
         val (small, large) = rims
-        val join = large.height - wall * cone.slope / (hypot(1.0, cone.slope) + 1.0)
+        val join = tubeHeight(large.height, cone.slope, wall)
         // The shifted floor can carry the taper past its old narrow rim.
         val end = if (cone.slope > 0.0) profile.first().y + wall else profile.last().y - wall
         val shifted = abs(end - small.height) <= fit.linear
@@ -313,7 +313,16 @@ internal class BoreEnds(private val open: Set<FaceName>, private val fit: Tolera
         }
     }
 
+    fun atTube(profile: List<Vec2>, cone: Cone, wall: Double, radius: Double, height: Double): List<Vec2>? {
+        val join = tubeHeight(height, cone.slope, wall)
+        return trim(profile, radius + wall, join, cone.slope)
+    }
+
+    private fun tubeHeight(height: Double, slope: Double, wall: Double): Double = height - wall * slope / (hypot(1.0, slope) + 1.0)
+
     private fun trim(profile: List<Vec2>, radius: Double, join: Double, slope: Double): List<Vec2>? {
+        val quadrilateral = 4
+        if (profile.size != quadrilateral) return null
         val (a, b, c, d) = profile
         val corner = Vec2(radius, join)
         if (join <= a.y + fit.linear || join >= d.y - fit.linear) return null

@@ -19,10 +19,18 @@ import dittocad.kernel.topology.Vertex
  */
 internal class InsideCorner(private val vertex: Vertex, private val one: Wedge, private val other: Wedge) {
     /**
-     * A blend's section carried past the corner, over [along] of its edge's line. [wall] is the other blend's there, and
-     * it [leansAway] where what lies in front of it reaches past the plane square to the edge at the corner.
+     * A blend's section carried past the corner, over [along] of its edge's line, and drawn [out] from the edge as far as
+     * it is carried: the body stands beyond both its faces there, where the section's outer sides would otherwise part a
+     * sliver from it. [wall] is the other blend's there, and it [leansAway] where what lies in front of it reaches past
+     * the plane square to the edge at the corner.
      */
-    private class RunOn(val wedge: Wedge, val along: ClosedFloatingPointRange<Double>, val wall: Face, val leansAway: Boolean)
+    private class RunOn(
+        val wedge: Wedge,
+        val along: ClosedFloatingPointRange<Double>,
+        val out: Double,
+        val wall: Face,
+        val leansAway: Boolean,
+    )
 
     /**
      * Each blend as far past the corner as the other blend is wide, measured along its own line, and as far back, but no
@@ -36,16 +44,16 @@ internal class InsideCorner(private val vertex: Vertex, private val one: Wedge, 
         val out = (vertex.position - far.position).normalized()
         val along = if (directionOf(wedge) dot out > 0.0) at - back..at + past else at - past..at + back
         val wall = checkNotNull(wallAhead(wedge))
-        RunOn(wedge, along, wall, leansAway(wedge, out, wall.normalAt(vertex.position), tolerance))
+        RunOn(wedge, along, past, wall, leansAway(wedge, out, wall.normalAt(vertex.position), tolerance))
     }
 
     /**
      * What the two blends take beyond the cuts of their own edges: what both sections hold, run on past the corner, and
      * what each holds past its edge's end up to the other's wall, where that leans away. [swept] is a blend's section
-     * swept between two places along its edge's line, and [held] what of it lies in front of a wall.
+     * swept between two places along its edge's line, drawn so far out, and [held] what of it lies in front of a wall.
      */
-    fun cutters(swept: (Wedge, Double, Double) -> Body, held: (Body, Wedge, Face) -> Body, tolerance: Tolerance): List<Body> {
-        val sections = runOn(tolerance).map { it to swept(it.wedge, it.along.start, it.along.endInclusive) }
+    fun cutters(swept: (Wedge, Double, Double, Double) -> Body, held: (Body, Wedge, Face) -> Body, tolerance: Tolerance): List<Body> {
+        val sections = runOn(tolerance).map { it to swept(it.wedge, it.along.start, it.along.endInclusive, it.out) }
         val both = Booleans.intersect(sections.first().second, sections.last().second, tolerance).orFail()
         val past = sections.filter { (on, _) -> on.leansAway }.map { (on, section) ->
             Booleans.intersect(section, held(section, on.wedge, on.wall), tolerance).orFail()

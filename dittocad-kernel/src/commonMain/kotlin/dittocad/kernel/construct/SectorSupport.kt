@@ -2,6 +2,7 @@ package dittocad.kernel.construct
 
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.blend.walk
+import dittocad.kernel.check.closedUp
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
@@ -63,7 +64,8 @@ class SectorSupport private constructor(
             if (wall == span.tip.face.name) {
                 ChamferSector(body, tolerance).rounded(span, selected, radius, name)
             } else {
-                span.sides.singleOrNull { it.face.name == wall }?.let { flank(body, it.edge, radius, name) }
+                // Rolled on a solid that holds the faces put back too, so whether it closes is asked of the one it is made of.
+                span.sides.singleOrNull { it.face.name == wall }?.let { flank(body, it.edge, radius, name) }?.closedUp(body)
             }
         }.orNull()
     }

@@ -28,6 +28,8 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemDraftItByASmaller() },
     "this draft ends the face at a wall the part does not have, which is not built yet" to
         { s, a -> s.problemThisDraftEndsTheFace() },
+    "this draft leaves part of the face as it was, which is not built yet" to
+        { s, a -> s.problemThisDraftLeavesPartOf() },
     "this draft leaves the part in pieces or closes a hollow in, which is not built yet" to
         { s, a -> s.problemThisDraftLeavesThePart() },
     "{} '{}' is {}, not {}" to

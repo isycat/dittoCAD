@@ -45,6 +45,8 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.editedOn
+import dittocad.kernel.topology.facesCalledAll
 import dittocad.kernel.topology.facesCalledAny
 import dittocad.kernel.topology.meeting
 import dittocad.kernel.topology.over
@@ -209,7 +211,9 @@ object Rounds {
         radius: Double,
         tolerance: Tolerance = Tolerance.DEFAULT,
         alone: Boolean = false,
-    ): Outcome<Body> = outcomeOf { resized(body, faces, radius, tolerance, if (alone) Reach.OWN else Reach.CHAIN).closedUp(body) }
+    ): Outcome<Body> = body.editedOn(body.facesCalledAll(faces), tolerance) { near ->
+        outcomeOf { resized(near.body, faces, radius, near.tolerance, if (alone) Reach.OWN else Reach.CHAIN).closedUp(near.body) }
+    }
 
     /** How much of the chains of the fillets asked a resize takes to the new radius. */
     private enum class Reach { CHAIN, OWN }
@@ -217,7 +221,10 @@ object Rounds {
     private fun resized(body: Body, faces: Set<FaceName>, radius: Double, tolerance: Tolerance, reach: Reach): Body =
         resizedAtTrims(body, faces, radius, tolerance)
             ?: FullRounds.resized(body, faces, radius, tolerance)
-            ?: inPlace(body, faces, radius, tolerance, reach)
+            ?: FullRounds.aboutTheirAxes(resizedAsFillets(body, faces, radius, tolerance, reach), body, faces, tolerance)
+
+    private fun resizedAsFillets(body: Body, faces: Set<FaceName>, radius: Double, tolerance: Tolerance, reach: Reach): Body =
+        inPlace(body, faces, radius, tolerance, reach)
             ?: outcomeOf {
                 resizedUnder(body, faces, radius, tolerance, reach)
                     ?: resizedUnderLaid(body, faces, radius, tolerance, reach)
@@ -226,7 +233,10 @@ object Rounds {
                 made.orNull() ?: when (reach) {
                     Reach.CHAIN -> inPlaceChain(body, faces, radius, tolerance)
                     Reach.OWN -> resizedApart(body, faces, radius, tolerance)
-                } ?: grownInPlace(body, faces, radius, tolerance) ?: made.orFail()
+                } ?: grownInPlace(body, faces, radius, tolerance) ?: when (reach) {
+                    Reach.CHAIN -> inPlaceChain(body, faces, radius, tolerance, runsOut = true)
+                    Reach.OWN -> soundInPlace(body, faces, radius, tolerance, runsOut = true)
+                } ?: made.orFail()
             }
 
     private fun resizedDirect(body: Body, faces: Set<FaceName>, radius: Double, tolerance: Tolerance, reach: Reach): Body {
@@ -275,10 +285,7 @@ object Rounds {
      */
     private fun inPlace(body: Body, faces: Set<FaceName>, radius: Double, tolerance: Tolerance, reach: Reach): Body? {
         if (reach != Reach.OWN) return null
-        val sound = listOf(false, true).firstNotNullOfOrNull { crossed ->
-            val made = ResizedInPlace.of(body, faces, radius, tolerance, crossed)
-            made.orNull()?.takeIf { BodyCheck.newFindings(it, listOf(body), tolerance.over(body)).isEmpty() }
-        }
+        val sound = soundInPlace(body, faces, radius, tolerance)
         if (sound == null) RoundWork.notInPlace++ else RoundWork.inPlace++
         return sound
     }
@@ -1435,13 +1442,25 @@ private fun hasOpenedLoop(body: Body, closing: Set<FaceName>, rails: Set<Edge>, 
     }
 
 /**
- * [faces] with their whole chains resized where they lie ([ResizedInPlace]) when taking them off and laying them back
- * fails on a chain-wide resize, where that makes a sound body without breaking existing smooth edges.
+ * [faces] resized where they lie ([ResizedInPlace]), its rounds sides of one another or crossed, where one of the two makes
+ * a sound body; null elsewhere. With [runsOut], a round may cross a face it only ends on: asked last, where no other way
+ * makes the resize.
  */
-private fun inPlaceChain(body: Body, faces: Set<FaceName>, radius: Double, tolerance: Tolerance): Body? {
+private fun soundInPlace(body: Body, faces: Set<FaceName>, radius: Double, tolerance: Tolerance, runsOut: Boolean = false): Body? =
+    listOf(false, true).firstNotNullOfOrNull { crossed ->
+        val made = ResizedInPlace.of(body, faces, radius, tolerance, crossed, runsOut)
+        made.orNull()?.takeIf { BodyCheck.newFindings(it, listOf(body), tolerance.over(body)).isEmpty() }
+    }
+
+/**
+ * [faces] with their whole chains resized where they lie ([ResizedInPlace]) when taking them off and laying them back
+ * fails on a chain-wide resize, where that makes a sound body without breaking existing smooth edges. [runsOut] as in
+ * [soundInPlace].
+ */
+private fun inPlaceChain(body: Body, faces: Set<FaceName>, radius: Double, tolerance: Tolerance, runsOut: Boolean = false): Body? {
     val chains = outcomeOf { chainsOf(Rounds.withSwept(body, tolerance), faces) }.orNull()?.takeIf { it.isNotEmpty() } ?: return null
     val chainFaces = chains.flatten().flatMapTo(LinkedHashSet()) { it.chain + it.face }
-    val made = ResizedInPlace.of(body, chainFaces, radius, tolerance)
+    val made = ResizedInPlace.of(body, chainFaces, radius, tolerance, runsOut = runsOut)
     return (made as? Outcome.Done)?.value?.takeIf { res ->
         if (!BodyCheck.wholeSince(res, listOf(body), tolerance.over(body))) return@takeIf false
         val origFaces = body.faces.toSet()

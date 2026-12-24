@@ -1,9 +1,12 @@
 package dittocad.kernel.blend
 
+import dittocad.kernel.construct.smoothAlong
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.FIT_MARGIN
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Vertex
 
 /**
@@ -45,7 +48,21 @@ internal fun between(turns: List<Turn>, a: Face, b: Face): Edge =
 
 /**
  * The face of the blend's two that [z] runs on smoothly from at [vertex], as a wall into a corner's round: they touch and
- * do not cross, as nearly as a blend of the ending's size on a solid of [fit] can tell ([touchingAt]).
+ * do not cross, as nearly as a blend of the ending's size on a solid of [fit] can tell ([touchingAt], [runsInto]).
  */
-internal fun smoothInto(z: Face, vertex: Vertex, ending: Ending, fit: Tolerance): Face? =
-    listOf(ending.first, ending.second).firstOrNull { touchingAt(it, z, vertex.position, ending.size, fit) }
+internal fun smoothInto(z: Face, vertex: Vertex, ending: Ending, fit: Tolerance): Face? = listOf(ending.first, ending.second).firstOrNull {
+    touchingAt(it, z, vertex.position, ending.size, fit) || runsInto(it, z, vertex, ending.size, fit)
+}
+
+/**
+ * Whether [face] and [z] touch along the edge they share at [vertex] though they stand at an angle there: a file's edge
+ * may lie on both to within [fit] and yet far to the side of the line they touch along. They touch where neither passes
+ * the other by more than [fit] beside the edge ([smoothAlong]), and stand at no more of an angle than the loosest solid
+ * allows a blend of [size].
+ */
+private fun runsInto(face: Face, z: Face, vertex: Vertex, size: Double, fit: Tolerance): Boolean {
+    val loosest = fit.copy(linear = LOOSEST_FIT * FIT_MARGIN)
+    if (!touchingAt(face, z, vertex.position, size, loosest)) return false
+    val shared = z.edges.filter { (it.startVertex === vertex || it.endVertex === vertex) && it in face.edges }
+    return shared.any { smoothAlong(it, face, z, fit) }
+}

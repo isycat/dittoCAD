@@ -107,6 +107,8 @@ internal class Corners(
     val tolerance: Tolerance,
     /** The resolution the body was made at: a file's faces that run on into each other meet only as nearly as it fits. */
     internal val fit: Tolerance = tolerance,
+    /** The resolution blends run on into each other at: [fit], but that of its other edges where a file laid a few beyond any fit. */
+    internal val held: Tolerance = fit,
     /** The faces' turns at any vertex of the body. */
     internal val turnsAt: (Vertex) -> List<Turn> = { emptyList() },
     /** How far an edge of the body may lie off its faces, as a file laid it ([looselyLaid]): nothing for one that lies on them. */
@@ -661,8 +663,8 @@ internal class Corners(
     /** Two or three blends at a corner of three faces, at least one of them on a curved face or of varying radius. */
     private fun meetingAlone(vertex: Vertex, turns: List<Turn>, edges: List<Edge>, faces: List<Face>, blended: List<Edge>): Joint? {
         if (faces.size == CORNER_FACES + 1 && blended.size == 2) {
-            val facesOf = { edge: Edge -> turns.filter { it.touches(edge) }.map(Turn::face).distinct() }
-            return passingOrClosedUp(vertex, endingOf(blended[0]) to endingOf(blended[1]), edges, facesOf)
+            val facesAt = edges.associateWith { edge -> turns.filter { it.touches(edge) }.map(Turn::face).distinct() }
+            return passingOrClosedUp(vertex, endingOf(blended[0]) to endingOf(blended[1]), facesAt)
         }
         if (faces.size != CORNER_FACES) return null
         val cones = blended.mapNotNull { alone[it] }.filter { it.edge.curve is Line && it.surface is Cone }
@@ -673,7 +675,7 @@ internal class Corners(
             blended.size == 2 -> blended.map(::endingOf).takeIf { (a, b) ->
                 shareOne(a, b)
             }?.let { (a, b) ->
-                SmoothRun(vertex, a, b, between, ::cornerName, tolerance, fit).joint()
+                SmoothRun(vertex, a, b, between, ::cornerName, tolerance, held).joint()
                     ?: runAcross(vertex, a, b, between)
                     ?: mitred(vertex, a, b, between)
             }
@@ -865,7 +867,7 @@ internal class Corners(
 private fun Corners.splitOrSeam(vertex: Vertex, turns: List<Turn>, edges: List<Edge>, faces: List<Face>): Joint? {
     if (faces.distinct().size != 2) return null
     if (turns.size == 2 && edges.size == 2 && edges.all(::isBlended)) {
-        return SplitThrough(vertex, endingOf(edges[0]), endingOf(edges[1]), tolerance, fit).joint()
+        return SplitThrough(vertex, endingOf(edges[0]), endingOf(edges[1]), tolerance, held).joint()
     }
     val (blended, unblended) = edges.partition(::isBlended)
     val seam = unblended.singleOrNull()?.takeIf { turns.size == CORNER_FACES && blended.size == 2 }
@@ -873,7 +875,7 @@ private fun Corners.splitOrSeam(vertex: Vertex, turns: List<Turn>, edges: List<E
         turns.filter { it.arriving.edge === s || it.leaving.edge === s }.map(Turn::face).distinct().singleOrNull()
     }
     return seamFace?.let {
-        SplitThrough(vertex, endingOf(blended[0]), endingOf(blended[1]), tolerance, fit).joint(seam to it)
+        SplitThrough(vertex, endingOf(blended[0]), endingOf(blended[1]), tolerance, held).joint(seam to it)
     }
 }
 

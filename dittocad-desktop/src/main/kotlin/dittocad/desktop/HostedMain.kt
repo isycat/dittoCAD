@@ -17,9 +17,10 @@ import toolkit.ui.host.SceneWindow
 /**
  * dittoCAD as a program of the editor module host: its start page the workspace's, once it is made ([runs]), and the
  * person's keys the host's settings, kept in what the host keeps for dittoCAD ([HOST_HOME]) and read by dittoCAD's own
- * keymap: one keymap. A check's ([offScreen]) keeps nothing.
+ * keymap: one keymap. A check's ([offScreen]) keeps nothing. [restored] is the run, by its process, whose documents the
+ * workspace starts with ([Recovery]), its copies of them then not offered back as well.
  */
-internal class DittoProgram(offScreen: Boolean) {
+internal class DittoProgram(offScreen: Boolean, val restored: String? = null) {
     private lateinit var workspace: Workspace
 
     val program = dittoProgram(PROGRAM_ID, { rememberAppIcon() }) { workspace }

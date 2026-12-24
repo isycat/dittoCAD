@@ -17,6 +17,8 @@ import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.gradient
 import dittocad.kernel.geometry.hermitesThrough
 import dittocad.kernel.geometry.intersect
+import dittocad.kernel.geometry.wrapped
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -25,6 +27,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.interiorPoints
+import dittocad.kernel.topology.parameterPolyline
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
@@ -121,6 +124,30 @@ internal class DraftMove(
         return buildRuledBspline(face, nc, span, sMid, uMid)
     }
 
+    /**
+     * The surface [face], a cone or a cylinder leaning to the pull, is drafted to, carried on over the whole of [about]
+     * along the curve the face's own surface crosses the neutral plane in; null for another face, or one whose curve closes.
+     */
+    fun carriedOn(face: Face, about: Aabb): Pair<Surface, Boolean>? {
+        val axis = (face.surface as? Cone)?.frame?.z ?: (face.surface as? Cylinder)?.frame?.z ?: return null
+        val within = face.interiorPoints().firstOrNull() ?: return null
+        if ((axis cross pull).length <= tolerance.angular) return null
+        val meeting = intersect(face.surface, Plane(neutral), tolerance, about) as? SurfaceIntersection.Curves ?: return null
+        val curve = meeting.curves.minByOrNull { c -> nearest(face, c) }?.takeIf { it.period == null } ?: return null
+        val ends = about.corners.map { curve.parameter(it - pull * above(it)) }
+        val own = face.edges.minBy { abs(above(it.midpoint)) }.midpoint
+        val middle = curve.parameter(own - pull * above(own))
+        val out = neutralOutwardDir(face, curve, middle, within) ?: return null
+        val nc = NeutralCurve(curve, ends.min(), ends.max(), closed = false)
+        return buildRuledBspline(face, nc, nc.sTo - nc.sFrom, middle, out, about.size.length)
+    }
+
+    /** How far [curve] passes from the edge of [face] nearest the neutral plane. */
+    private fun nearest(face: Face, curve: Curve): Double {
+        val at = face.edges.minBy { abs(above(it.midpoint)) }.midpoint
+        return curve.point(curve.parameter(at)).distanceTo(at)
+    }
+
     private fun neutralCurveOf(face: Face, within: Vec3): NeutralCurve? {
         val along = face.edges.filter { edge ->
             listOf(edge.startVertex.position, edge.midpoint, edge.endVertex.position).all { abs(above(it)) <= tolerance.linear }
@@ -130,9 +157,22 @@ internal class DraftMove(
         val fitted = along.size > 1 && along.none { it.curve is Line || it.curve is Circle }
         val parted = if (fitted) intersectNeutralCurve(face, within, along)?.let { throughCorners(it, along) } else null
         val nc = parted
-            ?: along.firstOrNull()?.let { NeutralCurve(it.curve, min(it.start, it.end), max(it.start, it.end), it.isClosed) }
+            ?: along.firstOrNull()?.let { edge ->
+                NeutralCurve(edge.curve, min(edge.start, edge.end), max(edge.start, edge.end), edge.isClosed)
+                    .takeUnless { edge.curve !is Line && edge.curve !is Circle && reachesPast(face, it) }
+            }
             ?: intersectNeutralCurve(face, within, face.edges)
         return nc?.takeIf { it.sTo - it.sFrom > tolerance.linear }
+    }
+
+    /** Whether [face] reaches past the ends of [nc] by more than the drafted surface is run on there. */
+    private fun reachesPast(face: Face, nc: NeutralCurve): Boolean {
+        val points = face.edges.flatMap { listOf(it.startVertex.position, it.midpoint, it.endVertex.position) }
+        val past = (nc.sTo - nc.sFrom) * HALF
+        return !nc.closed && listOf(nc.sFrom to -1.0, nc.sTo to 1.0).any { (s, way) ->
+            val (end, out) = nc.curve.point(s) to nc.curve.derivative(s) * way
+            points.any { (level(it - end) dot level(out)) > past * (out dot out) }
+        }
     }
 
     /** The curve [face]'s surface crosses the neutral plane in, as far as [edges] of the face reach along it. */
@@ -142,20 +182,37 @@ internal class DraftMove(
         val projected = within - pull * above(within)
         val curve = meeting.curves.minByOrNull { c -> c.point(c.parameter(projected)).distanceTo(projected) } ?: return null
         val period = curve.period
-        return if (period != null) {
-            NeutralCurve(curve, 0.0, period, closed = true)
+        val reach = if (period != null) {
+            spanned(face, curve, period)
         } else {
             val ps = edges.flatMap { listOf(it.startVertex.position, it.midpoint, it.endVertex.position) }
                 .map { p -> curve.parameter(p - pull * above(p)) }
-            NeutralCurve(curve, ps.min(), ps.max(), closed = false)
+            ps.min() to ps.max()
+        }
+        return reach?.let { (from, to) -> NeutralCurve(curve, from, to, closed = false) }
+            ?: period?.let { NeutralCurve(curve, 0.0, it, closed = true) }
+    }
+
+    /** The stretch of [curve], closed in [period], that [face] stands over; null where it goes all the way round. */
+    private fun spanned(face: Face, curve: Curve, period: Double): Pair<Double, Double>? {
+        val half = period * HALF
+        val rounds = face.loops.map { loop ->
+            val drawn = loop.parameterPolyline(face.surface, face.forward).map(face.surface::point)
+            (drawn + drawn.first()).map { curve.parameter(it - pull * above(it)) }
+                .runningReduce { last, s -> wrapped(s, last - half, period) }
+        }
+        val widest = rounds.maxBy { it.max() - it.min() }
+        return (widest.min() to widest.max()).takeIf { (from, to) ->
+            to - from < period && rounds.all { abs(it.last() - it.first()) < half }
         }
     }
 
-    /** [nc] led through the ends of [edges], which the file writes a little off it: the drafted face then meets the others there. */
+    /** [nc] led through the ends of [edges], which the file writes a little off it, as the drafted face meets the others there; round a closed one it is kept. */
     private fun throughCorners(nc: NeutralCurve, edges: List<Edge>): NeutralCurve? {
-        if (nc.closed) return null
+        if (nc.closed) return nc
         val ends = edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinct().map { it.position }
-        val passed = ends.map { nc.curve.parameter(it) to it }.sortedBy { it.first }
+        val turned = { s: Double -> nc.curve.period?.let { wrapped(s, (nc.sFrom + nc.sTo - it) * HALF, it) } ?: s }
+        val passed = ends.map { turned(nc.curve.parameter(it)) to it }.sortedBy { it.first }
         if (passed.zipWithNext().any { (a, b) -> b.first - a.first <= tolerance.linear }) return null
         val offs = passed.map { (s, at) -> at - nc.curve.point(s) }
         fun stretch(s: Double) = passed.indexOfLast { it.first <= s }.coerceIn(0, passed.size - 2)
@@ -197,11 +254,18 @@ internal class DraftMove(
         else -> null
     }
 
-    private fun buildRuledBspline(face: Face, nc: NeutralCurve, span: Double, sMid: Double, uMid: Vec3): Pair<Surface, Boolean>? {
+    private fun buildRuledBspline(
+        face: Face,
+        nc: NeutralCurve,
+        span: Double,
+        sMid: Double,
+        uMid: Vec3,
+        reach: Double = face.bounds.size.length,
+    ): Pair<Surface, Boolean>? {
         val (pointAt, derivAt) = ruledEvaluators(nc, span, sMid, uMid)
         val hs = faceEdgeHeights(face)
         val checkS = listOf(nc.sFrom, (nc.sFrom + sMid) * HALF, sMid, (sMid + nc.sTo) * HALF, nc.sTo)
-        val (h0, h1) = safeHeightRange(hs, face.bounds.size.length, checkS, nc.curve, derivAt) ?: return null
+        val (h0, h1) = safeHeightRange(hs, reach, checkS, nc.curve, derivAt) ?: return null
         val sPad = if (nc.closed) 0.0 else span * HALF
         val low = nc.sFrom - sPad
         val high = nc.sTo + sPad
@@ -239,29 +303,20 @@ internal class DraftMove(
             val flat = t - pull * (t dot pull)
             return pull - ((flat.normalized() cross pull) * sign).normalized() * slope
         }
-        val tStart = nc.curve.derivative(nc.sFrom)
-        val tEnd = nc.curve.derivative(nc.sTo)
-        val pStart = nc.curve.point(nc.sFrom)
-        val pEnd = nc.curve.point(nc.sTo)
-        val rStart = rAt(nc.sFrom)
-        val rEnd = rAt(nc.sTo)
-        fun pointAt(s: Double, h: Double): Vec3 = when {
-            !nc.closed && s < nc.sFrom -> pStart + tStart * (s - nc.sFrom) + rStart * h
-            !nc.closed && s > nc.sTo -> pEnd + tEnd * (s - nc.sTo) + rEnd * h
-            else -> nc.curve.point(s) + rAt(s) * h
-        }
         val minStep = 1e-6
         val maxStep = 1e-3
         val step = span * sqrt(tolerance.linear / max(span, 1.0)).coerceIn(minStep, maxStep)
-        fun derivAt(s: Double, h: Double): Vec3 = when {
-            !nc.closed && s < nc.sFrom -> tStart
-            !nc.closed && s > nc.sTo -> tEnd
-            else -> {
-                val a = if (nc.closed) s - step else max(nc.sFrom, s - step)
-                val b = if (nc.closed) s + step else min(nc.sTo, s + step)
-                (pointAt(b, h) - pointAt(a, h)) / (b - a)
-            }
+        fun over(s: Double, h: Double): Vec3 = nc.curve.point(s) + rAt(s) * h
+        fun along(s: Double, h: Double): Vec3 {
+            val a = if (nc.closed) s - step else max(nc.sFrom, s - step)
+            val b = if (nc.closed) s + step else min(nc.sTo, s + step)
+            return (over(b, h) - over(a, h)) / (b - a)
         }
+
+        // Run straight on at the speed each height reaches the end with: at any other the fit would bend sharply there.
+        fun within(s: Double) = if (nc.closed) s else s.coerceIn(nc.sFrom, nc.sTo)
+        fun pointAt(s: Double, h: Double): Vec3 = within(s).let { at -> if (at == s) over(s, h) else over(at, h) + along(at, h) * (s - at) }
+        fun derivAt(s: Double, h: Double): Vec3 = along(within(s), h)
         return ::pointAt to ::derivAt
     }
 

@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowState
@@ -19,6 +20,7 @@ import com.isycat.editormodule.frame.FinderFiles
 import com.isycat.editormodule.frame.LocalWindowLaidOut
 import com.isycat.editormodule.frame.rememberHostSearch
 import com.isycat.editormodule.frame.rememberHostWindowState
+import com.isycat.editormodule.host.DocumentRecovery
 import com.isycat.editormodule.host.EditorProgram
 import com.isycat.editormodule.host.EditorSession
 import com.isycat.editormodule.host.HostDocuments
@@ -35,7 +37,10 @@ import dittocad.ui.ProjectRecovery
 import dittocad.ui.pickerDialogs
 import dittocad.ui.reportKey
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import toolkit.files.filePath
 import toolkit.ui.AwtWindowControls
 import toolkit.ui.CustomTitleBar
@@ -96,6 +101,7 @@ internal fun runDittoWindow(
             }
             val session = running.session
             LaunchedEffect(Unit) { running.projects?.run() }
+            LaunchedEffect(Unit) { running.keepRestored(workspace) }
             run.quitAfter?.let { seconds ->
                 LaunchedEffect(Unit) {
                     kotlinx.coroutines.delay((seconds * MILLIS).toLong())
@@ -129,6 +135,20 @@ private class RunningEditor(
     log: Log,
     onQuit: () -> Unit,
 ) {
+    private val projectCopies = kept.recovery?.let { HostRecovery(ditto.home.resolve(PROJECT_RECOVERY).filePath) }
+
+    /**
+     * The copies the run restored from left ([DittoProgram.restored]), taken before anything offers them: its documents are open again with more
+     * than a copy holds. They go once this run keeps those documents itself ([keepRestored]).
+     */
+    private val taken: List<Pair<DocumentRecovery, List<DocumentRecovery.Kept>>> = ditto.restored?.let { restored ->
+        listOfNotNull(kept.recovery, projectCopies).map { copies ->
+            // Not taken, they are only offered back too: no reason not to start.
+            copies to runCatching { runBlocking { copies.claim(copies.left().filter { it.copy.parent?.name == restored }) } }
+                .onFailure { log.warning("Could not take the copies of what was restored: ${it.message}") }.getOrDefault(emptyList())
+        }
+    }.orEmpty()
+
     val session: EditorSession = EditorSession(
         ditto.program,
         listOf(dittocad.ui.DittoCadModule(workspace), dittocad.ui.CadGitModule(workspace)),
@@ -148,7 +168,17 @@ private class RunningEditor(
 
     /** None where nothing is kept, as off the screen. */
     val projects: ProjectRecovery? =
-        kept.recovery?.let { ProjectRecovery(session.documents, HostRecovery(ditto.home.resolve(PROJECT_RECOVERY).filePath)) }
+        projectCopies?.let { ProjectRecovery(session.documents, it) }
+
+    /** Keeps the documents restored in [workspace] as this run's, then lets go of the copies the run before it left of them. */
+    suspend fun keepRestored(workspace: dittocad.ui.Workspace) {
+        if (taken.all { (_, work) -> work.isEmpty() }) return
+        // The host has them once its window has composed.
+        snapshotFlow { session.documents.documents.size >= workspace.documents.size }.first { it }
+        if (!session.documents.keepForSystemEnd()) return
+        projects?.keep()
+        withContext(kotlinx.coroutines.Dispatchers.IO) { taken.forEach { (copies, work) -> copies.release(work) } }
+    }
 
     /** Opens the files [run] names, and those the system hands over from here on. */
     fun open(run: EditorRun) {

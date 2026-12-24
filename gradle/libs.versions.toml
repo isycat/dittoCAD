@@ -21,7 +21,7 @@ detekt = "1.23.8"
 launch4j = "4.0.0"
 # The editor module host and its toolkit (isycat/ditto-editor-module-host), from repo.isycat.com: the window, documents
 # and tabs, saving, undo, crash copies, keys, Preferences, the menu, quick search and docks.
-editor-module-host = "0.40.0"
+editor-module-host = "0.41.0"
 # LWJGL at kool's version, for every LWJGL library the host brings as well: one version of its natives at run time.
 lwjgl = "3.4.3"
 

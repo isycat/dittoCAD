@@ -1,6 +1,7 @@
 package dittocad.kernel.construct
 
 import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.boolean.Simplifier
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.diagnostics.wantedStill
@@ -84,9 +85,35 @@ internal class DraftThrough(private val body: Body, private val face: Face, priv
     private fun along(flat: Plane, targetForward: Boolean): Body? {
         val cuts = holdsFace(flat, targetForward)
         if (!cuts && !holdsFace(flat, !targetForward)) return null
-        val limits = face.edges.map { edge -> limitAt(edge, cuts) ?: return null }.filterIsInstance<Limit.At>()
-        val all = listOf(Limit.At(flat, targetForward == cuts)) + limits
-        return (if (cuts) cutWithin(all) else filledWithin(all))?.takeIf { BodyCheck.wholeSince(it, listOf(body), tolerance) }
+        val drafted = Limit.At(flat, targetForward == cuts)
+        return if (cuts) piece(drafted, cuts = true, over = false) { cutWithin(it) } else fill(drafted)
+    }
+
+    /** [body] filled within [drafted]. Stopped over a face beside this one it may stand out of the part there: it buries that face instead. */
+    private fun fill(drafted: Limit.At): Body? {
+        val filled = piece(drafted, cuts = false, over = false) { filledWithin(it) } ?: return null
+        val out = face.surface !is Plane && standsOut(filled)
+        return if (out) piece(drafted, cuts = false, over = true) { filledWithin(it, box()) } else filled
+    }
+
+    /** Whether [filled] reaches past where a face beside this one, rising from it, ends: over the face that falls away there. */
+    private fun standsOut(filled: Body): Boolean {
+        val at = within ?: return false
+        val own = body.vertices.mapTo(LinkedHashSet()) { it.position }
+        val new = filled.vertices.map { it.position }.filter { it !in own }
+        return face.edges.any { edge ->
+            val wall = body.facesOn(edge).firstOrNull { it !== face }?.takeIf { runsOver(edge, it) && rises(at, edge, it) }
+            wall != null && endsOf(wall, wall.edges).any { end -> new.any { p -> end.inside(p) < -tolerance.linear } }
+        }
+    }
+
+    /**
+     * What [made] makes of the body within [drafted] and where the faces beside the face stop it: [over] those that rise
+     * from it, though it runs smoothly into them, it runs on, for they end up buried.
+     */
+    private fun piece(drafted: Limit.At, cuts: Boolean, over: Boolean, made: (List<Limit.At>) -> Body?): Body? {
+        val limits = face.edges.map { edge -> limitAt(edge, cuts, over) ?: return null }.filterIsInstance<Limit.At>()
+        return made(listOf(drafted) + limits)?.takeIf { BodyCheck.wholeSince(it, listOf(body), tolerance) }
     }
 
     /**
@@ -169,18 +196,19 @@ internal class DraftThrough(private val body: Body, private val face: Face, priv
         data object None : Limit
 
         /** At [surface], on the side its normal points to, or away from it where not [forward]. */
-        class At(val surface: Surface, val forward: Boolean) : Limit
+        class At(val surface: Surface, val forward: Boolean) : Limit {
+            /** How far [p] lies on the side it keeps, less than nothing past it. */
+            fun inside(p: Vec3): Double = surface.signedDistance(p) * (if (forward) 1.0 else -1.0)
+        }
     }
 
     /** Where a piece cut away, or added where not [cuts], stops at [edge], or null where no surface says. */
-    private fun limitAt(edge: Edge, cuts: Boolean): Limit? {
+    private fun limitAt(edge: Edge, cuts: Boolean, over: Boolean = false): Limit? {
         val beside = body.facesOn(edge).firstOrNull { it !== face }
         if (beside == null || within == null) return null
-        val normal = beside.normalAt(edge.midpoint)
-        val rises = ((within - edge.midpoint) dot normal) > tolerance.linear
         return when {
-            runsOver(edge, beside) -> wallOver(edge)?.let { Limit.At(it, true) }
-            rises != cuts -> Limit.None
+            runsOver(edge, beside) && !(over && rises(within, edge, beside)) -> wallOver(edge)?.let { Limit.At(it, true) }
+            rises(within, edge, beside) != cuts -> Limit.None
             else -> Limit.At(beside.surface, beside.forward == cuts).takeIf { holdsFace(it.surface, it.forward) }
         }
     }
@@ -207,31 +235,77 @@ internal class DraftThrough(private val body: Body, private val face: Face, priv
      * The room every one of [limits] leaves about the body. Closed off before it meets the body, so no limit is held
      * against what the body has elsewhere, past the others.
      */
-    private fun roomWithin(limits: List<Limit.At>): Body? =
-        limits.fold(boxOf(grown(body.bounds, margin))) { left, limit -> left?.within(limit) }
+    private fun roomWithin(limits: List<Limit.At>): Body? = limits.fold(box()) { left, limit -> left?.within(limit) }
 
-    private fun boxOf(about: Aabb): Body? {
+    /** All that lies about the body. */
+    private fun box(): Body? {
+        val about = grown(body.bounds, margin)
         val size = about.size
         return Solids.extrude(Profile.rectangle(size.x, size.y), Frame(about.min, Vec3.X, Vec3.Y), size.z, name, tolerance).orNull()
     }
 
     /** [body] with what lies open before the face, within every one of [limits], added to it; null where nothing does. */
-    private fun filledWithin(limits: List<Limit.At>): Body? {
+    private fun filledWithin(limits: List<Limit.At>, before: Body? = beforeFace(limits)): Body? {
+        val room = limits.fold(before) { left, limit -> left?.within(limit) } ?: return null
+        val open = Booleans.subtract(room, body, tolerance).orNull() ?: return null
+        // A piece no face closes off runs out to the edge of the room it was cut from: the plane meets the body nowhere there.
+        val inside = grown(body.bounds, margin)
+        val closed = { lumps: List<Body> -> lumps.all { inside.holds(it.bounds) } }
+        val lumps = lumpsOf(open)?.let { lumps ->
+            overBuried(lumps, closed) ?: if (closed(lumps)) lumps else flushAtMouths(lumps, limits, closed)
+        }
+        return lumps?.fold(body as Body?) { left, lump -> left?.let { Booleans.union(it, lump, tolerance).orNull() } }?.let(::carriedOn)
+    }
+
+    /** [filled] with each face of the body and what the fill carries it on by as one face: two that only meet, a union leaves apart. */
+    private fun carriedOn(filled: Body): Body {
+        val own = body.faces.toSet()
+        val names = body.faces.mapTo(LinkedHashSet()) { it.name }
+        return Body(Simplifier(tolerance, names, across = { a, b -> a !in own || b !in own }).run(filled.faces))
+    }
+
+    /** What lies open before the face's own surface, about the body: before a round one, within the first flat one of [limits]. */
+    private fun beforeFace(limits: List<Limit.At>): Body? {
         val about = grown(body.bounds, margin) to margin
-        val before = when (val own = face.surface) {
+        return when (val own = face.surface) {
             is Plane -> halfSpaceBox(own, face.forward, about, name, tolerance)
             else -> limits.firstNotNullOfOrNull { limit ->
                 (limit.surface as? Plane)?.let { halfSpaceBox(it, limit.forward, about, name, tolerance) }
             }?.within(Limit.At(own, face.forward))
         }
-        val room = limits.fold(before) { left, limit -> left?.within(limit) } ?: return null
-        val open = Booleans.subtract(room, body, tolerance).orNull() ?: return null
-        // A piece no face closes off runs out to the edge of the room it was cut from: the plane meets the body nowhere there.
-        val inside = about.first
-        val closed = { lumps: List<Body> -> lumps.all { inside.holds(it.bounds) } }
-        val lumps = lumpsOf(open)?.let { lumps -> if (closed(lumps)) lumps else flushAtMouths(lumps, limits, closed) }
-        return lumps?.fold(body as Body?) { left, lump -> left?.let { Booleans.union(it, lump, tolerance).orNull() } }
     }
+
+    /**
+     * What [lumps] leave where they run out over a face rising beside the drafted one, that they bury: as much as ends
+     * where that face ended, at the faces that fall away past it, carried on.
+     */
+    private fun overBuried(lumps: List<Body>, closed: (List<Body>) -> Boolean): List<Body>? {
+        val rising = face.edges.mapNotNull { edge ->
+            body.facesOn(edge).firstOrNull { it !== face }?.takeIf { rises(within ?: return null, edge, it) }
+        }.distinct()
+        val ends = rising.flatMap { wall ->
+            endsOf(wall, wall.edges.filter { edge -> lumps.any { it.locate(edge.midpoint, tolerance) != Containment.OUTSIDE } })
+        }.distinctBy { it.surface }
+        if (ends.isEmpty()) return null
+        return lumps.flatMap { lump -> ends.fold(lump as Body?) { left, end -> left?.within(end) }?.let(::lumpsOf).orEmpty() }
+            .takeIf { it.isNotEmpty() && closed(it) }
+    }
+
+    /** Where [wall], a face beside this one, ends at [edges] of it: at the faces that fall away past it there. */
+    private fun endsOf(wall: Face, edges: List<Edge>): List<Limit.At> {
+        val on = wall.interiorPoints().firstOrNull() ?: return emptyList()
+        return edges.mapNotNull { edge ->
+            val past = body.facesOn(edge).firstOrNull { it !== wall && it !== face && !it.opens() } ?: return@mapNotNull null
+            Limit.At(past.surface, !past.forward).takeIf { !rises(on, edge, past) && holdsFace(it.surface, it.forward) }
+        }
+    }
+
+    /** Whether the face is the hollow round of a hole: the wall it opens in goes on past it. */
+    private fun Face.opens(): Boolean = !forward && surface !is Plane
+
+    /** Whether [beside], the face past [edge] of a face that holds [on], rises from that face there. */
+    private fun rises(on: Vec3, edge: Edge, beside: Face): Boolean =
+        ((on - edge.midpoint) dot beside.normalAt(edge.midpoint)) > tolerance.linear
 
     /**
      * What [lumps], filled in within [limits], leave where they run out of the body through a hole the drafted plane
