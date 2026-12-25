@@ -50,6 +50,7 @@ private fun changedOf(held: SceneBody, now: SceneBody?): SceneBody? {
         FADED_COLOUR,
         placement = held.placement,
         own = held.own,
+        givesWay = true,
     )
 }
 

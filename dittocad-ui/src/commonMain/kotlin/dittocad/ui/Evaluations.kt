@@ -18,6 +18,12 @@ interface Evaluations {
     fun <T : Any> runApart(work: () -> T, done: (Result<T>) -> Unit) = run(work, done)
 
     /**
+     * Stops what [run] and [runApart] were asked before now, within a step of the kernel's work: an edit the user took
+     * back, which nothing waits on. One only followed by another edit runs on, as what it makes is kept for the next.
+     */
+    fun drop() = Unit
+
+    /**
      * Runs [work] beside the engine, never superseded and never holding up an evaluation, and hands its result to [done]
      * on the UI thread: what the window works out about the model as it is, however long that takes, as how far a face
      * can be moved.

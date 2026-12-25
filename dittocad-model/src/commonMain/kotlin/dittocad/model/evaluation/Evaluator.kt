@@ -1826,9 +1826,9 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 ) { bodies.movedAway(run.part, definition) }
             }
             val (results, grown) = heldIn.madeOrGrown(blending.keys.associateWith(touched::getValue), on, sizeAt(null).first) { id, body ->
-                connected(id, body, blending.getValue(id), sizeAt(null).first)
+                connected(id, body, run.part.withRoundsBetween(body, feature, blending.getValue(id), tolerance), sizeAt(null).first)
                     ?: forkedBlend(definition, id, body, sizeAt) { on, its, by ->
-                        kernel(definition.blendOf(on, its, by, named, tolerance))
+                        kernel(definition.blendOf(on, run.part.withRoundsBetween(on, feature, its, tolerance), by, named, tolerance))
                     }
             }
             // A file's fillets the row made at its size under the blends laid over them are made already ([HeldBlends.offWhereResized]).
@@ -1853,19 +1853,19 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         /**
          * [body], [id], with this fillet row's edges [own] rounded by [radius] together with those of every other fillet row
          * not yet made whose edges meet them at a corner, or meet those, each by its own radius: fillets that meet are
-         * made as one, whatever order their rows stand in, so a corner of three is a ball or a set-back patch. Each
-         * fillet's face is named after its row; a corner after the first of the rows. Null where no other row meets
-         * them, or where they cannot be made together: then each row is made on its own, in turn.
+         * made as one, whatever order their rows stand in, so a corner of three of one radius is a ball. A row of another
+         * radius than one it meets in a corner of three waits for its turn ([madeInTurn]). Each fillet's face is named after
+         * its row; a corner after the first of the rows. Null where no other row meets them, or where they cannot be made
+         * together: then each row is made on its own, in turn.
          */
         private fun connected(id: BodyId, body: Body, own: List<Edge>, radius: Double): Body? {
             if (!joinable(feature) || radius == 0.0) return null
             val waiting = joining.filter { other -> body.faces.none { it.name.value.startsWith("${other.id.value}[") } }
                 .mapNotNull { other ->
                     blendedEdges(other.definition as BlendFeature, id, body).takeIf { it.isNotEmpty() }?.let {
-                        other to
-                            it
+                        other to run.part.withRoundsBetween(body, other, it, tolerance)
                     }
-                }
+                }.let { others -> others.filter { (row, _) -> row !in madeInTurn(others + (feature to own)) { sizeOf(it, radius) } } }
             val ends = { edges: List<Edge> -> edges.flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) } }
             val group = generateSequence(listOf(feature to own)) { found ->
                 val reached = ends(found.flatMap { it.second })

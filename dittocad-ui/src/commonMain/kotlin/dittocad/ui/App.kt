@@ -600,6 +600,7 @@ private fun Status(session: Session, modifier: Modifier) {
             )
             if (listed && problems.isNotEmpty()) ProblemsList(session, problems) { listed = false }
         }
+        StopWorking(session)
         describe(session, session.view.selection)?.let {
             Text(
                 " · $it",

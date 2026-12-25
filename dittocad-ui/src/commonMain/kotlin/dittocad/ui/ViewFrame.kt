@@ -46,7 +46,7 @@ internal fun othersSeenFrom(frame: Transform): Transform? = frame.takeIf { it !=
  */
 @OptIn(MeshPlacing::class)
 internal fun SceneBody.movedBy(placed: Transform): SceneBody =
-    SceneBody(id, body, mesh, color, faceColors, finish, faceFinishes, shown, placement?.let(placed::after) ?: placed, own)
+    SceneBody(id, body, mesh, color, faceColors, finish, faceFinishes, shown, placement?.let(placed::after) ?: placed, own, givesWay)
 
 /** Where the view stands ([viewFrame]), the part it is seen from, and the part edited, as an evaluation is asked. */
 internal data class SeenFrom(val frame: Transform, val seenAs: PartId, val active: PartId)

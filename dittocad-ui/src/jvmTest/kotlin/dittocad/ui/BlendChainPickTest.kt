@@ -2,7 +2,7 @@ package dittocad.ui
 
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
-import dittocad.kernel.geometry.SetbackPatch
+import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
@@ -51,7 +51,7 @@ class BlendChainPickTest {
     }
 
     @Test
-    fun aCornerRoundPutAboveALoopFilletMeetsItInASetBackCorner() {
+    fun aCornerRoundPutAboveALoopFilletHasTheLoopRunRoundIt() {
         val session = Session(box(), "box")
         session.blend(Blended(session.topLoop().map { it.key }), BlendShape.FILLET)
         val loop = session.part.features.last().id
@@ -59,10 +59,10 @@ class BlendChainPickTest {
         session.change(session.part.adding("corner", BlendFeature(listOf(upright), "5 mm"), priority = -1).first)
         assertTrue(session.evaluation.problems.isEmpty(), "${session.evaluation.problems}")
         val body = session.evaluation.solids.values.single()
-        // The loop, picked on the sharp corner, is built on no face of the round: they meet in one set-back corner.
+        // The loop, picked on the sharp corner, takes in the edge the round above it leaves there.
         val rounds = body.faces.filter { it.name.value.startsWith("${loop.value}[") }
         assertEquals(4, rounds.count { it.surface is Cylinder }, rounds.map { it.name.value }.toString())
-        assertEquals(1, body.faces.count { it.surface is SetbackPatch }, "the loop and the round meet in one set-back corner")
+        assertEquals(1, body.faces.count { it.surface is Torus }, "the loop runs evenly round the corner's round")
     }
 
     private companion object {

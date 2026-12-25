@@ -300,8 +300,9 @@ private class Making(private val feature: Feature, private val scene: Scene) {
     }
 
     /**
-     * A blend's size on each face it made or holds of a file's solid ([blendFaces]), out the way that face goes as the size grows: in, away from the edge it
-     * rounds, where that edge stood out, and out where it was a corner within. A face of a blend lies between the two
+     * A blend's size on each face it made or holds of a file's solid ([blendFaces]), its arrow always out of the solid, as
+     * every face's is. Where the edge it rounds stood out, the face comes out to that edge as the size shrinks to nothing;
+     * in a corner within, it comes out as the size grows. A face of a blend lies between the two
      * faces it is named after; with α the angle between those, its middle stands cos(α/2) of a chamfer's distance from
      * the edge and 1/sin(α/2) − 1 of a fillet's radius, so each millimetre it is dragged sets the size by the inverse.
      */
@@ -330,20 +331,21 @@ private class Making(private val feature: Feature, private val scene: Scene) {
                     BlendShape.FILLET -> 1 / sin(half) - 1
                     BlendShape.CHAMFER -> cos(half)
                 }.takeIf { it > Tolerance.DEFAULT.angular } ?: return@mapNotNull null
-                // Below the plane of a face it meets, the edge stood out: the face goes in as the size grows.
-                val out = normal * sign((at - first.second) dot n1).let { if (it == 0.0) -1.0 else it }
+                // Below the plane of a face it meets, the edge stood out: the size shrinks as the face comes out.
+                val rate = if ((at - first.second) dot n1 > 0.0) share else -share
                 val term =
-                    numberTermOf(forked?.let(Target::Half) ?: Target.Size(field), written, parameters, 1 / share, Dimension.LENGTH)
+                    numberTermOf(forked?.let(Target::Half) ?: Target.Size(field), written, parameters, 1 / rate, Dimension.LENGTH)
                         ?: return@mapNotNull null
-                val (drawnAt, drawnOut) = drawnOn(body, made.face.name, at, out)
+                val (drawnAt, drawnOut) = drawnOn(body, made.face.name, at, normal)
                 Handle(
                     name,
                     drawnAt,
                     drawnOut,
-                    size * share,
+                    size * rate,
                     Moves.Numbers(listOf(term)),
-                    reach = ANGLE_STEP * share..Double.MAX_VALUE,
-                    says = { length -> startingSize(length / share) },
+                    reach = onFrom(ANGLE_STEP * rate),
+                    says = { length -> startingSize(length / rate) },
+                    sized = { typed -> typed * rate },
                 )
             }
     }
@@ -373,6 +375,9 @@ private fun sidesOf(named: String): List<String>? {
 
 /** A pattern's copies: its count as [written] and as it is, and the points of its first copy and of its last. */
 private class CopiesMade(val written: String, val count: Int, val first: List<Vec3>, val last: List<Vec3>)
+
+/** The lengths from [least] on, away from nothing: up from one above it, down from one below. */
+private fun onFrom(least: Double) = if (least < 0.0) -Double.MAX_VALUE..least else least..Double.MAX_VALUE
 
 /** Where an arrow stands on [face], its middle, and its outward normal there. */
 private fun arrowOn(face: FaceMesh): Pair<Vec3, Vec3>? {

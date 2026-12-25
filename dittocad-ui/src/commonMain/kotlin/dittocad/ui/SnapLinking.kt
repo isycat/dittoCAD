@@ -194,9 +194,8 @@ internal fun Session.following(document: Document, link: SnapLink): Document? {
     } ?: 0.0
     val changes = point?.takeIf { handles.size == link.handle.names.size }?.let { place ->
         handles.map { handle ->
-            (handle.lengthReaching(place) + off).takeIf {
-                handle.free || it > 0.0
-            }?.let { handle.drag(it) { length -> Units.shown.length(length) } }
+            handle.larger(handle.lengthReaching(place), off).takeIf(handle::canBe)
+                ?.let { handle.drag(it) { length -> Units.shown.length(length) } }
         }
     }?.takeIf { null !in it }?.flatMap { it.orEmpty() }
     return changes?.let { dragged(document, (link.handle.of as? HandleOwner.Feature)?.feature, it) }

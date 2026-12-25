@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import dittocad.kernel.diagnostics.whileStillWanted
 import dittocad.kernel.geometry.forgetLately
 import java.awt.EventQueue
 import java.util.concurrent.CompletableFuture
@@ -31,21 +32,35 @@ class EngineThread(
     private val opening: Executor = idle(OPENING),
 ) : Evaluations,
     AutoCloseable {
-    private val latest = AtomicLong()
+    private val asked = Asked()
 
-    override fun <T : Any> run(work: () -> T, done: (Result<T>) -> Unit) = start(work, done, apart = false, latest)
+    override fun <T : Any> run(work: () -> T, done: (Result<T>) -> Unit) = start(work, done, apart = false, asked)
 
-    override fun <T : Any> runApart(work: () -> T, done: (Result<T>) -> Unit) = start(work, done, apart = true, latest)
+    override fun <T : Any> runApart(work: () -> T, done: (Result<T>) -> Unit) = start(work, done, apart = true, asked)
+
+    override fun drop() = asked.drop()
 
     override fun ofOneDocument(): Evaluations = OneDocument()
 
+    /** The runs asked for that supersede each other: the [latest], and the last of those dropped, which stop where they are. */
+    private class Asked {
+        val latest = AtomicLong()
+        private val dropped = AtomicLong()
+
+        fun drop() = dropped.set(latest.get())
+
+        fun wanted(ticket: Long): Boolean = ticket > dropped.get()
+    }
+
     /** One document's runs, on the same engine, superseding only each other: [latest] of their own. */
     private inner class OneDocument : Evaluations {
-        private val latest = AtomicLong()
+        private val asked = Asked()
 
-        override fun <T : Any> run(work: () -> T, done: (Result<T>) -> Unit) = start(work, done, apart = false, latest)
+        override fun <T : Any> run(work: () -> T, done: (Result<T>) -> Unit) = start(work, done, apart = false, asked)
 
-        override fun <T : Any> runApart(work: () -> T, done: (Result<T>) -> Unit) = start(work, done, apart = true, latest)
+        override fun <T : Any> runApart(work: () -> T, done: (Result<T>) -> Unit) = start(work, done, apart = true, asked)
+
+        override fun drop() = asked.drop()
 
         override val hasBesides: Boolean get() = this@EngineThread.hasBesides
 
@@ -140,9 +155,14 @@ class EngineThread(
         }
     }
 
-    private fun <T : Any> start(work: () -> T, done: (Result<T>) -> Unit, apart: Boolean, latest: AtomicLong) {
+    private fun <T : Any> start(work: () -> T, done: (Result<T>) -> Unit, apart: Boolean, asked: Asked) {
+        val latest = asked.latest
         val ticket = latest.incrementAndGet()
-        val result = handingOff { CompletableFuture.supplyAsync({ if (latest.get() == ticket) ended(work) else null }, engine) }
+        // Dropped, it stops within a step of the kernel's work, and the next run starts.
+        val stoppable = { ended { whileStillWanted({ asked.wanted(ticket) }, work) } }
+        val result = handingOff {
+            CompletableFuture.supplyAsync({ if (latest.get() == ticket && asked.wanted(ticket)) stoppable() else null }, engine)
+        }
         // Done already only where the engine runs work as it is given it, as a test's does.
         if (!apart && result.isDone && !result.isCompletedExceptionally) {
             handedBack()
@@ -151,7 +171,7 @@ class EngineThread(
         }
         // What a later run superseded is never handed over, its fault included: the later run stands for it. A run apart
         // that was under way when superseded is handed over still, newer than what is shown: a drag's result follows it.
-        val stands = { apart || latest.get() == ticket }
+        val stands = { asked.wanted(ticket) && (apart || latest.get() == ticket) }
         result.whenComplete { value, failure ->
             try {
                 if (stands() && (value != null || failure != null)) {

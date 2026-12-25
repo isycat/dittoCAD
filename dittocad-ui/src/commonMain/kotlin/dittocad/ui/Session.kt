@@ -307,6 +307,12 @@ class Session(
     var evaluating: Boolean by mutableStateOf(false)
         private set
 
+    /** Whether what is being evaluated is where an edit was taken back to: there is no edit to cancel then. */
+    private var takingBack: Boolean by mutableStateOf(false)
+
+    /** Whether an edit still being worked out can be taken back, its working out stopped. */
+    val canStop: Boolean get() = evaluating && !takingBack && loading == null && gestureStart == null && canUndo
+
     // The number of the latest edit: a result for an earlier one is never shown.
     private var revision = 0
 
@@ -800,7 +806,11 @@ class Session(
         view.reaching = null
         view.editingSize = null
         view.hiding = step.hiding
-        if (step.document != document) show(step.document)
+        if (step.document == document) return
+        // What was taken back is worked out no further.
+        ownRuns.drop()
+        show(step.document)
+        takingBack = evaluating
     }
 
     /** What the view hides: each change a step undo takes back, as an edit of the document is. */
@@ -975,6 +985,7 @@ class Session(
         val before = evaluated
         val dragging = gestureStart != null
         passing = dragging
+        takingBack = false
         evaluating = true
         // While a drag goes on, the window waits for no evaluation: each frame's step is evaluated apart, its result
         // shown when it comes.

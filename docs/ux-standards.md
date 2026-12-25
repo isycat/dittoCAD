@@ -658,6 +658,10 @@ feature open in its own context (a fillet just made, a feature opened to edit). 
   size a feature is made with has a handle on the model, as it is made and whenever it is picked after: a sphere's
   radius, the scale tool's factor, a pattern's spacing, angle, count and distance along its path (MadeHandlesTest,
   SphereCommandTest, MoveToolTest). Typing the number is the second way, never the only one.
+- **A face's arrow points out of the solid, whatever dragging it sizes.** A fillet's and a chamfer's too, as they are made
+  and whenever they are picked after, a file's among them: the face goes where the arrow is dragged, and the size follows.
+  Pulled out, an outside fillet gets smaller, coming out to the edge it rounds, and an inside one larger; pushed in, the
+  other way round (BlendHandleWayTest).
 - **One handle a thing, on the face it moves** (report 194). A handle stands on the face its drag moves, and no two
   handles of one solid do the same drag: a prism's radius drags by its walls, each wall's handle growing it, so it
   has no radius handle off a corner (PrimitivePlacesTest).
@@ -914,6 +918,16 @@ Already built, each held by its test:
   name: why an action cannot run is the tooltip of its button, shown disabled ("Cannot be made independent: …"); what a
   part is (reflected) is a mark beside its name with a tooltip; settings that differ across what is picked show
   "Mixed" in the field itself, as switches do.
+
+- **Work that takes long is cancelled where it says it goes on.** Past 0.7 s, the status line's "Evaluating" has Cancel
+  beside it: it does what undo does, the tool that is open closed or the edit taken back, and the kernel stops within a
+  step. Undo and Escape stop it the same way. In the browser the kernel shares the window's thread, so there it can't.
+- **What stood before a failure is a trace, never in the way.** The last good result is drawn faint behind the model as it
+  now is: seen where something is missing, and never through a face that is there: GivesWayPictureTest.
+- **A refusal says what failed and what to try, never how the search went.** The kernel's own working (its methods, steps,
+  distances off a surface, balls, nets, contacts) is no user's: said in words is what of the model failed, where it is on
+  the model, and a hint that starts "Try". All of what was found, numbers too, goes into the bug report. The large
+  heads-up names what failed ("Fillet 2 failed") and leaves the reason to its card: PlainRefusalsTest.
 
 - **Warnings are yellow, failures red** (report 618). Something worth knowing
   where nothing failed (an overlap, a drop refused, two commands on one key) is in the theme's `WarningColour`, with

@@ -130,11 +130,15 @@ built on them until then.
 Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01 to COMP-11 in
 dittoSPACE) and [design/construction-links.md](design/construction-links.md) (tasks CON-01 to CON-05).
 
-- **Fillets that meet are made together.** Fillet rows of one element whose edges meet at a corner are made as one
-  fillet, each edge by its own row's radius, so the corner is a ball or a set-back patch, the same whatever order the
-  rows were made in or stand in. Rows stay apart, each made in turn with a crease where they meet, only where the
-  model already separates them: rows in different elements, or one row built on another's faces. No new row kind,
-  stored field or control. Where the kernel cannot make them together, each is made in turn.
+- **Fillets of one radius that meet are made together.** Fillet rows of one element and one radius whose edges meet at a
+  corner are made as one fillet, so the corner is a ball, the same whatever order the rows were made in or stand in.
+  Rows stay apart, each made in turn with a crease where they meet, only where the model already separates them: rows
+  in different elements, or one row built on another's faces. No new row kind, stored field or control. Where the
+  kernel cannot make them together, each is made in turn.
+- **Fillets of different radii that meet in a corner of three follow the hierarchy's order** (corrected 2026-12-24; they
+  were made together, with a set-back patch that swelled out of the solid). Each is made on what the rows before it
+  left, the same however its edges were picked, by face, loop or edge: a rim after the uprights runs evenly round them,
+  and uprights after the rim cut through it. A fillet on an outside edge only ever takes material away.
 
 ## 2026-11-26
 

@@ -500,7 +500,7 @@ private class HeldAlong(begun: HoldStart, grab: Grab.Along, private val now: Gri
         // The change of the number it sets snaps, not the size: back where it was pressed, the size is exactly what it was.
         val onStep = steppedLength(pressed, start + travelled, stepped)
         // A size never goes below one step; a position goes where it is dragged; neither past where what it moves stops.
-        val length = pressed.within(onStep.let { if (pressed.free) it else it.coerceAtLeast(stepped) })
+        val length = pressed.keptFromNothing(onStep, stepped)
         // A locked parameter's size stays as it is, and says so, however far it is dragged.
         session.view.dragging = LiveDrag(pressed, if (pressed.locked != null) start else length, snap)
         setting.to(if (length == start || pressed.locked != null) null else pressed.drag(length))

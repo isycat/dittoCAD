@@ -1,10 +1,9 @@
 package dittocad.model
 
-import dittocad.kernel.blend.Blends
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.geometry.SetbackPatch
 import dittocad.kernel.geometry.Sphere
-import dittocad.kernel.topology.FaceName
+import dittocad.kernel.mesh.Tessellator
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.ExtrudeFeature
@@ -12,15 +11,13 @@ import dittocad.model.document.FaceReference
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Evaluator
-import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Fillet rows of one volume whose edges meet at a corner are made together, whatever order they were made in or stand
- * in: three of different radii at a box's corner meet in one set-back patch, three of one radius in a ball, and each
- * row's faces keep its own name.
+ * Fillet rows of one volume whose edges meet at a corner: three of one radius are made together and meet in a ball,
+ * whatever order they stand in, three of different radii are made in turn, and each row's faces keep its own name.
  */
 class ConnectedFilletsTest {
     private val block = ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "20 mm")
@@ -37,32 +34,26 @@ class ConnectedFilletsTest {
             added.updating(id) { it.copy(priority = priorities[rank]) }
         }
 
+    /** The rows stand in every order and every priority: no solid rises out of the block, and each row's fillet is there. */
     @Test
-    fun filletsOfDifferentRadiiMeetingAtACornerMeetInOneSetBackPatchInAnyOrder() {
+    fun filletsOfDifferentRadiiMeetingAtACornerAreMadeInTurnInsideTheBlock() {
         val radii = listOf("2 mm", "3 mm", "4 mm")
-        val volumes = permutations(listOf(0, 1, 2)).flatMap { order ->
-            listOf(listOf(0, 0, 0), listOf(2, 1, 0), listOf(0, 1, 2)).map { priorities ->
+        permutations(listOf(0, 1, 2)).forEach { order ->
+            listOf(listOf(0, 0, 0), listOf(2, 1, 0), listOf(0, 1, 2)).forEach { priorities ->
                 val part = filleted(radii, order, priorities)
                 val evaluation = Evaluator().evaluate(part)
                 assertTrue(evaluation.problems.isEmpty(), "$order $priorities: ${evaluation.problems}")
                 val body = evaluation.solids.values.single()
-                assertEquals(1, body.faces.count { it.surface is SetbackPatch }, "$order $priorities: one set-back corner")
-                // Each row's fillet face is named after that row.
-                order.forEachIndexed { rank, index ->
+                assertEquals(0, body.faces.count { it.surface is SetbackPatch }, "$order $priorities: no patch")
+                order.indices.forEach { rank ->
                     val row = part.features[rank + 1].id.value
-                    val (a, b) = listOf(edges[index].first.value, edges[index].second.value).sorted()
-                    assertTrue(body.faces.any { it.name == FaceName("$row[$a|$b]") }, "$order: $row's fillet keeps its name")
+                    assertTrue(body.faces.any { it.name.value.startsWith("$row[") }, "$order $priorities: $row's fillet keeps its name")
                 }
-                MassProperties.of(body).volume
+                val past = Tessellator().mesh(body).orThrow().faces.flatMap { it.positions }
+                    .maxOf { maxOf(maxOf(-it.x, it.x - 40.0), maxOf(-it.y, it.y - 30.0), maxOf(-it.z, it.z - 20.0)) }
+                assertTrue(past < 1e-9, "$order $priorities: the solid stands $past out of the block")
             }
         }
-        val box = Evaluator().evaluate(Part().adding("block", block).first).solids.values.single()
-        val radiiOf = edges.zip(listOf(2.0, 3.0, 4.0)).associate { (edge, radius) ->
-            Blends.edgesBetween(box, FaceName(edge.first.value), FaceName(edge.second.value)).single() to radius
-        }
-        val together = MassProperties.of(Blends.filletEach(box, radiiOf, "x").orThrow()).volume
-        assertTrue(volumes.all { abs(it - volumes.first()) < 1e-9 }, "the same solid in every order: $volumes")
-        assertTrue(abs(volumes.first() - together) < 1e-9, "the fillets made together: ${volumes.first()} against $together")
     }
 
     @Test

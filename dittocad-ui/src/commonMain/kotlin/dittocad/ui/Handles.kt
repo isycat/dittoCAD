@@ -10,6 +10,7 @@ import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
@@ -57,7 +58,8 @@ import kotlin.math.sin
 /**
  * A handle on the model that moves one face of a feature: drawn at [at], on the face, and dragged along [direction],
  * the way the face moves out. [name] says what it moves; [length] is the size it shows, which grows as it is dragged
- * out. [moves] says what dragging it changes. A radius's handle has the [axis] it grows from, a point on it and its
+ * out: from nothing up, or, of a size that shrinks as its face moves out, an outside fillet's, from below nothing up to
+ * it. [moves] says what dragging it changes. A radius's handle has the [axis] it grows from, a point on it and its
  * direction. A handle on a [start] side moves the feature's origin with its size, so the far side stays put.
  */
 class Handle(
@@ -88,6 +90,8 @@ class Handle(
     val turning: Turning? = null,
     /** The constraint its drag keeps, where one holds what it moves: shown beside its head as that constraint's icon. */
     val held: String? = null,
+    /** The length a size typed for it stands for, where it shows a size its face moves some share of: a blend's; else null. */
+    val sized: ((Double) -> Double)? = null,
 ) {
     /** What a press takes it by, and lights it by: its [name], told apart from another pick's handle of that name. */
     val key: String get() = of?.let { "$name $it" } ?: name
@@ -100,13 +104,14 @@ class Handle(
         locked: String? = this.locked,
         held: String? = this.held,
     ): Handle =
-        Handle(name, at, direction, length, moves, axis, start, lying, free, gizmoAxis, reach, says, ring, locked, of, turning, held)
+        Handle(name, at, direction, length, moves, axis, start, lying, free, gizmoAxis, reach, says, ring, locked, of, turning, held, sized)
 
     /** This handle where [sight] places it: itself where no view does. */
     fun seenBy(sight: HandleSight): Handle {
         val (point, towards) = turning?.placed(sight) ?: return this
         return Handle(
             name, point, towards, length, moves, axis, start, lying, free, gizmoAxis, reach, says, ring, locked, of, turning, held,
+            sized,
         )
     }
 
@@ -119,6 +124,7 @@ class Handle(
      */
     val dimension: Dimension get() = when {
         ring -> Dimension.ANGLE
+        sized != null -> Dimension.LENGTH
         says != null -> Dimension.NONE
         else -> Dimension.LENGTH
     }
@@ -128,7 +134,7 @@ class Handle(
 
     /** What [expression] sets this handle to, read as its [dimension]: a ring's in degrees; null where it is not one. */
     fun numberOf(expression: String, parameters: Map<String, Quantity>): Double? =
-        quantityOf(expression, parameters, dimension)?.value?.let { if (ring) it / RADIANS_PER_DEGREE else it }
+        quantityOf(expression, parameters, dimension)?.value?.let { if (ring) it / RADIANS_PER_DEGREE else sized?.invoke(it) ?: it }
 
     /** [length] as far as this handle goes: within its [reach]. */
     fun within(length: Double): Double = reach?.let(length::coerceIn) ?: length
@@ -159,7 +165,7 @@ class Handle(
     fun carried(motion: Transform): Handle = Handle(
         name, motion.point(at), motion.direction(direction), length, moves,
         axis?.let { (on, along) -> motion.point(on) to motion.direction(along) }, start, lying?.let(motion::direction), free, gizmoAxis,
-        reach, says, ring, of = of, turning = turning?.carried(motion),
+        reach, says, ring, of = of, turning = turning?.carried(motion), sized = sized,
     )
 
     /**
@@ -178,12 +184,15 @@ class Handle(
             reach?.let { it.start * growth..it.endInclusive * growth }, { shown -> sizeText(this, shown / growth) }, ring, locked, of,
             turning?.carried(motion.carry, unit = true),
             held,
+            sized?.let { of -> { typed -> of(typed) * growth } },
         )
     }
 
     /** The same handle standing at [point], pointing [towards]. */
-    fun movedTo(point: Vec3, towards: Vec3 = direction, lying: Vec3? = this.lying) =
-        Handle(name, point, towards, length, moves, axis, start, lying, free, gizmoAxis, reach, says, ring, of = of, held = held)
+    fun movedTo(point: Vec3, towards: Vec3 = direction, lying: Vec3? = this.lying) = Handle(
+        name, point, towards, length, moves, axis, start, lying, free, gizmoAxis, reach, says, ring,
+        of = of, held = held, sized = sized,
+    )
 }
 
 /**
@@ -639,7 +648,8 @@ private fun middleWorkedOut(face: Face, mesh: FaceMesh): Vec3? {
     if (area == 0.0) return null
     val centre = triangles.fold(Vec3.ZERO) { sum, (a, b, c) -> sum + (a + b + c) * (((b - a) cross (c - a)).length / (CORNERS * area)) }
     val surface = face.surface
-    val onSurface = surface.point(surface.parameters(offAxis(surface, centre, kotlin.math.sqrt(area))))
+    val off = offAxis(surface, centre, triangles, kotlin.math.sqrt(area))
+    val onSurface = surface.point(surface.parameters(off))
     return if (Located.on(face, onSurface) != Containment.OUTSIDE) {
         onSurface
     } else {
@@ -648,20 +658,27 @@ private fun middleWorkedOut(face: Face, mesh: FaceMesh): Vec3? {
 }
 
 /**
- * [centre], a round face's centre of area, moved off its axis where it lies on it, as a whole way round's does: toward
- * the surface's own x, which stays as the face grows or shrinks. On the axis, which way round its nearest point is would
- * be the rounding of the mesh's sum, a new way each time the face changed, the handle and the radius drawn from it
- * swinging round as it is dragged. [scale] is the face's size.
+ * [centre], a round face's centre of area, moved out from its axis as far as the face's [triangles] stand from it. As it
+ * is it lies nearer the axis than the face, and the point of a rim's fillet or chamfer nearest it is at that face's edge,
+ * not its middle, where it goes another distance than its size says. One on the axis, as a whole way round's is, goes
+ * toward the surface's own x, which stays as the face grows or shrinks: which way round its nearest point is would be
+ * the rounding of the mesh's sum, a new way each time the face changed, the handle and the radius drawn from it swinging
+ * round as it is dragged. [scale] is the face's size.
  */
-private fun offAxis(surface: Surface, centre: Vec3, scale: Double): Vec3 {
+private fun offAxis(surface: Surface, centre: Vec3, triangles: List<Triple<Vec3, Vec3, Vec3>>, scale: Double): Vec3 {
     val axis = when (surface) {
         is Cylinder -> surface.frame
         is Cone -> surface.frame
+        is Torus -> surface.frame
         else -> return centre
     }
-    val offset = centre - axis.origin
-    val radial = offset - axis.z * (offset dot axis.z)
-    return if (radial.length > scale * ON_AXIS) centre else centre + axis.x * scale
+    fun radial(point: Vec3) = (point - axis.origin).let { it - axis.z * (it dot axis.z) }
+    val shares = triangles.map { (a, b, c) -> ((b - a) cross (c - a)).length }
+    val far = triangles.zip(shares).sumOf { (corners, share) ->
+        radial((corners.first + corners.second + corners.third) / CORNERS.toDouble()).length * share
+    } / shares.sum()
+    val away = radial(centre)
+    return centre - away + (if (away.length > scale * ON_AXIS) away.normalized() else axis.x) * far
 }
 
 // A centre of area this near its face's axis, as a share of the face's size, lies on it.

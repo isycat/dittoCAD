@@ -86,7 +86,7 @@ class LinkedToMovedFaceTest {
         // A face of a volume made as it is has its distance; one split off a volume is extended or cut back.
         val handle = handles.single()
         val point = Vec3(50.0, 50.0, 10.0 + by)
-        session.bringTo(Reaching(feature, handle), Reach(point, Offset.Zero, handle.lengthReaching(point), Snapped.FACE, free = true))
+        session.bringTo(Reaching(feature, handle), Reach(point, Offset.Zero, handle.lengthReaching(point), Snapped.FACE, reachable = true))
         assertEquals(10.0 + by, session.evaluation.bodies.getValue(on).bounds.maxZ, 1e-6, "the top dragged up")
     }
 

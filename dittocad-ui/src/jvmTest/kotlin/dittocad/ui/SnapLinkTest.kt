@@ -100,7 +100,8 @@ class SnapLinkTest {
         sample.view.select(selection)
         val (feature, handles) = assertNotNull(handlesShown(sample), "$selection has handles")
         val handle = handles.first { it.name == name }
-        sample.bringTo(Reaching(feature, handle), Reach(point, Offset.Zero, handle.lengthReaching(point), on, free = handle.free))
+        val length = handle.lengthReaching(point)
+        sample.bringTo(Reaching(feature, handle), Reach(point, Offset.Zero, length, on, reachable = handle.canBe(length)))
     }
 
     private fun ComposeUiTest.view() = onNodeWithContentDescription("model view")

@@ -6,7 +6,9 @@ import dittocad.kernel.geometry.intersect
 import dittocad.kernel.geometry.knotsKeptLately
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Part
+import dittocad.model.document.ProfileDefinition
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
@@ -14,6 +16,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -107,6 +110,45 @@ class EngineThreadTest {
         assertEquals(1, handed.size, "only the third is handed over: the first was superseded while it ran")
         runHanded()
         assertEquals(listOf("third"), shown)
+    }
+
+    /** An edit taken back while the kernel works on it stops there, instead of holding up what comes after it. */
+    @Test
+    fun whatIsDroppedStopsWhereTheKernelIsAndIsNeverHandedOver() {
+        val shown = mutableListOf<String>()
+        var steps = 0
+        engine.run({
+            repeat(1000) {
+                steps++
+                if (it == 1) engine.drop()
+                intersect(Cylinder(Frame.WORLD, 5.0), Cylinder(Frame(Vec3.ZERO, Vec3.Y, Vec3.Z), 3.0 + it * 1e-3), Tolerance.DEFAULT)
+            }
+            "taken back"
+        }, { shown += it.getOrThrow() })
+        engine.runApart({ "a step never started" }, { shown += it.getOrThrow() })
+        engine.drop()
+        engine.run({ "as it was" }, { shown += it.getOrThrow() })
+        runEngine()
+        runHanded()
+        assertTrue(steps < 1000, "it stopped after $steps")
+        assertEquals(listOf("as it was"), shown)
+    }
+
+    @Test
+    fun anEditStillWorkedOutCanBeTakenBackAndTheTakingBackItselfCannot() {
+        val block = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "20 mm")).first
+        val session = Session(block, "block", evaluations = engine)
+        runEngine()
+        runHanded()
+        assertFalse(session.canStop, "nothing is worked out")
+        session.update(block.features.first().id) { it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = "35 mm")) }
+        assertTrue(session.canStop)
+        session.stopWorking()
+        assertEquals(block, session.part)
+        assertFalse(session.canStop, "only what it stood at before is worked out")
+        runEngine()
+        runHanded()
+        assertFalse(session.evaluating)
     }
 
     @Test

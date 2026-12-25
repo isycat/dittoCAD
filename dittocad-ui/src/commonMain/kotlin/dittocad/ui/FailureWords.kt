@@ -5,7 +5,8 @@ import dittocad.ui.l10n.Strings
 /**
  * What the model and the kernel say when something cannot be made, said in the language spoken. They say it in English,
  * with each name and size as it stands; here each sentence they have is found again by its words and said by its
- * message in [PROBLEM_CATALOGUE], the names and sizes kept where they were. A sentence not found stays as it was said.
+ * message in [PROBLEM_CATALOGUE], the names and sizes kept where they were. A sentence not found stays as it was said. What
+ * they say of their own working is left out ([PlainRefusals]).
  */
 internal object FailureWords {
     private class Sentence(val english: String, val say: (Strings, List<String>) -> String) {
@@ -26,6 +27,7 @@ internal object FailureWords {
 
     /** [text] as the model or the kernel said it, said in the language spoken. */
     fun said(text: String): String {
+        if (PlainRefusals.ofWorking(text)) return PlainRefusals.said(text)
         if (Language.current == Language.English) return text
         val spoken = Language.spoken
         val memo = memoOf?.takeIf { it.first === spoken }?.second ?: HashMap<String, String>().also { memoOf = spoken to it }

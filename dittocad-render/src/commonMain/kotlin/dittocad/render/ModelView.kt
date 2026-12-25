@@ -542,7 +542,7 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
                         model.addNode(it)
                     }
                 node.place(scene.drawnBox(index), motion)
-                node.show(first)
+                node.show(first, body.givesWay)
                 nodes += index to node
             }
             first += body.mesh.faces.size
@@ -795,15 +795,18 @@ private class BodyValues {
     val list = MeshInstanceList(BodyInstance, 1)
     private var first = -1
     private var layer: EdgeLayer? = null
+    private var back = 0f
 
-    fun put(first: Int, layer: EdgeLayer) {
-        if (first == this.first && layer == this.layer) return
+    fun put(first: Int, layer: EdgeLayer, back: Float) {
+        if (first == this.first && layer == this.layer && back == this.back) return
         this.first = first
         this.layer = layer
+        this.back = back
         list.clear()
         list.addInstance {
             set(BodyInstance.first, first.toFloat())
             set(BodyInstance.layer, layer.code)
+            set(BodyInstance.back, back)
         }
     }
 }
@@ -816,17 +819,20 @@ private class LineValues {
     val strip = IndexedVertexList(LineQuad)
     private var first = -1
     private var layer: EdgeLayer? = null
+    private var back = 0f
 
-    fun put(first: Int, layer: EdgeLayer) {
-        if (first == this.first && layer == this.layer) return
+    fun put(first: Int, layer: EdgeLayer, back: Float) {
+        if (first == this.first && layer == this.layer && back == this.back) return
         this.first = first
         this.layer = layer
+        this.back = back
         strip.clear()
         for (corner in 0 until STRIP_CORNERS) {
             strip.addVertex {
                 set(LineQuad.side, STRIP_SIDES[corner])
                 set(LineQuad.first, first.toFloat())
                 set(LineQuad.layer, layer.code)
+                set(LineQuad.back, back)
             }
         }
         for (corner in STRIP_TRIANGLES) strip.addIndex(corner)
@@ -889,11 +895,12 @@ private class BodyNode(val mesh: BodyMesh, val reflects: Boolean, private val sh
         }
     }
 
-    /** Draws the body with [first] the id of its first face. */
-    fun show(first: Int) {
-        faceValues.put(first, EdgeLayer.ALL)
-        edgeValues.put(first, EdgeLayer.IN_FRONT)
-        behindValues.put(first, EdgeLayer.BEHIND)
+    /** Draws the body with [first] the id of its first face; one that [givesWay] put back from what stands where it does. */
+    fun show(first: Int, givesWay: Boolean) {
+        val back = if (givesWay) GIVES_WAY_BACK else 0f
+        faceValues.put(first, EdgeLayer.ALL, back)
+        edgeValues.put(first, EdgeLayer.IN_FRONT, back)
+        behindValues.put(first, EdgeLayer.BEHIND, back)
     }
 
     /** Draws the body in draw group [group]: its edges behind, its faces, then its edges in front. */

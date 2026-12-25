@@ -86,6 +86,11 @@ class SceneBody(
      * stands in the part's frame. Its keys carry it ([FaceKey.own]).
      */
     val own: Transform? = null,
+    /**
+     * Whether, seen through, it gives way to what else is drawn where it stands: a trace of how the model stood, on much
+     * the same surfaces as the model itself, whose faces would flicker through each other.
+     */
+    val givesWay: Boolean = false,
 ) {
     /** [point], of its body or mesh, where it is drawn. */
     @MeshPlacing
@@ -138,7 +143,7 @@ class SceneBody(
     /** Whether it draws as [other] does: the same id, body and mesh, in the same colours and finishes, as much shown. */
     fun looksAs(other: SceneBody): Boolean = id == other.id && body === other.body && mesh === other.mesh && color == other.color &&
         faceColors == other.faceColors && finish == other.finish && faceFinishes == other.faceFinishes && shown == other.shown &&
-        placement == other.placement && own == other.own
+        placement == other.placement && own == other.own && givesWay == other.givesWay
 
     // Its faces as keys drawn where a scene draws it, named the first time a scene asks: once a body for each way it is
     // seen, however many scenes draw it so.

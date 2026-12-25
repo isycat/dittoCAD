@@ -97,7 +97,7 @@ fun HeadsUp(session: Session, modifier: Modifier, told: (Notice) -> Unit = {}) {
         reaching != null -> reaching.toward?.takeIf { it.reachable }?.let { reach ->
             // The origin's three arrows together say where all three coordinates would go.
             val text = if (reaching.together.size > 1) {
-                reaching.together.joinToString("  ") { Units.onModel.length(it.lengthReaching(reach.point)) }
+                reaching.together.joinToString("  ") { sizeText(it, it.lengthReaching(reach.point)) }
             } else {
                 sizeText(reaching.handle, reach.length)
             }

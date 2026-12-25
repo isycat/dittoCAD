@@ -84,7 +84,8 @@ internal fun Session.rimsPicked(picks: List<Pick>, edgesOf: (String) -> List<Edg
 internal fun Session.snapTo(place: SnapPlace) {
     view.reaching?.takeIf { !it.handle.ring }?.let { waiting ->
         val handle = waiting.handle
-        val reach = Reach(place.point, view.through?.at ?: Offset.Zero, handle.lengthReaching(place.point), place.on, free = handle.free)
+        val length = handle.lengthReaching(place.point)
+        val reach = Reach(place.point, view.through?.at ?: Offset.Zero, length, place.on, reachable = handle.canBe(length))
         return bringTo(waiting, reach)
     }
     val tool = view.tool ?: return

@@ -120,7 +120,10 @@ class ReportContext(
                 view.sketch.feature?.let { Language.spoken.sketchOpenTool(session.part.featureOrNull(it)?.name ?: it, view.sketch.tool) },
                 view.operation?.let { Language.spoken.toolOpen(it) },
                 "Problems: ${session.evaluation.problems.size}",
-            ) + session.evaluation.problems.mapNotNull { problem ->
+            ) + session.evaluation.problems.map { problem ->
+                // All of what was found, the kernel's own working and its numbers too, which no failure shows the user.
+                "Problem in ${problem.feature?.let { id -> session.part.featureOrNull(id)?.name } ?: "the part"}: ${problem.message}"
+            } + session.evaluation.problems.mapNotNull { problem ->
                 // What a fault of dittoCAD's own said, which no failure shows the user as the reason.
                 problem.fault?.let { "Fault in ${problem.feature?.let { id -> session.part.featureOrNull(id)?.name } ?: "the part"}: $it" }
             }

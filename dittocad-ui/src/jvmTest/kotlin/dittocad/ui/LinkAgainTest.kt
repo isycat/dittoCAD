@@ -48,7 +48,7 @@ class LinkAgainTest {
         val waiting = assertNotNull(session.view.reaching, "it waits for a click on the model")
         assertEquals("Click where marker is to be located", session.linkAgainPrompt(link), "the heads-up names what waits")
         val far = Vec3(40.0, 30.0, 20.0)
-        session.bringTo(waiting, Reach(far, Offset.Zero, 0.0, Snapped.VERTEX, free = true))
+        session.bringTo(waiting, Reach(far, Offset.Zero, 0.0, Snapped.VERTEX, reachable = true))
         val again = session.document.snapLinks.single()
         assertEquals(link.handle, again.handle, "the same part, holding the same")
         assertEquals(0.0, assertNotNull(again.to.point(session.evaluation.solids)).distanceTo(far), WRITTEN, "tied to the corner picked")
@@ -72,7 +72,7 @@ class LinkAgainTest {
         val side = Vec3(40.0, 15.0, 10.0)
         session.bringTo(
             assertNotNull(session.view.reaching, "it waits for a click"),
-            Reach(side, Offset.Zero, 0.0, Snapped.FACE, free = true),
+            Reach(side, Offset.Zero, 0.0, Snapped.FACE, reachable = true),
         )
         assertEquals(facing.handle, session.document.snapLinks.single().handle, "the same part, holding the same")
         val normal = assertIs<DatumGeometry.Plane>(session.evaluation.datums[plane]).frame.z.normalized()

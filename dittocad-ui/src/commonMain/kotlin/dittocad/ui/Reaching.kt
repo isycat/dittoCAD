@@ -50,7 +50,7 @@ enum class Snapped { VERTEX, MIDPOINT, CENTRE, EDGE, FACE, PLANE }
 
 /**
  * Where a click would bring a size: the [point] on the model, where it is on the screen, the size that reaches it, and
- * what it is [on]; on a plane through the origin, which [plane]. A [free] one sets a position rather than a size.
+ * what it is [on]; on a plane through the origin, which [plane]. One is [reachable] where the handle can go there.
  */
 class Reach(
     val point: Vec3,
@@ -58,11 +58,8 @@ class Reach(
     val length: Double,
     val on: Snapped,
     val plane: OriginPlane? = null,
-    val free: Boolean = false,
-) {
-    /** Whether it can go there: a size is never zero or less; a position, such as an origin's, goes anywhere. */
-    val reachable: Boolean get() = free || length > 0.0
-}
+    val reachable: Boolean = length > 0.0,
+)
 
 /**
  * Aiming at [scene] as [camera] shows it in an image of [size]: what the pointer is on, by [picking], and how near a
@@ -109,7 +106,8 @@ class Aim(
         if (handle.ring) return null
         if (planes) return planeReachAt(handle, pixel)
         val (point, on) = placeAt(pixel) ?: return null
-        return Reach(point, onScreen(point) ?: pixel, handle.lengthReaching(point), on, free = handle.free)
+        val length = handle.lengthReaching(point)
+        return Reach(point, onScreen(point) ?: pixel, length, on, reachable = handle.canBe(length))
     }
 
     /**
@@ -155,7 +153,8 @@ class Aim(
             Triple(plane, point, distance).takeIf { distance >= ray.from && plane.holds(point, planesHalf) }
         }.minByOrNull { it.third }
         val (plane, point) = (line ?: over)?.let { it.first to it.second } ?: return null
-        return Reach(point, onScreen(point) ?: pixel, handle.lengthReaching(point), Snapped.PLANE, plane, handle.free)
+        val length = handle.lengthReaching(point)
+        return Reach(point, onScreen(point) ?: pixel, length, Snapped.PLANE, plane, handle.canBe(length))
     }
 
     /** The face drawn where [point] is on the screen, in front of it or behind it; null where only the background is. */

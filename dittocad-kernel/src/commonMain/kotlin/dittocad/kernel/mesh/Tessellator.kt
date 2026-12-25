@@ -903,7 +903,9 @@ class Tessellator(
                 // A canal's bending is taken as its narrowest ball's, or its spine's bend past its widest ball where that is more.
                 val radii = points.map { surface.radiusAt(surface.spine.parameter(chart.point(it))) }
                 val spineBend = surface.spine.curvatureBound()
-                reachAt(1.0 / maxOf(1.0 / radii.min(), spineBend / (1.0 - spineBend * radii.max())))
+                val bend = maxOf(1.0 / radii.min(), spineBend / (1.0 - spineBend * radii.max()))
+                // One that narrows to a tip bends without bound there, as a cone does at its apex.
+                if (radii.min() <= chordTolerance) 0.0 else reachAt(1.0 / bend)
             }
         }
 

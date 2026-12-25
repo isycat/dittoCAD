@@ -261,6 +261,9 @@ internal const val BATCH_BASE = "uBatchBase"
 internal object BodyInstance : Struct("BodyInstance", MemoryLayout.TightlyPacked) {
     val first = float1("instFirstFace")
     val layer = float1("instEdgeLayer")
+
+    /** How far its faces are put back from the eye ([putBack]), as a share of how far they are from it. */
+    val back = float1("instBack")
 }
 
 /** A corner of a face's triangles: its place, its normal, and its face's number within its body, from 0. */
@@ -303,6 +306,9 @@ internal object LineQuad : Struct("LineQuad", MemoryLayout.TightlyPacked) {
     val side = float1("attrSide")
     val first = float1("attrFirst")
     val layer = float1("attrLayer")
+
+    /** How far the body's lines are put back from the eye, as its faces are ([BodyInstance.back]); unread in a batch. */
+    val back = float1("attrBack")
 }
 
 /** A corner of a sheet: its place. */
@@ -430,7 +436,13 @@ internal fun faceShader(seeThrough: Boolean, batched: Boolean = false, layer: La
                 turned.input set normal
                 place.input set world.xyz
                 // A body the batch leaves out covers nothing there: it is drawn alone. A face of another layer is in another draw.
-                outPosition set mix(OUTSIDE.const, cameraData().viewProjMat * world, placement.shown * takenBy(reads, face))
+                val drawn = if (batched) {
+                    world
+                } else {
+                    val back = float1Var(instanceAttribFloat1(BodyInstance.back.name))
+                    putBack(float3Var(world.xyz), LineSight(sight.eye, sight.toEye, sight.parallel, back))
+                }
+                outPosition set mix(OUTSIDE.const, cameraData().viewProjMat * drawn, placement.shown * takenBy(reads, face))
             }
         }
         fragmentStage {
@@ -593,7 +605,6 @@ internal fun lineShader(batched: Boolean = false, pulled: Boolean = false, faces
             val layer by if (slots != null) 0f.const else vertexAttrib(LineQuad.layer)
             idA.input set faceId(placement.first, line.faceA)
             idB.input set faceId(placement.first, line.faceB)
-            val towards by mix(eye - at, toEye, parallel)
             val other by (model * float4Value(mix(line.other, line.at, atEnd), 1f.const)).xyz
             // Which way each face turns is asked once for the whole line, from its middle, the same at both its ends: asked
             // at each end, a line on the turn showed at one end and not the other, and its strip ran from that end to
@@ -606,13 +617,14 @@ internal fun lineShader(batched: Boolean = false, pulled: Boolean = false, faces
             val tangent by step((TANGENT_EDGE - 0.5f).const, line.kind)
             val outline by line.kind * (1f.const - tangent)
             shows.input set mix(1f.const, tangentShows, tangent)
-            val behind by behindOwnBody(turnA, turnB, towards, mix(eye - other, toEye, parallel))
+            val behind by behindOwnBody(turnA, turnB, mix(eye - at, toEye, parallel), mix(eye - other, toEye, parallel))
             // Layer 0 takes every edge but those its own body hides, 1 those behind, 2 those in front.
             val inFront by max(max(facesA, facesB), outline)
             val inLayer by mix(1f.const - behind, 1f.const - abs(inFront - (layer - 1f.const)), step(0.5f.const, layer))
             val shown by mix(1f.const, abs(facesA - facesB), outline) * inLayer * placement.shown
             val camera = cameraData()
-            val (here, there) = LineSight(eye, toEye, parallel, outline * OUTLINE_BACK.const).ends(this, camera.viewProjMat, at, other)
+            val sight = LineSight(eye, toEye, parallel, lineBack(this@vertexStage, slots, outline))
+            val (here, there) = sight.ends(this, camera.viewProjMat, at, other)
             val strip = strip(here, there, side, Drawn(width, pixels, camera.clipNear))
             across.input set strip.across
             outPosition set mix(OUTSIDE.const, strip.placed, shown * strip.inFront * step(0.001f.const, shows.input))
@@ -659,6 +671,16 @@ private fun KslScopeBuilder.lineTakenBy(reads: LayerReads, placement: Placement,
     val faded = float1Var(min(mix(fadedB, fadedA, hasA), mix(fadedA, fadedB, hasB)))
     val taken = float1Var(if (reads.layer == LayerPass.MODEL) 1f.const - faded else faded)
     return Placement(placement.model, placement.first, float1Var(placement.shown * taken))
+}
+
+/** How far a line is put back ([putBack]): an [outline] a little, and one of a body drawn alone, of no [slots], as its body is. */
+private fun KslScopeBuilder.lineBack(
+    stage: KslVertexStage,
+    slots: KslExpression<KslColorSampler2d>?,
+    outline: KslExprFloat1,
+): KslExprFloat1 {
+    val ofOutline = float1Var(outline * OUTLINE_BACK.const)
+    return if (slots != null) ofOutline else ofOutline + stage.vertexAttrib(LineQuad.back)
 }
 
 /** Where the eye is, the way to it in a parallel view, whether the view is parallel, and how far [putBack] puts back. */
@@ -1041,3 +1063,9 @@ private const val SQRT_2 = 1.4142135f
 
 // How far an outline is put back from the eye, as a share of how far it is from it.
 private const val OUTLINE_BACK = 0.002f
+
+/**
+ * How far a body that gives way ([dittocad.viewport.SceneBody.givesWay]) is put back, as a share of how far it is: past
+ * any other meshing of the same surface, and too little to see where it stands apart.
+ */
+internal const val GIVES_WAY_BACK = 0.01f

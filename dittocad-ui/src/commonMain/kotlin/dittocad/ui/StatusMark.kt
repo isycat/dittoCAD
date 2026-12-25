@@ -1,13 +1,16 @@
 package dittocad.ui
 
 import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -19,7 +22,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * The mark before the status line's words: an arc going round while [session]'s part is evaluated, else a dot, green, or
@@ -54,6 +59,43 @@ internal fun StatusMark(session: Session) {
         },
     )
 }
+
+/** Takes back the edit still being worked out, or the tool that made it, as undo does; its working out stops. */
+fun Session.stopWorking() {
+    if (canStop) undo()
+}
+
+/**
+ * Cancels the edit [session] is still working out, beside the words that say it is: only once that has taken a while, so
+ * a quick edit never flashes it.
+ */
+@Composable
+internal fun StopWorking(session: Session) {
+    var slow by remember(session) { mutableStateOf(false) }
+    LaunchedEffect(session) {
+        snapshotFlow { session.canStop }.collectLatest { working ->
+            slow = false
+            if (working) {
+                delay(SLOW)
+                slow = true
+            }
+        }
+    }
+    if (!slow || !session.canStop) return
+    Text(
+        Language.spoken.cancel(),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.primary,
+        maxLines = 1,
+        modifier = Modifier.padding(start = 8.dp).testTag(STOP_WORKING).pointerTarget().clickable { session.stopWorking() },
+    )
+}
+
+/** Marks the status line's Cancel, there while an edit takes long to work out. */
+const val STOP_WORKING = "stop-working"
+
+// How long an edit is worked out before it can be cancelled beside the words that say so.
+private val SLOW = 700.milliseconds
 
 /** Marks the status line's dot, or the arc in its place while the part is evaluated. */
 const val STATUS_MARK = "status-mark"

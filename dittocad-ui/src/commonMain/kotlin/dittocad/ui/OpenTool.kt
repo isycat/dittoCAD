@@ -232,8 +232,8 @@ fun Session.leaveTool() {
 private fun Session.applyOperation() {
     val feature = view.operation ?: return
     // What cannot be made is not applied: the tool stays open, its values there to change and its picks to make, the
-    // reason said (report 637).
-    (evaluation.outcomes[feature] as? FeatureOutcome.Failed)?.let { return view.announce(Units.written(it.problem.said)) }
+    // reason said in its panel (report 637); the heads-up says only what failed.
+    (evaluation.outcomes[feature] as? FeatureOutcome.Failed)?.let { return view.announce(failureOf(it.problem, fixing = false).what) }
     whyNotMade(feature)?.let { why ->
         cancelOperation()
         return view.announce(why)

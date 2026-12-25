@@ -105,7 +105,7 @@ class MoveLinkCutTest {
         val point = Vec3(10.0, 10.0, 20.0)
         session.bringTo(
             Reaching(feature, handle),
-            Reach(point, Offset.Zero, handle.lengthReaching(point), Snapped.FACE, free = handle.free),
+            Reach(point, Offset.Zero, handle.lengthReaching(point), Snapped.FACE, reachable = handle.canBe(handle.lengthReaching(point))),
         )
         assertEquals(20.0, session.evaluation.bodies.getValue(block).bounds.maxZ, 1e-9, "block's top level with the raise's")
         assertNull(session.linkOffer, "no link to the raise, which comes after the hole")
