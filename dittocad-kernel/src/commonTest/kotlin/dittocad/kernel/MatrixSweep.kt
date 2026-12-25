@@ -16,8 +16,11 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.acos
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tan
@@ -77,12 +80,12 @@ class MatrixSweep(private val shape: String, private val points: List<Vec2>) {
     /**
      * The volume of a prism [height] high on [outline], its uprights filleted and its top rim blended as [rim] says,
      * by Pappus: the rim loses the blend's section along its straight runs and, round the corners, which turn a whole
-     * turn in all, that section turned about the uprights' axes at its centroid's distance from them. Null where the
-     * blend is larger than the uprights' radius.
+     * turn in all, that section turned about the uprights' axes at its centroid's distance from them; a blend larger
+     * than the uprights' radius by [rolledOn] or, a chamfer, by [eased].
      */
     private fun volume(outline: Outline, height: Double, rim: Rim): Double? {
         val (radius, round, size) = rim
-        if (size > radius + EXACT) return eased(height, rim)
+        if (size > radius + EXACT) return if (round) rolledOn(outline, height, rim) else eased(height, rim)
         val section = if (round) size * size * (1 - PI / 4) else size * size / 2
         val fromWall = if (round) size * (5.0 / 6 - PI / 4) / (1 - PI / 4) else size / 3
         return (outline.area - radius * radius * (tangents - PI)) * height - (outline.length - 2 * radius * tangents) * section -
@@ -95,13 +98,59 @@ class MatrixSweep(private val shape: String, private val points: List<Vec2>) {
         atan2(one.x * two.y - one.y * two.x, one.x * two.x + one.y * two.y) / 2
     }
 
+    /**
+     * The volume of a prism [height] high on [outline] whose rim is filleted by more than its uprights' radius: the fillet
+     * keeps its size up to each corner, and a ball of the uprights' radius rolls up every upright and on along the line
+     * where the two fillets there meet. That ball rolled inside the prism with its rim filleted up to sharp corners fills
+     * what is left, so it is the shape every ball centre keeps to, grown back by the radius: by Steiner's formula, from
+     * that inner shape's volume, area and mean curvature. Grown so its floor's edges are rounded too, which is given back.
+     */
+    private fun rolledOn(outline: Outline, height: Double, rim: Rim): Double {
+        val radius = rim.radius
+        val inner = rim.size - radius
+        val base = Outline(outline.area - radius * outline.length + radius * radius * tangents, outline.length - 2 * radius * tangents)
+        val tall = height - 2 * radius
+        val top = base.area - inner * base.length + inner * inner * tangents
+        val volume = base.area * tall - filleted(base, inner)
+        val band = base.length * inner * PI / 2 - 2 * tangents * inner * inner * (PI / 2 - 1)
+        val area = base.area + top + base.length * (tall - inner) + band
+        val seams = halfTurns.sumOf { half ->
+            // The turn between the two fillets' faces where both have turned [up] from the sides towards the top.
+            val turn = { up: Double -> cos(up).pow(2).let { acos(it * cos(2 * half) + 1 - it) } }
+            inner * PI / 2 * simpson { t -> (t * PI / 2).let { turn(it) * hypot(sin(it) / cos(half), cos(it)) } }
+        }
+        val curvature = base.length * PI / 4 + (tall - inner) * PI + (if (inner > 0.0) band / (2 * inner) else 0.0) + seams / 2
+        val grown = volume + area * radius + curvature * radius * radius + 4 * PI / 3 * radius * radius * radius
+        val floor = listOf(0.0, radius).map { checkNotNull(volume(outline, height, Rim(radius, true, it))) }
+        return grown + floor.first() - floor.last()
+    }
+
+    /** What a fillet of [size] up to sharp corners takes of the top of a prism on [outline]: by how far in it stands at each level. */
+    private fun filleted(outline: Outline, size: Double): Double =
+        outline.length * size * size * (1 - PI / 4) - tangents * size * size * size * (5.0 / 3 - PI / 2)
+
+    private fun simpson(f: (Double) -> Double): Double = (0..PANELS).sumOf { k ->
+        val weight = when {
+            k == 0 || k == PANELS -> 1.0
+            k % 2 == 1 -> 4.0
+            else -> 2.0
+        }
+        weight * f(k.toDouble() / PANELS)
+    } / PANELS / 3
+
+    /** What a rim fillet of [size] and uprights of the smaller [radius] take at each corner beyond the fillet run up to the sharp corner. */
+    fun takenAtEachCorner(radius: Double, size: Double): Double {
+        val whole = Outline(area, perimeter)
+        return (area * HEIGHT - filleted(whole, size) - rolledOn(whole, HEIGHT, Rim(radius, true, size))) / points.size
+    }
+
     /** What is left straight of each side once its corners are rounded by [radius]. */
     private fun straights(radius: Double): List<Double> = points.indices.map { i ->
         (next(i) - points[i]).length - radius * (tan(halfTurns[(i + points.size - 1) % points.size]) + tan(halfTurns[i]))
     }
 
     /**
-     * The volume of a prism [height] high on [outline] whose rim is blended by more than its uprights' radius. Round
+     * The volume of a prism [height] high on [outline] whose rim is chamfered by more than its uprights' radius. Round
      * each corner the blend is the one just as wide as the uprights' radius, by Pappus; along each side's straight run
      * it is the blend's own section, but for a stretch at each end over which its size eases down to the radius
      * ([easedTaken]), as long as the kernel's rule has it ([EasedStretch.lengthFor]), within 0.45 of the run and, at a
@@ -112,6 +161,8 @@ class MatrixSweep(private val shape: String, private val points: List<Vec2>) {
         val section = { s: Double -> if (round) s * s * (1 - PI / 4) else s * s / 2 }
         val fromWall = { s: Double -> if (round) s * (5.0 / 6 - PI / 4) / (1 - PI / 4) else s / 3 }
         // At a corner sharper than square the easing grows no faster than nine tenths of the bisector draws away from the side.
+        val sides = straights(radius)
+        // Round a corner both sides' easings are one length, as the shorter side has room for.
         val easing = { straight: Double, corner: Int ->
             EasedStretch.lengthFor(
                 Ease(
@@ -119,10 +170,11 @@ class MatrixSweep(private val shape: String, private val points: List<Vec2>) {
                     radius,
                     straight * SHARED,
                     STEEPEST / tan(halfTurns[corner]),
+                    minOf(sides[corner], sides[(corner + 1) % sides.size]) * SHARED,
                 ),
             )
         }
-        val runs = straights(radius).mapIndexed { i, straight ->
+        val runs = sides.mapIndexed { i, straight ->
             Triple(straight, easing(straight, (i + points.size - 1) % points.size), easing(straight, i))
         }
         if (runs.any { (_, a, b) -> listOf(a, b).any { !Easing(size, radius, 0.0, it).keepsCirclesApart(1.0) } }) return null
@@ -140,8 +192,8 @@ class MatrixSweep(private val shape: String, private val points: List<Vec2>) {
 
     /** The hollow of a shell closed all round: the same shape on the outline moved in, with what the walls leave. */
     private fun hollow(rim: Rim, walls: Double): Double? {
-        // The walls' inner face under an eased blend is no eased blend of what they leave: its stretches are as long.
-        if (rim.size > rim.radius + EXACT) return null
+        // The walls' inner face under an eased chamfer is no eased chamfer of what they leave: its stretches are as long.
+        if (!rim.round && rim.size > rim.radius + EXACT) return null
         val inside = left(rim, walls)
         return if (walls + maxOf(inside.radius, inside.size) >= deepest) null else volume(inset(walls), HEIGHT - 2 * walls, inside)
     }
@@ -159,7 +211,7 @@ class MatrixSweep(private val shape: String, private val points: List<Vec2>) {
     private fun openHollow(rim: Rim, walls: Double): Double? {
         if (rim.round) {
             val inside = left(rim, walls)
-            val top = level(walls + inside.size, inside.radius - inside.size)
+            val top = level(walls + inside.size, maxOf(inside.radius - inside.size, 0.0))
             return hollow(rim, walls)?.let { it + walls * top }
         }
         val foot = HEIGHT - rim.size - walls * (sqrt(2.0) - 1)

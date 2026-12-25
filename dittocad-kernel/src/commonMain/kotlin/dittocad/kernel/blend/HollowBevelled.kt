@@ -25,22 +25,24 @@ internal fun Outcome<Body>.orHollowBevelled(
 
 /**
  * This with the hollow the inside corner [edge] lies in ([hollowAt]) filled under its bevel, carried on past both ends until
- * the faces round the hollow swallow it; null where they do not, or what is made is not sound so.
+ * the faces round the hollow swallow it; null where they do not, or what is made is not sound so. Where the
+ * wedge's ends would meet before it went on past the edge's, there is nowhere to carry it on to, and no hollow is closed off.
  */
 private fun Body.hollowBevelled(edge: Edge, section: Section.Flat, name: String, asked: Tolerance): Body? {
     val sides = facesOn(edge).takeIf { it.size == 2 && !edge.isClosed } ?: return null
     val fit = asked.over(this)
     val ask = ChamferAsk(this, listOf(edge), emptySet(), section, name, fit)
-    val ctx = CarriedChamferContext(ask, edge, sides).takeUnless { it.convex || it.isPartOfAnEdge } ?: return null
+    val ctx = CarriedChamferContext(ask, edge, sides).takeIf { !it.convex && !it.isPartOfAnEdge }
+    val wedges = ctx?.let { ChamferCurveSweep(it).onwardWedges }?.takeIf { it.turnLeft > fit.linear } ?: return null
     return outcomeOf {
-        hollowAt(edge, asked, fit)?.let { HollowBevel(ctx, it).filling() }?.let { Booleans.union(this, it, fit).orFail() }
+        hollowAt(edge, asked, fit)?.let { HollowBevel(ctx, it, wedges).filling() }?.let { Booleans.union(this, it, fit).orFail() }
     }.orNull()?.takeIf {
         it.faces.none(ask::isWall) && BodyCheck.wholeSince(it, listOf(this), fit) && it.creasesSince(this).size <= creasesSince(it).size
     }
 }
 
 /** What the bevel of the edge of [ctx] fills of the [hollow] the edge lies in. */
-private class HollowBevel(private val ctx: CarriedChamferContext, private val hollow: Body) {
+private class HollowBevel(private val ctx: CarriedChamferContext, private val hollow: Body, private val wedges: OnwardWedges) {
     /** The [part] of the hollow a wedge fills that goes on so far past the edge's ends, [gap] left to go on between them. */
     private inner class Filled(private val past: List<Double>, private val gap: Double, private val part: Body) {
         private val standing = ENDS.map { ctx.keepsEnd(part, it) }
@@ -49,20 +51,20 @@ private class HollowBevel(private val ctx: CarriedChamferContext, private val ho
         val whole: Body? get() = part.takeIf { true !in standing }
 
         /** This with the ends that stand in the hollow gone on over half the gap, between them. */
-        fun further(wedges: OnwardWedges): Filled? {
+        fun further(): Filled? {
             if (whole != null || gap <= ctx.fit.linear) return null
-            return filled(wedges, goneOn(gap / 2), gap / 2)
+            return filled(goneOn(gap / 2), gap / 2)
         }
 
         /**
          * Whether the ends that stand in the hollow still do gone on [further] and further, as far as the wedge is a solid: they
          * do at every length up to the longest where they do there, for the one part holds the edge and the wedge as far as them.
          */
-        fun standsThroughout(wedges: OnwardWedges): Boolean {
+        fun standsThroughout(): Boolean {
             if (whole != null) return false
             val gaps = generateSequence(gap) { left -> (left / 2).takeIf { left > ctx.fit.linear } }.drop(1).toList()
             return gaps.asReversed().firstNotNullOfOrNull { left ->
-                outcomeOf { filled(wedges, goneOn(gap - left), left) }.orNull()
+                outcomeOf { filled(goneOn(gap - left), left) }.orNull()
             }?.standing == standing
         }
 
@@ -70,14 +72,14 @@ private class HollowBevel(private val ctx: CarriedChamferContext, private val ho
         private fun goneOn(over: Double): List<Double> = past.zip(standing) { at, on -> if (on) at + over / standing.count { it } else at }
     }
 
-    fun filling(): Body? = ChamferCurveSweep(ctx).onwardWedges?.let { wedges ->
+    fun filling(): Body? {
         // An arc of up to half a turn is at most half of pi times as long as its chord: each end can leave the hollow.
         val room = min(wedges.turnLeft, hollow.bounds.size.length * PI)
-        val first = filled(wedges, ENDS.map { room / 2 / ENDS.size }, room / 2)
-        if (first?.standsThroughout(wedges) != false) null else generateSequence(first) { it.further(wedges) }.last().whole
+        val first = filled(ENDS.map { room / 2 / ENDS.size }, room / 2)
+        return if (first?.standsThroughout() != false) null else generateSequence(first) { it.further() }.last().whole
     }
 
-    private fun filled(wedges: OnwardWedges, past: List<Double>, gap: Double): Filled? = wedges.wedge(past.first(), past.last())
+    private fun filled(past: List<Double>, gap: Double): Filled? = wedges.wedge(past.first(), past.last())
         ?.let { ctx.atEdge(Booleans.intersect(hollow, it, ctx.fit).orFail().shells.map { shell -> Body(shell) }) }
         ?.singleOrNull()?.let { Filled(past, gap, it) }
 

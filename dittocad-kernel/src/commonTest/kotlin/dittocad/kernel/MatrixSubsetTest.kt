@@ -37,8 +37,8 @@ class MatrixSubsetTest {
     }
 
     /**
-     * A block's rim blended by half as much again as its uprights' radius: the straight blends mitre past the corners,
-     * and each level under the top is the sharp outline moved in, cut to the rounded column (the sweep's closed form).
+     * A block's rim blended by half as much again as its uprights' radius: the blends keep their size and
+     * the uprights' rounds roll on between them (the sweep's closed form).
      */
     @Test
     fun aBlocksRimBlendedByMoreThanItsUprightsRadiusHoldsItsVolume() {

@@ -13,7 +13,7 @@ import kotlin.math.sqrt
 /**
  * The parabola through [start] and [end] that runs there towards [control]: (1 − t)² start + 2t(1 − t) control + t² end,
  * from t = 0 at [start] to 1 at [end], running on beyond both. It lies in the plane of its three points and joins two
- * straight lines through [control] smoothly, as a set-back corner's edge joins two blends' contact lines on a face.
+ * straight lines through [control] smoothly.
  */
 data class Parabola(val start: Vec3, val control: Vec3, val end: Vec3) : Curve {
     override val period: Double? get() = null
@@ -78,11 +78,19 @@ data class Parabola(val start: Vec3, val control: Vec3, val end: Vec3) : Curve {
             )
 
     /** The parabola bends most at its vertex, where its speed is least. */
-    internal val curvatureBound: Double
-        get() {
-            val least = (leg + bend * (-(leg dot bend) / (bend dot bend))).length
-            return if (bend.length == 0.0) 0.0 else (leg cross bend).length / (least * least * least)
-        }
+    internal val curvatureBound: Double get() = curvatureOver(Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY)
+
+    /** The most it bends over the parameters from [from] to [to]: where its speed is least, nearest its vertex. */
+    internal fun curvatureOver(from: Double, to: Double): Double {
+        if (bend.length == 0.0) return 0.0
+        val slowest = (-(leg dot bend) / (bend dot bend)).coerceIn(minOf(from, to), maxOf(from, to))
+        val least = derivative(slowest).length
+        return (leg cross bend).length / (least * least * least)
+    }
+
+    /** The most it bends where it lies within [within] of [p], along each axis; not at all where it passes by. */
+    internal fun curvatureNear(p: Vec3, within: Double): Double =
+        spanWithin(Aabb(p, p), within)?.let { (from, to) -> curvatureOver(from, to) } ?: 0.0
 
     private companion object {
         const val DEGENERATE = 1e-24

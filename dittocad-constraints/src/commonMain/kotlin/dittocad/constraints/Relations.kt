@@ -7,7 +7,6 @@ import dittocad.kernel.geometry.OffsetSurface
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Ruled
-import dittocad.kernel.geometry.SetbackPatch
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Transform
@@ -43,7 +42,7 @@ sealed interface Reference {
     companion object {
         /**
          * The reference a selected face offers: a planar face its plane, a cylindrical face its axis, a spherical face its
-         * centre; a pipe, swept round a curved path, a chamfer on a curved edge and a set-back corner offer none.
+         * centre; a pipe, swept round a curved path, and a chamfer on a curved edge offer none.
          */
         fun of(part: PartId, face: Face): Reference? = when (val surface = face.surface) {
             is Plane -> PlaneFace(part, surface.frame.origin, face.normalAt(face.edges.first().midpoint))
@@ -51,7 +50,7 @@ sealed interface Reference {
             is Sphere -> Point(part, surface.frame.origin)
             is Torus -> Axis(part, surface.frame.origin, surface.frame.z)
             is Cone -> Axis(part, surface.frame.origin, surface.frame.z)
-            is Pipe, is Ruled, is SetbackPatch, is BSplineSurface, is OffsetSurface -> null
+            is Pipe, is Ruled, is BSplineSurface, is OffsetSurface -> null
         }
     }
 }

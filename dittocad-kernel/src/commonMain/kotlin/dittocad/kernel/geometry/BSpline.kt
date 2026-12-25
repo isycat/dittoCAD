@@ -1437,6 +1437,37 @@ class BSplineCurve(val degree: Int, givenKnots: List<Double>, givenPoints: List<
         return found
     }
 
+    /**
+     * The places strictly between [from] and [to] that split the curve into stretches each crossing a plane, of
+     * [normal] and signed distance [offset], at most once: the ends of the pieces the plane may cross, and where the
+     * curve turns along [normal] within them. A piece lies within the hull of its control points, so one whose control
+     * points all keep to one side of the plane has no point on it, and one whose control points go one way along
+     * [normal] turns nowhere: neither is evaluated.
+     */
+    internal fun stopsAcross(normal: Vec3, offset: (Vec3) -> Double, from: Double, to: Double): List<Double> {
+        val offsets = DoubleArray(points.size) { offset(points[it]) }
+        val samples = basis.samples
+        val rises = Rises(samples, OfNumber { t -> derivative(t) dot normal })
+        val found = ArrayList<Double>()
+        basis.pieces.forEachIndexed { piece, last ->
+            if (!reachesAcross(offsets, last - degree, last)) return@forEachIndexed
+            val (first, next) = basis.endsOf(piece)
+            found += samples[first]
+            if (trend(offsets, last - degree, last).isNaN()) {
+                SplineWork.piecesSearched++
+                rises.turnsWithin(first, next, samples[first], found)
+            }
+            found += samples[next]
+        }
+        return found.filter { it > from && it < to }.distinct().sorted()
+    }
+
+    /** Whether the [offsets] from [first] up to [last] do not all keep clear of zero on one side of it. */
+    private fun reachesAcross(offsets: DoubleArray, first: Int, last: Int): Boolean {
+        val clear = Tolerance.DEFAULT.linear
+        return (first..last).any { offsets[it] <= clear } && (first..last).any { offsets[it] >= -clear }
+    }
+
     /** The rise along an axis at each of [samples], worked once each when first asked, NaN until then. */
     private class Rises(private val samples: List<Double>, private val rise: OfNumber) {
         private val known = DoubleArray(samples.size) { Double.NaN }
@@ -4111,4 +4142,10 @@ private fun borderGradient(surface: BSplineSurface, p: Vec3, uv: Vec2): Vec3 {
     val inAcross = (e * b - f * a) / (e * g - f * f)
     val turned = -(inAlong * (normal dot bend) + inAcross * (normal dot mixed))
     return normal + along * (turned / (e - (offset dot bend)))
+}
+
+/** How much work is done on spline curves, counted and never timed. */
+internal object SplineWork {
+    /** How many pieces were searched for where they turn along a plane's normal ([BSplineCurve.stopsAcross]). */
+    var piecesSearched: Long = 0L
 }

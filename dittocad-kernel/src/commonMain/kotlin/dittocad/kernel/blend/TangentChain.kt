@@ -56,7 +56,7 @@ private fun Body.endsInNotch(edge: Edge, end: Vertex): Boolean {
 }
 
 /** Whether the solid turns outwards over [edge], at its middle; null where its two faces run on into each other there. */
-private fun Body.turnsOut(edge: Edge): Boolean? {
+internal fun Body.turnsOut(edge: Edge): Boolean? {
     val (one, other) = facesOn(edge).takeIf { it.size == 2 } ?: return null
     val at = edge.midpoint
     val use = one.loops.flatMap(Loop::coedges).first { it.edge === edge }

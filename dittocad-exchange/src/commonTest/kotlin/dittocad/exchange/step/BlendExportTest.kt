@@ -9,7 +9,6 @@ import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Ruled
-import dittocad.kernel.geometry.SetbackPatch
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
@@ -99,15 +98,6 @@ class BlendExportTest {
     fun aChamferRoundAnEllipseIsWrittenAsABSplineOnItsRuledSurface() {
         val chamfered = slanted().let { Blends.chamfer(it, rim(it), 1.0, "c") }.orThrow()
         assertWrittenOnTheirSurfaces(chamfered, chamfered.faces.count { it.surface is Ruled })
-    }
-
-    @Test
-    fun aSetBackCornerIsWrittenAsABSplineOverItsThreeSidedPatch() {
-        val body = Solids.box(Vec3(40.0, 30.0, 20.0), "box", Frame.WORLD).orThrow()
-        val edge = { a: String, b: String -> Blends.edgesBetween(body, FaceName(a), FaceName(b)) }
-        val three = edge("box.top", "box.side0") + edge("box.top", "box.side1") + edge("box.side0", "box.side1")
-        val blended = Blends.filletVarying(body, three, 2.0, 4.0, "f").orThrow()
-        assertWrittenOnTheirSurfaces(blended, blended.faces.count { it.surface is SetbackPatch })
     }
 
     /**

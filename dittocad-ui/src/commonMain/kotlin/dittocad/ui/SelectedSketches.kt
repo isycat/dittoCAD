@@ -41,11 +41,15 @@ fun selectedSketches(session: Session): List<FeatureId> {
         .map { part.features[it].id }
 }
 
+/** The sketches drawn on the model: the [selectedSketches], and the one pointed at in the list under a held press. */
+internal fun sketchesDrawn(session: Session): List<FeatureId> =
+    (selectedSketches(session) + listOfNotNull(session.view.through?.sketch)).distinct()
+
 /** A sketch curve drawn on the model: the points it runs through in the model's space, and whether it is a construction curve. */
 class DrawnCurve(val points: List<Vec3>, val construction: Boolean)
 
-/** The curves of the [selectedSketches], each lifted onto its sketch's plane. */
-fun selectedSketchCurves(session: Session): List<DrawnCurve> = selectedSketches(session).flatMap { feature ->
+/** The curves of the [sketchesDrawn], each lifted onto its sketch's plane. */
+fun selectedSketchCurves(session: Session): List<DrawnCurve> = sketchesDrawn(session).flatMap { feature ->
     val sketch = sketchOf(session, feature) ?: return@flatMap emptyList()
     val solved = session.evaluation.sketches[feature] ?: return@flatMap emptyList()
     sketch.curves.map { curve -> DrawnCurve(curvePoints(curve, solved).map { lifted(solved.frame, it) }, curve.construction) }
@@ -54,8 +58,8 @@ fun selectedSketchCurves(session: Session): List<DrawnCurve> = selectedSketches(
 /** A profile of a selected sketch: the region it is, and the loops round it, outside and holes, in the model's space. */
 class DrawnProfile(val region: Input.Region, val loops: List<List<Vec3>>)
 
-/** The profiles of the [selectedSketches], each the loops round it lifted onto its sketch's plane (report 494). */
-fun selectedSketchProfiles(session: Session): List<DrawnProfile> = selectedSketches(session).flatMap { feature ->
+/** The profiles of the [sketchesDrawn], each the loops round it lifted onto its sketch's plane (report 494). */
+fun selectedSketchProfiles(session: Session): List<DrawnProfile> = sketchesDrawn(session).flatMap { feature ->
     val solved = session.evaluation.sketches[feature] ?: return@flatMap emptyList()
     regionsOf(solved).map { region ->
         val loops = (listOf(region.profile.outer) + region.profile.holes).map { loop -> loopPoints(loop).map { lifted(solved.frame, it) } }
@@ -67,18 +71,16 @@ fun selectedSketchProfiles(session: Session): List<DrawnProfile> = selectedSketc
 fun onScreen(curve: DrawnCurve, camera: Camera, width: Int, height: Int): List<Offset> =
     curve.points.mapNotNull { point -> camera.project(point, width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) } }
 
-/** The [selectedSketches] drawn over the model on their planes, in the picked colour: seen while selected, gone after. */
+/** The [sketchesDrawn] drawn over the model on their planes, in the picked colour: seen while selected, gone after. */
 @Composable
 fun SelectedSketchesOverlay(session: Session, camera: () -> Camera, width: Int, height: Int) {
     val curves = selectedSketchCurves(session)
-    val points = selectedSketches(session).flatMap { sketch ->
+    val points = sketchesDrawn(session).flatMap { sketch ->
         session.evaluation.sketches[sketch]?.geometry?.points?.keys.orEmpty().map { SketchPointAt(sketch, it) }
     }
     if (curves.isEmpty() && points.isEmpty()) return
     val profiles = selectedSketchProfiles(session)
-    val picked = (session.view.selection as? Selection.Regions)?.let { regions ->
-        regions.regions.map { Input.Region(regions.sketch, it) }
-    }.orEmpty()
+    val picked = regionsPicked(session.view.selection)
     val hovered = session.view.regionHovered
     val pointHovered = session.view.sketchPointHovered
     val pointsPicked = session.view.selection.rows.filterIsInstance<Selection.SketchedPoints>()

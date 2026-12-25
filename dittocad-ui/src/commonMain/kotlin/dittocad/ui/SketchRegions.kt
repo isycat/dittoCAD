@@ -19,6 +19,21 @@ fun regionAt(solved: SolvedSketch, at: Vec2): String? = regionsOf(solved).firstO
     inside(loopPoints(region.profile.outer), at) && region.profile.holes.none { inside(loopPoints(it), at) }
 }?.name
 
+/** The name of the region of [solved] that [at] lies in, else of the one whose outline runs nearest it; null where it has none. */
+fun regionNearest(solved: SolvedSketch, at: Vec2): String? = regionAt(solved, at) ?: regionsOf(solved).minByOrNull { region ->
+    (listOf(region.profile.outer) + region.profile.holes).map(::loopPoints).minOf { loop ->
+        loop.indices.minOf { distanceTo(loop[it], loop[(it + 1) % loop.size], at) }
+    }
+}?.name
+
+/** How far [at] is from the straight line from [a] to [b]. */
+private fun distanceTo(a: Vec2, b: Vec2, at: Vec2): Double {
+    val along = b - a
+    val square = along dot along
+    val share = if (square == 0.0) 0.0 else (((at - a) dot along) / square).coerceIn(0.0, 1.0)
+    return at.distanceTo(a + along * share)
+}
+
 /** A loop as the points it runs through, its arcs and circles in short steps, to fill and to test against. */
 fun loopPoints(loop: ProfileLoop): List<Vec2> = when (loop) {
     is ProfileLoop.Round -> (0 until STEPS).map { loop.centre + Vec2(cos(2 * PI * it / STEPS), sin(2 * PI * it / STEPS)) * loop.radius }

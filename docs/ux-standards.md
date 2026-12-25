@@ -783,8 +783,11 @@ Already built, each held by its test:
   would: a corner round dragged above a fillet of a loop adds its edge to the loop (report 642, ChainReorderTest,
   BlendChainPickTest);
 - the right button's menu is the item's under the pointer, and on empty space the view's: ContextMenuTest;
-- a long press on the model opens the hold menu of everything pickable under the pointer, nearest first:
-  WindowContentTest (report 286);
+- a long press on the model opens the hold menu of everything pickable under the pointer, nearest first: vertices and
+  edges, construction geometry, faces, then the sketches there and their regions (WindowContentTest, report 286). With a
+  tool open it lists what that tool takes and nothing else: a sketch being placed, the planes through the origin, the
+  construction planes and the flat faces; a tool that takes profiles, each sketch's region, then the flat faces. A list
+  that asks which to take waits for the choice: letting go of the press picks nothing (ProfilePickingTest);
 - construction geometry is clicked where it is seen, a point before an edge or a vertex it lies on; one hidden behind
   the model is drawn faint (a ring alone), is not clicked, the face in front is, and is listed by the hold menu:
   ConstructionPickingTest (owner, 2026-11-16);
@@ -821,6 +824,8 @@ Already built, each held by its test:
   links: UnlinkChoiceTest (owner, 2026-11-16). Ungroup is Ctrl+Shift+G, as Ctrl+G groups (owner, 2026-11-20): GroupCommandsTest. A pattern's copies are its
   links: Unlink on a copy's volume makes it a feature of its own at once, standing where it stood, and on the pattern
   lists its copies: CopyUnlinkTest.
+- A sketch has an eye as a volume has. On, it is drawn whenever a tool takes profiles (below); off, it is not drawn,
+  picked or listed under a held press then. An element's eye hides and shows the sketches in it with the rest.
 - A row of the elements panel shows an eye only where it holds something of its own to hide; a hold between faces
   leads to the faces it holds, and an edit of faces another feature made leads to the volumes it edits (report 473):
   RowEndsTest. The inspector's rows step evenly, a row of choices as tall as a row with a field (report 472):
@@ -1373,12 +1378,22 @@ and Sweep, each made of every profile in one step to undo. The tool asks for wha
 with them is the axis they revolve about and edges picked the path they sweep along; with none, each revolves about its
 own axis, and a sweep waits for the path clicked next, which every profile then takes. Held by ProfilesTogetherTest.
 
+**A tool that takes profiles shows them all.** While Extrude, Cut, Revolve, Sweep or Loft waits for a profile, and while
+a loft is edited, every sketch whose eye is on is drawn over the model, whatever covers it, whichever element it is in
+and whatever uses it already. A click inside a region picks that region alone, the one in front where several lie one
+behind another, and another click takes it out; the one under the pointer is lit first. A flat face covers only the
+sketch it was itself made from, so a volume's own face can still be clicked; any other sketch is picked through it, and
+the face behind is in the list a held press opens. A click on a sketch's outline picks the sketch whole, for Loft the
+region there. Held by ProfilePickingTest.
+
 **A loft runs through the profiles picked together.** Two or more sketches, regions and flat faces, with no edge beside
 them, offer Loft, which makes one volume through them all; two faces that share an edge do not, as nothing runs between
 them. Parallel profiles are run through by where they lie, however they were picked; others in the order picked. It opens
 as a tool: every sketch's regions are drawn over the model, and a click on one, or on a flat face, adds it or takes it
-out, another region of a sketch it has taking that one's place. Its inspector lists its profiles in order, each put
-earlier or later or taken out. Held by LoftToolTest.
+out. Each region is a profile of its own, two of one sketch too, with a profile in another plane between them; two next
+to each other in one plane are refused, as nothing runs between them. A sketch picked whole that has several regions is
+narrowed to the one clicked. On the model each profile is numbered in that order, at the top of its outline. Its
+inspector lists its profiles in order, each put earlier or later or taken out. Held by LoftToolTest.
 
 **A selected sketch's points are picked as vertices are** (CON-03). While a sketch is selected and not open, its points
 are drawn as small dots over the model; a click within a vertex's reach of one picks that point in place of the region
@@ -1462,7 +1477,7 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | volume and construction line | Delete, Suppress, Frame selection, Lock, Edit, Combine, Hide, Isolated view, Pattern |
 | 2 volumes | Delete, Suppress, Frame selection, Lock, Edit, Combine, Ungroup, Hide, Isolated view, Cut, Move, Rotate |
 | flat face and straight edge | Edit, Frame selection, Hide, Isolated view, Fillet, Chamfer, Rotate face, Point at centroid, Point where line meets plane, Extrude, Revolve, Sweep |
-| sketch | Delete, Suppress, Frame selection, Lock, Edit, Combine, Extrude, Cut, Revolve, Sweep |
+| sketch | Delete, Suppress, Frame selection, Lock, Edit, Combine, Hide, Isolated view, Extrude, Cut, Revolve, Sweep |
 | element | Delete, Frame selection, Edit, Combine, Ungroup, Lock, Hide, Isolated view, Move, Rotate, Shell, Cut, Set origin, Pattern, Mirror |
 | fillet across elements | Delete, Suppress, Frame selection, Lock, Edit, Combine, Hide, Isolated view, Shell, Cut, Pattern, Mirror, Move, Rotate |
 | part | Frame selection, Lock, Hide, Isolated view, Move, Rotate, Cut |

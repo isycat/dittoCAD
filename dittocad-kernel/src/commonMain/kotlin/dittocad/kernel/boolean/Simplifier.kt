@@ -14,6 +14,7 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.joinedEnds
 import dittocad.kernel.geometry.runsOn
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.topology.Body
@@ -45,6 +46,8 @@ import kotlin.math.abs
  *
  * Faces lie on one surface where their edges measure so. [bySurface], those whose surface is the very same do too,
  * run on past its borders or not, however loosely a file drew their edges on it: for a face carried on along a wall, given that wall's surface.
+ * [runningOn] joins two B-splines too, one running on smoothly from where the other ends, as a file draws a border it
+ * parted at a seam between two halves.
  */
 internal class Simplifier(
     private val tolerance: Tolerance,
@@ -52,6 +55,7 @@ internal class Simplifier(
     private val untouched: Set<Face> = emptySet(),
     private val across: (Face, Face) -> Boolean = { _, _ -> true },
     private val bySurface: Boolean = false,
+    private val runningOn: Boolean = false,
 ) {
     fun run(faces: List<Face>): List<Face> = joinEdges(mergeFaces(faces))
 
@@ -287,6 +291,7 @@ internal class Simplifier(
     private fun joinable(edges: Set<Edge>, uses: Map<Edge, List<Pair<Face, Coedge>>>, vertex: Vertex): Boolean {
         if (edges.size != 2) return false
         val (a, b) = edges.toList()
+        if (runsOn(a, b) != null && uses.getValue(a).map { it.first }.toSet() == uses.getValue(b).map { it.first }.toSet()) return true
         if (endsAt(a.curve, vertex)) return false
         val faces = uses.getValue(a).map { it.first }.toSet()
         return !a.isClosed &&
@@ -375,6 +380,7 @@ internal class Simplifier(
         val end = second.endVertex
         val curve = first.edge.curve
         if (curve is Line) return joinedLine(start, end)
+        runsOn(first.edge, second.edge)?.let { return it }
         // Where the two meet and where [first] starts are on its own edge.
         val a = if (first.forward) first.edge.start else first.edge.end
         val m = if (first.forward) first.edge.end else first.edge.start
@@ -389,6 +395,26 @@ internal class Simplifier(
         }
         val (fromVertex, toVertex) = if (first.forward) start to (if (closed) start else end) else (if (closed) start else end) to start
         return if (span > 0.0) Edge(curve, from, from + span, fromVertex, toVertex) else null
+    }
+
+    /** One edge along [a] and [b], B-splines one of which runs on smoothly from where the other ends; null where they don't, or none are asked. */
+    private fun runsOn(a: Edge, b: Edge): Edge? {
+        val (before, after) = if (a.endVertex === b.startVertex) a to b else b to a
+        val (one, other) = wholeSpline(before) to wholeSpline(after)
+        if (!runningOn || one == null || other == null) return null
+        val meet = before.endVertex === after.startVertex && before.startVertex !== after.endVertex
+        if (!meet || !goesOn(one, other)) return null
+        return joinedEnds(one, other, null)?.let { Edge(it, it.from, it.to, before.startVertex, after.endVertex) }
+    }
+
+    /** The B-spline [edge] runs along from end to end; null where it runs along none, or a part of one. */
+    private fun wholeSpline(edge: Edge): BSplineCurve? =
+        (edge.curve as? BSplineCurve)?.takeIf { !edge.isClosed && edge.start == it.from && edge.end == it.to }
+
+    /** Whether [next] sets out the way [curve] ends. */
+    private fun goesOn(curve: BSplineCurve, next: BSplineCurve): Boolean {
+        val (out, on) = curve.derivative(curve.to).normalized() to next.derivative(next.from).normalized()
+        return out dot on > 0.0 && (out cross on).length <= tolerance.angular
     }
 
     private fun joinedLine(start: Vertex, end: Vertex): Edge? {
@@ -449,7 +475,7 @@ fun Body.withSeamsMerged(tolerance: Tolerance): Body {
 internal fun Body.withHalvesJoined(touched: Collection<Face>, tolerance: Tolerance): Body {
     val walls = touched.map { it.surface }.filter { it is Cylinder || it is Cone || it is Sphere || it is Torus }.ifEmpty { return this }
     val whole = { face: Face -> walls.any { oneSurface(it, face.surface) } }
-    val simplifier = Simplifier(tolerance, across = { a, b -> whole(a) && whole(b) }, bySurface = true)
+    val simplifier = Simplifier(tolerance, across = { a, b -> whole(a) && whole(b) }, bySurface = true, runningOn = true)
     val merged = simplifier.mergeFaces(faces).takeIf { it.size < faces.size } ?: return this
     val corners = merged.filter(whole).flatMap(Face::edges).flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) }
     return Body(simplifier.joinEdgesFrom(merged, corners))

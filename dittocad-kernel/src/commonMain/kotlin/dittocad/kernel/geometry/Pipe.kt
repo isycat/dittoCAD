@@ -964,6 +964,7 @@ internal fun Curve.curvatureOver(from: Double, to: Double): Double = when (this)
     is IntersectionCurve -> trace.curvatureOver(from, to)
     is TouchingBranch -> curvatureOver(from, to)
     is EasedSpine -> curvatureOver(from, to)
+    is Parabola -> curvatureOver(from, to)
     is BSplineCurve -> curvatureOver(from, to)
     is ContactCurve -> if (from == to) {
         0.0
@@ -977,10 +978,11 @@ internal fun Curve.curvatureOver(from: Double, to: Double): Double = when (this)
 
 /**
  * A bound on the curve's curvature where it passes within [within] of [p]: a traced curve's is that of its pieces
- * there, any other's its bound everywhere. A fillet round a traced edge that bends more sharply than the fillet's
- * radius somewhere along it bends without bound only there.
+ * there, a parabola's its sharpest there, any other's its bound everywhere. A fillet round a traced edge or a parabola
+ * that bends more sharply than the fillet's radius somewhere along it bends without bound only there.
  */
 internal fun Curve.curvatureNear(p: Vec3, within: Double): Double {
+    if (this is Parabola) return curvatureNear(p, within)
     if (this !is IntersectionCurve) return curvatureBound()
     val piece = trace.curvatureNear(p, within)
     val torus = first as? Torus ?: second as? Torus

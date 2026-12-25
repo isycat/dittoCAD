@@ -17,18 +17,20 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * A hexagon's rim filleted by half again its uprights' radius of 2.4, eased down to it at each corner. A point's place on
+ * The arcs of a hexagon's rim over its uprights of 2.4 filleted alone by 1.2, running out along the rim either side. A point's place on
  * one of the eased canals was the least of the balls' power along the spine, found by golden sections alone, to the
  * square root of the precision it is told to: a ten-millionth off. A ray's crossing of the canal was then dropped as
- * lying off the surface, a point under the corner's ball read as outside the body, and the hollow of its shell came
- * out inside out.
+ * lying off the surface, a point under the corner read as outside the body.
  */
 class EasedCanalPlaceTest {
     private val rimmed = Solids.extrude(Profile.polygon(MatrixSweep.SHAPES.getValue("hexagon")), Frame.WORLD, 20.0, "p").orThrow()
         .let { prism ->
             val uprights = prism.edges.filter { it.curve is Line && it.startVertex.position.z != it.endVertex.position.z }
             Blends.fillet(prism, uprights, 2.4, "u").orThrow()
-        }.let { column -> Blends.fillet(column, column.faceNamed(FaceName("p.top"))!!.edges, 3.6, "r").orThrow() }
+        }.let { column ->
+            val arcs = column.faceNamed(FaceName("p.top"))!!.edges.filter { it.curve !is Line }
+            Blends.fillet(column, arcs, 1.2, "r").orThrow()
+        }
 
     @Test
     fun aPointOnAnEasedCanalIsPlacedOnIt() {
@@ -44,7 +46,7 @@ class EasedCanalPlaceTest {
     }
 
     @Test
-    fun aPointUnderACornersBallIsInsideTheBody() {
+    fun aPointUnderACornerIsInsideTheBody() {
         // On the upright's axis, a wall's thickness under the top, where the shell's hollow has a corner.
         val under = Vec3(8.6143593539449, -14.92050807568877, 18.56)
         assertEquals(Containment.INSIDE, rimmed.locate(under, Tolerance.DEFAULT))

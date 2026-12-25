@@ -18,20 +18,33 @@ import dittocad.kernel.topology.withLoops
 /**
  * The fillets of [edges] of this body cut away or filled in between the faces their balls touch ([CarriedCut]), the one to
  * take first; none where they cannot be cut so, with [trimmed] unless the part's own walls end them. Where such a fillet
- * meets a face at a slight angle, one whose balls roll onto the next face beside an end ([rolledOffAtEnds]) comes before it
- * if, with the ends of their cutters taken off ([MadeUpEnds]), it has fewer such angles and none of its cutter still standing
- * where the first has none.
+ * meets a face at a slight angle, one whose balls roll onto the next face beside an end ([rolledOffAtEnds]), or past it
+ * ([rolledOverPastEnds]), comes before it if, with the ends of their cutters taken off ([MadeUpEnds]), it is the smoother one
+ * ([smootherThan]).
  */
 internal fun Body.carriedCuts(edges: List<Edge>, radius: Double, name: String, tolerance: Tolerance, trimmed: Boolean): List<Body> {
     val plain = outcomeOf { CarriedCut.of(this, edges, Section.Round(radius), name, tolerance, trimmed = trimmed) }.orNull()
         ?: return emptyList()
     if (plain.creasesSince(this).isEmpty()) return listOf(plain)
-    val rolledOff = rolledOffAtEnds(edges, radius, name, tolerance) ?: return listOf(plain)
+    val rolledOff = rolledOffAtEnds(edges, radius, name, tolerance) ?: rolledOverPastEnds(edges, radius, name, tolerance)
+        ?: return listOf(plain)
     val ends = MadeUpEnds(this, edges, radius, name, tolerance)
-    val (first, second) = ends.off(plain) to ends.off(rolledOff)
-    val better = second.creasesSince(this).size < first.creasesSince(this).size &&
-        (first.showsCutter(this, name) || !second.showsCutter(this, name))
+    val better = ends.off(rolledOff).smootherThan(ends.off(plain), this, name)
     return if (better) listOf(rolledOff, plain) else listOf(plain, rolledOff)
+}
+
+/** Whether this fillet of [body] meets its faces at fewer slight angles than [other], with none of its cutter standing where that has none. */
+private fun Body.smootherThan(other: Body, body: Body, name: String): Boolean =
+    creasesSince(body).size < other.creasesSince(body).size && (other.showsCutter(body, name) || !showsCutter(body, name))
+
+/**
+ * [made], a fillet of [edges] of this body, or where it meets a face at a slight angle the one whose balls roll on over the next
+ * face past an end ([rolledOverPastEnds]), if that is the smoother one ([smootherThan]).
+ */
+internal fun Body.rolledOver(made: Body, edges: List<Edge>, radius: Double, name: String, tolerance: Tolerance): Body {
+    if (made.creasesSince(this).isEmpty()) return made
+    val over = rolledOverPastEnds(edges, radius, name, tolerance) ?: return made
+    return MadeUpEnds(this, edges, radius, name, tolerance).off(over).takeIf { it.smootherThan(made, this, name) } ?: made
 }
 
 /**
@@ -47,6 +60,18 @@ private fun Body.rolledOffAtEnds(edges: List<Edge>, radius: Double, name: String
     return outcomeOf {
         val stepped = hops.fold(Stepped(this, edges, emptySet())) { on, hop -> SteppedAtEnd(on, hop, tolerance).made }
         CarriedCut.of(stepped.body, stepped.edges, Section.Round(radius), name, tolerance, steps = stepped.steps)
+    }.orNull()
+}
+
+/**
+ * The fillet of [edges] of this body, a run, where past an end of it a ball comes to the border of a face it rolls on and that one
+ * bends away smoothly into the next: ended flat there, and carried on over the next face ([RunEnds]). Null where no ball does.
+ */
+private fun Body.rolledOverPastEnds(edges: List<Edge>, radius: Double, name: String, tolerance: Tolerance): Body? {
+    val runEnds = edges.runEnds()
+    val past = RunEnds(this, runEnds, radius, name, tolerance).takeIf { it.rollsOver } ?: return null
+    return outcomeOf {
+        CarriedCut.of(this, edges, Section.Round(radius), name, tolerance, steps = runEnds.keys)?.let(past::goneOn)
     }.orNull()
 }
 

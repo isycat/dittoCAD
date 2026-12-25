@@ -21,7 +21,6 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Recent
 import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.Run
-import dittocad.kernel.geometry.SetbackPatch
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.TWO_PI
@@ -1308,7 +1307,7 @@ private fun passing(curve: Curve, at: (Passing) -> Integrals): Integrand =
 private fun Face.inRuns(curve: Curve): Boolean = curve is IntersectionCurve &&
     when (surface) {
         is Plane, is Cylinder, is Cone, is Sphere, is Torus, is BSplineSurface, is OffsetSurface -> true
-        is Pipe, is Ruled, is SetbackPatch -> false
+        is Pipe, is Ruled -> false
     }
 
 /**

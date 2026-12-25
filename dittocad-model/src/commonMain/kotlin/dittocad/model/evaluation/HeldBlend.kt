@@ -17,6 +17,7 @@ import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
@@ -106,6 +107,7 @@ private fun Surface.isRolledAt(size: Double, tolerance: Tolerance): Boolean = wh
     is Cylinder -> abs(radius - size) <= tolerance.linear
     is Torus -> abs(minor - size) <= tolerance.linear
     is Sphere -> abs(radius - size) <= tolerance.linear
+    is Pipe -> !varies && abs(radius - size) <= tolerance.linear
     else -> false
 }
 

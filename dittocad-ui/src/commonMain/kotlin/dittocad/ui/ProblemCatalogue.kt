@@ -261,8 +261,8 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemAFilletWhoseBallRolls3() },
     "a fillet whose ball rolls over part of a rim that other stretches split is not built yet" to
         { s, a -> s.problemAFilletWhoseBallRolls4() },
-    "a fillet's contacts do not end on one circle of its surface" to
-        { s, a -> s.problemAFilletSContactsDo() },
+    "a fillet's end cannot be cut square to its edge" to
+        { s, a -> s.problemAFilletSEndCannot() },
     "a fillet's radius changes faster along its edge than its balls can follow" to
         { s, a -> s.problemAFilletSRadiusChanges() },
     "a flat face of it meets no other face across its section" to
@@ -298,8 +298,6 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemAPatchSNetCannot() },
     "a path across a B-spline surface is not built yet; it is located by its parameters" to
         { s, a -> s.problemAPathAcrossAB() },
-    "a path across a set-back corner is not built yet; it is located by its parameters" to
-        { s, a -> s.problemAPathAcrossASet() },
     "a path across an offset surface is not built yet; it is located by its parameters" to
         { s, a -> s.problemAPathAcrossAnOffset() },
     "a piece of a sweep's path has no length" to
@@ -365,8 +363,6 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemAScaleOfTurnsThe(a[0]) },
     "a seam of blends whose balls run along a {} is not built yet" to
         { s, a -> s.problemASeamOfBlendsWhose(a[0]) },
-    "a set-back corner along a {} is not built yet" to
-        { s, a -> s.problemASetBackCornerAlong(a[0]) },
     "a shell opened through {}, which one face beside it runs smoothly into, cannot yet keep " +
         "its wall " to
         { s, a -> s.problemAShellOpenedThroughWhich(a[0]) },
@@ -678,8 +674,6 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemFilletsAtACornerWhose() },
     "fillets of different radii meeting at a corner are not built yet" to
         { s, a -> s.problemFilletsOfDifferentRadiiMeeting() },
-    "fillets of different radii meeting at this corner reach past the end of an edge" to
-        { s, a -> s.problemFilletsOfDifferentRadiiMeeting2() },
     "fillets of varying radius on curved edges or beside curved faces are not built yet" to
         { s, a -> s.problemFilletsOfVaryingRadiusOn() },
     "fillets of varying radius round this path are not built yet" to
@@ -714,8 +708,6 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemHoldsThingsOnTheSketch(a[0], a[1]) },
     "{} in {} could not be added together: " to
         { s, a -> s.problemInCouldNotBeAdded(a[0], a[1]) },
-    "intersections with and blends across set-back corners are not built yet" to
-        { s, a -> s.problemIntersectionsWithAndBlendsAcross() },
     "{} is also a parameter of the document; this part uses its own value" to
         { s, a -> s.problemIsAlsoAParameterOf(a[0]) },
     "{} is an instance of what holds it, or of itself" to
@@ -906,7 +898,7 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemNotAZipArchiveIts() },
     "not a zstandard frame" to
         { s, a -> s.problemNotAZstandardFrame() },
-    "offsetting a {} face (a chamfer across a curved edge, a set-back corner) is not built yet" to
+    "offsetting a {} face (a chamfer across a curved edge) is not built yet" to
         { s, a -> s.problemOffsettingAFaceAChamfer(a[0]) },
     "offsetting a smooth edge along a {} is not built yet" to
         { s, a -> s.problemOffsettingASmoothEdgeAlong(a[0]) },
@@ -1573,4 +1565,8 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemProfilesOfTheLoftHoles(a[0], a[1], a[2]) },
     "give each profile the same number of holes" to
         { s, a -> s.problemGiveEachProfileSameHoles() },
+    "profiles {} and {} of the loft lie in one plane, and nothing runs between them" to
+        { s, a -> s.problemProfilesOfTheLoftInOnePlane(a[0], a[1]) },
+    "pick a profile in another plane to go between them, or take one out" to
+        { s, a -> s.problemPickOneBetweenInAnotherPlane() },
 )

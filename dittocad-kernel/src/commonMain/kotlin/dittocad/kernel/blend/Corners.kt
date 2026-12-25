@@ -156,7 +156,7 @@ internal class Corners(
         val onward = if (edge != null && section != null) onwardFrom(vertex, turns, edges, edge, section) else null
         val sides = sidesOf(edge)
         return onward?.let { (way, plane) ->
-            val round = EasedStretch.lengthOf(way.edge) * SHARED
+            val round = roundRoom(way.edge, checkNotNull(edge), vertex)
             val ease = Ease(checkNotNull(section).size, 0.0, roomAlong(way.edge, vertex), roundRoom = round)
             val end = FadedEnd(vertex, checkNotNull(edge), ease, plane to sides.single { it !== plane }, way, cornerName(faces))
                 .takeIf { it.fits }
@@ -521,12 +521,12 @@ internal class Corners(
         return Plane(Frame.fromZ(meeting, a.towards(vertex) - b.towards(vertex)))
     }
 
-    /** Three fillets of one radius end on a ball, of different radii on a set-back corner; three chamfers at an apex. */
+    /** Three fillets of one radius end on a ball, of two radii they are made in turn ([UnequalInTurn]); three chamfers end at an apex. */
     private fun corner(vertex: Vertex, blended: List<Sweep>, faces: List<Face>): Joint = when (val section = blended.first().section) {
         is Section.Round -> if (blended.all { it.section == section }) {
             ball(vertex, blended, faces, section.radius)
         } else {
-            SetbackCorner(vertex, blended.map(Sweep::ending), faces, ::cornerName, tolerance).joint()
+            unequal(vertex, faces.map(Face::name))
         }
         is Section.Flat -> apex(vertex, blended, faces)
     }
@@ -648,14 +648,15 @@ internal class Corners(
                 arcs[it]?.swallows == true
         }
         val room = EasedStretch.lengthOf(partner) * if (easesThere) SHARED else 1.0
-        val corner = (rim ?: sweep)?.let { EasedCorner(vertex, arc, Onward(partner, side, g, sweep, rim), room, cornerName(faces)) }
+        val round = roundRoom(partner, arc.edge, vertex)
+        val corner = (rim ?: sweep)?.let { EasedCorner(vertex, arc, Onward(partner, side, g, sweep, rim), room, round, cornerName(faces)) }
         return corner?.takeIf { it.fits }?.joint() ?: notBuilt(APEX_MEETING, vertex, faces.map(Face::name))
     }
 
     /**
      * A rolling ball's, a varying fillet's or a curved chamfer's blend ends at a corner it reaches alone, cut there by the
-     * third face; two varying fillets sharing a face at a corner of three meet in a seam, three in a set-back corner, and
-     * three fillets of one radius in the ball touching all three faces.
+     * third face; two varying fillets sharing a face at a corner of three meet in a seam, and three
+     * fillets of one radius in the ball touching all three faces.
      */
     private fun aloneEnd(vertex: Vertex, turns: List<Turn>, edges: List<Edge>, faces: List<Face>): Joint {
         val blended = edges.filter { it in alone || it in arcs || it in sweeps }
@@ -690,13 +691,7 @@ internal class Corners(
             }
             blended.size == CORNER_FACES && blended.map(::endingOf).all(Ending::flat) ->
                 ChamferApex(vertex, blended.map(::endingOf), faces, tolerance).joint()
-            blended.size == CORNER_FACES && cones.size == CORNER_FACES -> SetbackCorner(
-                vertex,
-                cones,
-                faces,
-                ::cornerName,
-                tolerance,
-            ).joint()
+            blended.size == CORNER_FACES && cones.size == CORNER_FACES -> unequal(vertex, faces.map(Face::name))
             blended.size == CORNER_FACES -> rolled(blended)?.let { BallCorner(vertex, it, faces, name, tolerance).joint() }
             else -> null
         }

@@ -89,7 +89,7 @@ internal object CurvedOffsetSlab {
         }
         if (hasSmoothSplineSeam(body, pieces, fit)) return null
         return tryAnalyticMove(body, seed, pieces, distance, fit)
-            ?: seed.takeIf { it.loops.isNotEmpty() }?.let { moveDirectly(body, it, pieces, distance, fit) }
+            ?: seed.takeIf { it.loops.isNotEmpty() }?.let { tryDirectMove(body, pieces, distance, fit) }
     }
 
     private fun validSeed(body: Body, name: FaceName, distance: Double, fit: Tolerance): Face? {
@@ -99,11 +99,6 @@ internal object CurvedOffsetSlab {
             (seed.surface is Plane && clearsParallelCylinder(body, seed, distance, fit))
         return seed.takeIf { !blocked }
     }
-
-    private fun moveDirectly(body: Body, seed: Face, pieces: List<Face>, distance: Double, fit: Tolerance): Body? =
-        tryDirectMove(body, pieces, distance, fit)
-            ?: seed.takeIf { pieces.size == 1 && it.surface is BSplineSurface }
-                ?.let { safe { BSplineExtrudedSlab(body, fit).movedExtrudedBSpline(it, distance) } }
 
     internal fun slabOf(body: Body, face: Face, distance: Double, fit: Tolerance): Body? =
         safe { SurfaceSlabBuilder(body, fit).buildSlab(face, distance)?.first }
@@ -3552,19 +3547,6 @@ private class BSplineSlabBuilder(private val body: Body, private val fit: Tolera
 private class BSplineExtrudedSlab(private val body: Body, private val fit: Tolerance) {
     private data class RevolvedStep(val baseOffset: Double, val fromStep: Double, val toStep: Double, val out: Boolean)
 
-    private data class ExtrudedStrip(
-        val frame: Frame,
-        val height: Double,
-        val linearV: Boolean,
-        val e0: Double,
-        val fC0: Double,
-        val fC1: Double,
-    ) {
-        fun uvOf(c: Double, e: Double = e0): Vec2 = if (linearV) Vec2(c, e) else Vec2(e, c)
-    }
-
-    private data class ExtrudedChord(val strip: ExtrudedStrip, val pA: Vec2, val pB: Vec2, val cNorm: Vec2)
-
     fun bsplineRevolvedSlab(
         face: Face,
         surf: BSplineSurface,
@@ -3644,120 +3626,5 @@ private class BSplineExtrudedSlab(private val body: Body, private val fit: Toler
         }
         val (nAxis, nRad) = samples.first()
         return (nAxis to nRad).takeIf { samples.none { abs(it.first - nAxis) > symTol || abs(it.second - nRad) > symTol } }
-    }
-
-    private fun extrudedStripOf(face: Face, surf: BSplineSurface): ExtrudedStrip? {
-        val linearV = surf.degreeV == 1
-        if (linearV == (surf.degreeU == 1)) return null
-        val cSpan = if (linearV) surf.spanU else surf.spanV
-        val eSpan = if (linearV) surf.spanV else surf.spanU
-        fun uv(c: Double, e: Double) = if (linearV) Vec2(c, e) else Vec2(e, c)
-        val half = 0.5
-        val d0 = surf.point(uv(cSpan.start, eSpan.endInclusive)) - surf.point(uv(cSpan.start, eSpan.start))
-        val dMid = surf.point(uv((cSpan.start + cSpan.endInclusive) * half, eSpan.endInclusive)) -
-            surf.point(uv((cSpan.start + cSpan.endInclusive) * half, eSpan.start))
-        val d1 = surf.point(uv(cSpan.endInclusive, eSpan.endInclusive)) - surf.point(uv(cSpan.endInclusive, eSpan.start))
-        val linTol = fit.linear * 10.0
-        val edgePts = face.edges.flatMap { listOf(it.startVertex.position, it.midpoint, it.endVertex.position) }
-        val parallel = d0.length > fit.linear && (d1 - d0).length <= linTol && (dMid - d0).length <= linTol
-        if (!parallel || edgePts.isEmpty()) return null
-        return extrudedStripSpan(surf, linearV, eSpan.start, d0.normalized(), surf.point(uv(cSpan.start, eSpan.start)) to edgePts)
-    }
-
-    private fun extrudedStripSpan(
-        surf: BSplineSurface,
-        linearV: Boolean,
-        e0: Double,
-        axis: Vec3,
-        originAndPts: Pair<Vec3, List<Vec3>>,
-    ): ExtrudedStrip? {
-        val (refOrigin, edgePts) = originAndPts
-        val zMin = edgePts.minOf { (it - refOrigin) dot axis }
-        val height = edgePts.maxOf { (it - refOrigin) dot axis } - zMin
-        val faceCs = edgePts.map { p -> surf.parameters(p).let { if (linearV) it.x else it.y } }
-        val fC0 = faceCs.min()
-        val fC1 = faceCs.max()
-        val sampleCount = 16
-        val linTol = fit.linear * 10.0
-        fun uv(c: Double) = if (linearV) Vec2(c, e0) else Vec2(e0, c)
-        val maxOffPlane = (0..sampleCount).maxOf { i ->
-            abs((surf.point(uv(fC0 + (fC1 - fC0) * i / sampleCount.toDouble())) - refOrigin) dot axis)
-        }
-        val ok = height > fit.linear && fC1 - fC0 > fit.linear && maxOffPlane <= linTol
-        return if (ok) ExtrudedStrip(Frame.fromZ(refOrigin + axis * zMin, axis), height, linearV, e0, fC0, fC1) else null
-    }
-
-    /**
-     * Flattens a linearly extruded [BSplineSurface] strip along the chord between its two boundary generators when its
-     * offset folds past its curvature centre (subtracting a convex arch inward, or filling a concave hollow outward).
-     */
-    fun movedExtrudedBSpline(face: Face, distance: Double): Body? {
-        val surf = face.surface as? BSplineSurface ?: return null
-        val strip = extrudedStripOf(face, surf) ?: return null
-        val topSurf = OffsetSurface(surf, if (face.forward) distance else -distance)
-        val checks = 8
-        val folds = (0..checks).any { i ->
-            val uv = strip.uvOf(strip.fC0 + (strip.fC1 - strip.fC0) * i / checks.toDouble())
-            (surf.normal(uv) dot topSurf.normal(uv)) < 0.0
-        }
-        val chord = (if (folds) extrudedChord(face, surf, strip) else null) ?: return null
-        val samples = 16
-        val disps = (0..samples).map { i ->
-            val v = surf.point(strip.uvOf(strip.fC0 + (strip.fC1 - strip.fC0) * i / samples.toDouble())) - strip.frame.origin
-            (Vec2(v dot strip.frame.x, v dot strip.frame.y) - chord.pA) dot chord.cNorm
-        }
-        return if (distance < 0.0) {
-            cutExtrudedArch(face, chord, disps.max(), distance)
-        } else {
-            fillExtrudedHollow(face, chord, -disps.min(), distance)
-        }
-    }
-
-    private fun extrudedChord(face: Face, surf: BSplineSurface, strip: ExtrudedStrip): ExtrudedChord? {
-        fun pt2(c: Double): Vec2 {
-            val v = surf.point(strip.uvOf(c)) - strip.frame.origin
-            return Vec2(v dot strip.frame.x, v dot strip.frame.y)
-        }
-        val pA = pt2(strip.fC0)
-        val pB = pt2(strip.fC1)
-        val cLen = pA.distanceTo(pB)
-        val half = 0.5
-        val nMid3 = surf.normal(strip.uvOf((strip.fC0 + strip.fC1) * half)) * (if (face.forward) 1.0 else -1.0)
-        val nMid2 = Vec2(nMid3 dot strip.frame.x, nMid3 dot strip.frame.y)
-        if (cLen <= fit.linear * 2.0 || nMid2.length <= fit.linear) return null
-        val cDir = (pB - pA) * (1.0 / cLen)
-        val cNormRaw = Vec2(-cDir.y, cDir.x)
-        val cNorm = if ((cNormRaw dot nMid2) > 0.0) cNormRaw else Vec2(-cNormRaw.x, -cNormRaw.y)
-        return ExtrudedChord(strip, pA, pB, cNorm)
-    }
-
-    private fun cutExtrudedArch(face: Face, chord: ExtrudedChord, maxBulge: Double, distance: Double): Body? {
-        val minBulge = fit.linear * 4.0
-        if (maxBulge <= minBulge || maxBulge > abs(distance)) return null
-        val backShare = 0.25
-        val back = max(maxBulge, abs(distance) * backShare)
-        val halfBulge = maxBulge * 0.5
-        return listOf(0.0, halfBulge).firstNotNullOfOrNull { lift ->
-            val q0 = chord.pA + chord.cNorm * lift
-            val q1 = chord.pB + chord.cNorm * lift
-            dedupePolygon(listOf(q0, q1, q1 + chord.cNorm * back, q0 + chord.cNorm * back), fit.linear)
-                ?.let { poly ->
-                    Solids.extrude(Profile.polygon(poly), chord.strip.frame, chord.strip.height, "${face.name.value}~chord", fit).orNull()
-                }
-                ?.let { Booleans.subtract(body, it, fit).orNull() }
-                ?.let { verifyMoved(body, it, emptyList(), distance, fit) }
-        }
-    }
-
-    private fun fillExtrudedHollow(face: Face, chord: ExtrudedChord, concaveDepth: Double, distance: Double): Body? {
-        val minDepth = fit.linear * 4.0
-        if (concaveDepth <= minDepth || concaveDepth > abs(distance)) return null
-        val padShare = 0.25
-        val depth = concaveDepth + max(concaveDepth, abs(distance) * padShare)
-        val poly = listOf(chord.pA, chord.pB, chord.pB - chord.cNorm * depth, chord.pA - chord.cNorm * depth)
-        val tool = dedupePolygon(poly, fit.linear)
-            ?.let { Solids.extrude(Profile.polygon(it), chord.strip.frame, chord.strip.height, "${face.name.value}~fill", fit).orNull() }
-            ?: return null
-        return verifyMoved(body, Booleans.union(body, tool, fit).orNull(), emptyList(), distance, fit)
     }
 }

@@ -341,6 +341,7 @@ private fun untraced(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb?
     pipeTouching(a, b, tolerance, region) ?: byFormula(a, b, tolerance) ?: conesOfOneSlope(a, b, tolerance, region, going)
         ?: alongATouchingLine(a, b, tolerance, region, going)
         ?: sweepsMeeting(a, b, tolerance)
+        ?: coneSection(a, b, tolerance)
 
 /** Where two surfaces of revolution about one axis, or two cones with one apex, meet, in closed form; null for any other pair. */
 private fun aboutOneAxis(a: Surface, b: Surface, tolerance: Tolerance): SurfaceIntersection? =
@@ -761,7 +762,7 @@ private fun withPlane(
         ?: traced(plane, other, tolerance, region, going, past, wanted, onRestricted = onRestricted)
     is Ruled -> alongARail(plane, other, tolerance)
         ?: traced(plane, other, tolerance, region, going, past, wanted, onRestricted = onRestricted)
-    is SetbackPatch, is BSplineSurface, is OffsetSurface ->
+    is BSplineSurface, is OffsetSurface ->
         traced(plane, other, tolerance, region, going, past, wanted, onRestricted = onRestricted)
 }
 

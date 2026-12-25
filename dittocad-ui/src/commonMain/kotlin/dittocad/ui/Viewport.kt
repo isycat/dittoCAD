@@ -294,7 +294,8 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         if (sketching == null && edgesPicked(session, pickables, hovered)) PickedEdges(session, pickables, aimNow, hovered)
         SketchOverlay(session, cameraNow, width, height)
         SpaceSketchOverlay(session, cameraNow, width, height)
-        if (selectedSketches(session).isNotEmpty()) SelectedSketchesOverlay(session, cameraNow, width, height)
+        // While a tool waits for a profile, every sketch is drawn to click, those picked marked region by region.
+        if (!session.awaitsSketches && sketchesDrawn(session).isNotEmpty()) SelectedSketchesOverlay(session, cameraNow, width, height)
         if (datumsShown.isNotEmpty()) DatumsOverlay(session, cameraNow, width, height, (hovered as? Pick.OnDatum)?.feature, seenNow)
         if (curvesShown(session)) CurvesOverlay(session, cameraNow, width, height)
         if (regionsShown(session)) RegionsOverlay(session, cameraNow, width, height)
@@ -544,7 +545,7 @@ private class Picture(
         val hiddenVertices = pickables.verticesNear(at, aim, reach, reaches.first, hidden = true) - vertices.toSet()
         val hiddenEdges = pickables.edgesNear(at, aim, reach, reaches.second, hidden = true) - edges.toSet()
         return vertices.map(Pick::OnVertex) + edges.map(Pick::OnEdge) +
-            listOfNotNull(datumAt(datums.first, datums.second, aim, at, reaches.second, hidden = true)?.let { Pick.OnDatum(it.feature) }) +
+            datumsAt(datums.first, datums.second, aim, at, reaches.second, hidden = true).map { Pick.OnDatum(it.feature) } +
             facesThrough(at).map(Pick::OnFace) + hiddenVertices.map(Pick::OnVertex) + hiddenEdges.map(Pick::OnEdge)
     }
 
@@ -613,22 +614,36 @@ private class ViewportActions(
 )
 
 /**
- * A press held still at a place: the list of everything under it, to pick one through the others, a round face picked
- * listing its rims after it; where something waits for a place, on a round face, the places on it to snap to instead.
+ * A press held still at a place: the list of everything under it that the open tool can take, or that can be picked, to
+ * pick one through the others, a round face picked listing its rims after it; where something waits for a place, on a
+ * round face, the places on it to snap to instead.
  */
 private fun Session.listThrough(picture: Picture, at: Offset) {
     if (waitsForPlace) {
         // Waiting for a place, the list offers places to snap to, never things to pick (owner, 2026-11-26): on a round
-        // face its rims and centres, elsewhere everything under the press.
-        val places = picture.placesAt(this, at).ifEmpty { picture.placesThrough(this, at) }
+        // face its rims and centres, elsewhere everything under the press; the planes through the origin where they show.
+        val places = planePlaces(picture.aim, at) + picture.placesAt(this, at).ifEmpty { picture.placesThrough(this, at) }
         view.through = places.takeIf { it.isNotEmpty() }?.let { Through(at, emptyList(), places = it) }
+        return
+    }
+    if (view.sketch.placing) {
+        val places = placesUnder(picture.aim, at, Datums(picture.datums.first, picture.datums.second), picture.reach)
+        view.through = places.takeIf { it.size > 1 }?.let { Through(at, emptyList(), listed = it.map(::listed), chooses = true) }
         return
     }
     val found = picture.everythingAt(at)
     val picks = rimsPicked(found) { body -> picture.pickables.edgesOf(body).map { it.key } }?.let { (face, rims) ->
         found.flatMap { pick -> if (pick == Pick.OnFace(face)) listOf(pick) + rims.map(Pick::OnEdge) else listOf(pick) }
     } ?: found
-    view.through = picks.takeIf { it.isNotEmpty() }?.let { Through(at, it, wholesOf(it)) }
+    val curve = curveAt(this, picture.aim.camera, picture.aim.size, at, picture.reaches.second)?.sketch
+    view.through = heldList(at, picks, curve) { sketches -> regionsUnder(this, sketches, picture.aim.camera, picture.aim.size, at) }
+}
+
+/** The flat face under [at] that the tool open takes as well as a sketch's region ([Covering]); null where there is none. */
+private fun coveringAt(session: Session, picture: Picture, at: Offset): Covering? {
+    val aim = picture.aim
+    val (key, depth) = aim.picking.hitAt(aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second)) ?: return null
+    return Covering(depth, session.sketchesBehind(key)).takeIf { it.made.isNotEmpty() }
 }
 
 /** A press held still in the open sketch at [at]: a round there, picked or wanted by a constraint, listed with its centre. */
@@ -819,8 +834,13 @@ private class ViewportGestures(private val session: Session, private val picture
         actions.sketch()?.hover(at) ?: run {
             // On a point of a selected sketch, the point is lit; else inside a region of one, the region is; not the model
             // behind it (report 633, CON-03).
-            val point = sketchPointUnder(at)
-            val region = picture().aim.takeIf { point == null }?.let { selectedRegionUnder(session, it.camera, it.size, at) }
+            val waits = session.awaitsSketches
+            val point = if (waits) null else sketchPointUnder(at)
+            val region = when {
+                waits -> waitingRegionAt(at)
+                point != null -> null
+                else -> picture().aim.let { selectedRegionUnder(session, it.camera, it.size, at) }
+            }
             if (session.view.sketchPointHovered != point) session.view.sketchPointHovered = point
             if (session.view.regionHovered != region) session.view.regionHovered = region
             actions.hover(if (region == null && point == null) picture().pickAt(at, hovering = true) else null)
@@ -969,7 +989,7 @@ private class ViewportGestures(private val session: Session, private val picture
     private fun underAt(at: Offset): Under {
         val picture = picture()
         val feature = session.view.inContext?.feature
-        val region = feature?.let { regionUnder(session, it, picture.aim.camera, picture.aim.size, at) }
+        val region = feature?.let { regionUnder(session, it, picture.aim.camera, picture.aim.size, at, coveringAt(session, picture, at)) }
         return Under(picture.pickAt(at), curveUnder(at), region)
     }
 
@@ -1104,11 +1124,18 @@ private class ViewportGestures(private val session: Session, private val picture
      */
     private fun pickedForTool(primary: Boolean, at: Offset, double: Boolean): Boolean = when {
         session.view.cut != null -> cutterClicked(primary, at)
-        // A sketch's curve clicked picks the sketch, for a tool waiting for one to sweep.
+        // A region clicked is picked alone, for a tool waiting for a sketch; a sketch's curve picks the sketch whole.
+        primary && !double && waitingRegionAt(at) != null -> true.also { session.pickWaitingRegion(checkNotNull(waitingRegionAt(at))) }
         primary && !double && session.view.waiting != null && curveUnder(at) != null ->
             true.also { session.view.select(session.besideWaiting(Selection.Feature(checkNotNull(curveUnder(at)).sketch))) }
         primary && !double -> true.also { session.view.constructClicked(picture().pickAt(at)) }
         else -> false
+    }
+
+    /** The region a click at [at] picks for a tool waiting for a sketch ([waitingRegionUnder]); null where none waits. */
+    private fun waitingRegionAt(at: Offset): Input.Region? {
+        if (!session.awaitsSketches) return null
+        return picture().let { waitingRegionUnder(session, it.aim.camera, it.aim.size, at, curveUnder(at), coveringAt(session, it, at)) }
     }
 
     /** Has the open cut tool cut with the sketch's curve, the plane or the flat face clicked at [at]; false where it is none. */

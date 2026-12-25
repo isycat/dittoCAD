@@ -2,6 +2,7 @@ package dittocad.kernel.geometry
 
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
+import kotlin.math.pow
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -45,5 +46,18 @@ class ParabolaSpanTest {
     private companion object {
         const val EXACT = 1e-9
         const val STEPS = 16
+    }
+
+    /** A tube round a parabola bends without bound only near the tip, where the parabola turns tighter than the tube is wide. */
+    @Test
+    fun itBendsByWhatItDoesNearAPointNotByItsTip() {
+        val parabola = Parabola(Vec3(-1.0, 1.0, 0.0), Vec3(0.0, -1.0, 0.0), Vec3(1.0, 1.0, 0.0))
+        // y = x squared, which bends by 2 / (1 + 4 x squared) to the power 3/2.
+        val bend = { x: Double -> 2.0 / (1.0 + 4.0 * x * x).pow(1.5) }
+        assertEquals(bend(0.0), parabola.curvatureBound, 1e-12)
+        val reach = 0.5
+        val at = 3.0
+        assertTrue(parabola.curvatureNear(Vec3(at, at * at, 0.0), reach) in bend(at)..bend(at - reach) + 1e-12)
+        assertEquals(bend(0.0), parabola.curvatureNear(Vec3(0.25, 0.0, 0.0), reach), 1e-12)
     }
 }

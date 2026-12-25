@@ -82,19 +82,6 @@ class ScaledBodyTest {
             .orThrow()
     }
 
-    /** A block's top corner's three edges filleted from 2 to 4 along each, meeting in a set-back patch. */
-    private val varying = box(40.0, 30.0, 20.0).let { block ->
-        val pair = { a: String, b: String -> Blends.edgesBetween(block, FaceName(a), FaceName(b)) }
-        Blends.filletVarying(
-            block,
-            pair("box.top", "box.side0") + pair("box.top", "box.side1") + pair("box.side0", "box.side1"),
-            2.0,
-            4.0,
-            "v",
-        )
-            .orThrow()
-    }
-
     /** A block's uprights at one end rounded by 8, then one arc of its top rim filleted alone, running out along the lines either side. */
     private val runOut = box(40.0, 30.0, 20.0).let { sharp ->
         val uprights = sharp.edges.filter { it.curve is Line && abs(it.startVertex.position.z - it.endVertex.position.z) > 1e-6 }
@@ -105,8 +92,8 @@ class ScaledBodyTest {
 
     /**
      * Report 432: a body whose faces were traced where surfaces meet, or rolled by a blend, grows and shrinks as any
-     * other: traced seams, a fillet and a chamfer along them, blends set back round each other at a corner, a corner of
-     * varying fillets and a fillet running out along the edges it runs on into. Each is sound grown twice and shrunk to
+     * other: traced seams, a fillet and a chamfer along them, unequal blends made in turn at a corner and a
+     * fillet running out along the edges it runs on into. Each is sound grown twice and shrunk to
      * a third, its volume the cube of the factor times its own and its faces named as they were.
      */
     @Test
@@ -116,7 +103,6 @@ class ScaledBodyTest {
             "their seams filleted" to Blends.fillet(crossed, seams, 1.5, "f").orThrow(),
             "their seams chamfered" to Blends.chamfer(crossed, seams.take(1), 1.5, "c").orThrow(),
             "unequal fillets at a corner" to unequal,
-            "varying fillets at a corner" to varying,
             "a fillet running out" to runOut,
         )
         val kinds = bodies.values.flatMap { body ->
@@ -141,6 +127,6 @@ class ScaledBodyTest {
 
     private companion object {
         val KINDS =
-            setOf("IntersectionCurve", "Pipe", "ContactCurve", "Ruled", "NormalFoot", "TouchingBranch", "SetbackPatch", "EasedSpine")
+            setOf("IntersectionCurve", "Pipe", "ContactCurve", "Ruled", "NormalFoot", "TouchingBranch", "EasedSpine")
     }
 }

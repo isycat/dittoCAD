@@ -1,6 +1,9 @@
 package dittocad.kernel
 
+import dittocad.kernel.blend.BlendWork
 import dittocad.kernel.blend.Blends
+import dittocad.kernel.blend.Section
+import dittocad.kernel.blend.orHollowBevelled
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.Profile
@@ -8,6 +11,11 @@ import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.construct.creasesSince
+import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.hermitesThrough
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
@@ -20,6 +28,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /** A chamfer at the round end of a long island in a groove narrower and shallower than the chamfer. */
@@ -38,6 +47,25 @@ class ChamferFillsAShallowGrooveTest {
             LOOSE,
         ).single()
         filled(Segment.CurveTo(tip.end, arc), LOOSE)
+    }
+
+    @Test
+    fun noHollowIsClosedOffWhereTheWedgesEndsMeetBeforeItGoesOn() {
+        val plate = Solids.box(Vec3(8.0, 4.0, THICK), "plate", Frame(Vec3(-4.0, -2.0, 0.0), Vec3.X, Vec3.Y)).orThrow()
+        val half = hermitesThrough(
+            listOf({ t: Double -> Vec3(2 * cos(t), sin(t), 0.0) } to { t: Double -> Vec3(-2 * sin(t), cos(t), 0.0) }),
+            0.0,
+            PI,
+            LOOSE,
+        ).single()
+        val oval = ProfileLoop.Path(Vec2(2.0, 0.0), listOf(Segment.CurveTo(Vec2(-2.0, 0.0), half), Segment.LineTo(Vec2(2.0, 0.0))))
+        val boss = Solids.extrude(Profile(oval), Frame(Vec3.ZERO, Vec3.X, Vec3.Y), 2 * THICK, "boss").orThrow()
+        val body = Booleans.union(plate, boss).orThrow()
+        val foot = body.edges.single { it.midpoint.distanceTo(Vec3(0.0, 1.0, THICK)) < LOOSE }
+        val refused = outcomeOf<Body> { fail(FailureKind.INVALID_RESULT, "refused") }
+        val before = BlendWork.hollows
+        assertIs<Outcome.Failed>(refused.orHollowBevelled(body, listOf(foot), Section.Flat(SIZE, SIZE), "c", Tolerance.DEFAULT))
+        assertEquals(before, BlendWork.hollows)
     }
 
     /** Checks that the chamfer round an island's [end] fills the groove by as much as worked out, [within] that. */

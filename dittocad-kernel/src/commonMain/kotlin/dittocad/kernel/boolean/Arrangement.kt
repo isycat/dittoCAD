@@ -29,6 +29,7 @@ import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.Wanted
 import dittocad.kernel.geometry.beyond
@@ -1327,8 +1328,9 @@ internal fun coincident(a: Face, b: Face, tolerance: Tolerance): Boolean {
         bPoints.all { abs(onA.signedDistance(it)) <= tolerance.linear }
 }
 
-/** Whether [a] and [b] are the very same surface, either of them run on past its borders or not. */
-internal fun oneSurface(a: Surface, b: Surface): Boolean = a == b || wider(a, b) != null
+/** Whether [a] and [b] are the very same surface, either of them run on past its borders or not, a torus wherever each wraps its tube. */
+internal fun oneSurface(a: Surface, b: Surface): Boolean =
+    a == b || wider(a, b) != null || (a is Torus && b is Torus && a.copy(seam = b.seam) == b)
 
 /** Of two surfaces one of which is the other run on past its borders, that one; null where neither is. */
 private fun wider(a: Surface, b: Surface): Surface? = when {

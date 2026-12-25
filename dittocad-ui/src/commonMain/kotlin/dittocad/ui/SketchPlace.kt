@@ -17,6 +17,7 @@ import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.linkTo
 import dittocad.viewport.Camera
 import dittocad.viewport.FaceKey
+import dittocad.viewport.Ray
 import kotlin.math.abs
 import kotlin.math.tan
 
@@ -43,23 +44,41 @@ val OriginPlane.sketchPlane: SketchPlane
  * [reaches] allows, where it is flat. Null over a curved face in front, and over nothing.
  */
 fun placeAt(aim: Aim, pixel: Offset, datums: Datums, reaches: (FaceKey) -> Boolean): SketchPlace? {
-    val (width, height) = aim.size
-    val ray = aim.camera.ray(pixel.x.toDouble(), pixel.y.toDouble(), width, height)
+    val (key, depth) = aim.picking.hitAt(rayAt(aim, pixel))?.takeIf { (key, _) -> reaches(key) } ?: (null to 0.0)
+    val face = key?.let { hit -> hit.takeIf(::sketchable)?.let(SketchPlace::OnFace) to depth }
+    return (planesAt(aim, pixel, datums) + listOfNotNull(face)).minByOrNull { it.second }?.first
+}
+
+/** Everywhere under [pixel] a new sketch can go, nearest first, those behind others too: what the list under a held press offers. */
+fun placesUnder(aim: Aim, pixel: Offset, datums: Datums, reaches: (FaceKey) -> Boolean): List<SketchPlace> {
+    val faces = aim.picking.hitsAlong(rayAt(aim, pixel)).filter { (key, _) -> reaches(key) && sketchable(key) }
+        .map { (key, depth) -> SketchPlace.OnFace(key) to depth }
+    return (planesAt(aim, pixel, datums) + faces).sortedBy { it.second }.map { it.first }
+}
+
+/** The planes through the origin, where their small squares are drawn, and the construction planes of [datums] under [pixel], each with its depth. */
+private fun planesAt(aim: Aim, pixel: Offset, datums: Datums): List<Pair<SketchPlace, Double>> {
     val size = placingSize(aim.camera)
-    val plane = OriginPlane.entries.mapNotNull { plane ->
+    val through = originPlanesAt(rayAt(aim, pixel)) { plane, point -> plane.inSquare(point, size) }
+        .map { (plane, _, depth) -> SketchPlace.OnPlane(plane) to depth }
+    val planes = datums.shown.filterValues { it is DatumGeometry.Plane }
+    return through + datumsAt(planes, datums.reach, aim, pixel, 0f).map { SketchPlace.OnDatum(it.feature) to it.depth }
+}
+
+/** Whether a sketch can be drawn on [face]: it is flat, and of a volume. */
+private fun sketchable(face: FaceKey): Boolean = face.isOn(Plane::class) && toolOf(face.body) == null
+
+private fun rayAt(aim: Aim, pixel: Offset): Ray = aim.camera.ray(pixel.x.toDouble(), pixel.y.toDouble(), aim.size.first, aim.size.second)
+
+/** Each plane through the origin [ray] meets where [drawn] says it is drawn: the point, and how far along the ray. */
+internal fun originPlanesAt(ray: Ray, drawn: (OriginPlane, Vec3) -> Boolean): List<Triple<OriginPlane, Vec3, Double>> =
+    OriginPlane.entries.mapNotNull { plane ->
         val along = ray.direction dot plane.normal
         if (abs(along) < PARALLEL) return@mapNotNull null
         val distance = -(ray.origin dot plane.normal) / along
         val point = ray.origin + ray.direction * distance
-        (SketchPlace.OnPlane(plane) to distance).takeIf { distance >= ray.from && plane.inSquare(point, size) }
+        Triple(plane, point, distance).takeIf { distance >= ray.from && drawn(plane, point) }
     }
-    val face = aim.picking.hitAt(ray)?.takeIf { (key, _) -> reaches(key) }?.let { (key, depth) ->
-        key.takeIf { it.isOn(Plane::class) && toolOf(it.body) == null }?.let { SketchPlace.OnFace(it) } to depth
-    }
-    val planes = datums.shown.filterValues { it is DatumGeometry.Plane }
-    val datum = datumAt(planes, datums.reach, aim, pixel, 0f)?.let { SketchPlace.OnDatum(it.feature) to it.depth }
-    return (plane + listOfNotNull(face, datum)).minByOrNull { it.second }?.first
-}
 
 /**
  * How far along each of its axes a plane through the origin is drawn while a sketch is placed: as far as [PLACING_SHARE]

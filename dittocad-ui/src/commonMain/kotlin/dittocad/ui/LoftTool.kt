@@ -17,28 +17,31 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import dittocad.kernel.geometry.Plane
-import dittocad.kernel.geometry.Tolerance
-import dittocad.kernel.math.Frame
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
-import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Link
 import dittocad.model.document.LoftFeature
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.isWithin
-import dittocad.model.evaluation.laidOutView
 import dittocad.model.evaluation.levelFor
 import dittocad.model.evaluation.linkTo
 import dittocad.model.evaluation.makerOf
-import dittocad.model.evaluation.planeAmong
 import dittocad.viewport.InPart
 
 /** What a loft is first named, and what kind it is said to be. */
 internal const val LOFT = "loft"
 
-/** Whether [picked] is profiles enough for a loft, with nothing beside them it would not use. */
+/**
+ * Whether [picked] is profiles enough for a loft, with nothing beside them it would not use: regions of one sketch are
+ * not, however many, as they lie in one plane and nothing runs between them.
+ */
 internal fun lofts(picked: PickedProfiles): Boolean = LoftFeature.runsThrough(picked.count) && picked.edges.isEmpty()
+
+/** The profiles of a loft through what is [picked]: each region of a sketch one of its own, as each flat face is. */
+private fun profilesOf(picked: PickedProfiles): List<ProfileDefinition> = picked.sketches.flatMap { (sketch, regions) ->
+    regions?.map { ProfileDefinition.Sketched(sketch, listOf(it)) } ?: listOf(ProfileDefinition.Sketched(sketch))
+} + picked.faces.map { ProfileDefinition.Face(linkTo(BodyId(it.body), it.name)) }
 
 /** Whether a volume can run through [picked]: no two of its faces share an edge, as nothing runs between those. */
 internal fun loftsBetween(picked: PickedProfiles): Boolean {
@@ -52,9 +55,7 @@ internal fun loftsBetween(picked: PickedProfiles): Boolean {
  */
 internal fun Session.loftThrough(picked: PickedProfiles) {
     val from = view.selection
-    val profiles = picked.sketches.map { (sketch, regions) -> ProfileDefinition.Sketched(sketch, regions) } +
-        picked.faces.map { ProfileDefinition.Face(linkTo(BodyId(it.body), it.name)) }
-    val definition = LoftFeature(inTurn(profiles))
+    val definition = LoftFeature(inTurn(profilesOf(picked)))
     val level = part.levelFor(definition, view.editing, evaluation)
     val (next, id) = part.made(freeName(LOFT, part.features.map { it.name }), definition, level)
     change(next)
@@ -62,30 +63,8 @@ internal fun Session.loftThrough(picked: PickedProfiles) {
     made(id, from)
 }
 
-/**
- * [profiles] in the order a loft runs through them: where all lie parallel, by where they lie, from the end nearer the
- * one picked first; else as they were picked.
- */
-internal fun Session.inTurn(profiles: List<ProfileDefinition>): List<ProfileDefinition> {
-    val frames = profiles.map { frameOf(it) ?: return profiles }
-    val first = frames.firstOrNull() ?: return profiles
-    if (frames.any { (it.z cross first.z).length > Tolerance.DEFAULT.angular }) return profiles
-    val order = profiles.indices.sortedBy { (frames[it].origin - first.origin) dot first.z }
-    val before = order.indexOf(0)
-    return (if (before > order.lastIndex - before) order.reversed() else order).map(profiles::get)
-}
-
-/** The plane [profile] lies in now; null where it is not there. */
-private fun Session.frameOf(profile: ProfileDefinition): Frame? = when (profile) {
-    is ProfileDefinition.Sketched -> evaluation.sketches[profile.sketch]?.frame
-    is ProfileDefinition.Face -> profile.link.let { link ->
-        planeAmong(FaceReference(link.made), evaluation.bodies.filterKeys { it == link.body }.laidOutView())
-    }
-    else -> null
-}
-
 /** The sketches whose regions [loft] can take, its own and every other of the part, as its context shows them. */
-internal fun Session.loftSketches(loft: LoftFeature): List<FeatureId> = (loft.sketchesRead + evaluation.sketches.keys).distinct()
+internal fun Session.loftSketches(loft: LoftFeature): List<FeatureId> = (loft.sketchesRead + sketchesShown).distinct()
 
 /** The regions of [sketch] that [loft] runs through. */
 internal fun Session.loftedRegions(loft: LoftFeature, sketch: FeatureId): List<String> =
@@ -104,24 +83,31 @@ internal fun Session.withLoftFace(loft: LoftFeature, face: Input.Profile, on: Bo
     ProfileDefinition.Face(face.face).let { if (on) loft.copy(profiles = loft.profiles - it) else withLoftProfile(loft, it) }
 
 /**
- * [loft] with [region] of [sketch] a profile of it, or taken out where that is the one it has there: it runs through one
- * region of a sketch, so another of the same sketch takes that one's place.
+ * [loft] with [region] of [sketch] a profile of it, or taken out where it is one. Where it holds that sketch with no one
+ * region said, the sketch whole or a region gone from it, [region] is the one meant.
  */
 internal fun Session.withLoftRegion(loft: LoftFeature, sketch: FeatureId, region: String): LoftFeature {
     val taken = ProfileDefinition.Sketched(sketch, listOf(region))
-    val at = loft.profiles.indexOfFirst { (it as? ProfileDefinition.Sketched)?.sketch == sketch }
-    return when {
-        at < 0 -> withLoftProfile(loft, taken)
-        loftedRegions(loft, sketch) == listOf(region) -> loft.copy(profiles = loft.profiles.without(at))
-        else -> loft.copy(profiles = loft.profiles.mapIndexed { index, profile -> if (index == at) taken else profile })
-    }
+    val there = evaluation.sketches[sketch]?.let(::regionsOf).orEmpty().map { it.name }
+    fun runsThrough(profile: ProfileDefinition) =
+        (profile as? ProfileDefinition.Sketched)?.takeIf { it.sketch == sketch }?.let { regionsIn(it).filter(there::contains) }
+    val own = loft.profiles.indexOfFirst { runsThrough(it) == taken.regions }
+    if (own >= 0) return loft.copy(profiles = loft.profiles.without(own))
+    val open = loft.profiles.indexOfFirst { profile -> runsThrough(profile)?.let { it.size != 1 } == true }
+    if (open < 0) return withLoftProfile(loft, taken)
+    return loft.copy(profiles = loft.profiles.mapIndexed { index, profile -> if (index == open) taken else profile })
 }
 
-// Where it lies among the others; last where those go in an order of their own.
-private fun Session.withLoftProfile(loft: LoftFeature, profile: ProfileDefinition): LoftFeature {
-    val all = loft.profiles + profile
-    return loft.copy(profiles = if (inTurn(loft.profiles) == loft.profiles) inTurn(all) else all)
-}
+// Where it lies among the others; where those go in an order of their own, put among them as they are.
+private fun Session.withLoftProfile(loft: LoftFeature, profile: ProfileDefinition): LoftFeature = loft.copy(
+    profiles = if (inTurn(loft.profiles) ==
+        loft.profiles
+    ) {
+        inTurn(loft.profiles + profile)
+    } else {
+        placedAmong(loft.profiles, profile)
+    },
+)
 
 private fun List<ProfileDefinition>.without(at: Int) = filterIndexed { index, _ -> index != at }
 

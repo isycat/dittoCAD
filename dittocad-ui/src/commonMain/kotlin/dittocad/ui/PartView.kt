@@ -199,7 +199,7 @@ class PartView(internal val session: Session) {
     /** Bodies the user has hidden; kept through edits, dropped when their body is gone. */
     val hidden: Set<BodyId> get() = hiding.bodies
 
-    /** Construction geometry the user has hidden, by the feature that places it; dropped when the feature is gone. */
+    /** Construction geometry and sketches the user has hidden, by the feature each is; dropped when the feature is gone. */
     val hiddenDatums: Set<FeatureId> get() = hiding.datums
 
     /** Whether only what was isolated shows, until isolating stops. */
@@ -1084,9 +1084,9 @@ class PartView(internal val session: Session) {
     /** Hides or shows all [shown] holds. */
     fun setHidden(shown: Showing, hide: Boolean) {
         session.hiding = if (hide) {
-            hiding.copy(bodies = hidden + shown.bodies, datums = hiddenDatums + shown.datums)
+            hiding.copy(bodies = hidden + shown.bodies, datums = hiddenDatums + shown.placed)
         } else {
-            hiding.copy(bodies = hidden - shown.bodies, datums = hiddenDatums - shown.datums)
+            hiding.copy(bodies = hidden - shown.bodies, datums = hiddenDatums - shown.placed)
         }
         if (hide) selection = selection.without(shown)
     }
@@ -1098,7 +1098,7 @@ class PartView(internal val session: Session) {
     fun isolate(shown: Showing) {
         if (isIsolated(shown)) return stopIsolating()
         val others = othersThan(shown)
-        session.hiding = Hiding(others.bodies, others.datums, hiding.beforeIsolating ?: hiding)
+        session.hiding = Hiding(others.bodies, others.placed, hiding.beforeIsolating ?: hiding)
         selection = selection.without(others)
     }
 
@@ -1136,7 +1136,7 @@ class PartView(internal val session: Session) {
         // Every body drawn, looked up and never listed: something hidden or picked by body asks at each step of a drag.
         val drawn = drawing
         val bodies = DrawnIds(drawn.parts)
-        if (hiding != Hiding()) hiding = hiding.within(bodies, session.evaluation.datums.keys)
+        if (hiding != Hiding()) hiding = hiding.within(bodies, session.evaluation.let { it.datums.keys + it.sketches.keys })
         selection = stillThere(selection, scene, bodies)
         // Groups set in the context open follow what it draws, hidden bodies kept; one whose context is gone is the part's.
         val part = session.part

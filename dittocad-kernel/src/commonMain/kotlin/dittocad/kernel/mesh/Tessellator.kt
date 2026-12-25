@@ -33,7 +33,6 @@ import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.SectionAcross
-import dittocad.kernel.geometry.SetbackPatch
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.TWO_PI
@@ -889,8 +888,6 @@ class Tessellator(
             }
             // A ruled surface runs straight from one curve to the other, so it bends no more than they do.
             is Ruled -> reachAt(1.0 / maxOf(surface.first.curvatureBound(), surface.second.curvatureBound()))
-            // A set-back corner gives no bound on its bending: its edges' pieces measure it instead.
-            is SetbackPatch -> 0.0
             // Measured over a spread of its points where the face lies; the refinement checks every triangle against the surface itself.
             is BSplineSurface, is OffsetSurface -> chart.reach
             // Measured on the chart's own points: the face's bounds would trace its edges' extremes.
@@ -1780,7 +1777,6 @@ internal class Chart(
                     val scaleV = surface.radius * shortening(across, alongU)
                     Chart(face, scaleU, surface.periodU?.let { it * scaleU }, scaleV, curved = true)
                 }
-                is SetbackPatch -> Chart(face, surface.scale, null, surface.scale, curved = true)
                 is BSplineSurface, is OffsetSurface -> fitted(face, tolerance, rims, even, reach)
             }
         }

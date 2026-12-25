@@ -28,7 +28,8 @@ import kotlin.math.min
 import kotlin.math.round
 import kotlin.math.sqrt
 
-internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
+/** The wedges of [ctx], their sides passing over onto other faces where [passed] ([PassedSides]). */
+internal class ChamferCurveSweep(private val ctx: CarriedChamferContext, private val passed: PassedSides.Wedge? = null) {
     private val fit = ctx.fit
     private val size = ctx.size
     private val half = 0.5
@@ -345,6 +346,14 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
         ?.takeIf { ctx.nextFrom(it.startV) != null && ctx.nextFrom(it.endV) != null }
         ?.let { runOut(on, ctx.edge.curve, it) }
 
+    /** The wedge that goes straight on past both ends of the edge, as far past each as told for it. */
+    val straightWedge: ((Vertex) -> Double) -> Body? = { reach ->
+        openSpan(ctx.edge.curve)?.let { sp ->
+            val (low, high) = sp.from - reach(sp.startV) / sp.speedStart to sp.to + reach(sp.endV) / sp.speedEnd
+            generalWedgeBuilder(ctx.edge.curve, sp)?.invoke(low, high)
+        }
+    }
+
     private fun applyClosedCurve(on: Body, curve: Curve): Body? {
         val from = min(ctx.edge.start, ctx.edge.end)
         val to = max(ctx.edge.start, ctx.edge.end)
@@ -496,18 +505,19 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
         val s1 = order(endSec)
         val tangentStart = curve.derivative(sp.from)
         val tangentEnd = curve.derivative(sp.to)
-        // The section [by] past an end, whose own is [last], in the curve's parameter.
+        // The section [by] past an end, whose own is [last] before it is put in [order], in the curve's parameter.
         val along = { bend: Bend?, end: Vec3, tangent: Vec3, last: Triple<Vec3, Vec3, Vec3>, by: Double ->
             bend?.let { sectionPast(it, end, by * tangent.length, tight) }?.let(order)
-                ?: last.mapEach { bend?.carried(it, by * tangent.length) ?: (it + tangent * by) }
+                ?: order(passed?.widened(last, abs(by) * tangent.length) ?: last)
+                    .mapEach { bend?.carried(it, by * tangent.length) ?: (it + tangent * by) }
         }
         val h = turns.step(sp.span, sp.speedMid)
         val section = { t: Double -> chamferSection(curve, sp.span, t, tight, ease)?.let(order) }
         val (before, after) = if (past.ownWays) {
             (waysOn(curve, s0, sp.from, h, section) ?: return null) to (waysOn(curve, s1, sp.to, -h, section) ?: return null)
         } else {
-            { by: Double -> along(past.bends.first, curve.point(sp.from), tangentStart, s0, by) } to
-                { by: Double -> along(past.bends.second, curve.point(sp.to), tangentEnd, s1, by) }
+            { by: Double -> along(past.bends.first, curve.point(sp.from), tangentStart, startSec, by) } to
+                { by: Double -> along(past.bends.second, curve.point(sp.to), tangentEnd, endSec, by) }
         }
         val evalAt = { t: Double ->
             when {
@@ -516,7 +526,8 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
                 else -> section(t) ?: s0
             }
         }
-        val straight = tangentStart.takeIf { past.straightOn(past.bends.first) } to tangentEnd.takeIf { past.straightOn(past.bends.second) }
+        val straightOn = { bend: Bend? -> passed == null && past.straightOn(bend) }
+        val straight = tangentStart.takeIf { straightOn(past.bends.first) } to tangentEnd.takeIf { straightOn(past.bends.second) }
         val derivAt = { t: Double, pick: (Triple<Vec3, Vec3, Vec3>) -> Vec3 -> railSlope(t, sp, straight, h) { pick(evalAt(it)) } }
         return { low, high -> partedRails(low, high, sp, evalAt, derivAt) }
     }
@@ -728,8 +739,9 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
         return if (intoA == null || intoB == null) {
             null
         } else {
-            val pA = setback.at(ctx.first, p, travel, intoA, ctx.d1, ctx.onward.getValue(ctx.first))
-            val pB = setback.at(ctx.second, p, travel, intoB, ctx.d2, ctx.onward.getValue(ctx.second))
+            val onward = passed?.onward ?: ctx.onward
+            val pA = setback.at(ctx.first, p, travel, intoA, ctx.d1, onward.getValue(ctx.first))
+            val pB = setback.at(ctx.second, p, travel, intoB, ctx.d2, onward.getValue(ctx.second))
             chamferTriangle3D(p, pA, pB, tight)
         }
     }
@@ -748,6 +760,7 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext) {
         if (depth <= fit.linear) return null
         val nOut = perp / depth
         val ext = when {
+            passed != null -> size
             !ctx.convex -> insideOverhang(depth)
             tight -> max(size * tightConvexShare, fit.linear * four)
             else -> size

@@ -229,10 +229,23 @@ internal class TaperedRims(private val open: Set<FaceName>, private val fit: Tol
         return when {
             cylinder -> parallel(rim, 0.0)
             end.indices.all { tangent(wall, end[it], mates[it]) } -> parallel(rim, rim.cone.slope)
-            !rim.edge.isClosed || end.size != 1 -> null
+            end.size != 1 -> null
+            !rim.edge.isClosed -> cornerLimit(wall, rim, mates.first(), thickness.takeIf { neck })
             wall.forward && !neck && mates.first().surface is Plane -> shoulder(rim, mates.first(), thickness)
             else -> closedLimit(wall, rim, mates.first(), thickness.takeIf { neck })
         }
+    }
+
+    private fun cornerLimit(wall: Face, rim: Rim, mate: Face, neckWall: Double?): Limit? {
+        if (wall.forward || neckWall == null || mate.surface !is Plane) return null
+        val loop = wall.loops.singleOrNull() ?: return null
+        val (sides, ends) = loop.coedges.partition { it.edge.curve is Line }
+        val betweenFlats = sides.size == 2 && ends.size == 2 && ends.all { it.edge.curve is Circle } && sides.all { use ->
+            val edge = use.edge
+            val flat = incident(edge).singleOrNull { it !== wall && it.name !in open && it.surface is Plane }
+            flat != null && (wall.normalAtMiddleOf(edge) - flat.normalAtMiddleOf(edge)).length <= fit.angular
+        }
+        return if (betweenFlats) atPlane(rim, mate, neckWall) else null
     }
 
     private fun shoulder(rim: Rim, mate: Face, thickness: Double): Limit? {

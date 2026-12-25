@@ -56,9 +56,10 @@ internal class EdgeRuns(private val body: Body, private val tolerance: Tolerance
     /** Where [curve] comes to [surface] nearest [at]; null where it never does. */
     fun nearest(curve: Curve, surface: Surface, at: Vec3): Vec3? = contacts(curve, surface, at).minByOrNull { it.distanceTo(at) }
 
-    fun contacts(curve: Curve, surface: Surface, at: Vec3): List<Vec3> {
+    /** Where [curve] comes to [surface], looked for past [at] as far as the body is large, or no farther than [within] or than it was drawn. */
+    fun contacts(curve: Curve, surface: Surface, at: Vec3, within: Double? = null): List<Vec3> {
         val from = curve.parameter(at)
-        val reach = curve.period?.let { it / 2 } ?: body.bounds.size.length
+        val reach = curve.period?.let { it / 2 } ?: within ?: body.bounds.size.length
         val drawn = drawn(curve)
         val over = { range: ClosedFloatingPointRange<Double> ->
             curveSurfaceContact(curve, range.start, range.endInclusive, surface, tolerance)
@@ -67,7 +68,7 @@ internal class EdgeRuns(private val body: Body, private val tolerance: Tolerance
         // A curve from a point where its surfaces touch lies on neither of them past its own span.
         val contact = when {
             drawn == null -> over(from - reach..from + reach)
-            curve is BSplineCurve || curve is TouchingBranch -> over(drawn)
+            within != null || curve is BSplineCurve || curve is TouchingBranch -> over(drawn)
             else -> outcomeOf { over(from - reach..from + reach) }.orNull() ?: over(drawn)
         }
         return contact.takeIf { !it.liesOnSurface }?.parameters?.map(curve::point).orEmpty()

@@ -5,22 +5,34 @@ import dittocad.model.document.FeatureId
 
 /**
  * What something shows in the view, to hide or show together: [bodies], and construction geometry by the [datums]
- * placing it; and the cuts and other operations it is, by their [tools], drawn see-through while it is picked.
+ * placing it; the [sketches] it is or holds, which a tool that takes profiles draws; and the cuts and other operations
+ * it is, by their [tools], drawn see-through while it is picked.
  */
-data class Showing(val bodies: Set<BodyId> = emptySet(), val datums: Set<FeatureId> = emptySet(), val tools: Set<FeatureId> = emptySet()) {
+data class Showing(
+    val bodies: Set<BodyId> = emptySet(),
+    val datums: Set<FeatureId> = emptySet(),
+    val tools: Set<FeatureId> = emptySet(),
+    val sketches: Set<FeatureId> = emptySet(),
+) {
     /** Whether it holds nothing to hide: a tool is drawn only while picked, and is never hidden. */
-    fun isEmpty(): Boolean = bodies.isEmpty() && datums.isEmpty()
+    fun isEmpty(): Boolean = bodies.isEmpty() && datums.isEmpty() && sketches.isEmpty()
+
+    /** What of it is hidden by the feature placing it: its construction geometry and its sketches. */
+    val placed: Set<FeatureId> get() = if (sketches.isEmpty()) datums else datums + sketches
 
     /** Whether it shows anything at all to isolate: a cut that cuts nothing shows its tool, never an empty view. */
     val isolates: Boolean get() = !isEmpty() || tools.isNotEmpty()
 }
 
-/** Whether all [shown] holds is hidden; nothing, where it holds nothing. */
-fun PartView.isHidden(shown: Showing): Boolean =
-    !shown.isEmpty() && hidden.containsAll(shown.bodies) && hiddenDatums.containsAll(shown.datums)
+/**
+ * Whether all [shown] holds is hidden; nothing, where it holds nothing. Its sketches count only where it holds no more
+ * than those, as they are drawn only while a tool takes profiles: an element whose one volume is hidden shows nothing.
+ */
+fun PartView.isHidden(shown: Showing): Boolean = !shown.isEmpty() && hidden.containsAll(shown.bodies) &&
+    hiddenDatums.containsAll(if (shown.bodies.isEmpty() && shown.datums.isEmpty()) shown.sketches else shown.datums)
 
 /** What [picked] shows in the view, hidden or not: its bodies ([PartView.holds]) and its construction geometry ([datumsOf]). */
-fun PartView.shownBy(picked: Selection): Showing = Showing(holds(picked), datumsOf(picked), toolsOf(picked))
+fun PartView.shownBy(picked: Selection): Showing = Showing(holds(picked), datumsOf(picked), toolsOf(picked), sketchesOf(picked))
 
 /** The cuts and other operations [picked] is or holds, whose tools the view draws while it is picked. */
 fun PartView.toolsOf(picked: Selection): Set<FeatureId> {
@@ -38,20 +50,6 @@ fun PartView.toolsOf(picked: Selection): Set<FeatureId> {
  * partly shown hidden whole (regression case 264). What the hide key and every row's hide button do.
  */
 fun PartView.toggleHidden(shown: Showing) = setHidden(shown, !isHidden(shown))
-
-/** The construction geometry [picked] is or holds: a picked feature's, or that of every feature in a picked element or part. */
-fun PartView.datumsOf(picked: Selection): Set<FeatureId> {
-    val part = session.part
-    val datums = session.evaluation.datums.keys
-    val placed = when (picked) {
-        is Selection.Feature -> setOf(picked.id)
-        is Selection.Element -> part.within(picked.id).let { inside -> part.features.filter { it.element in inside }.map { it.id } }
-        is Selection.Part -> if (picked.id == session.seenAs || picked.id == session.active) part.features.map { it.id } else emptyList()
-        is Selection.Rows -> picked.rows.flatMap { datumsOf(it) }
-        else -> emptyList()
-    }
-    return placed.filter { it in datums }.toSet()
-}
 
 /**
  * The bodies [picked] holds, hidden or not: those of its picked faces, the bodies picked, those a picked feature
@@ -88,8 +86,8 @@ private fun PartView.actedOnBy(feature: FeatureId): Set<BodyId> {
 }
 
 /**
- * What the user has hidden: [bodies], construction geometry by the [datums] placing it, and while isolating, what was
- * hidden before, to go back to.
+ * What the user has hidden: [bodies], construction geometry and sketches by the [datums] placing them, and while
+ * isolating, what was hidden before, to go back to.
  */
 data class Hiding(val bodies: Set<BodyId> = emptySet(), val datums: Set<FeatureId> = emptySet(), val beforeIsolating: Hiding? = null) {
     /** What of this is still there among [bodies] and [datums]. */
@@ -113,12 +111,13 @@ fun hidingChange(before: Hiding, after: Hiding): String = when {
 }
 
 /** Whether [shown] is what is isolated now, all else hidden; nothing, where nothing is isolated. */
-fun PartView.isIsolated(shown: Showing): Boolean = isolated && othersThan(shown).let { it.bodies == hidden && it.datums == hiddenDatums }
+fun PartView.isIsolated(shown: Showing): Boolean = isolated && othersThan(shown).let { it.bodies == hidden && it.placed == hiddenDatums }
 
-/** Every body and construction geometry [shown] does not hold. */
+/** Every body, construction geometry and sketch [shown] does not hold. */
 internal fun PartView.othersThan(shown: Showing) = Showing(
     drawing.every.map { BodyId(it.id) }.filterNot { it in shown.bodies }.toSet(),
     session.evaluation.datums.keys.filterNot { it in shown.datums }.toSet(),
+    sketches = session.evaluation.sketches.keys.filterNot { it in shown.sketches }.toSet(),
 )
 
 /** Shows again what isolating hid, and hides again what was hidden before it. */

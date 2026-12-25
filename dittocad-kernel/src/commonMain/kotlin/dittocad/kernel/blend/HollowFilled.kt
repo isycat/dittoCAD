@@ -32,6 +32,7 @@ internal fun Body.hollowFilled(edge: Edge, section: Section.Round, name: String,
 
 /** What the hollow [edge] lies in holds, up to the faces round it run on over it; null where those do not close it. */
 internal fun Body.hollowAt(edge: Edge, asked: Tolerance, tolerance: Tolerance): Body? {
+    BlendWork.closedOff()
     val walls = generateSequence(facesOn(edge).toSet()) { walls ->
         (walls + walls.flatMap { wall -> wall.edges.filter { meetInside(it, wall, tolerance) }.flatMap(::facesOn) })
             .takeIf { it.size > walls.size }

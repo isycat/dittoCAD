@@ -53,7 +53,7 @@ private fun outward(faces: List<Face>): Boolean? {
  * A point of [shell], faces of this body, and whether the shell faces outward there, from the faces soonest sampled
  * first: those with the fewest edges a file fitted, each as long and of as many pieces as its file made it, then those
  * with the fewest edges. A ray that every surface it passes near meets by a formula is looked for first, among more
- * faces: one that passes near a pipe or a set-back corner is met with it by a search that costs thousands of times as much.
+ * faces: one that passes near a pipe is met with it by a search that costs thousands of times as much.
  */
 internal fun Body.outwardSample(shell: List<Face>, tolerance: Tolerance): Pair<Vec3, Boolean>? {
     // Each face's order found once, not at each comparison of a sort of hundreds of faces.

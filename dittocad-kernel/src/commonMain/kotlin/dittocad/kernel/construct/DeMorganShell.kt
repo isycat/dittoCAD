@@ -87,11 +87,22 @@ internal object DeMorganShell {
     ): Body {
         if (items.isEmpty() || start.isEmpty) return start
         if (items.size > 1) {
-            val compound = CompoundTool(items.map { it.second })
-            val merged = subtractIfTouching(start, compound, fit.forCavity())
+            val merged = cutBands(start, items, fit)
             if (merged != null && !merged.isEmpty) return joined(merged)
         }
         return items.fold(start) { core, item -> if (core.isEmpty) core else single(core, item) }
+    }
+
+    private fun cutBands(start: Body, items: List<Pair<List<Face>, Body>>, fit: Tolerance): Body? {
+        val narrow = fit.forCavity()
+        if (narrow === fit) return subtractIfTouching(start, CompoundTool(items.map { it.second }), fit)
+        val bands = CavityBands(start, fit)
+        val (seams, rest) = items.partition { (faces, wall) -> faces.any { it.surface is Cone } && bands.needsSourceFit(wall) }
+        val core = if (seams.isEmpty()) start else subtractIfTouching(start, CompoundTool(seams.map { it.second }), fit)
+        return when {
+            core == null || core.isEmpty || rest.isEmpty() -> core
+            else -> subtractIfTouching(core, CompoundTool(rest.map { it.second }), narrow)
+        }
     }
 
     internal fun junctionBox(box: Aabb, sides: List<Pair<Vec3, Vec3>>, fit: Tolerance): Body? {

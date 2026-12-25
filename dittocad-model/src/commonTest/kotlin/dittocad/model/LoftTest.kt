@@ -116,6 +116,14 @@ class LoftTest {
     }
 
     @Test
+    fun twoNextToEachOtherInOnePlaneAreRefusedAndSaidWhich() {
+        val (part, ids) = Part().drawing(discs(0.0, 10.0), square(0.0, 30.0), discs(20.0, 5.0))
+        val (low, flat, high) = ids.map { ProfileDefinition.Sketched(it) }
+        val (side, sideId) = part.adding("loft", LoftFeature(listOf(high, low, flat)))
+        assertEquals("profiles 2 and 3 of the loft lie in one plane, and nothing runs between them", problemOf(side, sideId))
+    }
+
+    @Test
     fun aHoleInEveryProfileRunsThroughIt() {
         val (part, loft) = lofted(discs(0.0, 10.0, 4.0), discs(20.0, 5.0, 2.0))
         assertNear(frustum(PI * 100, PI * 25, 20.0) - frustum(PI * 16, PI * 4, 20.0), part.volumeOf(loft), "a tapered tube")

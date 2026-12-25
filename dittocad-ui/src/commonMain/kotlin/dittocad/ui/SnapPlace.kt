@@ -18,9 +18,28 @@ import dittocad.viewport.standingAt
 
 /**
  * A place a press held still offers to snap to, where something waits for a place (regression case 630): [point], what it
- * is [on], on the volume [body], said as [name]; [shows] is lit on the model while the row is pointed at.
+ * is [on], on the volume [body] or the [plane] through the origin, said as [name]; [shows] is lit on the model while the
+ * row is pointed at.
  */
-class SnapPlace(val name: String, val point: Vec3, val on: Snapped, val body: BodyId, val shows: Selection)
+class SnapPlace(
+    val name: String,
+    val point: Vec3,
+    val on: Snapped,
+    val body: BodyId?,
+    val shows: Selection,
+    val plane: OriginPlane? = null,
+)
+
+/** The planes through the origin a press held still at [at] offers to snap to, while a handle waiting for its target shows them. */
+internal fun Session.planePlaces(aim: Aim, at: Offset): List<SnapPlace> {
+    if (view.reaching?.planes != true) return emptyList()
+    val ray = aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second)
+    return originPlanesAt(ray) { plane, point -> plane.holds(point, aim.planesHalf) }.sortedBy { it.third }
+        .map { (plane, point, _) -> SnapPlace(plane.words, point, Snapped.PLANE, null, Selection.Empty, plane) }
+}
+
+/** This plane through the origin in words, as a list names it: "The XY plane". */
+internal val OriginPlane.words: String get() = Language.spoken.thePlane2(name).replaceFirstChar(Char::uppercase)
 
 /** Whether something waits for a place on the model: a handle for its target, or the move tool for its origin or a point. */
 internal val Session.waitsForPlace: Boolean
@@ -85,7 +104,7 @@ internal fun Session.snapTo(place: SnapPlace) {
     view.reaching?.takeIf { !it.handle.ring }?.let { waiting ->
         val handle = waiting.handle
         val length = handle.lengthReaching(place.point)
-        val reach = Reach(place.point, view.through?.at ?: Offset.Zero, length, place.on, reachable = handle.canBe(length))
+        val reach = Reach(place.point, view.through?.at ?: Offset.Zero, length, place.on, place.plane, handle.canBe(length))
         return bringTo(waiting, reach)
     }
     val tool = view.tool ?: return

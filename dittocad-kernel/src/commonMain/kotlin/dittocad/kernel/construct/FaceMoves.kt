@@ -115,10 +115,27 @@ internal object FaceMoves {
 
     private fun preBoundaryMove(move: Move, refused: FailureException, unsupported: Boolean): Body? = with(move) {
         body.faceCalled(face)?.let { ArmRunAnew(body, it, tolerance).moved(distance) }
+            ?: strokePassed()
+            ?: pastTheEdge()
             ?: steppedPlane(unsupported)
             ?: arranged(move, refused)
             ?: steppedRound(unsupported)
             ?: sector(refused)
+    }
+
+    private fun Move.strokePassed(): Body? {
+        val picked = body.faceCalled(face)?.takeIf { it.surface is BSplineSurface } ?: return null
+        whileWanted(going)
+        val made = outcomeOf { StrokePassed(body, picked, tolerance).moved(distance) }.orNull()
+        return made?.takeIf { FaceOffsets.sound(it, body, tolerance) }
+    }
+
+    private fun Move.pastTheEdge(): Body? {
+        val picked = body.faceCalled(face)?.takeIf { it.surface !is Plane } ?: return null
+        whileWanted(going)
+        return outcomeOf {
+            PastTheEdge(body, picked, tolerance).moved(distance) { alone -> movedAlone(alone, face, distance, tolerance, going) }
+        }.orNull()
     }
 
     // Removing rounds or filling holes changes the outline a step would sweep.
@@ -694,7 +711,7 @@ internal object FaceMoves {
             when {
                 way != null -> setOf(face)
                 chain -> Slots.slotOf(body, moved, tolerance.over(body))
-                else -> piecesOf(body, moved, tolerance.over(body))
+                else -> Slots.withFootedBalls(body, piecesOf(body, moved, tolerance.over(body)), tolerance.over(body))
             }
         }
         val rolled by lazy { if (way == null) RoundsFollowing(body, pieces, sign, tolerance.over(body)).anew() else emptyList() }

@@ -145,13 +145,7 @@ class Aim(
             val point = sight - plane.normal * (sight dot plane.normal)
             near(point, pixel)?.takeIf { plane.holds(point, planesHalf) }?.let { Triple(plane, point, it.second.toDouble()) }
         }.minByOrNull { it.third }
-        val over = OriginPlane.entries.mapNotNull { plane ->
-            val along = ray.direction dot plane.normal
-            if (abs(along) < PARALLEL) return@mapNotNull null
-            val distance = -(ray.origin dot plane.normal) / along
-            val point = ray.origin + ray.direction * distance
-            Triple(plane, point, distance).takeIf { distance >= ray.from && plane.holds(point, planesHalf) }
-        }.minByOrNull { it.third }
+        val over = originPlanesAt(ray) { plane, point -> plane.holds(point, planesHalf) }.minByOrNull { it.third }
         val (plane, point) = (line ?: over)?.let { it.first to it.second } ?: return null
         val length = handle.lengthReaching(point)
         return Reach(point, onScreen(point) ?: pixel, length, Snapped.PLANE, plane, handle.canBe(length))

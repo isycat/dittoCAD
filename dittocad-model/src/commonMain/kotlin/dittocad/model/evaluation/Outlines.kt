@@ -1,6 +1,7 @@
 package dittocad.model.evaluation
 
 import dittocad.kernel.construct.Prisms
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -9,6 +10,7 @@ import dittocad.model.document.BodyId
 import dittocad.model.document.FaceLink
 import dittocad.model.document.FrozenLoop
 import dittocad.model.document.ProfileDefinition
+import kotlin.math.abs
 
 /**
  * Where this outline lies: the frame its loops are drawn in, and the middle of the box round them, which a notch or a
@@ -34,5 +36,9 @@ fun ProfileDefinition.Frozen.placement(): Pair<Frame, Vec3>? {
 /** The outline an extrusion of the face [link] finds among [bodies] sweeps, as [faceOutline] finds it; null while it is not there. */
 internal fun sweptOutlineOf(link: FaceLink, bodies: Map<BodyId, Body>): ProfileDefinition.Frozen? =
     link.faces(bodies).map { Prisms.outline(it).orNull() ?: return null }.takeIf { it.isNotEmpty() }?.let(::frozen)
+
+/** Whether what is drawn in [a] and in [b] lies in one plane, whichever way each faces. */
+fun inOnePlane(a: Frame, b: Frame): Boolean =
+    (a.z cross b.z).length <= Tolerance.DEFAULT.angular && abs((b.origin - a.origin) dot a.z) <= Tolerance.DEFAULT.linear
 
 private const val HALF = 0.5

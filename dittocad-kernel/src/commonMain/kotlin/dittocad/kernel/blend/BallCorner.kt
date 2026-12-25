@@ -36,14 +36,7 @@ internal class BallCorner(
 ) {
     fun joint(): Joint {
         val names = faces.map(Face::name)
-        if (blends.map { it.radius }.distinct().size > 1) {
-            fail(
-                FailureKind.UNSUPPORTED_GEOMETRY,
-                "fillets of different radii meeting at a corner are not built yet",
-                listOf(vertex.position),
-                names,
-            )
-        }
+        if (blends.map { it.radius }.distinct().size > 1) unequal(vertex, names)
         val radius = blends.first().radius
         // The ball sits inside all three faces at a convex corner and outside them at a concave one, on every fillet's path.
         val onPaths = { centre: Vec3 -> blends.all { abs(abs(it.surface.signedDistance(centre)) - radius) <= tolerance.linear } }

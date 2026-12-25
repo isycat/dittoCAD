@@ -81,7 +81,6 @@ definition; and surfaces defined by what makes them, evaluated on demand:
 - `Pipe`: what a ball sweeps as its centre runs along a spine, the surface of a fillet along a curved edge.
 - `Ruled`: straight segments between two curves at the same parameter, a chamfer along a curved edge. Its curvature is
   measured at a grid about a point, half as much again, as a B-spline's is, so other surfaces' curves across it are traced.
-- `SetbackPatch`: an n-sided corner patch defined by its boundary curves and the tangent planes across them.
 
 Curves: line, circle, ellipse, parabola, B-spline; and curves defined by the surfaces they lie on:
 
@@ -144,7 +143,7 @@ their curve or base surface. They are not converted to B-splines.
 | Planes, quadrics, tori, lines, conics | Closed form | Nowhere. Coincidence and tangency of planes, cylinders, spheres and conics are decided in exact arithmetic |
 | B-spline and NURBS curves and surfaces | As written | Not in the definition. The nearest-point search is iterative, to 10⁻⁹ mm |
 | Where two surfaces meet | `IntersectionCurve`, by its two surfaces | The trace is a cache that picks the branch. Every point asked for is projected onto both surfaces |
-| Fillets, chamfers, corner patches | A canonical surface where the blend is one, else `Pipe`, `Ruled` or `SetbackPatch` | Not in the definition. Points are found by solving the rolling-ball conditions |
+| Fillets, chamfers, corner patches | A canonical surface where the blend is one, else `Pipe` or `Ruled` | Not in the definition. Points are found by solving the rolling-ball conditions |
 | Display meshes | Triangles within a chord tolerance | Always: a mesh is an approximation |
 | Volume, area, centroid | Integrals over the exact faces | Gauss rules: exact for polynomials (planar faces, and B-spline patches of degree 4 or less along a direction: `exactAlongU`, `exactAlongV`); elsewhere refined until two rules agree |
 | STEP export of procedural surfaces | A cubic B-spline fitted within a tolerance (`exchange/step/SurfaceFit.kt`) | On writing only. The model keeps the exact surface |
@@ -303,10 +302,19 @@ with a Boolean:
   a circular rim, a `Pipe` or a `Ruled` surface along any other edge. The centre path of a rolling ball is the curve
   where the two faces' offsets meet.
 - Every face the blend touches is rebuilt with the blend's contact curve in place of the edge.
+- A corner or an end is one exact face before it is anything else. The ways are tried in this order, and the first that
+  fits is taken: a neighbour's own face carried on (a mitre, a smooth run, a blend carried past its edge); a ball, where
+  the radii are one; a ring or a cone, round an upright's arc that leaves room for it; a ball rolled on along the line
+  where two larger fillets meet (`UprightsUnder` where the smaller fillet was made first, `UnequalInTurn` where they
+  are made together). Only where none of them fits does a blend ease its size along an edge (`EasedCorner`,
+  `FadedEnd`, `EasedRun`). A blend that eases where one of the single faces would fit is a fault.
+- A fillet keeps its size along the whole of its edge. Over uprights rounded by less, a rim's fillets run on to the sharp
+  corner at full size and the upright's ball rolls up between them: one tall face, as wide as the round at its foot,
+  closing to a point at the top and smooth to all three faces round it.
 - At each vertex a `Joint` says where each edge and contact now ends and what closes the corner: a mitre where two
-  blends meet, a sphere's patch where three fillets of one radius meet (`BallCorner`), a set-back patch where three
-  fillets on straight edges between planes differ in radius there, each of one radius or varying (`SetbackCorner`,
-  made where one blend gives its edges radii of their own, `Blends.filletEach`), the point three chamfers' surfaces
+  blends meet, a sphere's patch where three fillets of one radius meet (`BallCorner`; of two radii they
+  are made in turn, the largest first, each smaller ball rolling on round the larger fillet, `UnequalInTurn`, and of
+  three radii at one corner, or varying ones, refused), the point three chamfers' surfaces
   share where they meet on curved faces or edges, each two meeting in a ridge from where their contacts cross up to it (`ChamferApex`), a shared section where a blend runs on
   smoothly into the next (`SmoothRun`; `SmoothPass` where both its faces run on into others there, with a piece of its own
   between the two sections where the ball comes to one of those edges before the other, `StaggeredPass`), a cut by the
@@ -394,7 +402,8 @@ square off the floor (`tipOf`, `OverRoll.lastBall`). A run of edges that ends at
 that face is as wide as the contact, up to a flat end, and the ball over the top edge takes that end's place (`TipEnd`).
 This is asked only where the fillet made the ordinary way keeps a side of its cutter: where the next face, run on, ends it, it
 stays as it was. At its other end the run is carried on past the last edge as the fillet of one edge is, and over a round the face
-beside it runs on into within the ball's radius (`RunEnds`).
+beside it runs on into within the ball's radius (`RunEnds`). So is any fillet that, run straight on past its end, would
+meet a face at a slight angle there, where rolling on over the round leaves fewer of these (`rolledOver`).
 
 A blend picked on part of a tangent chain, its edge running on smoothly at a vertex into an edge not blended along a
 flat face, runs out along that edge, its size easing to nothing (`FadedEnd`): a fillet or a chamfer, on a straight
@@ -630,7 +639,7 @@ dropping a face and leaving a hole. A malformed swept surface (one whose attribu
 the same way. Files that hold only surface models or tessellated shapes are reported as such and not read.
 
 Writing produces AP242 solids with their assembly structure. Faces on surfaces STEP has a type for are written as that
-type. Procedural surfaces (`Pipe`, `Ruled`, `SetbackPatch`, `OffsetSurface`) are written as cubic B-splines fitted
+type. Procedural surfaces (`Pipe`, `Ruled`, `OffsetSurface`) are written as cubic B-splines fitted
 within a tolerance (`SurfaceFit`), and edges on curves STEP has no type for as fitted cubic B-spline curves
 (`CubicFit`). This is the only place the kernel approximates its geometry, and the model itself keeps the exact
 surfaces. dittoCAD's own project format stores features and parameters, not STEP. `StepRoundTripTest` and
@@ -756,8 +765,8 @@ What each row rests on:
   failed its check (§8).
 - **Curves where surfaces meet.** `IntersectionCurve` holds only its two surfaces and a trace (§2). No B-spline is
   fitted to it.
-- **Blend surfaces.** `blend/` builds cylinders, cones, tori and spheres where the blend is one, and `Pipe`, `Ruled` and
-  `SetbackPatch` elsewhere. None is fitted (§2, *Exact and approximate*).
+- **Blend surfaces.** `blend/` builds cylinders, cones, tori and spheres where the blend is one, and `Pipe` and
+  `Ruled` elsewhere. None is fitted (§2, *Exact and approximate*).
 - **Decisions.** `exact/Predicates` (§3); the exact definitions beside it are not called yet ([numbers.md](numbers.md)).
 - **Identity.** `FaceName` and `Face.origins` are set by each operation (§2, *Names*).
 - **Change.** No operation changes a `Body`. Results share unchanged entities by reference (§2, *Topology*).
@@ -789,7 +798,7 @@ Most of what a kernel is has been settled for decades, and dittoCAD keeps it.
   the seeds come from and the bend of each step are proven, not sampled.
 - **The Boolean.** Imprint, split, classify by ray, select, merge: every B-rep kernel's Boolean has these stages.
 - **What a fillet and a chamfer are.** A constant-radius fillet is a rolling-ball blend, its centre path where the
-  offset faces meet, its rails the contact curves; corners are spheres, mitres and set-back patches. These are the
+  offset faces meet, its rails the contact curves; corners are spheres, mitres and smaller balls rolled round larger fillets. These are the
   definitions another kernel use, so a fillet made here and one made there on the same edge are the same surface.
 - **Direct editing.** Offsetting, moving, tapering and deleting faces with the neighbours extended to close the gap
   are the local operations the commercial kernels offer; so is recognising blends on a body that carries no history.
@@ -812,7 +821,7 @@ is a bug with a fix plan in the backlog, never an accepted limitation (§7).
 
 - **Sheet, wire and non-manifold bodies** are not modelled (§2). STEP files holding only surface models or tessellated
   shapes are not read.
-- **Blends at corners with curved faces or edges** beyond the corners built (ball corners, set-back patches, smooth
+- **Blends at corners with curved faces or edges** beyond the corners built (ball corners, unequal fillets made in turn, smooth
   runs, mitres, chamfer apexes, blends of both kinds made in turn) are refused. Blends of both kinds that neither the
   sweep nor the cut makes are made in turn, the concave ones first and the convex ones carried on round them, else the
   other way round (`InTurn`). The fill of an inside corner whose wall runs on into a round tighter than the ball goes on

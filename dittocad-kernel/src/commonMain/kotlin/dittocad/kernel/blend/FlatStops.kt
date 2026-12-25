@@ -26,22 +26,36 @@ import kotlin.math.round
  * ball, and the fillet stops flat. Null at an outside corner, or where the solid so made is not sound.
  */
 internal fun Body.stoppedFlat(edge: Edge, section: Section.Round, name: String, asked: Tolerance, offRim: Boolean): Body? {
-    if (edge.isClosed || facesOn(edge).size != 2) return null
     val tolerance = asked.over(this)
-    val uses = facesOn(edge).map { face -> face to face.loops.flatMap(Loop::coedges).first { it.edge === edge } }
     return outcomeOf {
-        val ball = RollingBall(edge, uses, section, name, tolerance)
-        val ends = if (ball.convex) emptyList() else listOf(edge.startVertex, edge.endVertex).mapNotNull { stopOf(ball, it, tolerance) }
-        val short = ends.any(Stop::short)
-        if (ends.size < 2 || (short && !offRim)) return@outcomeOf null
-        val (low, high) = ends.sortedBy(Stop::at)
-        val blend = FaceName(uses.map { (face) -> face.name.value }.sorted().joinToString("|", "$name[", "]"))
-        val wedge = CarriedPipeWedge(ball, name, blend, tolerance, useSpline = false)
-            .wedge(low.at, high.at, low.end.position to high.end.position)
+        val stopped = stopsOf(edge, section, name, tolerance)?.takeIf { offRim || !it.short } ?: return@outcomeOf null
+        val short = stopped.short
+        val wedge = stopped.wedge(name, tolerance)
         val filled = Booleans.union(this, wedge, tolerance).orFail().takeIf { BodyCheck.wholeSince(it, listOf(this), tolerance) }
         if (filled == null || short) return@outcomeOf filled
         MadeUpEnds(this, listOf(edge), section.radius, name, tolerance).off(filled).takeUnless { it.showsCutter(this, name) }
     }.orNull()
+}
+
+/** The [ball] rolled along an edge that fills its inside corner, from [low] to [high] on its path. */
+internal class StoppedBall(private val ball: RollingBall, private val low: Stop, private val high: Stop) {
+    val short = low.short || high.short
+
+    /** What the ball fills between its faces, ended flat square to its path. */
+    fun wedge(name: String, tolerance: Tolerance): Body {
+        val blend = FaceName(listOf(ball.first, ball.second).map { it.name.value }.sorted().joinToString("|", "$name[", "]"))
+        return CarriedPipeWedge(ball, name, blend, tolerance, useSpline = false)
+            .wedge(low.at, high.at, low.end.position to high.end.position)
+    }
+}
+
+/** The ball of [section] rolled along [edge] with where it stops at each end; null at a closed edge or an outside corner. */
+internal fun Body.stopsOf(edge: Edge, section: Section.Round, name: String, tolerance: Tolerance): StoppedBall? {
+    if (edge.isClosed || facesOn(edge).size != 2) return null
+    val uses = facesOn(edge).map { face -> face to face.loops.flatMap(Loop::coedges).first { it.edge === edge } }
+    val ball = RollingBall(edge, uses, section, name, tolerance).takeUnless { it.convex } ?: return null
+    val ends = listOf(edge.startVertex, edge.endVertex).mapNotNull { stopOf(ball, it, tolerance) }.sortedBy(Stop::at)
+    return if (ends.size < 2) null else StoppedBall(ball, ends.first(), ends.last())
 }
 
 /** The fillet of the one of [edges] stopped flat where its ball leaves a face's rim, as [swept] along it said it does; null at any other. */
@@ -50,7 +64,7 @@ internal fun Body.offItsRim(edges: List<Edge>, section: Section, swept: Outcome<
         ?.let { stoppedFlat(it, section as Section.Round, name, tolerance, offRim = true) }
 
 /** Where on its path a ball last touches both faces on its way to the edge's [end], and whether that is [short] of the end. */
-private class Stop(val at: Double, val end: Vertex, val short: Boolean)
+internal class Stop(val at: Double, val end: Vertex, val short: Boolean)
 
 /**
  * Where a [ball] rolled along an edge of this body last touches both its faces on its way from the edge's middle to its

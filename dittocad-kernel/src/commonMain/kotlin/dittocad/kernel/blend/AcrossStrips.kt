@@ -13,7 +13,7 @@ internal fun acrossStrips(body: Body, picked: List<Edge>, radius: Double, name: 
     val continued = InterruptedRim.trim(body, picked, Section.Round(radius), name, tolerance)
         ?: body.roundedRib(picked, radius, name, tolerance)
         ?: picked.singleOrNull()?.takeIf { !it.isClosed && (it.curve is Circle || it.curve is IntersectionCurve) }?.let {
-            BallRace(body, it, radius, tolerance).made(name)
+            body.stoppedSquare(it, radius, name, tolerance) ?: BallRace(body, it, radius, tolerance).made(name)
         }
     if (continued != null) return continued
     val edge = picked.singleOrNull()?.takeIf { it.curve is Line && !it.isClosed } ?: return null

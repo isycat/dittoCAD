@@ -142,21 +142,13 @@ internal class BevelLine private constructor(val ctx: CarriedChamferContext, val
             val (last, gone) = walked.last()
             // A B-spline's surface stops at its borders.
             val stops = walked.any { (it, _) -> it.faces.any { face -> face.surface is BSplineSurface } } || onwardFrom(ctx, last) != null
-            val length = if (stops) null else pastFaces(ctx, last)
+            val length = if (stops) null else ctx.pastFaces(last.edge, last.end)
             return length?.let { far ->
                 val along = walked.drop(1).map { (it, to) ->
                     BevelStretch(it.faces, to - lengthOf(it.edge), to, it.edge, it.edge.endVertex === it.end)
                 }
                 along + BevelStretch(last.faces, gone, gone + far)
             }
-        }
-
-        /** How far past [last] a face leaning as the one at its end does runs across the chamfer, and its size over; null where none faces out. */
-        private fun pastFaces(ctx: CarriedChamferContext, last: Onward): Double? {
-            val out = -last.edge.awayFrom(last.end)
-            val ending = ctx.body.facesAt[last.end].orEmpty().filter { it !in last.faces }
-            val facing = ending.minOfOrNull { it.normalAt(last.end.position) dot out }
-            return facing?.takeIf { it > ctx.fit.angular }?.let { ctx.size * (1.0 + sqrt(1.0 - it * it) / it) }
         }
 
         private fun onwardFrom(ctx: CarriedChamferContext, last: Onward): Onward? = ctx.onwardFrom(last.edge, last.end)?.let { next ->
@@ -175,6 +167,14 @@ internal class BevelLine private constructor(val ctx: CarriedChamferContext, val
             }
         }
     }
+}
+
+/** How far past the [end] of [edge] a face leaning as one there runs across the chamfer, and its size over; null for one facing back. */
+internal fun CarriedChamferContext.pastFaces(edge: Edge, end: Vertex): Double? {
+    val out = -edge.awayFrom(end)
+    val ending = body.facesAt[end].orEmpty().filter { it !in body.facesOn(edge) }
+    val facing = ending.minOfOrNull { (it.normalAt(end.position) dot out) * (if (convex) 1.0 else -1.0) }
+    return facing?.takeIf { it > fit.angular }?.let { size * (1.0 + sqrt(1.0 - it * it) / it) }
 }
 
 /** Each of [points] as a curve that runs smoothly between [stations] and may turn at them, its way read [step] either side. */

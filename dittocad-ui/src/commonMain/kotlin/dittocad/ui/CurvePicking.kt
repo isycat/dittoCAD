@@ -135,15 +135,20 @@ fun Session.pickEdge(feature: FeatureId, edge: EdgeReference, adding: Boolean) {
 
 /**
  * The curve of any sketch drawn within [reach] pixels of [at], as [camera] shows the view [size] pixels: the nearest;
- * construction curves are no path. Sketches suppressed or not solved show none. Only the curves whose boxes project
+ * construction curves are no path. Sketches hidden, suppressed or not solved show none. Only the curves whose boxes project
  * near the pointer are projected ([PathCurves]).
  */
 fun curveAt(session: Session, camera: Camera, size: Pair<Int, Int>, at: Offset, reach: Float): SketchCurveKey? =
-    session.pathCurves().at(camera, size, at, reach)
+    session.pathCurves().at(camera, size, at, reach, session::sketchShown)
 
-/** Every sketch's curves that can be a path, each as the points it runs through on the screen. */
-private fun drawnCurves(session: Session, camera: Camera, size: Pair<Int, Int>): List<Pair<SketchCurveKey, List<Offset>>> =
-    session.pathCurves().all.map { (key, points) ->
+/** The curves that can be a path of every sketch shown, and those a path has [held], each as the points it runs through on the screen. */
+private fun drawnCurves(
+    session: Session,
+    camera: Camera,
+    size: Pair<Int, Int>,
+    held: Set<SketchCurveKey>,
+): List<Pair<SketchCurveKey, List<Offset>>> =
+    session.pathCurves().all.filter { (key, _) -> session.sketchShown(key.sketch) || key in held }.map { (key, points) ->
         key to points.mapNotNull { point ->
             camera.project(point, size.first, size.second)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
         }
@@ -154,7 +159,7 @@ fun curvesShown(session: Session): Boolean =
     session.view.pickingCurves != null || session.awaitsSketches || session.view.inContext?.let { session.pathOf(it.feature) } != null
 
 // A tool waiting for a sketch to make a volume of: each is there to click, as nothing else draws one not selected.
-private val Session.awaitsSketches: Boolean get() = view.waiting?.command?.id in SketchCommands.SWEEPS
+internal val Session.awaitsSketches: Boolean get() = view.waiting?.command?.id in SketchCommands.SWEEPS
 
 /**
  * While a field waits for curves, a tool waits for a sketch, or the edit context of a feature with a path is open, every
@@ -170,7 +175,7 @@ fun CurvesOverlay(session: Session, camera: () -> Camera, width: Int, height: In
         ?.let { path -> path.curves.map { SketchCurveKey(path.sketch, it) } }
         .orEmpty().toSet()
     val colours = androidx.compose.material3.MaterialTheme.colorScheme
-    val curves = drawnCurves(session, camera(), width to height)
+    val curves = drawnCurves(session, camera(), width to height, picked)
     Canvas(Modifier.fillMaxSize()) {
         curves.forEach { (key, screen) ->
             if (screen.size < 2) return@forEach

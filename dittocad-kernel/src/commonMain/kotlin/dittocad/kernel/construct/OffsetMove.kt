@@ -152,7 +152,7 @@ internal class OffsetMove(
         if (!offsetsAlong(surface) && radiusOf(face) == null) {
             fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
-                "offsetting a ${surface::class.simpleName} face (a chamfer across a curved edge, a set-back corner) is not built yet",
+                "offsetting a ${surface::class.simpleName} face (a chamfer across a curved edge) is not built yet",
                 faces = listOf(face.name),
             )
         }

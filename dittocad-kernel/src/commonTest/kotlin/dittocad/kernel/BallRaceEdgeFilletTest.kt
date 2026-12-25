@@ -38,6 +38,7 @@ private const val FILLET = 0.5
 
 /** The volumes were summed over a grid of the space between ball, race and rolled ball, 0.004 a side. */
 private const val GRID = 5e-4
+private const val OUTER_FILL = 0.4360
 
 /** Two ways of making one fillet agree to a millionth of a cubic millimetre. */
 private const val SAME = 1e-6
@@ -93,6 +94,26 @@ class BallRaceEdgeFilletTest {
             listOf(edge.startVertex, edge.endVertex).forEach { end ->
                 val off = ends.minOf { abs(it.surface.signedDistance(end.position)) }
                 assertNear(0.0, off, what = "a flat end through the edge's end")
+            }
+        }
+    }
+
+    /** Outside the track the groove's rim curves away from the edge: an end square to the ball's path would stand out over it. */
+    @Test
+    fun theFilletInAnOuterRacesGrooveIsAtFullWidthToFlatEndsSquareToItsEdge() {
+        val body = race(1.0)
+        val picked = body.ballEdges<Torus>()
+        assertEquals(2, picked.size)
+        picked.forEach { edge ->
+            val (made, filled) = body.filleted(edge)
+            assertNear(OUTER_FILL, filled, GRID)
+            val ends = made.flatEnds(body)
+            assertEquals(2, ends.size, "two flat ends")
+            assertEquals(body.faces.size + 3, made.faces.size, "the round, its two ends and nothing else of the cutter")
+            listOf(edge.start to edge.startVertex, edge.end to edge.endVertex).forEach { (at, end) ->
+                val flat = ends.minBy { abs(it.surface.signedDistance(end.position)) }
+                assertNear(0.0, flat.surface.signedDistance(end.position), what = "a flat end through the edge's end")
+                assertNear(1.0, abs(flat.normalAt(end.position) dot edge.curve.derivative(at).normalized()), what = "square to the edge")
             }
         }
     }

@@ -295,7 +295,7 @@ private class Levels(
             is Sphere -> round(quadric.frame::toLocal, quadric.radius, true)
             is Cone -> cone(quadric, surface)
             is Torus -> torus(quadric)
-            is Pipe, is Ruled, is SetbackPatch, is BSplineSurface, is OffsetSurface -> null
+            is Pipe, is Ruled, is BSplineSurface, is OffsetSurface -> null
         }
 
         private fun round(frame: (Vec3) -> Vec3, radius: Double, ball: Boolean): Levels {

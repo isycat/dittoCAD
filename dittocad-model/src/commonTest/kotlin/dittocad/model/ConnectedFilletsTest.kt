@@ -1,7 +1,6 @@
 package dittocad.model
 
 import dittocad.kernel.check.MassProperties
-import dittocad.kernel.geometry.SetbackPatch
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.mesh.Tessellator
 import dittocad.model.document.BlendFeature
@@ -44,7 +43,6 @@ class ConnectedFilletsTest {
                 val evaluation = Evaluator().evaluate(part)
                 assertTrue(evaluation.problems.isEmpty(), "$order $priorities: ${evaluation.problems}")
                 val body = evaluation.solids.values.single()
-                assertEquals(0, body.faces.count { it.surface is SetbackPatch }, "$order $priorities: no patch")
                 order.indices.forEach { rank ->
                     val row = part.features[rank + 1].id.value
                     assertTrue(body.faces.any { it.name.value.startsWith("$row[") }, "$order $priorities: $row's fillet keeps its name")

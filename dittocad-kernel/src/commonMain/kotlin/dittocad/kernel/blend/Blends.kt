@@ -249,8 +249,10 @@ object Blends {
             ?: sweptCorner(body, edge, radius, name, tolerance)
 
     private fun rolled(body: Body, picked: List<Edge>, radius: Double, name: String, tolerance: Tolerance): Outcome<Body> = outcomeOf {
-        overNarrowFaces(body, picked, radius, name, tolerance)?.let { return@outcomeOf it }
-        overSmallerRounds(body, picked, radius, name, tolerance)?.let { return@outcomeOf it }
+        val apart = overNarrowFaces(body, picked, radius, name, tolerance)
+            ?: UprightsUnder(body, picked, radius, name, tolerance).made { on, edges -> fillet(on, edges, radius, name, tolerance) }
+            ?: overSmallerRounds(body, picked, radius, name, tolerance)
+        apart?.let { return@outcomeOf it }
         picked.singleOrNull()?.let { alone(body, it, radius, name, tolerance) }?.let { return@outcomeOf it }
         val smooth = smoothOf(body, picked, tolerance)
         if (smooth.isEmpty()) {
@@ -323,7 +325,10 @@ object Blends {
             // Over a wall shallower than the radius the ball rolls on the wall's foot, where a sweep would take the whole wall.
             curvedRim(body, picked, radius, name, tolerance)?.subtract(body, tolerance)?.let { return@outcomeOf it }
             val made = filleted(body, picked, radius, name, tolerance)
-            if (made is Outcome.Done && !made.value.showsCutter(body, name)) return@outcomeOf made.value
+            if (made is Outcome.Done && !made.value.showsCutter(body, name)) {
+                val over = body.rolledOver(made.value, picked, radius, name, fit)
+                return@outcomeOf over.takeIf { it === made.value || staysInside(body, it, fit) } ?: made.value
+            }
             val section = Section.Round(radius)
             if (pastItsFaces(body, picked, section, beyond = Beyond.WIDE_FACE) != null) return@outcomeOf made.orFail()
             CutInstead(body, picked, section, name, tolerance).of(made) ?: made.orFail()
@@ -462,9 +467,8 @@ object Blends {
     }
 
     /**
-     * Fillets of the edges [radii] names, each of its own radius, made together: where fillets of different radii meet at
-     * a corner of three planar faces their balls there differ and the corner is set back ([SetbackCorner]). Of one radius
-     * throughout, it is [fillet].
+     * Fillets of the edges [radii] names, each of its own radius, made together; where three of them meet at a corner and
+     * their balls there differ, in turn, the largest first ([UnequalInTurn]). Of one radius throughout, it is [fillet].
      */
     fun filletEach(body: Body, radii: Map<Edge, Double>, name: String, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
         body.editedOn(body.facesOnAll(radii.keys), tolerance, Failure::isOfLooseEdges) { near ->
@@ -482,7 +486,8 @@ object Blends {
                 val sectionOf = { edge: Edge -> Section.Round(met.radii.getValue(edge)) }
                 return@outcomeOf onwards(met) { on, left -> BlendBuild(on, left, sectionOf, name, tolerance).result() }
             }
-            BlendBuild(body, radii.keys.toList(), { Section.Round(radii.getValue(it)) }, name, tolerance).result()
+            UnequalInTurn(body, radii, tolerance) { on, edges, radius -> fillet(on, edges, radius, name, tolerance).orFail() }.result()
+                ?: BlendBuild(body, radii.keys.toList(), { Section.Round(radii.getValue(it)) }, name, tolerance).result()
         }.closedUp(body)
     }
 
@@ -1501,5 +1506,14 @@ internal object BlendWork {
 
     fun rolled() {
         balls++
+    }
+
+    /** The hollows round an inside corner closed off to be filled ([hollowAt]): counted, never timed. */
+    @Volatile
+    var hollows = 0L
+        private set
+
+    fun closedOff() {
+        hollows++
     }
 }

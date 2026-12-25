@@ -71,7 +71,7 @@ internal class RolledOver(
         val gap = run.off.normalAt(middle) cross along
         val box = Aabb.of(ends.map { it.position } + middle).grown(run.reach)
         val seams = (intersect(a.surface, b.surface, tolerance, box) as? SurfaceIntersection.Curves)?.curves.orEmpty()
-        return seams.flatMap { edgeRuns.contacts(it, run.surface, middle) }
+        return seams.flatMap { edgeRuns.contacts(it, run.surface, middle, box.size.length) }
             .filter { box.contains(it) && (it - middle) dot gap > 0.0 && run.surface.beyond(it) <= tolerance.linear }
             .minByOrNull { it.distanceTo(middle) }
             ?.let { Tip(setOf(a.name, b.name, run.face.name), it) }

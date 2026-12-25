@@ -5,6 +5,7 @@ import dittocad.kernel.blend.MadeUpEnds
 import dittocad.kernel.blend.NOT_REACHING
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.boolean.coincident
+import dittocad.kernel.boolean.oneSurface
 import dittocad.kernel.boolean.withHalvesJoined
 import dittocad.kernel.boolean.withSplitEdgesJoined
 import dittocad.kernel.check.BodyCheck
@@ -214,11 +215,42 @@ object Rounds {
         tolerance: Tolerance = Tolerance.DEFAULT,
         alone: Boolean = false,
     ): Outcome<Body> = body.editedOn(body.facesCalledAll(faces), tolerance) { near ->
-        outcomeOf { resized(near.body, faces, radius, near.tolerance, if (alone) Reach.OWN else Reach.CHAIN).closedUp(near.body) }
+        outcomeOf {
+            val (whole, asked) = halvesJoined(near.body, faces, near.tolerance)
+            resized(whole, asked, radius, near.tolerance, if (alone) Reach.OWN else Reach.CHAIN).closedUp(near.body)
+        }
     }
 
     /** How much of the chains of the fillets asked a resize takes to the new radius. */
     private enum class Reach { CHAIN, OWN }
+
+    /**
+     * [body] with each fillet of [faces] that a file wrote in pieces parted along its length made one face, and the names
+     * [faces] go by there: such a piece rounds between a wall and the piece beside it, or is no round at all, and no ball
+     * of another radius rolls along a face of its own fillet.
+     */
+    private fun halvesJoined(body: Body, faces: Set<FaceName>, tolerance: Tolerance): Pair<Body, Set<FaceName>> {
+        val halves = faces.mapNotNull(body::faceCalled).filter { face ->
+            face.edges.any { edge ->
+                runsAlong(face.surface, edge, tolerance) && body.facesOn(edge).any { it !== face && oneSurface(it.surface, face.surface) }
+            }
+        }
+        val joined = if (halves.isEmpty()) body else body.withHalvesJoined(halves, tolerance)
+        if (joined === body) return body to faces
+        val now = faces.mapTo(LinkedHashSet()) { name -> joined.facesAnswering(name).first().name }
+        return joined to now
+    }
+
+    /** Whether [edge] runs the way a fillet on [surface] does: along a cylinder's axis, or round a torus's. */
+    private fun runsAlong(surface: Surface, edge: Edge, tolerance: Tolerance): Boolean {
+        val way = when (surface) {
+            is Cylinder -> surface.frame.z
+            is Torus -> surface.frame.z cross (edge.midpoint - surface.frame.origin)
+            else -> return false
+        }
+        val on = edge.curve.derivative((edge.start + edge.end) / 2.0)
+        return (on.normalized() cross way.normalized()).length <= tolerance.angular
+    }
 
     private fun resized(body: Body, faces: Set<FaceName>, radius: Double, tolerance: Tolerance, reach: Reach): Body =
         resizedAtTrims(body, faces, radius, tolerance)

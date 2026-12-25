@@ -13,7 +13,6 @@ import dittocad.kernel.geometry.OffsetSurface
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Ruled
-import dittocad.kernel.geometry.SetbackPatch
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
@@ -32,9 +31,9 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * A box holding the whole face: its bounds ([around]), or for a pipe's face those grown by its widest ball and brought in to the
- * face where its reach is known ([spanAlong]), and for a set-back corner's its patch's own box. A file's face whose edges stray off its surface reaches that much past them
- * ([Face.reach]): a cylinder's fitted edges 1.6 µm inside its bulge leave the bulge outside their box.
+ * A box holding the whole face: its bounds ([around]), or for a pipe's face those grown by its widest ball and brought in
+ * to the face where its reach is known ([spanAlong]). A file's face whose edges stray off its surface reaches that much
+ * past them ([Face.reach]): a cylinder's fitted edges 1.6 µm inside its bulge leave the bulge outside their box.
  */
 internal fun extentOf(face: Face, around: Aabb = face.bounds): Aabb = with(face) {
     when (val shape = surface) {
@@ -47,7 +46,6 @@ internal fun extentOf(face: Face, around: Aabb = face.bounds): Aabb = with(face)
             val loose = pipeBox(shape)?.intersection(swollen) ?: swollen
             closeBox(loose).intersection(loose)
         }
-        is SetbackPatch -> shape.box
     }
 }
 
@@ -275,7 +273,7 @@ private fun Face.knownTurns(axis: Vec3): List<Vec3>? = when (val shape = surface
     is Sphere -> listOf(shape.frame.origin + axis * shape.radius, shape.frame.origin - axis * shape.radius)
     is Torus -> shape.turningPoints(axis)
     is Pipe -> crests(shape, axis)
-    is BSplineSurface, is OffsetSurface, is SetbackPatch -> null
+    is BSplineSurface, is OffsetSurface -> null
 }
 
 /**

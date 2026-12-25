@@ -6,6 +6,7 @@ import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Tolerance
@@ -25,6 +26,7 @@ import dittocad.kernel.topology.over
 object FaceOffsets {
     fun offset(body: Body, face: FaceName, distance: Double, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> = outcomeOf {
         val picked = body.faceCalled(face) ?: fail(FailureKind.INVALID_INPUT, "the face $face to offset is not a face of the body")
+        cornerRunOn(body, picked, distance, tolerance)?.let { return@outcomeOf it }
         val lone = Rounds.withSwept(body, tolerance).map { Round(it.face, it.sides, it.arc, it.rails, setOf(it.face)) }
         LeftoverStrips(body, lone, tolerance).joined(picked)?.let {
             val made = offset(it.body, it.fillet, distance, it.fit).orFail()
@@ -35,6 +37,7 @@ object FaceOffsets {
         if (round == null) {
             return@outcomeOf ball(body, picked, distance, tolerance)
                 ?: patch(body, picked, distance, tolerance)
+                ?: strip(body, picked, distance, tolerance)
                 ?: Shells.moveFace(body, face, distance, tolerance).orFail()
         }
         val radius = if (round.arc.convex) round.radius + distance else round.radius - distance
@@ -42,6 +45,10 @@ object FaceOffsets {
         if (passesAxis(picked, distance)) return@outcomeOf overgrown(body, picked, distance, lone, tolerance)
         runOn(body, picked, distance, tolerance)
     }
+
+    private fun cornerRunOn(body: Body, face: Face, distance: Double, tolerance: Tolerance): Body? =
+        outcomeOf { TubeRunOn(body, face, tolerance).moved(distance) }.orNull()
+            ?.takeIf { alone(it, body, face, tolerance) && sound(it, body, tolerance) }
 
     /** The ball [face] where fillets meet offset by itself, gone where no radius is left; null where it is no such ball. */
     private fun ball(body: Body, face: Face, distance: Double, tolerance: Tolerance): Body? {
@@ -61,14 +68,28 @@ object FaceOffsets {
     /** The torus [face], smooth to some faces beside it but no fillet between two, offset by itself on walls all round. */
     internal fun patch(body: Body, face: Face, distance: Double, tolerance: Tolerance): Body? {
         if (face.surface !is Torus || Rounds.roundOf(body, face.name, tolerance.over(body)) != null) return null
-        val fit = tolerance.over(body)
-        val smooth = face.edges.any { edge -> body.facesOn(edge).any { it !== face && smoothAlong(edge, face, it, fit) } }
-        if (!smooth) return null
+        if (!smoothSomewhere(body, face, tolerance)) return null
         val ways = listOf(
             { NormalSteps(body, face, tolerance, everyEdge = true).moved(distance) },
             { AxisSteps(body, face, tolerance).moved(distance) },
         )
         return ways.firstNotNullOfOrNull { way -> outcomeOf { way() }.orNull()?.takeIf { sound(it, body, tolerance) } }
+    }
+
+    /**
+     * The free-form [face], smooth to some faces beside it but no fillet between two, offset by itself: a wall stands along
+     * each edge it ran smoothly across, and the faces it met at an angle run on to it or are cut back. One that goes clean
+     * through what it stands on leaves only the walls at its ends ([StrokePassed]).
+     */
+    private fun strip(body: Body, face: Face, distance: Double, tolerance: Tolerance): Body? {
+        if (face.surface !is BSplineSurface || !smoothSomewhere(body, face, tolerance)) return null
+        val through = outcomeOf { StrokePassed(body, face, tolerance).moved(distance) }.orNull()
+        return through?.takeIf { sound(it, body, tolerance) } ?: outcomeOf { stepped(body, face, distance, tolerance) }.orNull()
+    }
+
+    private fun smoothSomewhere(body: Body, face: Face, tolerance: Tolerance): Boolean {
+        val fit = tolerance.over(body)
+        return face.edges.any { edge -> body.facesOn(edge).any { it !== face && smoothAlong(edge, face, it, fit) } }
     }
 
     /**
@@ -148,7 +169,7 @@ object FaceOffsets {
         }
     }
 
-    private fun sound(made: Body, body: Body, tolerance: Tolerance): Boolean =
+    internal fun sound(made: Body, body: Body, tolerance: Tolerance): Boolean =
         BodyCheck.wholeSince(made, listOf(body), tolerance.meeting(body))
 
     /** Whether every face of [made] kept from [body] but [face] lies on the surface it had. */

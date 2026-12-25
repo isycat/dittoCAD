@@ -4,6 +4,24 @@ Decisions taken on open questions while the owner was away, each a plain rule wi
 any of them; each is built so that it can be undone. A decision here is not approval of a new element kind or stored
 feature type: those are listed last as recommendations and wait for the owner.
 
+## 2026-12-24
+
+### Decided by the owner, 2026-12-24
+
+- **A round face that is no fillet keeps its middle when its radius changes.** The face moves parallel to itself: a
+  bead made from 1.0 to 1.5 mm grows evenly all round, wider and higher, about the same axis. Dragging the face and
+  typing its radius give the same solid. The fillets at its foot go out with it and keep their own size. A real
+  fillet is still made anew between its two sides. The change adds no element kind and no stored type.
+
+### Coordinator's default; the owner's to reverse
+
+- **The ball a bead ends in goes out with it.** Where a round of one radius ends in a ball of the same radius about its
+  axis, and a fillet runs round the foot of both, a move takes the ball along: left behind, the fillets could not
+  follow. A round with no such fillet still leaves its ball and steps down to it. Undone by reverting the commit that
+  brings it.
+- **A round grown past the edge of what it stands on ends at that edge.** What would hang over is cut away straight up
+  from the edge. Undone by reverting the commit that brings it.
+
 ## 2026-12-23
 
 ### Coordinator's default; the owner's to reverse

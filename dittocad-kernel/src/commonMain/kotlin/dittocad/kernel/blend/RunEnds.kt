@@ -41,6 +41,13 @@ internal class RunEnds(
         }
     }
 
+    /** Whether the ball at one of the ends comes to the next face past it, and rolls on over that ([overNext]). */
+    val rollsOver: Boolean get() = ends.any { (end, edge) ->
+        body.facesOn(edge).let { sides -> sides.size == 2 && sides.none { it.surface.hasBorder } } && outcomeOf {
+            nextPast(Rolling(edge, usesOf(edge), setOfNotNull(edge.otherVertex(end))), end)
+        }.orNull() != null
+    }
+
     private fun usesOf(edge: Edge): List<Pair<Face, Coedge>> =
         body.facesOn(edge).map { face -> face to face.loops.flatMap(Loop::coedges).first { it.edge === edge } }
 
@@ -77,9 +84,14 @@ internal class RunEnds(
      * the face that one runs on into smoothly: straight on, its blend would leave that face, bending away, at a shallow angle.
      * Null where its contact comes to no such border within the ball's size, or not squarely.
      */
-    private fun overNext(rolling: Rolling, end: Vertex, on: Body): Body? = rolling.uses.firstNotNullOfOrNull { (face, _) ->
+    private fun overNext(rolling: Rolling, end: Vertex, on: Body): Body? = nextPast(rolling, end)?.let { (face, corner, beyond) ->
+        rolledOver(rolling, face, corner, beyond)?.past(rolling.upTo(end, corner).past(on, end), corner)
+    }
+
+    /** The face [rolling]'s ball rolls on whose border it comes to past [end], where, and the face beyond ([borderPast]). */
+    private fun nextPast(rolling: Rolling, end: Vertex): Triple<Face, Vertex, Face>? = rolling.uses.firstNotNullOfOrNull { (face, _) ->
         face.edges.filter { it !== rolling.edge }.firstNotNullOfOrNull { border -> borderPast(rolling, end, face, border) }
-            ?.let { (corner, beyond) -> rolledOver(rolling, face, corner, beyond)?.past(rolling.upTo(end, corner).past(on, end), corner) }
+            ?.let { (corner, beyond) -> Triple(face, corner, beyond) }
     }
 
     /** Where [rolling]'s edge, run on past [end], comes to [border] of [face], and the face beyond, which it runs on into smoothly. */

@@ -54,13 +54,14 @@ internal class PathCurves private constructor(
 
     /**
      * The curve drawn within [reach] pixels of [at], the nearest, as [camera] shows the view [size] pixels; the first of
-     * those as near. Only the curves whose boxes project within reach are projected, and [projected] counts them.
+     * those as near. Only the curves whose boxes project within reach are projected, and [projected] counts them;
+     * only those of the sketches [shown].
      */
-    fun at(camera: Camera, size: Pair<Int, Int>, at: Offset, reach: Float): SketchCurveKey? {
+    fun at(camera: Camera, size: Pair<Int, Int>, at: Offset, reach: Float, shown: (FeatureId) -> Boolean = { true }): SketchCurveKey? {
         val projector = Projector(camera, size.first, size.second)
         val near = { box: Aabb -> projectsWithin(projector, box, at, reach) }
         var best: Pair<SketchCurveKey, Float>? = null
-        for (sketch in tree.where(near).map(boxed::get)) {
+        for (sketch in tree.where(near).map(boxed::get).filter { shown(drawn[it].id) }) {
             val curves = drawn[sketch]
             for (curve in curves.near(near)) {
                 val (key, points) = curves.curves[curve]

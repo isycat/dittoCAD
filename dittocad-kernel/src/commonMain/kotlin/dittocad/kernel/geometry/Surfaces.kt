@@ -157,7 +157,6 @@ internal fun Surface.curvatureBound(p: Vec3, reach: Double): Double = when (this
         maxOf(1.0 / radius, own)
     }
     is Ruled -> bendBound(p, reach)
-    is SetbackPatch -> notCrossable()
     is BSplineSurface -> bends.bound(p, reach)
     is OffsetSurface -> bendBound(p, reach)
 }
@@ -601,11 +600,11 @@ internal fun closedSideSweep(from: Double, to: Double, rising: Boolean, period: 
 
 /**
  * Whether a curve is met with the surface, or a point's distance from it found, by a search: so for a pipe, a ruled
- * surface, a set-back corner, a B-spline surface and its offset, where a plane, cylinder, sphere, torus or cone answers by a formula, thousands of
+ * surface, a B-spline surface and its offset, where a plane, cylinder, sphere, torus or cone answers by a formula, thousands of
  * times sooner.
  */
 internal val Surface.isSearched: Boolean
     get() = when (this) {
         is Plane, is Cylinder, is Sphere, is Torus, is Cone -> false
-        is Pipe, is Ruled, is SetbackPatch, is BSplineSurface, is OffsetSurface -> true
+        is Pipe, is Ruled, is BSplineSurface, is OffsetSurface -> true
     }

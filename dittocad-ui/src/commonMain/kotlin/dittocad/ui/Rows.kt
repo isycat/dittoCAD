@@ -20,7 +20,7 @@ val Selection.items: List<Selection> get() = rows.flatMap { row ->
  * picked; asked by every row as the selection changes, with nothing made to ask it.
  */
 fun Selection.showsRow(row: Selection): Boolean = when (this) {
-    is Selection.Rows -> row in rows
+    is Selection.Rows -> row in rows || (row is Selection.Feature && rows.any { it is Selection.Regions && it.sketch == row.id })
     is Selection.Regions -> row is Selection.Feature && row.id == sketch
     is Selection.SketchedPoints -> row is Selection.Feature && row.id == sketch
     else -> row == this

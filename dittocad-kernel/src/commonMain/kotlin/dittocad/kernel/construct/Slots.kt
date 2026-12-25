@@ -13,6 +13,7 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.facesCalledAny
 import dittocad.kernel.topology.over
 import kotlin.math.abs
 
@@ -98,6 +99,30 @@ internal object Slots {
     fun tube(edge: Edge, a: Face, b: Face, tolerance: Tolerance): Boolean {
         val section = edge.curve as? Circle ?: return false
         return sectionOf(a.surface, section, tolerance) && sectionOf(b.surface, section, tolerance) && smoothAlong(edge, a, b, tolerance)
+    }
+
+    /**
+     * [pieces] of a tube, and with them each ball the tube ends in where a fillet runs round the foot of both, as of a
+     * bead along a plate: the fillets go out with the tube, and could not if the ball stayed. A ball with no such fillet
+     * is a face of its own, and stays.
+     */
+    fun withFootedBalls(body: Body, pieces: Set<FaceName>, tolerance: Tolerance): Set<FaceName> {
+        val facesOf = facesOfEdges(body)
+        val balls = body.facesCalledAny(pieces).flatMap { piece ->
+            piece.edges.filter { footed(body, it, tolerance) }.flatMap { edge ->
+                facesOf.getValue(edge).filter { it in ballsOf(piece, facesOf, tolerance) }
+            }
+        }
+        return if (balls.isEmpty()) pieces else pieces + balls.map { it.name }
+    }
+
+    /** Whether two fillets that run on into each other pass an end of [edge], one along each of its two faces. */
+    private fun footed(body: Body, edge: Edge, tolerance: Tolerance): Boolean {
+        val sides = body.facesOn(edge)
+        return listOf(edge.startVertex, edge.endVertex).any { corner ->
+            val round = body.facesAt.getValue(corner).filter { it !in sides && it.surface !is Plane }
+            round.size == 2 && round.all { Rounds.roundOf(body, it.name, tolerance) != null }
+        }
     }
 
     /** Whether [circle] is a section of [surface], a cylinder or a torus: its radius, its centre on the tube's middle, square to it. */

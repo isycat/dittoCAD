@@ -2250,7 +2250,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 )
                 region to frame
             }
-            holesMatching(profiles.map { (region, _) -> region.holes.size })
+            runsBetween(profiles.map { (_, frame) -> frame }, profiles.map { (region, _) -> region.holes.size })
             val sections = profiles.map { (region, frame) -> LoftSection.Planar(region, frame) }
             val made = made(definition.operation, kernel(Solids.loft(sections, named, tolerance = tolerance)))
             val done = made.outcome as? FeatureOutcome.Done ?: return made
@@ -2962,6 +2962,24 @@ private fun value(expression: Expression, span: Span, values: (String) -> Quanti
         is Evaluated.Value -> evaluated.quantity
         is Evaluated.Failed -> throw FeatureFailure(Problem(evaluated.reason, source = span))
     }
+
+/** Refuses a loft that nothing can run through as its profiles lie in [planes], or as many [holes] as each has ([planesApart], [holesMatching]). */
+private fun runsBetween(planes: List<Frame>, holes: List<Int>) {
+    planesApart(planes)
+    holesMatching(holes)
+}
+
+/** Refuses a loft where two profiles next to each other lie in one plane, of the [planes] they are drawn in: nothing runs between. */
+private fun planesApart(planes: List<Frame>) {
+    val at = planes.zipWithNext().indexOfFirst { (one, next) -> inOnePlane(one, next) }
+    if (at < 0) return
+    throw FeatureFailure(
+        Problem(
+            "profiles ${at + 1} and ${at + 2} of the loft lie in one plane, and nothing runs between them",
+            remedy = "pick a profile in another plane to go between them, or take one out",
+        ),
+    )
+}
 
 /** Refuses a loft whose profiles have not the same number of [holes]: a hole runs the whole way through. */
 private fun holesMatching(holes: List<Int>) {

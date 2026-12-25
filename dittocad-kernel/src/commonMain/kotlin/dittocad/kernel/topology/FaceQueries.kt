@@ -27,7 +27,6 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.Scan
 import dittocad.kernel.geometry.SectionAcross
-import dittocad.kernel.geometry.SetbackPatch
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.TWO_PI
@@ -78,11 +77,12 @@ internal object ScanWork {
  */
 internal fun Edge.crossings(scan: Scan): List<Double> {
     ScanWork.count()
-    // A traced curve says where the scan's plane may cross it: the extremes along its normal of the whole edge are not needed.
+    // A traced or spline curve says where the scan's plane may cross it: the extremes along its normal of the whole edge are not needed.
     val turns = when (val traced = curve) {
         is IntersectionCurve -> traced.stopsAcross(scan.normal, scan::offset, start, end)
         is TouchingBranch -> traced.stopsAcross(scan.normal, scan::offset, start, end)
         is ContactCurve -> traced.stopsAcross(scan.normal, scan::offset, start, end)
+        is BSplineCurve -> traced.stopsAcross(scan.normal, scan::offset, start, end)
         else -> extremes(scan.normal)
     }
     // In arrays, and a list made only for a crossing found: every edge of a face is asked at every scan across it.
@@ -140,11 +140,10 @@ private fun Edge.rootOn(scan: Scan, from: Double, to: Double, before: Double, af
  * sphere or a torus can swell beyond its edges, to where the surface turns back along an axis: each such
  * point the face holds is added. Where a torus turns back along a whole circle, the circle crosses the face's edges,
  * which then hold its height, or lies in the face with every one of its points, so one point of it serves. A pipe's
- * face and a set-back corner's swell too, by how much is not worked out: theirs is their edges' box, and [extent] holds
- * them whole.
+ * face swells too, by how much is not worked out: its box is its edges', and [extent] holds it whole.
  */
 internal fun Face.boxFrom(rim: Aabb): Aabb = when (val shape = surface) {
-    is Plane, is Cylinder, is Ruled, is Pipe, is SetbackPatch -> rim
+    is Plane, is Cylinder, is Ruled, is Pipe -> rim
     // A cone's lines all end at its apex, which a face may hold with no edge there.
     is Cone -> swollen(rim, shape.ends().map { it.point })
     // Elsewhere it may swell beyond its edges anywhere, within its control points' hull; a file's edges may lie past its
@@ -292,7 +291,6 @@ internal fun Face.holds(p: Vec3, tolerance: Tolerance): Boolean {
     val uv = surface.parameters(p)
     when (val patch = surface) {
         is Pipe -> inBallSection(p, uv.x, patch)
-        is SetbackPatch -> patch.inside(uv)
         else -> null
     }?.let { return it }
     val scan = surface.scan(surface.scanLevel(uv))
@@ -364,7 +362,6 @@ private fun Face.pointedAt(closings: List<Closing>): List<Closing> = closings.fi
 /** The points [Face.interiorPoints] gives, found anew. */
 internal fun interiorOf(face: Face): List<Vec3> = with(face) {
     if (tiled) return tiles.flatMap { it.interiorPoints() }
-    (surface as? SetbackPatch)?.let { return it.interior() }
     if (surface.splineBase != null) return rim.interior()
     val (low, high) = scanRange()
     return LEVEL_ORDER.flatMap { fraction ->

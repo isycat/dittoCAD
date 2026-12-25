@@ -121,7 +121,7 @@ private fun searchedContact(curve: Curve, start: Double, end: Double, surface: S
         }
         is Cone -> (curve as? Line)?.let { lineConeRoots(it, surface, tolerance) }
         is Torus -> (curve as? Line)?.let { lineTorusRoots(it, surface, tolerance) }
-        is Pipe, is Ruled, is SetbackPatch, is BSplineSurface, is OffsetSurface -> null
+        is Pipe, is Ruled, is BSplineSurface, is OffsetSurface -> null
     } ?: boundedNumericRoots(curve, start, end, surface, tolerance)
     return CurveContact(withinSpan(roots, curve, start, end, tolerance).sorted(), false)
 }
@@ -870,7 +870,7 @@ private val Surface.girth: Double? get() = when (this) {
     is Sphere -> radius
     is Torus -> minor
     is Pipe -> radius
-    is Plane, is Cone, is Ruled, is SetbackPatch, is BSplineSurface, is OffsetSurface -> null
+    is Plane, is Cone, is Ruled, is BSplineSurface, is OffsetSurface -> null
 }
 
 /**

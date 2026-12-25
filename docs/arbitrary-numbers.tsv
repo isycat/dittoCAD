@@ -319,7 +319,6 @@ iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/Ruled.
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/Ruled.kt	NEAREST_STEPS	8
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/Ruled.kt	STEPS	40
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SectionAcross.kt	STEPS	40
-iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SetbackPatch.kt	NEAREST_STEPS	24
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SideBends.kt	STEPS	4
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SplineCrossings.kt	HALVINGS	200
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SplineCrossings.kt	NEWTON_STEPS	40
@@ -449,7 +448,6 @@ structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/blend/ChainCut.k
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/blend/ChamferBand.kt	HALF	0.5
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/blend/EasedCorner.kt	HALF	0.5
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/blend/SectionCut.kt	HALF	0.5
-structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/blend/SetbackCorner.kt	HALF	0.5
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/blend/SmoothRun.kt	HALF	0.5
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/boolean/Overlaps.kt	PAIR_SHIFT	32
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/boolean/RegionTracer.kt	HALF	0.5
@@ -484,7 +482,6 @@ structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/Meeting
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/Meeting.kt	HALF	0.5
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/Offsets.kt	HALF	0.5
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/Ruled.kt	HALF	0.5
-structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SetbackPatch.kt	HALF	0.5
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/Side.kt	HALF	0.5
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SideBends.kt	HALF	0.5
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SpanPatch.kt	AXES	3
@@ -1229,11 +1226,6 @@ thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SeedsW
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SeedsWeighed.kt	GAP	1
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SeedsWeighed.kt	LEAST	3
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SeedsWeighed.kt	STRIDE	5
-thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SetbackPatch.kt	CORNER_REACH	1e-12
-thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SetbackPatch.kt	CORNER_STEP	1e-9
-thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SetbackPatch.kt	CORNER_WEIGHT	1e-300
-thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SetbackPatch.kt	MIN_SIDES	3
-thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SetbackPatch.kt	ON_SIDE	1e-12
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/Side.kt	AT_KNOT_OR_END	1e-9
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/Side.kt	EASE_A	6.0
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/Side.kt	EASE_B	15.0

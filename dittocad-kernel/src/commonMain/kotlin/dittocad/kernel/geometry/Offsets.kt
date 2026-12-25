@@ -27,7 +27,6 @@ internal fun Surface.offset(distance: Double): Surface = when (this) {
         },
     )
     is Ruled -> notCrossable()
-    is SetbackPatch -> notCrossable()
     is BSplineSurface -> OffsetSurface(this, distance)
     is OffsetSurface -> OffsetSurface(base, this.distance + distance)
 }
@@ -47,7 +46,7 @@ fun Surface.offsetAlongNormal(distance: Double): Surface? = when (this) {
     is Cone -> Cone(frame, radius + distance * sqrt(1.0 + slope * slope), slope)
     is BSplineSurface -> OffsetSurface(this, distance)
     is OffsetSurface -> OffsetSurface(base, this.distance + distance)
-    is Pipe, is Ruled, is SetbackPatch -> null
+    is Pipe, is Ruled -> null
 }
 
 /** The surface [made] of a size [size] on either side of its centre, or null where it is none. */
@@ -76,7 +75,6 @@ internal fun Surface.hessian(p: Vec3): Matrix3 = when (this) {
     is Cone -> around(frame, p).let { (radial, distance) -> circling(frame.z, radial, 1.0 / (distance * sqrt(1.0 + slope * slope))) }
     is Pipe -> if (varies) canalHessian(this, p) else pipeHessian(this, p)
     is Ruled -> distanceHessian(p)
-    is SetbackPatch -> notCrossable()
     is BSplineSurface -> pastSides(p, spanU to spanV, periodU != null, ::distanceGradient) ?: distanceHessian(p)
     is OffsetSurface -> pastSides(p, base.spanU to base.spanV, periodU != null) { at, uv -> normal(followed(at, uv)) }
         ?: distanceHessian(p)

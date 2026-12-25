@@ -367,7 +367,7 @@ internal class CarriedChamferContext(val ask: ChamferAsk, val edge: Edge, faces:
                 ?: flatBevel()
             else -> sweep.applyGeneralCurve(on, curve) ?: flatBevel()
         } ?: outcomeOf { RolledChamfer(this, sweep).applyTo(on) }.orNull() ?: sweep.goneStraightOn(on, edge.curve)
-            ?: sweep.endedAtRims(on, edge.curve)
+            ?: sweep.endedAtRims(on, edge.curve) ?: PassedSides(this).applyTo(on)
     }
 
     /** The chamfer cut in one piece, whose ends are square to the edge; null where it [stopsAslant] or the edge is no line or circle. */

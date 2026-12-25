@@ -1288,8 +1288,6 @@ private fun VolumeRow(session: Session, row: ListRow.OfVolume, said: State<Pair<
             when {
                 // What holds faces to each other shows nothing of its own to hide: it leads to the faces it holds.
                 holds != null -> AttachedLink(session, listOf(holds.held, holds.moved))
-                // A sketch is no volume: it is drawn while it is edited, and has nothing to hide.
-                sketch -> Unit
                 // An edit of faces another feature made (moved, turned, drafted, deleted) has no volume of its own whose
                 // eye could ever be used: it leads to the volume it edits instead (regression case 473).
                 feature.definition.facesMoved.isNotEmpty() -> EditedLink(session, feature)

@@ -212,7 +212,8 @@ private const val SPARE = 0.9
  * upright under it is rounded, runs on smoothly into the upright's arc ([Rim.swallows]). No ball of the blend's size
  * rolls round the arc; one of the arc's own radius closes over it, touching the face at the arc's axis, as where the
  * blend is just as wide ([Rim.closesToApex]). Over a stretch of [partner], the blend running on into the arc, its size
- * eases down to the arc's radius ([EasedStretch]), within [room] of it. So the blend is tangent all along, to the blend it leaves and to the
+ * eases down to the arc's radius ([EasedStretch]), within [room] of it and [roundRoom] to keep its canal
+ * regular all round. So the blend is tangent all along, to the blend it leaves and to the
  * ball it ends in, and runs on from the blend just as wide as the arc, which has no stretch, as the blend grows past it.
  */
 internal class EasedCorner(
@@ -220,6 +221,7 @@ internal class EasedCorner(
     private val arc: Rim,
     private val partner: Onward,
     room: Double,
+    roundRoom: Double,
     private val name: FaceName,
 ) {
     private val plane = arc.plane
@@ -238,7 +240,7 @@ internal class EasedCorner(
             section.size,
             room,
             SPARE / tan((arc.edge.end - arc.edge.start) / 2),
-            EasedStretch.lengthOf(partner.edge) * SHARED,
+            roundRoom,
         ),
     )
 
@@ -472,7 +474,7 @@ internal fun Corners.easedRun(vertex: Vertex, turns: List<Turn>, edges: List<Edg
     if (!smooth || (tangent(a.edge) cross tangent(b.edge)).length > SMOOTH) return null
     return listOf(a to b, b to a).filter { (_, to) -> to.edge.curve is Line }.firstNotNullOfOrNull { run ->
         val (from, to) = run
-        val ease = Ease(from.size, to.size, roomAlong(to.edge, vertex), roundRoom = EasedStretch.lengthOf(to.edge) * SHARED)
+        val ease = Ease(from.size, to.size, roomAlong(to.edge, vertex), roundRoom = roundRoom(to.edge, from.edge, vertex))
         EasedRun(vertex, run, g, ease, tolerance, cornerName(faces)).takeIf { it.fits }?.joint()
     }
 }
@@ -489,4 +491,33 @@ internal fun Corners.roomAlong(edge: Edge, vertex: Vertex): Double {
     val blended = { e: Edge -> e in sweeps || e in arcs || e in alone }
     val easesThere = others.any { arcs[it]?.swallows == true } || (!blended(edge) && others.any(blended))
     return EasedStretch.lengthOf(edge) * if (easesThere) SHARED else 1.0
+}
+
+/**
+ * How much of [edge] a stretch easing from [vertex], where the blend of [from] ends, may take to keep its canal regular
+ * all round ([Ease.roundRoom]): part of it, and of the edge the blend comes to so at its other end, where it runs on
+ * smoothly there too. So the two ends of a blend ease over one length though the edges they run along differ: each was
+ * as long as its own edge had room for, a rounded corner's one end twice the other.
+ */
+internal fun Corners.roundRoom(edge: Edge, from: Edge, vertex: Vertex): Double {
+    val passed = linkedSetOf(from)
+    var at = from.otherEnd(vertex)
+    var beyond = onwardAt(at, from)
+    // Where it runs out along an edge not blended, it is rolled first along every blended edge between its two ends.
+    val rolledOver = { next: Edge -> !isBlended(edge) && isBlended(next) && passed.add(next) }
+    while (beyond != null && rolledOver(beyond)) {
+        at = beyond.otherEnd(at)
+        beyond = onwardAt(at, beyond)
+    }
+    val mirrored = beyond?.takeIf { it !in passed && isBlended(it) == isBlended(edge) }
+    return minOf(EasedStretch.lengthOf(edge), EasedStretch.lengthOf(mirrored ?: edge)) * SHARED
+}
+
+private fun Edge.otherEnd(vertex: Vertex): Vertex = if (startVertex === vertex) endVertex else startVertex
+
+/** The one edge at [vertex] that [edge] runs on into smoothly. */
+private fun Corners.onwardAt(vertex: Vertex, edge: Edge): Edge? {
+    val tangent = { e: Edge -> e.curve.derivative(e.parameterOf(vertex.position)).normalized() }
+    return turnsAt(vertex).flatMap { listOf(it.arriving.edge, it.leaving.edge) }.distinct()
+        .singleOrNull { it !== edge && (tangent(it) cross tangent(edge)).length <= SMOOTH }
 }

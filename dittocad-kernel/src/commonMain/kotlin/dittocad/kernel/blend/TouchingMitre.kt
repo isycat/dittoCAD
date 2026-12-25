@@ -4,9 +4,11 @@ import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.stillWanted
 import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Ellipse
+import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Meeting
 import dittocad.kernel.geometry.Pipe
@@ -190,8 +192,11 @@ internal class TouchingMitre(
         val contact = near.contactOn(nearFace)
         val around = contact.parameter(vertex.position)
         val window = reach / maxOf(contact.derivative(around).length, tolerance.linear)
+        val traced = (contact as? ContactCurve)?.takeIf { it.spine is IntersectionCurve }
+        val from = traced?.held(around - window) ?: (around - window)
+        val to = traced?.held(around + window) ?: (around + window)
         val meeting = Vertex(
-            curveSurfaceContact(contact, around - window, around + window, far.surface, tolerance).parameters.map(contact::point)
+            curveSurfaceContact(contact, from, to, far.surface, tolerance).parameters.map(contact::point)
                 .minByOrNull { it.distanceTo(vertex.position) }
                 ?: fail(FailureKind.INVALID_INPUT, "two blends at a corner miss each other", listOf(vertex.position), names),
         )

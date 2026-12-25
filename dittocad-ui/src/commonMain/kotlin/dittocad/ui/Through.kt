@@ -25,13 +25,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dittocad.model.document.BodyId
+import dittocad.model.document.FeatureId
 import dittocad.viewport.HiddenLayer
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
  * What a press held still on the model reaches: everything under it that may be picked, listed at [at] on the screen,
- * then the [wholes] the nearest of them is in, and the one the list points at.
+ * then the [wholes] the nearest of them is in, and the one the list points at. [listed] is what else is there, a
+ * sketch's regions, a sketch or a place for a new one, ahead of the picks where the list [chooses].
  */
 class Through(
     val at: Offset,
@@ -39,14 +41,19 @@ class Through(
     val wholes: List<Selection> = emptyList(),
     val places: List<SnapPlace> = emptyList(),
     val items: List<SketchItem> = emptyList(),
+    val listed: List<HeldRow> = emptyList(),
+    chooses: Boolean = false,
 ) {
     var pointed: Pick? by mutableStateOf(null)
 
+    /** The sketch the list points at, or at a region of, drawn while it does. */
+    var sketch: FeatureId? by mutableStateOf(null)
+
     /**
-     * Whether it lists what to choose the press as, a place to snap to or a sketch's round or its centre (owner report
-     * 630), so letting go of the press picks nothing of itself.
+     * Whether it lists what to choose the press as, a place to snap to, a sketch's round or its centre (owner report
+     * 630), a place for a sketch, or a profile for the tool open, so letting go of the press picks nothing of itself.
      */
-    val chooses: Boolean get() = places.isNotEmpty() || items.isNotEmpty()
+    val chooses: Boolean = chooses || places.isNotEmpty() || items.isNotEmpty()
 }
 
 /**
@@ -85,10 +92,14 @@ fun ThroughList(session: Session, through: Through) {
         session.view.through = null
         session.view.pointing = null
     }
-    val names = distinct(through.picks.map { describe(session, selectionOf(it)).orEmpty() })
+    val picked = through.picks.map { describe(session, selectionOf(it)).orEmpty() }
+    val all = distinct(if (through.chooses) through.listed.map { it.name } + picked else picked + through.listed.map { it.name })
+    val names = if (through.chooses) all.drop(through.listed.size) else all.take(picked.size)
+    val others = if (through.chooses) all.take(through.listed.size) else all.drop(picked.size)
     Box(Modifier.offset { IntOffset(through.at.x.roundToInt(), through.at.y.roundToInt()) }) {
         DropdownMenu(expanded = true, onDismissRequest = ::close) {
             ClosesOnEscape(::close)
+            if (through.chooses) HeldRows(session, through, others, ::close)
             through.picks.forEachIndexed { index, pick ->
                 val stands = selectionOf(pick)
                 var adding by remember { mutableStateOf(false) }
@@ -125,6 +136,7 @@ fun ThroughList(session: Session, through: Through) {
                 )
             }
             SketchItemRows(session, through, ::close)
+            if (!through.chooses) HeldRows(session, through, others, ::close)
             through.wholes.forEachIndexed { index, whole ->
                 // Drawn as its row in the elements panel is: its icon, its name, its kind in grey (regression case 699).
                 val look = session.wholeLook(whole)
@@ -187,7 +199,7 @@ private fun Modifier.lighting(session: Session, shows: Selection): Modifier = po
 }
 
 /**
- * [pick] chosen from the list: in an edit context, added to what the feature acts on or taken away where it has it, as a
+ * [pick] chosen from the list: to a tool that waits for picks, one, as a click on it is; in an edit context, added to what the feature acts on or taken away where it has it, as a
  * click there does (regression case 394); elsewhere exactly what was chosen is selected, Shift [adding] it, never what it is
  * in: a face chosen while the document is looked at whole is that face, where a click on it picks its part.
  */
@@ -196,6 +208,8 @@ internal fun Session.pickThrough(pick: Pick, adding: Boolean) {
     val input = feature?.let { inputAt(it, Under(pick)) }
     val face = (pick as? Pick.OnFace)?.key?.takeIf { !view.inPart }
     when {
+        view.cut != null -> cutWithPick(pick)
+        view.waiting != null || view.construct != null -> view.constructClicked(pick)
         feature != null && input != null -> toggleInput(feature, input)
         face != null -> view.select(
             view.selection.picks.takeIf { adding }

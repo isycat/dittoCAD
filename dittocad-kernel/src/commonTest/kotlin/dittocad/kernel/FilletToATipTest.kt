@@ -9,6 +9,7 @@ import dittocad.kernel.blend.runEnds
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.construct.creasesSince
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
@@ -71,8 +72,7 @@ class FilletToATipTest {
      * A block's front runs on smoothly into its rounded corner, and a cut that slopes down across that corner ends the block's top edge
      * before it. The fillet's ball goes on past the edge's end below the cut, over the rounding, until it leaves the block.
      */
-    @Test
-    fun theRunGoesOnOverARoundPastItsEnd() {
+    private fun cutBeforeTheRound(): Body {
         val block = box(Vec3(LONG + 1.0, WIDE, DEEP), Vec3(-LONG, 0.0, -DEEP), "block")
         val upright = block.edges.single { edge ->
             listOf(edge.startVertex, edge.endVertex).all { abs(it.position.x - 1.0) <= 1e-9 && abs(it.position.y) <= 1e-9 }
@@ -80,15 +80,31 @@ class FilletToATipTest {
         val rounded = Blends.fillet(block, listOf(upright), 1.0, "corner").orThrow()
         val down = Vec3(1.0, 0.0, -SLOPE).normalized()
         val above = Frame(Vec3(-BEFORE, -DEEP, 0.0) - down * DEEP, down, Vec3.Y)
-        val body = Booleans.subtract(rounded, Solids.box(Vec3(WIDE, WIDE * 2, WIDE), "above", above).orThrow()).orThrow()
-        val rim = body.edges.single { edge ->
-            listOf(edge.startVertex, edge.endVertex).all { abs(it.position.y) <= 1e-9 && abs(it.position.z) <= 1e-9 }
-        }
+        return Booleans.subtract(rounded, Solids.box(Vec3(WIDE, WIDE * 2, WIDE), "above", above).orThrow()).orThrow()
+    }
+
+    private fun Body.rim(): Edge = edges.single { edge ->
+        listOf(edge.startVertex, edge.endVertex).all { abs(it.position.y) <= 1e-9 && abs(it.position.z) <= 1e-9 }
+    }
+
+    @Test
+    fun theRunGoesOnOverARoundPastItsEnd() {
+        val body = cutBeforeTheRound()
+        val rim = body.rim()
         val end = listOf(rim.startVertex, rim.endVertex).maxBy { it.position.x }
         val flat = checkNotNull(CarriedCut.of(body, listOf(rim), Section.Round(RADIUS), "fillet", Tolerance.DEFAULT, steps = setOf(end)))
         val made = RunEnds(body, listOf(rim).runEnds(), RADIUS, "fillet", Tolerance.DEFAULT).goneOn(flat)
         assertEquals(body.faces.size + 2, made.faces.size, "the round along the front, and that over the corner")
         assertEquals(TAKEN, checkedProperties(body).volume - checkedProperties(made).volume, TAKEN / 100_000)
+    }
+
+    /** The fillet asked for by its edge alone is that one, and not the one carried straight on, which leaves the rounding at a slight angle. */
+    @Test
+    fun aFilletGoesOnOverARoundPastItsEnd() {
+        val body = cutBeforeTheRound()
+        val made = Blends.filletMade(body, listOf(body.rim()), RADIUS, "fillet").orThrow()
+        assertEquals(TAKEN, checkedProperties(body).volume - checkedProperties(made).volume, TAKEN / 100_000)
+        assertEquals(emptyList(), made.creasesSince(body).map { it.midpoint })
     }
 
     private companion object {

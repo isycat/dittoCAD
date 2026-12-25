@@ -36,9 +36,6 @@ internal class Similarity(val factor: Double, val about: Vec3) {
         is OffsetSurface -> OffsetSurface(bSpline(surface.base), length(surface.distance))
         is Pipe -> pipe(surface)
         is Ruled -> ruled(surface)
-        // The patch's reach out of each side is a length per unit of the polygon's own, unitless, distances.
-        is SetbackPatch -> surface.sides.map { side(it) ?: return null }.let { SetbackPatch(it, length(surface.scale)) }
-        else -> null
     }
 
     /** [curve] grown, with how its parameter grows: a line's and a traced curve's run by length, a circle's by angle. */
@@ -135,13 +132,6 @@ internal class Similarity(val factor: Double, val about: Vec3) {
         val second = curve(ruled.second) ?: return null
         val within = ruled.within?.let { it.start * first.rate..it.endInclusive * first.rate }
         return Ruled(first.curve, second.curve, within).takeIf { first.rate == second.rate }
-    }
-
-    private fun side(side: PatchSide): PatchSide? = when (side) {
-        is RulingSide -> side.copy(curve = circle(side.curve))
-        is PlaneSide -> curve(side.curve)?.let { grown ->
-            side.copy(curve = grown.curve, from = side.from * grown.rate, to = side.to * grown.rate)
-        }
     }
 
     private fun path(path: PlanarPath): PlanarPath = when (path) {

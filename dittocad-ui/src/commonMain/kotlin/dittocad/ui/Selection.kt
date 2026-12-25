@@ -12,7 +12,6 @@ import dittocad.kernel.geometry.OffsetSurface
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Ruled
-import dittocad.kernel.geometry.SetbackPatch
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Aabb
@@ -289,7 +288,6 @@ fun surfaceKind(face: FaceKey): String = when (face.face.surface) {
     is Torus -> "toroidal"
     is Pipe -> "tubular"
     is Ruled -> "ruled"
-    is SetbackPatch -> "corner"
     is BSplineSurface -> "freeform"
     is OffsetSurface -> "offset"
 }

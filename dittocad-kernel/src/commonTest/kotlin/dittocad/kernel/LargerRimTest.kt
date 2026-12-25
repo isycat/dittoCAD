@@ -5,18 +5,16 @@ import kotlin.test.assertEquals
 
 /**
  * A top rim blended by more than the radius of the rounded uprights it runs round, on corners that are not square
- * (regression case 376). The blends ease down to the uprights' radius as they come to each corner
- * ([dittocad.kernel.blend.EasedCorner]); mitred, as they were, each fillet's cylinder touched the rounding of the
+ * (regression case 376). The blends keep their size, the uprights' rounds rolling on between them
+ * ([dittocad.kernel.blend.UprightsUnder]); mitred, as they were once, each fillet's cylinder touched the rounding of the
  * upright beside it at one point, where a crease between them started. Of the 351 such fillets a tenth of a
  * millimetre apart on a hexagon, a parallelogram and a triangle, 103 were refused, which ones turning on the last digits of their sizes ("curves through points where two surfaces touch
  * rather than cross are not built yet", "the cut across r ends inside it"), and no such body would move in under thin
  * walls. The sizes here are ones that were refused; the sweep ([MatrixSweep]) holds each body against its closed
  * form. Its size is its count of cases, which is held here; nothing is timed. Under walls thinner than the blend each
- * body shells closed and opened at the top, held against the closed forms of its hollow: the eased fillets' canals
- * and the eased chamfers' ruled bands move in, the chamfers' as B-splines drawn over their own parameters. Opened
+ * body shells closed and opened at the top, held against the closed forms of its hollow. Opened
  * through a side, held against a second route, the way out stays within the body moved in round it, out through that
- * side, so the wall under a chamfer's eased band keeps its thickness; a fillet's canal meets the way out where it
- * touches the side. Both were refused: the band is not flat, and the canal touching the side was traced.
+ * side.
  */
 class LargerRimTest {
     private fun swept(shape: String, radii: List<Double>, share: Double): MatrixSweep =

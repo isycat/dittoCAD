@@ -219,7 +219,7 @@ internal class QuadricLevels(
             is Sphere -> round(quadric.frame::toLocal, quadric.radius, true)
             is Cone -> cone(quadric)
             is Torus -> torus(quadric)
-            is Pipe, is Ruled, is SetbackPatch, is BSplineSurface, is OffsetSurface -> null
+            is Pipe, is Ruled, is BSplineSurface, is OffsetSurface -> null
         }
 
         /**

@@ -9,8 +9,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
-import dittocad.kernel.math.Vec2
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -49,21 +50,19 @@ internal fun Session.toggled(profile: ProfileDefinition.Sketched, region: String
 
 /**
  * The region of the sketch [feature] sweeps under [pixel], as [camera] shows the view [size] pixels; null where it
- * sweeps no sketch's regions or the pointer is in none.
+ * sweeps no sketch's regions or the pointer is in none, or a face it takes too lies in front ([Covering]).
  */
-fun regionUnder(session: Session, feature: FeatureId, camera: Camera, size: Pair<Int, Int>, pixel: Offset): Input.Region? {
-    val definition = session.definitionOf(feature) ?: return null
-    val on = Vec2(pixel.x.toDouble(), pixel.y.toDouble())
-    val eye = camera.ray(on.x, on.y, size.first, size.second)
-    // Of several sketches' regions there, as a loft's lie one behind another, the one in front.
-    return session.regionSketchesOf(definition).mapNotNull { sketch ->
-        val solved = session.evaluation.sketches[sketch] ?: return@mapNotNull null
-        val at = onPlane(camera, solved.frame, on, size.first, size.second) ?: return@mapNotNull null
-        regionAt(solved, at)?.let { Input.Region(sketch, it) to ((lifted(solved.frame, at) - eye.origin) dot eye.direction) }
-    }.minByOrNull { it.second }?.first
-}
+fun regionUnder(
+    session: Session,
+    feature: FeatureId,
+    camera: Camera,
+    size: Pair<Int, Int>,
+    pixel: Offset,
+    face: Covering? = null,
+): Input.Region? = session.definitionOf(feature)
+    ?.let { regionsUnder(session, session.regionSketchesOf(it), camera, size, pixel, face) }?.firstOrNull()
 
-/** The sketches whose regions a click picks for [definition]: the one it sweeps, or for a loft every sketch there. */
+/** The sketches whose regions a click picks for [definition]: the one it sweeps, or for a loft every sketch shown. */
 internal fun Session.regionSketchesOf(definition: FeatureDefinition): List<FeatureId> =
     if (definition is LoftFeature) loftSketches(definition) else listOfNotNull(profileOf(definition)?.sketch)
 
@@ -74,23 +73,36 @@ internal fun Session.sweptRegions(definition: FeatureDefinition, sketch: Feature
     profileOf(definition)?.takeIf { it.sketch == sketch }?.let(::regionsIn).orEmpty()
 }
 
-/** Whether [RegionsOverlay] draws: a feature that sweeps a sketch's regions is open in its context. */
+/** Whether [RegionsOverlay] draws: a tool waits for a sketch, or a feature that sweeps a sketch's regions is open in its context. */
 fun regionsShown(session: Session): Boolean {
+    if (session.awaitsSketches) return true
     val definition = session.view.inContext?.let { session.definitionOf(it.feature) } ?: return false
     return definition is LoftFeature || profileOf(definition) != null
 }
 
 /**
- * In the edit context of a feature that sweeps a sketch's regions, each region of that sketch, or for a loft of every
- * sketch, drawn over the model: those it sweeps filled in the picked colour, the others faint, the one under the pointer
- * bold.
+ * In the edit context of a feature that sweeps a sketch's regions, each region of that sketch, or for a loft or a tool
+ * waiting for a sketch of every sketch, drawn over the model: those picked filled in the picked colour, the others faint,
+ * the one under the pointer bold; the profiles of a loft numbered in the order it runs through them.
  */
 @Composable
 fun RegionsOverlay(session: Session, camera: () -> Camera, width: Int, height: Int) {
-    val context = session.view.inContext ?: return
-    val definition = session.definitionOf(context.feature) ?: return
-    val sketches = session.regionSketchesOf(definition).filter { it in session.evaluation.sketches }
-    val swept = sketches.flatMap { sketch -> session.sweptRegions(definition, sketch).map { Input.Region(sketch, it) } }.toSet()
+    val context = session.view.inContext
+    val definition = context?.let { session.definitionOf(it.feature) }
+    val waits = session.awaitsSketches
+    if (definition == null && !waits) return
+    val sketches = when {
+        waits -> (session.sketchesShown + selectedSketches(session)).distinct()
+        else -> session.regionSketchesOf(checkNotNull(definition))
+    }.filter { it in session.evaluation.sketches }
+    val swept = if (waits) {
+        regionsPicked(session.view.selection) + session.view.selection.rows.filterIsInstance<Selection.Feature>().flatMap { whole ->
+            session.regionsIn(ProfileDefinition.Sketched(whole.id)).map { Input.Region(whole.id, it) }
+        }
+    } else {
+        sketches.flatMap { sketch -> session.sweptRegions(checkNotNull(definition), sketch).map { Input.Region(sketch, it) } }.toSet()
+    }
+    val hovered = if (waits) session.view.regionHovered else context?.hovered
     val colours = MaterialTheme.colorScheme
     val regions = sketches.flatMap { sketch ->
         val solved = session.evaluation.sketches.getValue(sketch)
@@ -103,6 +115,9 @@ fun RegionsOverlay(session: Session, camera: () -> Camera, width: Int, height: I
             Input.Region(sketch, region.name) to loops
         }
     }
+    val order = context?.let { loftOrder(session, it.feature) }.orEmpty()
+    val measurer = rememberTextMeasurer()
+    val number = MaterialTheme.typography.labelLarge.copy(color = colours.onPrimary)
     Canvas(Modifier.fillMaxSize()) {
         regions.forEach { (region, loops) ->
             val outline = Path().apply {
@@ -113,10 +128,18 @@ fun RegionsOverlay(session: Session, camera: () -> Camera, width: Int, height: I
                     close()
                 }
             }
-            val lit = region == context.hovered
+            val lit = region == hovered
             val picked = region in swept
             drawPath(outline, if (picked) Picked.copy(alpha = FILL) else colours.primary.copy(alpha = FAINT_FILL))
             drawPath(outline, if (picked) Picked else colours.primary, style = Stroke((if (lit) BOLD else THIN).toPx()))
+        }
+        // Each profile a loft runs through, numbered in its order at the top of its outline, which no other shares.
+        order.forEachIndexed { index, outline ->
+            val top = outline.mapNotNull { camera().project(it, width, height)?.pixel }.minByOrNull { it.y } ?: return@forEachIndexed
+            val at = Offset(top.x.toFloat(), top.y.toFloat())
+            val words = measurer.measure(valueText("${index + 1}"), number)
+            drawCircle(colours.primary, NUMBER.toPx(), at)
+            drawText(words, topLeft = at - Offset(words.size.width / 2f, words.size.height / 2f))
         }
     }
 }
@@ -126,3 +149,4 @@ private const val FILL = 0.35f
 private const val FAINT_FILL = 0.08f
 private val THIN = 1.dp
 private val BOLD = 3.dp
+private val NUMBER = 11.dp

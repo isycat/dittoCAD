@@ -83,7 +83,17 @@ fun datumAt(
     pixel: Offset,
     near: Float,
     hidden: Boolean = false,
-): DatumHit? {
+): DatumHit? = datumsAt(datums, reach, aim, pixel, near, hidden).firstOrNull()
+
+/** Every one of [datums] under [pixel], as [datumAt] finds the first: points, then lines and rays, then planes, nearest first. */
+fun datumsAt(
+    datums: Map<FeatureId, DatumGeometry>,
+    reach: DatumReach,
+    aim: Aim,
+    pixel: Offset,
+    near: Float,
+    hidden: Boolean = false,
+): List<DatumHit> {
     val (width, height) = aim.size
     val ray = aim.camera.ray(pixel.x.toDouble(), pixel.y.toDouble(), width, height)
     fun onScreen(point: Vec3) = aim.camera.project(point, width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
@@ -105,9 +115,8 @@ fun datumAt(
         // A point before a line it lies on.
         val isPoint = geometry is DatumGeometry.Point
         Triple(id, point, off + (if (isPoint) 0 else 1) * near).takeIf { hidden || aim.visible(point) }
-    }.minByOrNull { it.third }
-    if (lines != null) return DatumHit(lines.first, (lines.second - ray.origin) dot ray.direction, sheet = false)
-    return datums.mapNotNull { (id, geometry) ->
+    }.sortedBy { it.third }.map { (id, point) -> DatumHit(id, (point - ray.origin) dot ray.direction, sheet = false) }
+    return lines + datums.mapNotNull { (id, geometry) ->
         val plane = geometry as? DatumGeometry.Plane ?: return@mapNotNull null
         val normal = plane.frame.z
         val towards = ray.direction dot normal
@@ -115,7 +124,7 @@ fun datumAt(
         val depth = ((plane.frame.origin - ray.origin) dot normal) / towards
         val point = ray.origin + ray.direction * depth
         DatumHit(id, depth, sheet = true).takeIf { depth >= ray.from && reach.shows(plane, point) }
-    }.minByOrNull { it.depth }
+    }.sortedBy { it.depth }
 }
 
 // A ray this nearly along a plane meets it nowhere.
