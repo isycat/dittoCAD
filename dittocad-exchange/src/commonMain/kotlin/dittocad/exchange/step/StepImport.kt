@@ -316,8 +316,8 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
 
     private fun edge(entity: StepEntity): Edge {
         val attributes = entity.attributes("EDGE_CURVE")
-        val (first, last) = vertex(file[attributes[EDGE_FIRST]]) to vertex(file[attributes[EDGE_LAST]])
         val curve = curve(file[attributes[EDGE_GEOMETRY]], entity)
+        val (first, last) = endVertices(file[attributes[EDGE_FIRST]], file[attributes[EDGE_LAST]], curve)
         val (start, end) = if (attributes[EDGE_SENSE].flag()) first to last else last to first
         val period = curve.period
         val parameterOf = endsOf(curve)
@@ -338,6 +338,25 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
                 if (to >= from) Edge(curve, from, to, start, end) else Edge(curve, to, from, end, start)
             }
         }
+    }
+
+    /**
+     * The vertices an edge on [curve] runs from and to: one where the file writes the two apart in one place and the curve
+     * comes round to it, as a writer leaves a rim whose seam it took out. Read as two, the rim closed no loop. It is the one
+     * read already, where one was: the edges beside the rim end there. Ends further apart are an arc's own,
+     * however loosely the file keeps its edges.
+     */
+    private fun endVertices(first: StepEntity, last: StepEntity, curve: Curve): Pair<Vertex, Vertex> {
+        val firstRead = first.id in vertices
+        val (from, to) = vertex(first) to vertex(last)
+        val near = tolerance.linear
+        val meetsItself = { spline: BSplineCurve -> spline.point(spline.from).distanceTo(spline.point(spline.to)) <= near }
+        val comesRound = curve.period != null || (curve is BSplineCurve && meetsItself(curve))
+        if (from === to || !comesRound || from.position.distanceTo(to.position) > near) return from to to
+        val both = if (firstRead) from else to
+        vertices[first.id] = both
+        vertices[last.id] = both
+        return both to both
     }
 
     /**

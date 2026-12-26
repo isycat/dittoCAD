@@ -18,6 +18,8 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemIsPastTheHighestNumber(a[0]) },
     "rounds that run into each other across {}, whose width changes along it, are not built yet" to
         { s, a -> s.problemRoundsThatRunIntoEachOther(a[0]) },
+    "the corner of the walls behind {} and {} does not end on the seam beside it" to
+        { s, a -> s.problemTheCornerOfTheWalls(a[0], a[1]) },
     "the face {} offset this far crosses itself" to
         { s, a -> s.problemTheFaceOffsetThisFar(a[0]) },
     "the face {} to offset is not a face of the body" to
@@ -681,6 +683,8 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
     "fillets rolling over the tops of two walls that do not meet at one corner are not built " +
         "yet" to
         { s, a -> s.problemFilletsRollingOverTheTops() },
+    "fillets rolling over the tops of {} and {} do not meet in the corner between them" to
+        { s, a -> s.problemFilletsRollingOverTheTops2(a[0], a[1]) },
     "fix that one first" to
         { s, a -> s.problemFixThatOneFirst() },
     "fix that sketch first" to
@@ -1039,6 +1043,8 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemSweepingAlongAClosedPath() },
     "taking off this fillet is not built yet: {}" to
         { s, a -> s.problemTakingOffThisFilletIs(a[0]) },
+    "the rim round over a fillet does not roll on round it to the next one" to
+        { s, a -> s.problemTheRimRoundOverA() },
     "the slab would part the face {} from one it runs on into smoothly" to
         { s, a -> s.problemTheSlabWouldPart(a[0]) },
     "the {} {} '{}' is not {}" to

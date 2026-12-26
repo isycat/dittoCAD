@@ -589,7 +589,8 @@ internal class OverRims private constructor(
     /**
      * Where two stretches rolled over rims meet at a corner of their floor and two walls, the rims meeting at the top of
      * the edge between the walls: one ball passes through that point, both end on its arc from the floor to it, and the
-     * edge between the walls lies under the blend.
+     * edge between the walls lies under the blend. In an inside corner the ball rolled along either wall comes to the
+     * other's rim before that point, and the two end in a mitre from where that ball stands on the floor ([mitreOver]).
      */
     private fun metOverRims(vertex: Vertex, a: OverRoll, b: OverRoll): Joint {
         val top = listOf(a.rim.startVertex, a.rim.endVertex).singleOrNull { it === b.rim.startVertex || it === b.rim.endVertex }
@@ -603,9 +604,11 @@ internal class OverRims private constructor(
                 listOf(a.floor.name, a.wall.name, b.wall.name),
             )
         }
-        val centre = a.centreAt(top.position)
+        val apart = a.centreAt(top.position).distanceTo(b.centreAt(top.position)) > tolerance.linear
+        val inside = apart && concaveFaces(between, body.usesOf[between].orEmpty()) != null
+        val centre = if (inside) centreAtBoth(vertex, a, b) else a.centreAt(top.position)
         val onFloor = Vertex(a.floor.surface.point(a.floor.surface.parameters(centre)))
-        val arc = a.arcThrough(centre, onFloor, top, vertex.position)
+        val arc = if (inside) mitreOver(a, b, centre, onFloor to top) else a.arcThrough(centre, onFloor, top, vertex.position)
         return Joint(
             contacts = mapOf(
                 (a.edge to a.floor) to onFloor,
@@ -617,6 +620,35 @@ internal class OverRims private constructor(
             gone = setOf(between),
         )
     }
+
+    /** The centre of the ball that rests on the floor and passes through the rims of [a] and [b] both, in the inside corner at [vertex]. */
+    private fun centreAtBoth(vertex: Vertex, a: OverRoll, b: OverRoll): Vec3 {
+        val out = listOf(a.floor, a.wall, b.wall).fold(vertex.position) { at, face -> at + face.normalAt(vertex.position) * radius }
+        val rim = b.rim.curve
+        val from = { t: Double -> a.path.point(t).let { it - rim.point(rim.parameter(it)) } }
+        val found = newton(
+            a.path.parameter(out),
+            { t -> from(t).length - radius },
+            { t -> from(t).normalized() dot a.path.derivative(t) },
+            tolerance,
+        )
+        return found?.let(a.path::point) ?: noMitre(a, b, vertex.position)
+    }
+
+    /** The mitre of the blends of [a] and [b] between its [ends], from the floor under the ball at [centre] up to the corner the rims meet at. */
+    private fun mitreOver(a: OverRoll, b: OverRoll, centre: Vec3, ends: Pair<Vertex, Vertex>): Edge {
+        val (one, other) = listOf(a, b).map { it.surfaceOver(listOf(centre, it.nearCentre)) }
+        val (from, to) = ends
+        return meetingCurve(one, other, from, to, tolerance)?.let { along(it, from, to, (from.position + to.position) / 2.0) }
+            ?: noMitre(a, b, to.position)
+    }
+
+    private fun noMitre(a: OverRoll, b: OverRoll, at: Vec3): Nothing = fail(
+        FailureKind.UNSUPPORTED_GEOMETRY,
+        "fillets rolling over the tops of ${a.wall.name} and ${b.wall.name} do not meet in the corner between them",
+        listOf(at),
+        listOf(a.floor.name, a.wall.name, b.wall.name),
+    )
 
     /**
      * Where a ball rolled over a rim passes from one floor onto the next, the two meeting smoothly along an edge the

@@ -26,6 +26,9 @@ import dittocad.model.evaluation.Evaluator
 import dittocad.model.exchange.StepDocuments
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.asin
+import kotlin.math.pow
+import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -76,6 +79,22 @@ class RaisedFloorTest {
 
     private fun shift(land: FaceReference, distance: Double) = FaceLocation(land, listOf("0 mm", "0 mm", "$distance mm"))
 
+    /**
+     * How much more a round of [radius] fills where the raised land carries it up, its ball against the wall, than on the
+     * land where it lay: there the wall is lower than the ball, which rolls over its top edge.
+     */
+    private fun keptPast(radius: Double): Double {
+        val reach = sqrt(2 * radius * depth - depth * depth)
+        // What lies under the ball from under its centre, [from] the axis, to its [reach], that way outward.
+        val under = { from: Double ->
+            val rest = radius * radius - reach * reach
+            radius * (from * reach + reach * reach / 2) - from * (reach * sqrt(rest) + radius * radius * asin(reach / radius)) / 2 +
+                (rest.pow(1.5) - radius.pow(3)) / 3
+        }
+        val strip = PI * depth * (outside * outside - (outside - radius + reach).pow(2))
+        return 2 * PI * (under(outside - radius) - under(outside - reach)) + strip
+    }
+
     @Test
     fun theRaisedLandFollowsTheEditedRadius() {
         val blank = seat()
@@ -92,7 +111,7 @@ class RaisedFloorTest {
             assertEquals(outside - radius, arc.major, fit.linear)
             val back = body(part.locatingFace(shift(land, 0.0), null))
             val area = PI * ((outside - radius) * (outside - radius) - inside * inside)
-            assertEquals(area * by, MassProperties.of(result).volume - MassProperties.of(back).volume, fit.linear)
+            assertEquals(area * by + keptPast(radius), MassProperties.of(result).volume - MassProperties.of(back).volume, fit.linear)
         }
         check(raised, 0.5)
         check(raised.updating(id) { it.copy(definition = request.copy(size = "0.6 mm")) }, 0.6)

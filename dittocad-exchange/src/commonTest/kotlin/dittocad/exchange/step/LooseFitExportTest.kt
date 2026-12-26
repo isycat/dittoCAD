@@ -88,6 +88,17 @@ class LooseFitExportTest {
         assertTrue(read.findings.isEmpty(), "read back, the solid passes its check: ${read.findings}")
     }
 
+    /**
+     * An edge the kernel worked out is written as near its faces as in a solid made here, whatever accuracy the file the solid
+     * came from states (an RC buggy's link, hollowed: one face held to 0.0067 mm, two edges of the hollow written 0.0033 mm off).
+     */
+    @Test
+    fun anEdgeWorkedOutHereIsWrittenNoLooserForTheFilesAccuracy() {
+        val text = StepExport.write("pipe", listOf(StepSolid("pipe", exact, accuracy = FILE_ACCURACY)), "2026-12-25T00:00:00")
+        val fit = StepImport.read(text).single().body.fit
+        assertTrue(fit <= StepExport.APPROXIMATION, "read back, the solid's edges stray $fit mm from its faces")
+    }
+
     @Test
     fun aSolidOfTheModelIsWrittenToTheModelsResolution() {
         val text = StepExport.write("pipe", listOf(StepSolid("pipe", exact)), "2026-11-19T00:00:00")

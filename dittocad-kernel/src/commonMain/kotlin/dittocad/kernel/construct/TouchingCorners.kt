@@ -446,11 +446,27 @@ internal class TouchingCorners(
             a === b || !smoothAlong(edge, a, b, tolerance) -> null
             stays(a) && stays(b) && !(a.surface.isFlat(tolerance) && pieces()) -> (move as? ShiftMove)?.sectionOn(edge) ?: edge.curve
             pieces() -> null
+            followsEnd(vertex, at, edge, a, b) -> return@all true
             else -> move.curveCarried(edge, a, b)
                 ?: move.curveGone(edge, a, b).let { gone -> if (gone != null) gone.curve else tried { move.smooth(edge, a, b, at, at) } }
         }
         val off = curve?.let { it.point(it.parameter(at)).distanceTo(at) }
         off == null || off <= tolerance.linear + edge.curve.let { it.point(it.parameter(vertex.position)).distanceTo(vertex.position) }
+    }
+
+    // The common normal carries the endpoint itself, without fitting the rest of the offset curve.
+    private fun followsEnd(vertex: Vertex, at: Vec3, edge: Edge, a: Face, b: Face): Boolean {
+        if (move !is OffsetMove || !move.closing || edge.startVertex === edge.endVertex) return false
+        if (edge.curve !is BSplineCurve && a.surface !is BSplineSurface) return false
+        if (a.surface is Plane || b.surface is Plane) return false
+        val distance = move.distanceOf(a)
+        if (distance == 0.0 || distance != move.distanceOf(b)) return false
+        val end = edge.curve.point(if (edge.startVertex === vertex) edge.start else edge.end)
+        if (end.distanceTo(vertex.position) > tolerance.linear) return false
+        return tried {
+            (end + a.normalAt(end) * distance).distanceTo(at) <= tolerance.linear &&
+                (end + b.normalAt(end) * distance).distanceTo(at) <= tolerance.linear
+        } == true
     }
 
     override fun section(piece: Face, plane: Plane, near: Vec3): Curve? {

@@ -222,7 +222,7 @@ private fun Corners.fadedStretch(corner: PinnedCorner, sides: Pair<Face, Face>, 
     val lay = Lay((nPlane + nSide) / denom, 0.0, corner.arc.convex)
     val start = onward.curve.parameter(corner.arc.ballCentre)
     val round = roundRoom(onward, corner.arc.edge, corner.vertex)
-    val ease = Ease(corner.arc.size, 0.0, roomAlong(onward, corner.vertex), roundRoom = round)
+    val ease = Ease(corner.arc.size, 0.0, runOutRoom(onward, corner.arc.edge, corner.vertex, corner.arc.size), roundRoom = round)
     return EasedStretch(onward, corner.vertex, sides, corner.arc.section, ease, lay, start).takeIf {
         it.fits &&
             it.onPlane.point(it.start).distanceTo(corner.onPlane.position) <= fit.linear &&

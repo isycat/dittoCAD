@@ -491,7 +491,7 @@ internal class Resurfacing(
     private fun peeled(corners: Set<Vertex>): Change {
         val chosen = chosenToPeel(body, corners, facesAt)
         val faces = chosen.flatMap { facesAt.getValue(it) }.map { it.name }.distinct()
-        val ways = CornerSplits.peeling(body, chosen, ::splitCorner, tolerance)
+        val ways = CornerSplits.peeling(body, chosen, ::splitCorner, tolerance, stood::had)
         val refused = { fail(FailureKind.UNSUPPORTED_GEOMETRY, UNMET, chosen.map { it.position }, faces) }
         return Change(UNMET, chosen.map { it.position }, faces, ways.drop(1), ways.firstOrNull() ?: refused)
     }
@@ -837,7 +837,7 @@ internal class Resurfacing(
     private fun splitCorner(corner: Vertex, three: List<Face>, fourth: Face): Pair<Vec3, Boolean>? {
         stillWanted()
         whileWanted(going)
-        val near = splitMeeting(corner, three, fourth) ?: return null
+        val near = stood.of(three, corner.position) ?: splitMeeting(corner, three, fourth) ?: return null
         val found = touching.retained(corner, three, near) ?: near
         val outside = surfaces.getValue(fourth).signedDistance(found) * if (move.forwardOf(fourth)) 1.0 else -1.0
         return found to (outside <= tolerance.linear)
@@ -851,7 +851,7 @@ internal class Resurfacing(
     private fun splitMeeting(corner: Vertex, three: List<Face>, fourth: Face): Vec3? {
         val key = corner to three
         val moved = three.map(surfaces::getValue)
-        val on = { at: Vec3 -> moved.all { abs(it.signedDistance(at)) <= tolerance.linear } }
+        val on = onAll(moved, tolerance)
         val first = splitFirst.once(key) { touching.corner(corner, three) ?: touching.onStayingEdge(corner, three)?.takeIf(on) }
         val beside = if (first == null) touching.besideFourth(corner, three, fourth) else null
         // Two of them may touch along a line, as a flat face along a cone, which the third crosses: steps towards where
@@ -876,15 +876,16 @@ internal class Resurfacing(
     private fun splitAnalytic(corner: Vertex, three: List<Face>, fourth: Face, near: () -> Vec3, onSide: (Vec3) -> Boolean): Vec3? {
         if (!three.all(::stays) || handOf(three.map { it.normalAt(corner.position) }) != null) return null
         val moved = three.map(surfaces::getValue)
-        val on = { at: Vec3 -> moved.all { abs(it.signedDistance(at)) <= tolerance.linear } }
         return onAnalyticMeeting(
             Triple(corner.position, near(), body.bounds.size.length),
             surfaces.getValue(fourth) to move.forwardOf(fourth),
             moved,
             tolerance,
-            on,
+            onAll(moved, tolerance),
         )?.takeIf(onSide)
     }
+
+    private val stood = StoodCorners(whole, shut, surfaces::getValue, tolerance)
 
     private val splitFirst = SplitMeetings()
 
@@ -933,7 +934,7 @@ internal class Resurfacing(
         // Two faces that met smoothly before and still do, as a side and a fillet beside it: the steps settle on both
         // within the tolerance, but only roughly along the line they touch on. The corner is moved along that line to
         // where the third face crosses it, if that is a small move and lands on every face.
-        val settled = { at: Vec3 -> moved.all { abs(it.signedDistance(at)) <= tolerance.linear } }
+        val settled = onAll(moved, tolerance)
         // Past the border of a B-spline its slope is carried on along the face beside it: the steps may stop anywhere
         // out there, on every surface and off the face, and the line the two touch on is then all that places the corner.
         val off = moved.any { it.beyond(stepped) > tolerance.linear }
@@ -2693,6 +2694,10 @@ private fun onAnalyticMeeting(
         pick(hits)
     }
 }
+
+/** Whether a point lies on each of [surfaces]. */
+private fun onAll(surfaces: List<Surface>, tolerance: Tolerance): (Vec3) -> Boolean =
+    { at -> surfaces.all { abs(it.signedDistance(at)) <= tolerance.linear } }
 
 /** Whether [at] is a point that lies on the curve of each of [edges], as near as [reach]. */
 private fun onCurves(edges: List<Edge>, at: Vec3?, reach: Double): Boolean =

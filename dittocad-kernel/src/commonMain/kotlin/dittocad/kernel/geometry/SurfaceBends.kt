@@ -51,19 +51,21 @@ internal class SurfaceBends private constructor(
      * whose boxes come that near, proven; nothing where no point of the surface lies that near. One object for each
      * bound asked, searching the spans and, in each span near, its pieces.
      */
-    fun bound(p: Vec3, reach: Double): Double {
+    fun bound(p: Vec3, reach: Double): Double = bound(p, reach, towardBase = false)
+
+    fun bound(p: Vec3, reach: Double, towardBase: Boolean): Double {
         stillWanted()
         TracingWork.bendSearches++
         val at = read(p)
-        return pieces.tree.largestOf(at, reach + reading.reach, Asked(at, reach)).let { if (it > 0.0) it else 0.0 }
+        return pieces.tree.largestOf(at, reach + reading.reach, Asked(at, reach, towardBase)).let { if (it > 0.0) it else 0.0 }
     }
 
     /**
      * A bound asked: of the spans near, each read as the most of its own pieces near, none of them halved that cannot
      * raise the most found in the spans read before it.
      */
-    private inner class Asked(val p: Vec3, val reach: Double) :
-        BendWalk(this@SurfaceBends.reading, this@SurfaceBends.pieces),
+    private inner class Asked(val p: Vec3, val reach: Double, towardBase: Boolean) :
+        BendWalk(this@SurfaceBends.reading, this@SurfaceBends.pieces, towardBase),
         LargestOf {
         private var best = Double.NEGATIVE_INFINITY
 
@@ -182,7 +184,7 @@ private class SpanPieces(private val spans: List<SpanPatch>, val piecing: Piecin
     }
 }
 
-private open class BendWalk(val reading: Offset, val pieces: SpanPieces) {
+private open class BendWalk(val reading: Offset, val pieces: SpanPieces, val towardBase: Boolean = false) {
     private var left = pieces.tree.leafSize
 
     // Poll once per leaf of cached work. Creating a root or a pair of children checks separately.
@@ -215,7 +217,7 @@ private open class BendWalk(val reading: Offset, val pieces: SpanPieces) {
  * piece read answers.
  */
 private fun BendWalk.most(piece: Piece, p: Vec3, reach: Double, best: Double): Double {
-    val bend = reading.bend(piece)
+    val bend = if (towardBase) reading.towardBase(piece) else reading.bend(piece)
     return when {
         reading.clear(piece, p, reach) || bend <= best -> best
         reading.settled(piece) || piece.size <= reach -> bend

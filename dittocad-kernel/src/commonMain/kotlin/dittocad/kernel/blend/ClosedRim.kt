@@ -3,11 +3,12 @@ package dittocad.kernel.blend
 import dittocad.kernel.blend.ChangingStep.Along
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.diagnostics.FailureKind
-import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
@@ -18,7 +19,7 @@ import dittocad.kernel.geometry.gradient
 import dittocad.kernel.geometry.hermitesThrough
 import dittocad.kernel.geometry.hessian
 import dittocad.kernel.geometry.offset
-import dittocad.kernel.geometry.wrapped
+import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
@@ -48,12 +49,10 @@ internal class RimPiece(val surface: Surface, val forward: Boolean, val onFloor:
 
 /**
  * A fillet round the foot of a wall that closes on itself and is lower, all the way round, than the fillet's contact on
- * it would be: the floor of a shallow counterbore, rounded larger than the counterbore is deep. The round keeps the
- * ordinary ball's surface and ends on the face beyond the wall's top edge, its rim, which runs on to meet it
- * ([EndedOnBeyond]). Where that face cuts the ball's arc nowhere, as one that turns further away from the floor, the
- * ball rolls on the floor and over the rim instead ([OverClosedRim]). Either way nothing of the wall is left.
- *
- * The ordinary round stood past the rim as a collar on the wall's own surface, or was refused as outside the part.
+ * it would be: the foot of a shaft's shallow step, or the floor of a shallow counterbore, rounded larger than it is deep.
+ * The ball rolls on the floor and over the wall's top edge, its rim, as it does over a straight wall's ([OverClosedRim]),
+ * and nothing of the wall is left. Turned about an axis, the round is one face all the way round, so that the edge it
+ * leaves is one too, for a fillet of that edge to run all the way round.
  */
 internal class ClosedRim(private val body: Body, private val name: String, private val tolerance: Tolerance) {
     /** [body] with [edge] rounded so at [radius]; null where it is no such edge, or the ball's contact stays on the wall somewhere. */
@@ -66,15 +65,7 @@ internal class ClosedRim(private val body: Body, private val name: String, priva
         // Past both faces' far edges the ball touches neither face.
         val low = walls.filter { pastAllRound(ball, it) }.singleOrNull() ?: return null
         val round = RimRound(body, low, name)
-        val ended = outcomeOf { EndedOnBeyond(low, ball, tolerance).pieces() }
-        val pieces = if (ended is Outcome.Done) {
-            ended.value ?: outcomeOf {
-                OverClosedRim(low, radius, tolerance).pieces()
-            }.orNull()
-        } else {
-            null
-        }
-        return pieces?.let { outcomeOf { round.made(it) }.orNull() }
+        return outcomeOf { round.made(OverClosedRim(low, radius, tolerance).pieces()) }.orNull()
             ?.takeIf { BodyCheck.newFindings(it, listOf(body), tolerance.over(body)).isEmpty() }
     }
 
@@ -104,33 +95,15 @@ internal class ClosedRim(private val body: Body, private val name: String, priva
 /** [body] with the pieces of a round in the place of the [low] wall: the floor ends at their contacts, the face beyond at their tops. */
 internal class RimRound(private val body: Body, private val low: LowWall, private val name: String) {
     fun made(pieces: List<RimPiece>): Body {
-        // The cut across the round where each piece starts, from the floor up, shared with the piece before.
-        val across = pieces.map { piece ->
-            val (foot, top) = listOf(piece.onFloor, piece.onTop).map { if (it.up) it.edge.startVertex else it.edge.endVertex }
-            val out = piece.surface.normal(piece.surface.parameters(foot.position)) * (if (piece.forward) 1.0 else -1.0)
-            // A round of a concave edge faces its ball's centre.
-            arc(foot.position + out * piece.radius, foot, top, piece.radius)
-        }.let { it + it.first() }
         val asRoot = runs(low.root, pieces.first().onFloor)
         val wallRuns = body.usesOf.getValue(low.root).single { it.first === low.wall }.second.forward
-        val faces = pieces.mapIndexed { i, piece ->
-            // The round takes the wall's place: it runs along its contact as the wall ran along the edge at its foot.
-            val loop = if (wallRuns == asRoot) {
-                listOf(use(piece.onFloor, true), Coedge(across[i + 1], true), use(piece.onTop, false), Coedge(across[i], false))
-            } else {
-                listOf(use(piece.onFloor, false), Coedge(across[i], true), use(piece.onTop, true), Coedge(across[i + 1], false))
-            }
-            Face(piece.surface, piece.forward, listOf(Loop(loop)), called(i))
-        }
+        val faces = pieces.singleOrNull()?.let { listOf(band(it, wallRuns == asRoot)) } ?: inTurn(pieces, wallRuns == asRoot)
         val swaps = mapOf(
             low.root to (pieces.map { it.onFloor } to asRoot),
             low.rim to (pieces.map { it.onTop } to runs(low.rim, pieces.first().onTop)),
         )
         val kept = body.faces.filter { it !== low.wall }.map { face ->
-            if (face.edges.none {
-                    it in swaps
-                }
-            ) {
+            if (face.edges.none { it in swaps }) {
                 face
             } else {
                 Face(face.surface, face.forward, face.loops.map { swapped(it, swaps) }, face.name, face.origins)
@@ -139,14 +112,38 @@ internal class RimRound(private val body: Body, private val low: LowWall, privat
         return Body(kept + faces, body.motion)
     }
 
+    /** The round in one [piece] all the way round, running along its contact as it is laid where [ahead]. */
+    private fun band(piece: RimPiece, ahead: Boolean): Face =
+        Face(piece.surface, piece.forward, listOf(use(piece.onFloor, ahead), use(piece.onTop, !ahead)).map { Loop(listOf(it)) }, called())
+
+    /** The round's [pieces], each from the one before to the one after it, running along their contacts as they are laid where [ahead]. */
+    private fun inTurn(pieces: List<RimPiece>, ahead: Boolean): List<Face> {
+        // The cut across the round where each piece starts, from the floor up, shared with the piece before.
+        val across = pieces.map { piece ->
+            val (foot, top) = listOf(piece.onFloor, piece.onTop).map { if (it.up) it.edge.startVertex else it.edge.endVertex }
+            val out = piece.surface.normal(piece.surface.parameters(foot.position)) * (if (piece.forward) 1.0 else -1.0)
+            // A round of a concave edge faces its ball's centre.
+            arc(foot.position + out * piece.radius, foot, top, piece.radius)
+        }.let { it + it.first() }
+        return pieces.mapIndexed { i, piece ->
+            // The round takes the wall's place: it runs along its contact as the wall ran along the edge at its foot.
+            val loop = if (ahead) {
+                listOf(use(piece.onFloor, true), Coedge(across[i + 1], true), use(piece.onTop, false), Coedge(across[i], false))
+            } else {
+                listOf(use(piece.onFloor, false), Coedge(across[i], true), use(piece.onTop, true), Coedge(across[i + 1], false))
+            }
+            Face(piece.surface, piece.forward, listOf(Loop(loop)), called("#$i"))
+        }
+    }
+
     /** Whether [made], said the way the round is laid, runs the way [old] does beside it. */
     private fun runs(old: Edge, made: Along): Boolean {
         val way = made.edge.curve.derivative((made.edge.start + made.edge.end) / 2) * (if (made.up) 1.0 else -1.0)
         return (old.curve.derivative(old.curve.parameter(made.edge.midpoint)) dot way) > 0.0
     }
 
-    private fun called(piece: Int): FaceName =
-        FaceName(listOf(low.floor.name.value, low.wall.name.value).sorted().joinToString("|", "$name[", "]#$piece"))
+    private fun called(piece: String = ""): FaceName =
+        FaceName(listOf(low.floor.name.value, low.wall.name.value).sorted().joinToString("|", "$name[", "]$piece"))
 
     /** [loop] with each edge of [swaps] given over for its pieces, laid as it ran or against it. */
     private fun swapped(loop: Loop, swaps: Map<Edge, Pair<List<Along>, Boolean>>): Loop = Loop(
@@ -155,99 +152,6 @@ internal class RimRound(private val body: Body, private val low: LowWall, privat
             inSense(made, old.forward == same).map { use(it, true) }
         },
     )
-}
-
-/**
- * The ordinary [ball]'s round where the [low] wall is lower than its contact on it all round: its own surface from its
- * contact on the floor up to where the face beyond the wall's rim, run on, cuts it.
- */
-internal class EndedOnBeyond(private val low: LowWall, private val ball: RollingBall, private val tolerance: Tolerance) {
-    private val radius = ball.size
-    private val path = ball.path
-    private val floor = low.floor.surface
-    private val beyond = low.beyond.surface
-    private val known = mutableMapOf<Double, Triple<Vec3, Vec3, Vec3>?>()
-
-    private fun refuse(at: Vec3): Nothing = fail(
-        FailureKind.UNSUPPORTED_GEOMETRY,
-        "${low.beyond.name} ends a fillet round the foot of ${low.wall.name} along part of it only",
-        listOf(at),
-    )
-
-    /**
-     * The ball's foot on the floor where its centre is at [s] of its path, the place the face beyond cuts its arc at,
-     * and how that place moves; null where it cuts none.
-     */
-    private fun at(s: Double): Triple<Vec3, Vec3, Vec3>? = known.getOrPut(s) {
-        val centre = path.point(s)
-        val foot = centre - floor.gradient(centre) * floor.signedDistance(centre)
-        val reach = low.wall.surface.let { centre - it.gradient(centre) * it.signedDistance(centre) } - centre
-        val x = (foot - centre).normalized()
-        val y = (reach - x * (reach dot x)).normalized()
-        val on = { a: Double -> centre + (x * cos(a) + y * sin(a)) * radius }
-        val full = atan2(reach dot y, reach dot x)
-        val angle = newton(
-            full,
-            { a -> beyond.signedDistance(on(a)) },
-            { a -> beyond.gradient(on(a)) dot (y * cos(a) - x * sin(a)) * radius },
-            tolerance,
-        )?.takeIf { it > 0.0 && it < full } ?: return@getOrPut null
-        val top = on(angle)
-        // The place stays on the face beyond and on the ball, in the plane square to the path at its centre.
-        val way = (top - centre) cross beyond.gradient(top)
-        val moves = path.derivative(s)
-        val rate = way dot moves
-        if (abs(rate) <= tolerance.angular * way.length * moves.length) refuse(top)
-        Triple(foot, top, way * ((moves dot moves) * (1.0 - ((top - centre) dot path.curvature(s))) / rate))
-    }
-
-    /** The round in two pieces, each half way round; null where the face beyond cuts the ball's arc nowhere. */
-    fun pieces(): List<RimPiece>? {
-        val whole = closedLike(path, low.root) ?: refuse(low.root.midpoint)
-        val marks = listOf(whole.start, (whole.start + whole.end) / 2, whole.end)
-        val cuts = marks.dropLast(1).map(::at)
-        if (cuts.all { it == null }) return null
-        val on = low.root.midpoint
-        val (feet, tops) = cuts.map { it ?: refuse(on) }.let { all -> all.map { Vertex(it.first) } to all.map { Vertex(it.second) } }
-        val contact = ball.contactOn(low.floor)
-        val from = feet.first().position
-        val forward = (ball.surface.normal(ball.surface.parameters(from)) dot (path.point(marks.first()) - from)) > 0.0
-        val level = turned(tops.first().position)
-        return (0..1).map { i ->
-            val next = 1 - i
-            val way = path.derivative(marks[i])
-            val onTop = level?.let { ahead(it, tops[i], tops[next], way) }
-                ?: Along(Edge(fitted(marks[i], marks[i + 1], on), marks[i], marks[i + 1], tops[i], tops[next]), true)
-            RimPiece(ball.surface, forward, ahead(contact, feet[i], feet[next], way), onTop, radius)
-        }
-    }
-
-    /** The piece of [curve], which closes on itself, that leaves [from] the [way] the ball goes and comes to [to]. */
-    private fun ahead(curve: Curve, from: Vertex, to: Vertex, way: Vec3): Along {
-        val period = curve.period ?: refuse(from.position)
-        val (a, b) = curve.parameter(from.position) to curve.parameter(to.position)
-        return if ((curve.derivative(a) dot way) > 0.0) {
-            Along(Edge(curve, a, a + wrapped(b - a, 0.0, period), from, to), true)
-        } else {
-            Along(Edge(curve, b, b + wrapped(a - b, 0.0, period), to, from), false)
-        }
-    }
-
-    /** Where the face beyond cuts the round, from [from] to [to] of the ball's path, fitted to the resolution. */
-    private fun fitted(from: Double, to: Double, near: Vec3): Curve = hermitesThrough(
-        listOf({ s: Double -> at(s)?.second ?: refuse(near) } to { s: Double -> at(s)?.third ?: refuse(near) }),
-        from,
-        to,
-        tolerance.linear / 2,
-    ).single()
-
-    /** The circle through [top] the face beyond cuts the round in, where that face is flat and square to the axis of a path that is a circle. */
-    private fun turned(top: Vec3): Curve? {
-        val frame = (path as? Circle)?.frame ?: return null
-        if (beyond !is Plane || (frame.z cross beyond.frame.z).length > tolerance.angular) return null
-        val off = top - frame.origin
-        return Circle(frame.copy(origin = frame.origin + frame.z * (off dot frame.z)), (off - frame.z * (off dot frame.z)).length)
-    }
 }
 
 /**
@@ -312,20 +216,27 @@ internal class OverClosedRim(private val low: LowWall, private val radius: Doubl
         At(centre, moves, centre - out * off, moves - out * (out dot moves) - floor.hessian(centre) * moves * off)
     }
 
-    /** The round in two pieces, from the floor to the rim. */
+    /** The round from the floor to the rim: in one piece where it is turned about an axis, else in two. */
     fun pieces(): List<RimPiece> {
-        val marks = listOf(rim.start, (rim.start + rim.end) / 2, rim.end)
-        val tops = listOf(rim.startVertex, Vertex(rim.curve.point(marks[1])), rim.startVertex)
-        val feet = listOf(Vertex(at(marks[0]).foot), Vertex(at(marks[1]).foot)).let { it + it.first() }
-        return (0..1).map { half ->
-            val (from, to) = marks[half] to marks[half + 1]
-            val (surface, spine, contact) = turned() ?: fitted(from, to)
-            val onFloor = Edge(contact, from, to, feet[half], feet[half + 1])
-            val on = onFloor.midpoint
-            // A round of a concave edge faces its ball's centre.
-            val forward = (surface.normal(surface.parameters(on)) dot (spine.point(spine.parameter(on)) - on)) > 0.0
-            RimPiece(surface, forward, Along(onFloor, true), Along(Edge(rim.curve, from, to, tops[half], tops[half + 1]), true), radius)
-        }
+        val foot = Vertex(at(rim.start).foot)
+        turned()?.let { return listOf(piece(it, rim.start, rim.end, listOf(foot), listOf(rim.startVertex))) }
+        val middle = (rim.start + rim.end) / 2
+        val tops = listOf(rim.startVertex, Vertex(rim.curve.point(middle)))
+        val feet = listOf(foot, Vertex(at(middle).foot))
+        return listOf(
+            piece(fitted(rim.start, middle), rim.start, middle, feet, tops),
+            piece(fitted(middle, rim.end), middle, rim.end, feet.reversed(), tops.reversed()),
+        )
+    }
+
+    /** The piece of the round [laid] from [from] to [to] of the rim, from the first of [feet] and [tops] to the last. */
+    private fun piece(laid: Triple<Surface, Curve, Curve>, from: Double, to: Double, feet: List<Vertex>, tops: List<Vertex>): RimPiece {
+        val (surface, spine, contact) = laid
+        val onFloor = Edge(contact, from, to, feet.first(), feet.last())
+        val on = onFloor.midpoint
+        // A round of a concave edge faces its ball's centre.
+        val forward = (surface.normal(surface.parameters(on)) dot (spine.point(spine.parameter(on)) - on)) > 0.0
+        return RimPiece(surface, forward, Along(onFloor, true), Along(Edge(rim.curve, from, to, tops.first(), tops.last()), true), radius)
     }
 
     /** The round's surface from [from] to [to] of the rim, with the ball's centre path and its contact on the floor, each fitted to the resolution. */
@@ -342,11 +253,11 @@ internal class OverClosedRim(private val low: LowWall, private val radius: Doubl
         return Triple(Pipe(spine, radius, floor, -PI), spine, contact)
     }
 
-    /** The same about the axis of a rim that is a circle over a flat floor square to that axis: a torus, between circles. */
+    /** The same about the axis of a rim that is a circle over a floor turned about that axis: a torus, between circles. */
     private fun turned(): Triple<Surface, Curve, Curve>? {
         val circle = rim.curve as? Circle ?: return null
         val axis = circle.frame.z
-        if (floor !is Plane || (axis cross low.floor.normalAt(at(rim.start).foot)).length > tolerance.angular) return null
+        if (!turnedAbout(circle.frame)) return null
         val about = { p: Vec3 ->
             (p - circle.frame.origin).let {
                 circle.frame.copy(origin = circle.frame.origin + axis * (it dot axis)) to
@@ -355,6 +266,22 @@ internal class OverClosedRim(private val low: LowWall, private val radius: Doubl
         }
         val (middle, major) = about(at(rim.start).centre)
         val (level, reach) = about(at(rim.start).foot)
-        return Triple(Torus(middle, major, radius), Circle(middle, major), Circle(level, reach))
+        // Seamed away from the round, which would cross it all the way round otherwise.
+        val whole = Torus(middle, major, radius)
+        val (foot, top) = listOf(at(rim.start).foot, rim.startVertex.position).map { whole.parameters(it).y }
+        return Triple(whole.copy(seam = seamBetween(foot, top)), Circle(middle, major), Circle(level, reach))
+    }
+
+    /** Whether the floor is turned about the axis of [frame]: a plane square to it, or a round surface about it. */
+    private fun turnedAbout(frame: Frame): Boolean {
+        val about = when (floor) {
+            is Plane -> return (frame.z cross floor.frame.z).length <= tolerance.angular
+            is Cylinder -> floor.frame
+            is Cone -> floor.frame
+            is Torus -> floor.frame
+            else -> return false
+        }
+        return (frame.z cross about.z).length <= tolerance.angular &&
+            ((about.origin - frame.origin) cross frame.z).length <= tolerance.linear
     }
 }

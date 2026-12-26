@@ -14,10 +14,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.acos
 import kotlin.math.asin
-import kotlin.math.pow
-import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -30,14 +27,11 @@ private const val NEAR = 1e-9
 private const val ON = 1e-6
 private const val MESHED = 0.01
 private const val SAMPLES = 12
-private const val STEPS = 2000
 
 /**
  * A fillet round the floor of a shallow counterbore, larger than the counterbore is deep. The wall is lower than the
- * ball's contact on it would be all the way round. The round keeps its surface and ends on the face beyond the wall's
- * top edge, as every blend that grows past a face does: it runs from the floor up to where the top cuts it, smooth
- * into the floor, and nothing of the wall is left. Where the face beyond turns further away, as a countersink does,
- * it cuts the round nowhere: the ball then rolls on the floor and over the wall's top edge.
+ * ball's contact on it would be all the way round. The ball rolls on the floor and over the wall's top edge, as it does
+ * over a straight wall's: the round runs from the floor, smooth into it, up to that edge, and nothing of the wall is left.
  *
  * In a curved top the round was refused as reaching outside the part, or stood above it as a collar on the wall's
  * own surface.
@@ -108,9 +102,6 @@ class FilletOverAClosedRimTest {
         return made to border
     }
 
-    /** How far the ball's centre at the border point [p] of [round] is from the counterbore's axis. */
-    private fun fromAxis(round: Face, p: Vec3): Double = centreOf(round, p).let { sqrt(it.x * it.x + it.y * it.y) }
-
     private fun centreOf(round: Face, at: Vec3): Vec3 = when (val surface = round.surface) {
         is Pipe -> surface.spine.point(surface.spine.parameter(at))
         is Torus -> (at - surface.frame.origin).let { off ->
@@ -118,25 +109,6 @@ class FilletOverAClosedRimTest {
             surface.frame.origin + out.normalized() * surface.major
         }
         else -> error("a round that is no ball's surface: $surface")
-    }
-
-    /** What the ordinary round of [radius] fills round a counterbore of radius [SINK], no higher than its wall, [high]. */
-    private fun endedOnTheTop(high: Double, radius: Double): Double {
-        // At the angle a from the floor contact the arc is at height r(1 - cos a), r(1 - sin a) from the wall.
-        val last = acos(1 - high / radius)
-        val ring = { a: Double -> (SINK * SINK - (SINK - radius * (1 - sin(a))).pow(2)) * radius * sin(a) }
-        val step = last / STEPS
-        return PI * step / 3 * (0..STEPS).sumOf {
-            ring(step * it) * (
-                if (it == 0 || it == STEPS) {
-                    1
-                } else if (it % 2 == 1) {
-                    4
-                } else {
-                    2
-                }
-                )
-        }
     }
 
     /** What a ball of [radius] through the top of a wall [high], resting on the floor, fills round a counterbore of radius [SINK]. */
@@ -149,64 +121,35 @@ class FilletOverAClosedRimTest {
         return 2 * PI * ((SINK - reach) * area + moment)
     }
 
+    /** That the [border] of a round of [radius] is the top edge of [body]'s counterbore wall. */
+    private fun assertAtTheWallsTop(body: Body, border: List<Edge>, radius: Double) {
+        val wall = body.faces.single { it.name.value == "sink.side0" }.surface
+        border.forEach { assertTrue(abs(wall.signedDistance(it.midpoint)) < ON, "at $radius: the border is the wall's own top edge") }
+    }
+
     @Test
-    fun aRoundLargerThanAFlatToppedCounterboreIsDeepEndsOnTheTop() {
+    fun aRoundLargerThanAFlatToppedCounterboreIsDeepRollsOverTheWallsTopEdge() {
         for ((deep, radius) in listOf(0.3 to 0.5, 0.3 to 0.45, 0.1 to 0.5, 0.25 to 0.9)) {
             val body = sunk(curved = false, deep)
             val (made, border) = rounded(body, deep, radius, over = "base.top")
-            assertEquals(
-                2,
-                rounds(made).count {
-                    (it.surface as? Torus)?.minor?.let { r -> abs(r - radius) < NEAR } == true
-                },
-                "a torus in two pieces",
-            )
-            // The ordinary ball: its centre its radius from the wall's surface.
-            border.forEach {
-                assertEquals(
-                    SINK - radius,
-                    fromAxis(
-                        made.facesOn(it).single { face ->
-                            face in rounds(made)
-                        },
-                        it.midpoint,
-                    ),
-                    ON,
-                    "the ball touches the wall's surface",
-                )
-            }
-            assertEquals(
-                endedOnTheTop(deep, radius),
-                made.properties.volume - body.properties.volume,
-                ON,
-                "$deep deep at $radius: what the round fills",
-            )
+            assertEquals(radius, (rounds(made).single().surface as Torus).minor, NEAR, "one torus all the way round")
+            assertAtTheWallsTop(body, border, radius)
+            val grew = made.properties.volume - body.properties.volume
+            assertEquals(rolledOver(deep, radius), grew, ON, "$deep deep at $radius: what the ball fills")
         }
     }
 
     @Test
-    fun aRoundLargerThanACounterboreInACurvedTopEndsOnTheTop() {
-        // The wall is 0.35 to 0.4 mm high round the first, 0.05 to 0.1 mm round the second.
+    fun aRoundLargerThanACounterboreInACurvedTopRollsOverTheWallsTopEdge() {
+        // The wall is 0.35 to 0.4 mm high round the first, 0.05 to 0.1 mm round the last.
         for ((deep, radius) in listOf(0.4 to 0.5, 0.4 to 0.45, 0.1 to 0.5, 0.1 to 0.2)) {
             val body = sunk(curved = true, deep)
             val (made, border) = rounded(body, deep, radius, over = "base.side0")
-            border.forEach {
-                assertEquals(
-                    SINK - radius,
-                    fromAxis(
-                        made.facesOn(it).single { face ->
-                            face in rounds(made)
-                        },
-                        it.midpoint,
-                    ),
-                    ON,
-                    "the ball touches the wall's surface",
-                )
-            }
+            assertAtTheWallsTop(body, border, radius)
             val grew = made.properties.volume - body.properties.volume
             // Less than round a wall as high as its highest all round, more than round one as low as its lowest.
             val lowest = deep - (HIGH - sqrt(HIGH * HIGH - SINK * SINK))
-            assertTrue(grew < endedOnTheTop(deep, radius) && grew > endedOnTheTop(lowest, radius), "$deep deep at $radius: fills $grew")
+            assertTrue(grew < rolledOver(deep, radius) && grew > rolledOver(lowest, radius), "$deep deep at $radius: fills $grew")
         }
     }
 
@@ -223,13 +166,7 @@ class FilletOverAClosedRimTest {
         // The cone, run on down into the counterbore, passes clear of the arc of a ball this large.
         for (radius in listOf(0.5, 0.4)) {
             val (made, border) = rounded(body, 0.5, radius, over = cone)
-            val wall = body.faces.single { it.name.value == "sink.side0" }.surface
-            border.forEach {
-                assertTrue(
-                    abs(wall.signedDistance(it.midpoint)) < ON,
-                    "at $radius: the border is the wall's own top edge, ${wall.signedDistance(it.midpoint)} off at ${it.midpoint}",
-                )
-            }
+            assertAtTheWallsTop(body, border, radius)
             assertEquals(rolledOver(0.2, radius), made.properties.volume - body.properties.volume, ON, "at $radius: what the ball fills")
         }
     }

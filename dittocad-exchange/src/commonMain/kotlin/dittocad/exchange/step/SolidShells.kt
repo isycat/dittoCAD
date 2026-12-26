@@ -36,6 +36,12 @@ internal class SolidShells(val outer: List<Face>, val voids: List<List<Face>>) {
             return outer.map { SolidShells(it, homes[it].orEmpty()) }
         }
 
+        /** [parted], the solids of [body], as one: all that bounds material a single shell, its faces in the body's own order. */
+        fun together(body: Body, parted: List<SolidShells>): SolidShells {
+            val outer = parted.flatMapTo(LinkedHashSet()) { it.outer }
+            return parted.singleOrNull() ?: SolidShells(body.faces.filter { it in outer }, parted.flatMap { it.voids })
+        }
+
         /**
          * Whether [void] lies inside this solid. A void may touch the shell around it at corners and along edges, and a
          * point there says nothing: the first of its points that lies clear of the shell tells.

@@ -103,12 +103,35 @@ object StepExport {
         val writer = StepWriter()
         val writing = Writing(writer, tolerance)
         val items = solids.flatMap { writing.solids(it) } + writing.placement(Frame.WORLD)
+        return finished(writer, writing, name, items, timestamp, document)
+    }
+
+    /** The file [writer] wrote the [items] of the product [name] to. */
+    private fun finished(
+        writer: StepWriter,
+        writing: Writing,
+        name: String,
+        items: List<String>,
+        timestamp: String = "",
+        document: String? = null,
+    ): String {
         // The context says how accurate the geometry is: the model's tolerance, or the stated error of any surface approximated.
         val context = writing.context()
         val representation = writer.add("ADVANCED_BREP_SHAPE_REPRESENTATION", text(name), list(items), context)
         StepStyles.write(writer, writing.styled, context)
         val definition = writing.product(name, representation)
         return finished(writer, name, timestamp, definition, document)
+    }
+
+    /**
+     * The file that holds [solid] alone and is read back as that one solid, however many lumps it has, as the file it was
+     * read from held them: what a document keeps of it. [write] parts it into a solid for each lump, as other systems want.
+     */
+    fun writeOne(solid: StepSolid): String {
+        val writer = StepWriter()
+        val writing = Writing(writer, Tolerance.DEFAULT)
+        val items = writing.solids(solid, together = true) + writing.placement(Frame.WORLD)
+        return finished(writer, writing, solid.name, items)
     }
 
     /**
@@ -286,13 +309,14 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
 
     /**
      * The solid's shells, each outer shell a solid with the voids inside it. A void's faces face into it, away from the
-     * material; STEP writes a void as the closed shell around it, turned round.
+     * material; STEP writes a void as the closed shell around it, turned round. [together], its outer shells are one.
      */
-    fun solids(solid: StepSolid): List<String> {
+    fun solids(solid: StepSolid, together: Boolean = false): List<String> {
         val body = solid.body()
         fit = maxOf(fit, body.fit)
         held = maxOf(held, solid.accuracy)
-        return SolidShells.of(body, solid.name, tolerance).map { shells ->
+        val parted = SolidShells.of(body, solid.name, tolerance)
+        return (if (together) listOf(SolidShells.together(body, parted)) else parted).map { shells ->
             val closed = w.add("CLOSED_SHELL", "''", list(shells.outer.map { face(it, solid, turned = false) }))
             val brep = if (shells.voids.isEmpty()) {
                 w.add("MANIFOLD_SOLID_BREP", text(solid.name), closed)
@@ -458,7 +482,17 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
         is Circle -> w.add("CIRCLE", "''", placement(curve.frame), real(curve.radius))
         is Ellipse -> w.add("ELLIPSE", "''", placement(curve.frame), real(curve.major), real(curve.minor))
         is BSplineCurve -> exact(curve)
-        else -> bSpline(cubicFit(curve, edge.start, edge.end, maxOf(tolerance.linear, fit, held) / 2))
+        else -> bSpline(fitted(edge))
+    }
+
+    /**
+     * The curve of [edge], one STEP has no entity for, no further off than [StepExport.APPROXIMATION] however loosely the
+     * solid's file held its edges: this one the kernel worked out itself. As loosely as the file only where it can be no nearer.
+     */
+    private fun fitted(edge: Edge): CubicFit {
+        val within = maxOf(tolerance.linear, fit, held)
+        val near = minOf(within, StepExport.APPROXIMATION)
+        return cubicFitOrNull(edge.curve, edge.start, edge.end, near / 2) ?: cubicFit(edge.curve, edge.start, edge.end, within / 2)
     }
 
     private fun bSpline(fit: CubicFit): String = w.add(

@@ -146,7 +146,7 @@ private fun Part.ancestorsOf(sketch: FeatureId): List<FeatureId> = generateSeque
     featureOrNull(id)?.let(::sketchIn)?.parent
 }.take(features.size).toList()
 
-private fun sketchIn(feature: Feature): SketchDefinition? = (feature.definition as? SketchFeature)?.sketch
+internal fun sketchIn(feature: Feature): SketchDefinition? = (feature.definition as? SketchFeature)?.sketch
 
 private fun sameAxes(a: Frame, b: Frame): Boolean = a.x.distanceTo(b.x) <= SAME_AXES && a.z.distanceTo(b.z) <= SAME_AXES
 

@@ -587,9 +587,11 @@ internal class FaceSlabs(private val thickness: Double, private val tolerance: T
         }
     }
 
+    private fun Body.holds(point: Vec3): Boolean = locate(point, tolerance) == Containment.INSIDE
+
     fun joins(local: List<Face>, open: Set<FaceName>, hollow: Body, body: Body): List<Body>? {
         val curved = SplineCorners(thickness, tolerance, body::facesOn).joins(local, open, hollow, this) ?: return null
-        val flat = PlaneCorners(thickness, tolerance, body).joins(local, open, this) { edge ->
+        val flat = PlaneCorners(thickness, tolerance, body).joins(local, open, this, { hollow.holds(it) }) { edge ->
             hollow.edgesMeeting(edge.bounds, thickness + tolerance.linear).filter { rim -> hollow.facesOn(rim).all { it.surface is Plane } }
         } ?: return null
         val turned = CircularCorners(thickness, tolerance, body).joins(local, open) { edge ->
@@ -668,7 +670,9 @@ internal class FaceSlabs(private val thickness: Double, private val tolerance: T
                 val along = if (use.forward) -line.direction else line.direction
                 val at = edge.midpoint
                 if (insideCorner(wall.normalAt(at), plane.normalAt(at), along)) {
-                    sectionFill(edge, wall, plane, "join.${wall.name.value}.${plane.name.value}")
+                    FillEnds(wall, plane, edge, tolerance).ended(across) {
+                        sectionFill(it, wall, plane, "join.${wall.name.value}.${plane.name.value}")
+                    }
                 } else {
                     null
                 }

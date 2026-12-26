@@ -33,6 +33,7 @@ import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.Joining
 import dittocad.model.evaluation.linkPlacement
 import dittocad.model.evaluation.withBlendsAsFeatures
+import dittocad.model.evaluation.withFilletsExact
 
 /**
  * A document written as a STEP file: its [text], and what of the document the file does not hold, each said plainly,
@@ -190,7 +191,7 @@ object StepDocuments {
         // Its fillets and chamfers are rows as it is read, once: the document changes after only as its user changes it.
         // The solids are read once for that, kept for evaluating the document ([OpenedStep.solids]).
         val solids = Evaluator(tasks = tasks)
-        val found = document.withBlendsAsFeatures(solids, tasks)
+        val found = document.withFilletsExact(solids, tasks).withBlendsAsFeatures(solids, tasks)
         val said = listOfNotNull(notice, surfaceNote(StepSurfaces.namesIn(parsed))) + blendNote(found.told)
         return OpenedStep(found.document, said.joinToString("; ").ifEmpty { null }, solids = solids)
     }

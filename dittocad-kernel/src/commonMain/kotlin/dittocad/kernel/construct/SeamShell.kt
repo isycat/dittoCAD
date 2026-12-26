@@ -75,8 +75,25 @@ internal class SeamShell(private val body: Body, asked: Tolerance, private val n
     private val fit = asked.over(body)
 
     fun opened(open: Set<FaceName>, staying: Set<FaceName>, wall: Double, name: String, at: List<Vec3>): Body? {
+        if (open.isEmpty()) return closed(wall, name, at)
         val slot = open.singleOrNull()?.let(body::faceCalled) ?: return null
         return if (slot.name in staying) hollow(slot, wall, name, at) else hollowCurved(slot, wall, name, at)
+    }
+
+    private fun closed(wall: Double, name: String, at: List<Vec3>): Body? {
+        if (body.shelledHeld.value.count != 1 || wall <= fit.linear) return null
+        return outcomeOf { selected(body.faces.first(), at)?.let { part -> core(part, wall, name)?.let { lined(part, it) } } }.orNull()
+    }
+
+    private fun core(part: Body, wall: Double, name: String): Body? {
+        val move = OffsetMove({ -wall }, fit, closing = true)
+        val core = ShellChecks(wall, fit).hollow(part, emptyList(), ShellSeams(move, fit), name)
+        return core.takeIf { BodyCheck.findings(it, fit).isEmpty() }
+    }
+
+    private fun lined(part: Body, core: Body): Body? {
+        val walls = core.faces.map { Face(it.surface, !it.forward, it.loops.map(Loop::reversed), it.name, it.origins) }
+        return carriedBody(part, emptyMap(), walls).takeIf { BodyCheck.soundSince(it, listOf(part), fit) }
     }
 
     private fun hollowCurved(slot: Face, wall: Double, name: String, at: List<Vec3>): Body? {
@@ -86,13 +103,10 @@ internal class SeamShell(private val body: Body, asked: Tolerance, private val n
     }
 
     private fun hollowCurvedPart(part: Body, slot: Face, wall: Double, name: String): Body? {
-        val move = OffsetMove({ -wall }, fit, closing = true)
-        val core = ShellChecks(wall, fit).hollow(part, emptyList(), ShellSeams(move, fit), name)
-        val inner = core.takeIf { BodyCheck.findings(it, fit).isEmpty() }?.faceNamed(FaceName("$name.${slot.name.value}"))
+        val core = core(part, wall, name)
+        val inner = core?.faceNamed(FaceName("$name.${slot.name.value}"))
         val ring = inner?.let { coaxialOpeningRing(slot, it, wall, "$name.open") } ?: return null
-        val walls = core.faces.map { Face(it.surface, !it.forward, it.loops.map(Loop::reversed), it.name, it.origins) }
-        val closed = carriedBody(part, emptyMap(), walls).takeIf { BodyCheck.soundSince(it, listOf(part), fit) }
-        val made = closed?.let { Booleans.subtract(it, ring, fit).orFail() }
+        val made = lined(part, core)?.let { Booleans.subtract(it, ring, fit).orFail() }
         return made?.takeIf { !it.isEmpty && opensCurved(it, slot, wall) && BodyCheck.soundSince(it, listOf(part), fit) }
             ?.let { stitchPart(part, it) }
     }

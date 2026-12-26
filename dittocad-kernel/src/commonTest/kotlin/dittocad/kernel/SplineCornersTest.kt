@@ -1,5 +1,6 @@
 package dittocad.kernel
 
+import dittocad.kernel.construct.DeMorganShell
 import dittocad.kernel.construct.FaceSlabs
 import dittocad.kernel.construct.SplineCorners
 import dittocad.kernel.geometry.BSplineCurve
@@ -104,6 +105,52 @@ class SplineCornersTest {
         val separated = Body(sides(-(Vec3.X + Vec3.Y) * wall))
         assertTrue(assertNotNull(corners.joins(pair, emptySet(), separated, slabs)).isEmpty())
         assertTrue(assertNotNull(corners.joins(pair, setOf(pair.first().name), stock, slabs)).isEmpty())
+    }
+
+    @Test
+    fun aSeamWhoseWedgeLostItsTipStillGetsItsCornerWall() {
+        val pair = sides(Vec3.ZERO)
+        val corners = SplineCorners(wall, precision, Body(pair)::facesOn)
+        val cavity = Body(sides(-(Vec3.X + Vec3.Y) * (wall / 4)))
+        val corner = assertNotNull(corners.left(pair, emptySet(), cavity, slabs)).single()
+        assertNear(wall * wall * length, checkedProperties(corner).volume)
+    }
+
+    /** A prism of the L-shaped [outline], its wall [curved] written as a B-spline face that ends on a B-spline seam at [bend]. */
+    private fun bentPrism(outline: List<Vec3>, height: Double, curved: Int, bend: Int): Body {
+        val (low, high) = listOf(Vec3.ZERO, Vec3.Z * height).map { up -> outline.map { Vertex(it + up) } }
+        val next = outline.indices.map { (it + 1) % outline.size }
+        val rises = outline.indices.map { k ->
+            val seam = BSplineCurve(1, knots, listOf(low[k].position, high[k].position))
+            if (k == bend) Edge(seam, 0.0, 1.0, low[k], high[k]) else straight(low[k], high[k]).edge
+        }
+        val (floor, roof) = listOf(low, high).map { ring -> outline.indices.map { straight(ring[it], ring[next[it]]) } }
+        val walls = outline.indices.map { k ->
+            val along = (outline[next[k]] - outline[k]).normalized()
+            val net = listOf(k, next[k]).map { listOf(low[it].position, high[it].position) }
+            val flat = Plane(Frame(outline[k], along, Vec3.Z))
+            val uses = listOf(floor[k], Coedge(rises[next[k]], true), roof[k].reversed(), Coedge(rises[k], false))
+            Face(if (k == curved) BSplineSurface(1, 1, knots, knots, net) else flat, true, listOf(Loop(uses)), FaceName("wall$k"))
+        }
+        val under = floor.map { it.reversed() }.reversed()
+        val base = Face(Plane(Frame(Vec3.ZERO, Vec3.X, -Vec3.Y)), true, listOf(Loop(under)), FaceName("floor"))
+        val lid = Face(Plane(Frame(Vec3.Z * height, Vec3.X, Vec3.Y)), true, listOf(Loop(roof)), FaceName("roof"))
+        return Body(walls + base + lid)
+    }
+
+    @Test
+    fun aSplineWallMeetsAFlatOneInAFullCorner() {
+        val long = 10.0
+        val short = 5.0
+        val height = 6.0
+        val outline = listOf(0.0 to 0.0, long to 0.0, long to short, short to short, short to long, 0.0 to long)
+            .map { (x, y) -> Vec3(x, y, 0.0) }
+        val part = bentPrism(outline, height, curved = 3, bend = 3)
+        val before = checkedProperties(part).volume
+        assertNear((long * long - (long - short) * (long - short)) * height, before)
+        val shell = assertNotNull(DeMorganShell.hollow(part, wall, emptySet(), "inside", precision))
+        val room = (long - 2 * wall) * (long - 2 * wall) - (long - short) * (long - short)
+        assertNear(before - room * (height - 2 * wall), checkedProperties(shell).volume)
     }
 
     @Test

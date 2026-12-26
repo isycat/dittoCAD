@@ -9,13 +9,20 @@ import dittocad.kernel.construct.SmoothFill
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Coedge
+import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.carriedBody
 import kotlin.math.PI
 import kotlin.math.abs
@@ -52,21 +59,27 @@ class CornerRefillTest {
         FillRim(use.edge.curve, use.startParameter to use.endParameter, normal = beyond::normalAt)
     }
 
-    /** The fillet along x made half its size alone: the corner is filled anew between it and the next, which keeps its own. */
+    /**
+     * The fillet along x made half its size alone, the next keeping its own: the corner is no filled face any more but the
+     * larger ball's ring round the upright and the smaller ball's face running out over it.
+     */
     @Test
     fun aFilletGetsSmallerAtAFilledCorner() {
         val radius = RADIUS / 2
         val fillet = body.faces.single { it.surface is Cylinder && it.bounds.size.x > LONG / 2 }
         val made = Rounds.resize(body, setOf(fillet.name), radius, alone = true).orThrow()
         assertEquals(emptyList(), BodyCheck.newFindings(made, listOf(body), Tolerance.DEFAULT))
-        assertEquals(body.faces.size, made.faces.size)
-        assertEquals(1, made.faces.count { it.surface is BSplineSurface })
+        assertEquals(body.faces.size + 1, made.faces.size)
+        assertEquals(0, made.faces.count { it.surface is BSplineSurface })
+        assertEquals(1, made.faces.count { it.surface is Torus })
+        assertEquals(radius, made.faces.mapNotNull { it.surface as? Pipe }.single().radius, 1e-9)
         assertEquals(radius, (made.facesCalled(fillet.name).single().surface as Cylinder).radius, 1e-9)
-        // The straight fillet changes by its section all along; the corner by less than as much along its whole turn.
+        // The straight fillet changes by its section all along but where the larger ball's ring runs on over its end, within a
+        // radius of it; the corner by less than as much along its whole turn.
         val section = (RADIUS * RADIUS - radius * radius) * (1 - PI / 4)
         val gone = body.properties.volume - made.properties.volume
         val straight = section * (LONG - RADIUS)
-        assertTrue((gone - straight) / section in 0.0..PI * RADIUS, "$gone for $straight")
+        assertTrue((gone - straight) / section in -RADIUS..PI * RADIUS, "$gone for $straight")
     }
 
     /** Five arcs on a ball, two of them in line: the face filled between them keeps to them and meets the ball smoothly there. */
@@ -90,6 +103,29 @@ class CornerRefillTest {
         }
         assertEquals(0.0, bent, 1e-3)
         assertTrue(abs(ball.signedDistance(surface.point(surface.parameters(Vec3.Z * BALL)))) < BALL / 100)
+    }
+
+    /**
+     * Three arcs on a ball, one much longer than the others: the face filled between them comes to a point. It keeps to the
+     * ball near it, and is drawn at any fineness, though beside the point its triangles seem to stray.
+     */
+    @Test
+    fun aHoleOfThreeEdgesIsFilledAndDrawnAtEveryFineness() {
+        val ball = Sphere(Frame(Vec3.ZERO, Vec3.X, Vec3.Y), 1.0)
+        val turned = listOf(Vec3.Z, Vec3.X, Vec3(-0.5, 1.0, 0.0).normalized())
+        val arcs = turned.indices.map { i ->
+            val (from, to) = turned[i] to turned[(i + 1) % turned.size]
+            val arc = Circle(Frame(Vec3.ZERO, from, (from cross to).normalized() cross from), 1.0)
+            arc to arc.parameter(to)
+        }
+        val surface = assertNotNull(SmoothFill(arcs.map { (arc, end) -> FillRim(arc, 0.0 to end) { it.normalized() } }, 1e-5).surface)
+        val corners = turned.map(::Vertex)
+        val edges = arcs.mapIndexed { i, (arc, end) -> Edge(arc, 0.0, end, corners[i], corners[(i + 1) % corners.size]) }
+        val middle = edges.map { it.midpoint }.reduce(Vec3::plus).normalized()
+        assertTrue(abs(ball.signedDistance(surface.point(surface.parameters(middle)))) < 1.0 / 10)
+        val forward = (surface.normal(surface.parameters(middle)) dot middle) > 0.0
+        val face = Face(surface, forward, listOf(Loop(edges.map { Coedge(it, true) })), FaceName("corner"))
+        listOf(0.02, 0.01, 0.005, 0.002).forEach { chord -> Tessellator(chord).mesh(Body(listOf(face))).orThrow() }
     }
 
     private companion object {

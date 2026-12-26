@@ -3,6 +3,7 @@ package dittocad.kernel.blend
 import dittocad.kernel.construct.ruledAsSpline
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.ContactCurve
@@ -111,7 +112,38 @@ internal class RollingBall(
     private fun offsetOf(face: Face): Surface = turning[face]?.let { about(it, face) } ?: rolledOn(face).offset(offsetBy(face))
 
     /** The surface the ball rolls on: a chamfer's along a curved edge has no offset of its own kind, so it is written as a spline. */
-    private fun rolledOn(face: Face): Surface = (face.surface as? Ruled)?.let { face.ruledAsSpline(it, tolerance) } ?: face.surface
+    private fun rolledOn(face: Face): Surface = when (val surface = face.surface) {
+        is Ruled -> face.ruledAsSpline(surface, tolerance) ?: surface
+        is BSplineSurface -> runPastEnd(surface) ?: surface
+        else -> surface
+    }
+
+    private val cornerReach by lazy { pastSharpCorners(edge, first to second, size, tolerance) }
+
+    // One contact can reach the end cut while the other still lies beyond it.
+    private fun runPastEnd(surface: BSplineSurface): BSplineSurface? {
+        if (turns) return null
+        val tip = vanishing.singleOrNull() ?: return runPastCorners(surface)
+        val end = if (tip === edge.startVertex) edge.endVertex else edge.startVertex
+        val at = surface.parameters(end.position)
+        val other = surface.parameters(tip.position)
+        return surface.pastRuling(at, other, size)
+    }
+
+    private fun runPastCorners(surface: BSplineSurface): BSplineSurface? {
+        if (convex || edge.curve !is Line || vanishing.isNotEmpty()) return null
+        val floor = if (first.surface === surface) second else first
+        if (floor.surface !is Plane || cornerReach <= 0.0) return null
+        val start = surface.parameters(edge.startVertex.position)
+        val end = surface.parameters(edge.endVertex.position)
+        return surface.pastFoot(start, end, cornerReach + size)
+    }
+
+    private fun supportOf(face: Face): Surface {
+        if (face.surface !is BSplineSurface) return face.surface
+        val offset = if (face === first) firstOffset else secondOffset
+        return (offset as? OffsetSurface)?.base ?: face.surface
+    }
 
     /** Where a ball's centre may lie that passes through [turned], the edge of [face] it turns on: the radius from it all round. */
     private fun about(turned: Edge, face: Face): Surface = when (val curve = turned.curve) {
@@ -397,7 +429,7 @@ internal class RollingBall(
 
     /** The ball's centre path: the branch of the offsets' meeting nearest the edge, ending where the fillet narrows to nothing. */
     val path: Curve = pastAxis?.path ?: run {
-        val corners = pastSharpCorners(edge, first to second, size, tolerance) + size
+        val corners = cornerReach + size
         val reach = maxOf(size * REGION_IN_RADII, corners, size + rollsPast(), pastEnds)
         // The meeting is sought about every edge the two faces share, the ends where they touch on any of them, so that the
         // ball of each piece of a chain finds the one meeting the first worked out ([intersect] keeps it): an edge split
@@ -480,7 +512,7 @@ internal class RollingBall(
         else -> {
             // A pipe's angles are read from a normal square to its path: that of a face the ball turns past is not.
             val rolled = listOf(first, second).firstOrNull { it !in turning } ?: first
-            val probe = Pipe(centre, size, rolled.surface, -PI)
+            val probe = Pipe(centre, size, supportOf(rolled), -PI)
             probe.copy(seam = seamFor(probe.parameters(nearMiddle(firstContact)).y, probe.parameters(nearMiddle(secondContact)).y))
         }
     }

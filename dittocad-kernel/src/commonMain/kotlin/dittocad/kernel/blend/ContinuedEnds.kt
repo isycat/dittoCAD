@@ -8,6 +8,7 @@ import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.extendedTo
 import dittocad.kernel.geometry.hasBorder
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
@@ -62,6 +63,37 @@ internal fun Body.roundsRunOn(edge: Edge, by: Double): Body? {
     }
     return if (run.isEmpty()) this else carriedBody(this, run, emptyList())
 }
+
+// At a reentrant corner the ball centres meet past the foot of the wall, on its continuation.
+internal fun BSplineSurface.pastFoot(start: Vec2, end: Vec2, reach: Double): BSplineSurface? = outcomeOf {
+    when {
+        singleRulingV() && start.y == end.y && spanU.joins(start.x, end.x) -> ranOn(listOf(start.x, end.x), emptyList(), reach)
+        singleRulingU() && start.x == end.x && spanV.joins(start.y, end.y) -> ranOn(emptyList(), listOf(start.y, end.y), reach)
+        else -> null
+    }
+}.orNull()
+
+// A linear ruling continues without a pole if its homogeneous weights do not decrease past the end.
+internal fun BSplineSurface.pastRuling(at: Vec2, other: Vec2, radius: Double): BSplineSurface? = when {
+    at.x == other.x && singleRulingV() && spanV.joins(at.y, other.y) &&
+        weights.orEmpty().all { growsToward(it.first(), it.last(), at.y == spanV.start) } -> ranOn(emptyList(), listOf(at.y), radius)
+    at.y == other.y && singleRulingU() && spanU.joins(at.x, other.x) &&
+        columnsGrow(weights.orEmpty(), at.x == spanU.start) ->
+        ranOn(listOf(at.x), emptyList(), radius)
+    else -> null
+}
+
+private fun BSplineSurface.singleRulingV(): Boolean = degreeV == 1 && net.first().size == 2
+
+private fun BSplineSurface.singleRulingU(): Boolean = degreeU == 1 && net.size == 2
+
+private fun ClosedFloatingPointRange<Double>.joins(a: Double, b: Double): Boolean =
+    (a == start && b == endInclusive) || (a == endInclusive && b == start)
+
+private fun columnsGrow(rows: List<List<Double>>, start: Boolean): Boolean =
+    rows.isEmpty() || rows.first().indices.all { growsToward(rows.first()[it], rows.last()[it], start) }
+
+private fun growsToward(first: Double, last: Double, start: Boolean): Boolean = if (start) first >= last else last >= first
 
 /** This surface run on as [ranOn] does, where it is a polynomial one open both ways; null otherwise. */
 internal fun BSplineSurface.continued(us: List<Double>, vs: List<Double>, radius: Double): BSplineSurface? =

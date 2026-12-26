@@ -90,9 +90,17 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, val section: 
      * it as at an [apex], and the blends either side ease down to that radius as they come to it ([EasedCorner]). A whole
      * circle has no blends either side to ease, and a blend of it is refused as too wide, not made narrower.
      */
-    val swallows: Boolean = outward < 0.0 && !edge.isClosed && section.size > radius + tolerance.linear
+    val swallows: Boolean = outward < 0.0 && !edge.isClosed && askedOn(plane, wall) > radius + tolerance.linear
 
     private val setback = if (swallows) radius else section.size
+
+    /** How far back the blend runs across the plane, and along the wall: a chamfer of two distances by each face's own. */
+    private val inPlane = backOn(plane, wall)
+    private val alongWall = backOn(wall, plane)
+
+    private fun backOn(face: Face, other: Face): Double = if (swallows) radius else askedOn(face, other)
+
+    private fun askedOn(face: Face, other: Face): Double = (section as? Section.Flat)?.on(face, other) ?: section.size
 
     /** The blend's size, which every distance at its ends scales with. */
     val size: Double get() = setback
@@ -101,7 +109,7 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, val section: 
      * Whether the blend is as wide as the circle's radius on the circle's inside: its contact with the plane closes to
      * the one point on the axis, its [apex], as a fillet round an upright rounded by its own radius does.
      */
-    val closesToApex: Boolean = outward < 0.0 && abs(radius - setback) <= tolerance.linear
+    val closesToApex: Boolean = outward < 0.0 && abs(radius - inPlane) <= tolerance.linear
 
     /**
      * The point on the axis where a blend that [closesToApex] touches the plane: one vertex, shared by both its ends.
@@ -113,7 +121,7 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, val section: 
      * The blend's surface: for a fillet the torus its ball's centre circle sweeps, its seam opposite the blend, or the
      * ball itself where that circle closes to a point; for a chamfer the cone.
      */
-    val ballCentre: Vec3 = pinned?.centre ?: (centre + axis * (up * setback))
+    val ballCentre: Vec3 = pinned?.centre ?: (centre + axis * (up * alongWall))
 
     val surface: Surface = when (section) {
         is Section.Round -> if (closesToApex) {
@@ -126,7 +134,7 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, val section: 
                 atan2(-up, -outward) - PI,
             )
         }
-        is Section.Flat -> Cone(Frame(centre, frame.x, frame.y), radius + outward * setback, -outward / up)
+        is Section.Flat -> Cone(Frame(centre, frame.x, frame.y), radius + outward * inPlane, -outward * up * (inPlane / alongWall))
     }
 
     /** Whether the blend face's outward normal is its surface's natural one: away from a convex fillet's tube or the removed edge. */
@@ -136,7 +144,7 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, val section: 
     }
 
     /** Where the blend touches the plane and the wall, and the path of a fillet's ball between them. */
-    private val apexRadius = if (closesToApex) 0.0 else radius + outward * setback
+    private val apexRadius = if (closesToApex) 0.0 else radius + outward * inPlane
     val planeCircle = Circle(Frame(centre, frame.x, frame.y), apexRadius)
     val wallCircle = Circle(Frame(ballCentre, frame.x, frame.y), radius)
     private val ballCircle = Circle(Frame(ballCentre, frame.x, frame.y), apexRadius)

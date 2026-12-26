@@ -51,9 +51,14 @@ internal class ChamferBand(
 
     /** The face's normal crossed with the way the face uses the edge points into the face. */
     private fun foot(face: Face): NormalFoot {
+        val besideSpline = first.surface is BSplineSurface || second.surface is BSplineSurface
         val side = (if (face.forward) 1.0 else -1.0) * (if (face === first) 1.0 else -1.0)
         // A line runs on without end: the cut is taken about the edge, as far again past either end as the edge is long.
-        val within = over ?: (edge.curve as? Line)?.let { (edge.end - edge.start).let { length -> edge.start - length..edge.end + length } }
+        val within = over ?: when {
+            edge.curve is Circle && !edge.isClosed && besideSpline -> edge.start..edge.end
+            edge.curve is Line -> (edge.end - edge.start).let { length -> edge.start - length..edge.end + length }
+            else -> null
+        }
         val support = continued?.takeIf { it.first === face }?.second ?: face.surface
         return NormalFoot(edge.curve, support, distance, side, within)
     }

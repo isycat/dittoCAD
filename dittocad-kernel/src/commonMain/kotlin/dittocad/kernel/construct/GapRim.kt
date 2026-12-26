@@ -39,8 +39,8 @@ internal class GapRim(private val body: Body, private val gone: Face, tolerance:
         return Fan(edges, faces)
     }
 
-    /** The body without the face, its edges as [ran] and those [added] to each face closing the gap; the face of [laid] on the surface with it. */
-    fun rebuilt(ran: Map<Edge, Edge>, added: Map<Face, List<Edge>>, laid: Pair<Face, Surface>? = null): Body {
+    /** The body without the face, its edges as [ran] and those [added] to each face closing the gap; each of [laid] on its new surface. */
+    fun rebuilt(ran: Map<Edge, Edge>, added: Map<Face, List<Edge>>, laid: Map<Face, Surface> = emptyMap()): Body {
         val dropped = rim.mapTo(LinkedHashSet()) { it.edge }
         return Body(
             body.faces.filter { it !== gone }.map { face ->
@@ -51,7 +51,7 @@ internal class GapRim(private val body: Body, private val gone: Face, tolerance:
                     val uses = loop.coedges.filter { it.edge !in dropped }.map { Coedge(ran[it.edge] ?: it.edge, it.forward) }
                     runs.joined(uses, spare) ?: unmet()
                 }
-                if (face === laid?.first) Face(laid.second, face.forward, loops, face.name, face.origins) else face.withLoops(loops)
+                laid[face]?.let { Face(it, face.forward, loops, face.name, face.origins) } ?: face.withLoops(loops)
             },
             null,
         )

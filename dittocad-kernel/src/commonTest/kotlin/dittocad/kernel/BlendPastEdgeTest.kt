@@ -145,13 +145,21 @@ class BlendPastEdgeTest {
     private fun turnedRound(size: Double, h: Double, wall: Double, out: Double) =
         2 * PI * round(size, h, centre = wall + out * size, outward = -out)
 
+    /** What a fillet round the foot of a boss of radius [wall] and [h] high fills, its ball rolling over the boss's top edge where it is larger. */
+    private fun turnedOver(size: Double, h: Double, wall: Double): Double {
+        val reach = if (size > h) sqrt(2 * size * h - h * h) else size
+        val strip = h * ((wall + reach) * (size - reach) - (size * size - reach * reach) / 2)
+        return 2 * PI * (round(size, h, centre = wall + reach, outward = -1.0) - strip)
+    }
+
     /** What a chamfer's section turns into round a rim's axis, as [turnedRound]. */
     private fun turnedFlat(size: Double, h: Double, wall: Double, out: Double) =
         2 * PI * flat(size, h, far = wall + out * size, outward = -out)
 
     /**
-     * A boss of radius 20 standing 4 high on a plate: round its foot a blend fills up to the boss's top and no higher,
-     * round its top it cuts down to the plate and no lower.
+     * A boss of radius 20 standing 4 high on a plate: round its foot a fillet larger than that rolls over the boss's top
+     * edge, as it does over a straight riser's, and a chamfer fills up to the top and no higher; round its top both cut
+     * down to the plate and no lower.
      */
     @Test
     fun aBlendRoundARimRunsOnPastTheWallBesideIt() {
@@ -159,7 +167,7 @@ class BlendPastEdgeTest {
         val whole = 18000.0 + 1600.0 * PI
         val (foot, top) = rimAt(boss, 5.0) to rimAt(boss, 9.0)
         listOf(4.0, 5.0).forEach { size ->
-            assertNear(whole + turnedRound(size, 4.0, 20.0, 1.0), filleted(boss, foot, size), what = "the foot filleted $size:")
+            assertNear(whole + turnedOver(size, 4.0, 20.0), filleted(boss, foot, size), what = "the foot filleted $size:")
             assertNear(whole + turnedFlat(size, 4.0, 20.0, 1.0), chamfered(boss, foot, size), what = "the foot chamfered $size:")
             assertNear(whole - turnedRound(size, 4.0, 20.0, -1.0), filleted(boss, top, size), what = "the top filleted $size:")
             assertNear(whole - turnedFlat(size, 4.0, 20.0, -1.0), chamfered(boss, top, size), what = "the top chamfered $size:")

@@ -55,7 +55,8 @@ internal object CarriedChamfer {
             cut(given, walls, edges) { body, joints -> ChamferAsk(body, edges, joints, section, name, fit, flatly, stopping) }
         }
         return made(round) ?: PlainWalls(given, edges, size, fit, flat = true).takeIf { it.count > round.count }?.let(made)
-            ?: edges.singleOrNull()?.takeIf { stopping }?.let { crossed(given, it, section, name, asked) }
+            ?: edges.singleOrNull()?.takeIf { stopping }
+                ?.let { crossed(given, it, section, name, asked) ?: narrowedBeside(given, it, section, name, asked) }
     }
 
     private fun cut(given: Body, walls: PlainWalls, edges: List<Edge>, asking: (Body, Set<Vertex>) -> ChamferAsk): Body? {
@@ -113,6 +114,14 @@ internal object CarriedChamfer {
         val faces = body.facesOn(edge).takeIf { it.size == 2 } ?: return null
         val ask = ChamferAsk(body, listOf(edge), emptySet(), section, name, asked.over(body))
         return outcomeOf { CrossedBevel.made(CarriedChamferContext(ask, edge, faces)) }.orNull()
+    }
+
+    /** The chamfer of an outside [edge] that narrows to nothing beside those it runs on into ([NarrowingBeside]); null for any other. */
+    private fun narrowedBeside(body: Body, edge: Edge, section: Section.Flat, name: String, asked: Tolerance): Body? {
+        val faces = body.facesOn(edge).takeIf { it.size == 2 } ?: return null
+        val ask = ChamferAsk(body, listOf(edge), emptySet(), section, name, asked.over(body))
+        return outcomeOf { ChamferCurveSweep(CarriedChamferContext(ask, edge, faces)).narrowedBeside(body) }.orNull()
+            ?.takeIf { made -> ask.isClean(made, body) && made.creasesSince(body).size <= body.creasesSince(made).size }
     }
 
     /** [edges] one after another from an end of the one run they make; null where they make none. */

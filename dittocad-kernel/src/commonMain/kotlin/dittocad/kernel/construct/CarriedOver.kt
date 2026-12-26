@@ -1,12 +1,10 @@
 package dittocad.kernel.construct
 
 import dittocad.kernel.diagnostics.outcomeOf
-import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
-import dittocad.kernel.geometry.asSpline
 import dittocad.kernel.geometry.runOnPastBorders
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -74,7 +72,7 @@ internal class CarriedOver(private val body: Body, private val gone: Face, asked
                 val (one, next) = (corners[i] ?: return@forEachIndexed) to (corners[i + 1] ?: return@forEachIndexed)
                 if (one !== next) add(face, seam(face, one, next))
             }
-            return gap.rebuilt(ran, added, cover to laid)
+            return gap.rebuilt(ran, added, mapOf(cover to laid))
         }
 
         private fun add(face: Face, edge: Edge) = listOf(cover, face).forEach { added.getOrPut(it) { ArrayList() } += edge }
@@ -120,21 +118,7 @@ internal class CarriedOver(private val body: Body, private val gone: Face, asked
         /** The edge the cover meets [face] in from [one] to [next]. */
         private fun seam(face: Face, one: Vertex, next: Vertex): Edge {
             val curve = borders.crossing(laid, face.surface, one, next) ?: unmet()
-            return borders.between(curve, one, next)?.edge?.let(::pinned) ?: unmet()
+            return borders.between(curve, one, next)?.edge?.let(borders::pinned) ?: unmet()
         }
-    }
-
-    /**
-     * [edge] ending exactly at its corners. Two faces that all but touch near a corner part from the curve they meet in
-     * there by less than a file fits its edges, and the edge goes straight on to the corner between them.
-     */
-    private fun pinned(edge: Edge): Edge {
-        val (start, end) = edge.startVertex.position to edge.endVertex.position
-        val off = { t: Double, at: Vec3 -> edge.curve.point(t).distanceTo(at) }
-        if (maxOf(off(edge.start, start), off(edge.end, end)) <= tolerance.linear) return edge
-        val spline = edge.curve.asSpline(edge.start, edge.end, tolerance.linear)
-        val points = listOf(start) + spline.points.drop(1).dropLast(1) + end
-        val put = BSplineCurve(spline.degree, spline.knots, points, spline.weights)
-        return Edge(put, put.from, put.to, edge.startVertex, edge.endVertex)
     }
 }

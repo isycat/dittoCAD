@@ -1,14 +1,11 @@
 package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
-import dittocad.kernel.blend.Ease
-import dittocad.kernel.blend.EasedStretch
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.diagnostics.Outcome
-import dittocad.kernel.geometry.Easing
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
@@ -81,11 +78,11 @@ class MatrixSweep(private val shape: String, private val points: List<Vec2>) {
      * The volume of a prism [height] high on [outline], its uprights filleted and its top rim blended as [rim] says,
      * by Pappus: the rim loses the blend's section along its straight runs and, round the corners, which turn a whole
      * turn in all, that section turned about the uprights' axes at its centroid's distance from them; a blend larger
-     * than the uprights' radius by [rolledOn] or, a chamfer, by [eased].
+     * than the uprights' radius by [rolledOn] or, a chamfer, by [chamfered].
      */
     private fun volume(outline: Outline, height: Double, rim: Rim): Double? {
         val (radius, round, size) = rim
-        if (size > radius + EXACT) return if (round) rolledOn(outline, height, rim) else eased(height, rim)
+        if (size > radius + EXACT) return if (round) rolledOn(outline, height, rim) else chamfered(outline, height, rim)
         val section = if (round) size * size * (1 - PI / 4) else size * size / 2
         val fromWall = if (round) size * (5.0 / 6 - PI / 4) / (1 - PI / 4) else size / 3
         return (outline.area - radius * radius * (tangents - PI)) * height - (outline.length - 2 * radius * tangents) * section -
@@ -129,60 +126,19 @@ class MatrixSweep(private val shape: String, private val points: List<Vec2>) {
     private fun filleted(outline: Outline, size: Double): Double =
         outline.length * size * size * (1 - PI / 4) - tangents * size * size * size * (5.0 / 3 - PI / 2)
 
-    private fun simpson(f: (Double) -> Double): Double = (0..PANELS).sumOf { k ->
-        val weight = when {
-            k == 0 || k == PANELS -> 1.0
-            k % 2 == 1 -> 4.0
-            else -> 2.0
-        }
-        weight * f(k.toDouble() / PANELS)
-    } / PANELS / 3
-
     /** What a rim fillet of [size] and uprights of the smaller [radius] take at each corner beyond the fillet run up to the sharp corner. */
     fun takenAtEachCorner(radius: Double, size: Double): Double {
         val whole = Outline(area, perimeter)
         return (area * HEIGHT - filleted(whole, size) - rolledOn(whole, HEIGHT, Rim(radius, true, size))) / points.size
     }
 
-    /** What is left straight of each side once its corners are rounded by [radius]. */
-    private fun straights(radius: Double): List<Double> = points.indices.map { i ->
-        (next(i) - points[i]).length - radius * (tan(halfTurns[(i + points.size - 1) % points.size]) + tan(halfTurns[i]))
-    }
-
     /**
-     * The volume of a prism [height] high on [outline] whose rim is chamfered by more than its uprights' radius. Round
-     * each corner the blend is the one just as wide as the uprights' radius, by Pappus; along each side's straight run
-     * it is the blend's own section, but for a stretch at each end over which its size eases down to the radius
-     * ([easedTaken]), as long as the kernel's rule has it ([EasedStretch.lengthFor]), within 0.45 of the run and, at a
-     * corner sharper than square, no steeper than the bisector draws away. Null where that is too short for the easing ([dittocad.kernel.blend.EasedCorner]).
+     * The volume of a prism [height] high on [outline] whose rim is chamfered by more than its uprights' radius: the chamfer
+     * run up to sharp corners, by how far in it stands at each level, less what each corner's rounds take ([roundsTaken]).
      */
-    private fun eased(height: Double, rim: Rim): Double? {
-        val (radius, round, size) = rim
-        val section = { s: Double -> if (round) s * s * (1 - PI / 4) else s * s / 2 }
-        val fromWall = { s: Double -> if (round) s * (5.0 / 6 - PI / 4) / (1 - PI / 4) else s / 3 }
-        // At a corner sharper than square the easing grows no faster than nine tenths of the bisector draws away from the side.
-        val sides = straights(radius)
-        // Round a corner both sides' easings are one length, as the shorter side has room for.
-        val easing = { straight: Double, corner: Int ->
-            EasedStretch.lengthFor(
-                Ease(
-                    size,
-                    radius,
-                    straight * SHARED,
-                    STEEPEST / tan(halfTurns[corner]),
-                    minOf(sides[corner], sides[(corner + 1) % sides.size]) * SHARED,
-                ),
-            )
-        }
-        val runs = sides.mapIndexed { i, straight ->
-            Triple(straight, easing(straight, (i + points.size - 1) % points.size), easing(straight, i))
-        }
-        if (runs.any { (_, a, b) -> listOf(a, b).any { !Easing(size, radius, 0.0, it).keepsCirclesApart(1.0) } }) return null
-        val removed = runs.sumOf { (straight, a, b) ->
-            (straight - a - b) * section(size) + easedTaken(a, size, radius, round) + easedTaken(b, size, radius, round)
-        } + 2 * PI * (radius - fromWall(radius)) * section(radius)
-        return (area - radius * radius * (tangents - PI)) * height - removed
-    }
+    private fun chamfered(outline: Outline, height: Double, rim: Rim): Double =
+        outline.area * height - outline.length * rim.size * rim.size / 2 + tangents * rim.size * rim.size * rim.size / 3 -
+            halfTurns.sumOf { roundsTaken(it, rim.radius, height, rim.size) }
 
     /** What walls [walls] thick leave of [rim] in the hollow: of the uprights' radius and of the rim's blend. */
     private fun left(rim: Rim, walls: Double): Rim = rim.copy(
@@ -192,8 +148,6 @@ class MatrixSweep(private val shape: String, private val points: List<Vec2>) {
 
     /** The hollow of a shell closed all round: the same shape on the outline moved in, with what the walls leave. */
     private fun hollow(rim: Rim, walls: Double): Double? {
-        // The walls' inner face under an eased chamfer is no eased chamfer of what they leave: its stretches are as long.
-        if (!rim.round && rim.size > rim.radius + EXACT) return null
         val inside = left(rim, walls)
         return if (walls + maxOf(inside.radius, inside.size) >= deepest) null else volume(inset(walls), HEIGHT - 2 * walls, inside)
     }
@@ -337,40 +291,52 @@ class MatrixSweep(private val shape: String, private val points: List<Vec2>) {
         private const val EXACT = 1e-12
         private const val CAUSE_LENGTH = 240
 
-        /** The panels of Simpson's rule along an eased chamfer, and each way over an eased fillet's canal: its error is far under [CLOSE] of a volume. */
+        /** The panels of Simpson's rule, and each way over an eased fillet's canal: its error is far under [CLOSE] of a volume. */
         private const val PANELS = 2000
         private const val CANAL_PANELS = 200
 
-        /** The share of a run a stretch easing at one of its ends may take, another easing at its other. */
-        private const val SHARED = 0.45
-        private const val STEEPEST = 0.9
+        /**
+         * What the upright's cylinder of [radius] and the one that runs on from it between the two chamfers of [size] take of a
+         * corner of a prism [height] high, its sides turning there by twice [half]. A level above the chamfers' foot is
+         * bounded, some way across from the corner's middle, by whichever of the two lies further in; the second leans in as the
+         * chamfers do and the upright's does not, so what the level loses falls off evenly until the second takes over.
+         */
+        fun roundsTaken(half: Double, radius: Double, height: Double, size: Double): Double {
+            val slope = 1 / cos(half)
+            val wide = radius * sin(half)
+            val upright = { across: Double -> radius * slope - sqrt(radius * radius - across * across) - across * tan(half) }
+            val between = { across: Double ->
+                val lean = sqrt((1 + slope * slope) * (radius * radius - across * across))
+                if (across >= wide / sqrt(2.0)) 0.0 else sqrt(2.0) * radius * slope - lean - across * tan(half)
+            }
+            val taken = { across: Double -> between(across).let { it * size + (upright(across) - it).pow(2) / slope / 2 } }
+            val rounds = listOf(0.0, wide / sqrt(2.0), wide).zipWithNext().sumOf { (from, to) ->
+                (to - from) * simpson { taken(from + (to - from) * it) }
+            }
+            return radius * radius * (tan(half) - half) * (height - size) + 2 * rounds
+        }
+
+        private fun simpson(panels: Int = PANELS, f: (Double) -> Double): Double = (0..panels).sumOf { k ->
+            val weight = when {
+                k == 0 || k == panels -> 1.0
+                k % 2 == 1 -> 4.0
+                else -> 2.0
+            }
+            weight * f(k.toDouble() / panels)
+        } / panels / 3
 
         /**
-         * What a blend takes over a stretch [length] long along a straight edge between square faces as its size eases from
-         * [from] to [to] by the smootherstep. A chamfer's section is a right triangle at every point. A fillet's balls sweep
+         * What a fillet takes over a stretch [length] long along a straight edge between square faces as its size eases from
+         * [from] to [to] by the smootherstep. Its balls sweep
          * a canal surface: each touches it on a circle leaning back along their centres' path, (p − c)·c' = −ρρ'. What it
          * takes is summed, by the divergence theorem with the field half the point's offset across the edge, over the canal
          * alone, which bounds it with the two faces, on which that field lies flat, and its two ends, square to the edge,
          * along which it lies too: half the offset, dotted with the normal into the blend, over the canal's area, by
          * Simpson's rule over each way. The canal is drawn from its definition here, not from the kernel's surface.
          */
-        fun easedTaken(length: Double, from: Double, to: Double, round: Boolean): Double {
+        fun easedTaken(length: Double, from: Double, to: Double): Double {
             val size = { u: Double -> (u / length).let { x -> from + (to - from) * x * x * x * (x * (x * 6 - 15) + 10) } }
             val rate = { u: Double -> (u / length).let { x -> (to - from) / length * 30 * x * x * (1 - x) * (1 - x) } }
-            val simpson = { n: Int, f: (Double) -> Double ->
-                (0..n).sumOf { k ->
-                    f(k.toDouble() / n) * (
-                        if (k == 0 || k == n) {
-                            1.0
-                        } else if (k % 2 == 1) {
-                            4.0
-                        } else {
-                            2.0
-                        }
-                        )
-                } / n / 3
-            }
-            if (!round) return length * simpson(PANELS) { x -> size(x * length).let { it * it / 2 } }
             // Across the edge: y in from the side, z down from the top; x along it. The balls' centres are (u, ρ, ρ).
             val point = { u: Double, w: Double ->
                 val r = size(u)

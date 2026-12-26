@@ -37,24 +37,8 @@ internal class OutgrownCone(private val body: Body, private val picked: Face, as
     fun moved(distance: Double): Body? {
         if (distance <= tolerance.linear || picked.loops.size != 1) return null
         val edges = edgesCarriedOn().ifEmpty { return null }
-        val landing = cone()?.offset(distance) as? Cone ?: return null
+        val landing = body.coneOutside(picked)?.offset(distance) as? Cone ?: return null
         return edges.firstNotNullOfOrNull { Growth(landing, it).made() }
-    }
-
-    /**
-     * The picked face's cone, widening along its axis. A file's B-spline is taken for a cone it strays from no further
-     * than its own edges stray from their faces.
-     */
-    private fun cone(): Cone? {
-        val found = when (val surface = picked.surface) {
-            is Cone -> surface
-            is BSplineSurface -> surface.coneLainOn(picked.edges.maxOf { body.strayBy[it] ?: 0.0 })
-            else -> null
-        }?.takeIf { it.slope != 0.0 } ?: return null
-        val at = picked.edges.first().midpoint
-        val turned = Frame(found.frame.origin, found.frame.x, -found.frame.y)
-        val widening = if (found.slope > 0.0) found else found.copy(frame = turned, slope = -found.slope)
-        return widening.takeIf { (picked.normalAt(at) dot it.normal(it.parameters(at))) > 0.0 }
     }
 
     private fun beside(face: Face, edge: Edge): Face? = body.facesOn(edge).singleOrNull { it !== face }
@@ -182,4 +166,17 @@ internal class OutgrownCone(private val body: Body, private val picked: Face, as
         private fun run(profile: Profile, length: Double, role: String): Body =
             Solids.extrude(profile, edge.section, length, "$name.$role", tolerance).orFail()
     }
+}
+
+/** The cone [face] bulges on, widening along its axis; a B-spline strays from it no further than its edges from their faces. */
+internal fun Body.coneOutside(face: Face): Cone? {
+    val found = when (val surface = face.surface) {
+        is Cone -> surface
+        is BSplineSurface -> surface.coneLainOn(face.edges.maxOf { strayBy[it] ?: 0.0 })
+        else -> null
+    }?.takeIf { it.slope != 0.0 } ?: return null
+    val at = face.edges.first().midpoint
+    val turned = Frame(found.frame.origin, found.frame.x, -found.frame.y)
+    val widening = if (found.slope > 0.0) found else found.copy(frame = turned, slope = -found.slope)
+    return widening.takeIf { (face.normalAt(at) dot it.normal(it.parameters(at))) > 0.0 }
 }

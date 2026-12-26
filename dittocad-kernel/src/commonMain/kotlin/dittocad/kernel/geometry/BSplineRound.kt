@@ -16,7 +16,27 @@ import kotlin.math.tan
  * its parameters there. Null where it is rational or closes round, bends round no circle across the side, or does not
  * come to [other] within a half turn.
  */
-internal fun BSplineSurface.rolledOnTo(side: List<Vec3>, other: Surface, tolerance: Tolerance): BSplineSurface? {
+internal fun BSplineSurface.rolledOnTo(side: List<Vec3>, other: Surface, tolerance: Tolerance): BSplineSurface? =
+    pastSide(side) { rolledPastEndU(side, other, tolerance) }
+
+/** This surface run on past the side the points [side] lie on, each line of its net straight to where [moved] takes its end. */
+internal fun BSplineSurface.runOnTo(side: List<Vec3>, moved: (Vec3) -> Vec3): BSplineSurface? = pastSide(side) { runOnToPastEndU(moved) }
+
+/** This surface run on by [reach] past the side the points [side] lie on, each line of its net on the polynomial it ends with. */
+internal fun BSplineSurface.carriedPast(side: List<Vec3>, reach: Double): BSplineSurface? = pastSide(side) { carriedPastEndU(reach) }
+
+private fun BSplineSurface.carriedPastEndU(reach: Double): BSplineSurface {
+    val run = clamped()
+    val end = run.spanU.endInclusive
+    val leg = run.net.last().first().distanceTo(run.net[run.net.size - 2].first())
+    val to = end + reach * (end - run.knotsU.last { it < end }) / (leg * degreeU)
+    val lines = run.net.first().indices.map { j -> BSplineCurve(degreeU, run.knotsU, run.net.map { it[j] }).extendedTo(to) }
+    val net = lines.first().points.indices.map { i -> lines.map { it.points[i] } }
+    return BSplineSurface(degreeU, degreeV, lines.first().knots, run.knotsV, net)
+}
+
+/** This surface run on past the side the points [side] lie on by [run], which does so at the end of u; null where rational or closed. */
+private fun BSplineSurface.pastSide(side: List<Vec3>, run: BSplineSurface.() -> BSplineSurface?): BSplineSurface? {
     val closesRound = periodU != null || periodV != null
     if (weights != null || closesRound || minOf(degreeU, degreeV) < 2) return null
     val places = side.map(::parameters)
@@ -28,11 +48,23 @@ internal fun BSplineSurface.rolledOnTo(side: List<Vec3>, other: Surface, toleran
         Side.END_V to places.maxOf { off(spanV, it.y, spanV.endInclusive) },
     )
     return when (sides.minBy { it.value }.key) {
-        Side.END_U -> rolledPastEndU(side, other, tolerance)
-        Side.START_U -> reversedU().rolledPastEndU(side, other, tolerance)?.reversedU()
-        Side.END_V -> transposed().rolledPastEndU(side, other, tolerance)?.transposed()
-        Side.START_V -> transposed().reversedU().rolledPastEndU(side, other, tolerance)?.reversedU()?.transposed()
+        Side.END_U -> run()
+        Side.START_U -> reversedU().run()?.reversedU()
+        Side.END_V -> transposed().run()?.transposed()
+        Side.START_V -> transposed().reversedU().run()?.reversedU()?.transposed()
     }
+}
+
+private fun BSplineSurface.runOnToPastEndU(moved: (Vec3) -> Vec3): BSplineSurface {
+    val run = clamped()
+    val (last, before) = run.net.last() to run.net[run.net.size - 2]
+    val ways = last.map { moved(it) - it }
+    val end = run.spanU.endInclusive
+    // Each line runs on as fast in its parameter as it ends.
+    val rate = degreeU * last.first().distanceTo(before.first()) / (end - run.knotsU.last { it < end })
+    val rows = (1..degreeU).map { k -> last.zip(ways) { from, way -> from + way * (k.toDouble() / degreeU) } }
+    val knots = run.knotsU.dropLast(1) + List(degreeU + 1) { end + ways.first().length / rate }
+    return BSplineSurface(degreeU, degreeV, knots, run.knotsV, run.net + rows)
 }
 
 private fun BSplineSurface.rolledPastEndU(side: List<Vec3>, other: Surface, tolerance: Tolerance): BSplineSurface? {

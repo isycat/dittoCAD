@@ -15,16 +15,13 @@ import kotlin.test.assertTrue
 import kotlin.test.fail
 
 /**
- * A prism's top rim chamfered by half again its uprights' radius, eased down to that radius at each corner, where the
- * chamfer becomes a cone whose point lies on the top (regression case 638). Shelled opened at the top, the walls move in
- * and the cone's point sinks below the top; at a sharp corner the two eased bands either side then close off the top,
- * and the chamfers beside them come to meet, on a parallelogram's corner all four at one point. The corners there lie
- * where two faces that meet smoothly touch once both are moved in, which steps towards them do not settle on, and the
- * shells were refused. On the triangle, walls past that are held to the run of the volumes of thinner ones, which built
- * before: as the walls thicken by equal steps, the shell's volume changes smoothly, its third difference far under a
- * millimetre cubed.
+ * A prism's top rim chamfered by half again its uprights' radius, the uprights' rounds running on between the chamfers
+ * at each corner up to the top (regression case 638). Shelled opened at the top, the walls move in and the chamfers
+ * beside a sharp corner come to meet below it, on a parallelogram's corner several at one point. On the triangle, walls
+ * past that are held to the run of the volumes of thinner ones: as the walls thicken by equal steps, the shell's volume
+ * changes smoothly, its third difference far under a millimetre cubed.
  */
-class EasedChamferOpenTopTest {
+class ChamferedRimOpenTopTest {
     private fun chamfered(shape: String, radius: Double): Body =
         Solids.extrude(Profile.polygon(MatrixSweep.SHAPES.getValue(shape)), Frame.WORLD, MatrixSweep.HEIGHT, "p").orThrow()
             .let { prism ->
@@ -38,12 +35,12 @@ class EasedChamferOpenTopTest {
     }
 
     @Test
-    fun aParallelogramsEasedChamferShellsOpenAtTheTopWhereFourFacesComeToOnePoint() {
+    fun aParallelogramsLargerChamferShellsOpenAtTheTop() {
         assertTrue(shelled(chamfered("parallelogram", 3.4), 2.04) > 0.0)
     }
 
     @Test
-    fun aTrianglesEasedChamferShellsOpenAtTheTopOnceItsCornersPointsSinkBelowIt() {
+    fun aTrianglesLargerChamferShellsOpenAtTheTopAsItsWallsThicken() {
         val body = chamfered("triangle", 1.6)
         val volumes = listOf(0.84, 0.96, 1.08, 1.2).map { shelled(body, it) }
         val (a, b, c, d) = volumes

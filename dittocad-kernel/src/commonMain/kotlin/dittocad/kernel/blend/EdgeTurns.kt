@@ -58,19 +58,24 @@ internal class Turning(val at: Vec3, val along: Vec3, val curvature: Vec3)
 /**
  * How a wedge is carried past the ends of its edge: round that end's of [bends], or without one with its section moved
  * straight on along the edge; with [ownWays] each corner of the section goes straight on the way it itself runs at the
- * end, so the chamfer's face goes on as it is, where its setbacks widen or narrow along the edge.
+ * end, so the chamfer's face goes on as it is, where its setbacks widen or narrow along the edge. Past an end with one of
+ * [narrowing] it narrows as that has it.
  */
 internal class PastEnds(
     val bends: Pair<Bend?, Bend?> = null to null,
     val ownWays: Boolean = false,
+    val narrowing: Pair<NarrowingBeside?, NarrowingBeside?> = null to null,
     val under: (Triple<Vec3, Vec3, Vec3>) -> Triple<Vec3, Vec3, Vec3> = { it },
 ) {
     /** A section with its corners the way round the wedge is built, its first two changed over to [flip] it. */
     fun order(flip: Boolean): (Triple<Vec3, Vec3, Vec3>) -> Triple<Vec3, Vec3, Vec3> =
         { section -> under(section).let { if (flip) Triple(it.second, it.first, it.third) else it } }
 
-    /** Whether the section is moved straight on along the edge past the end of [bend]. */
-    fun straightOn(bend: Bend?): Boolean = bend == null && !ownWays
+    /** Those of [tangents], the edge's at its two ends, along which the section is moved straight on past them. */
+    fun straight(tangents: Pair<Vec3, Vec3>): Pair<Vec3?, Vec3?> = tangents.first.takeIf { straightOn(bends.first, narrowing.first) } to
+        tangents.second.takeIf { straightOn(bends.second, narrowing.second) }
+
+    private fun straightOn(bend: Bend?, narrowed: NarrowingBeside?): Boolean = bend == null && narrowed == null && !ownWays
 }
 
 /** The circle a curve bends round at one of its ends, or the line it runs straight on along. */
@@ -90,6 +95,9 @@ internal class Bend private constructor(private val turning: Turning, parting: D
     fun carried(p: Vec3, by: Double): Vec3 = if (bends) Transform.rotation(axis, by * tightness, centre).point(p) else p + along * by
 
     fun direction(p: Vec3): Vec3 = if (bends) (axis cross (p - centre)) * tightness else along
+
+    /** How far on it has turned square to the way it started: an edge that goes straight on there has parted from it before. */
+    val quarter: Double get() = PI / 2 / tightness
 
     /** How far on what stands [depth] out of the bend has come down to the line it started along. */
     fun sunkBy(depth: Double): Double = acos(1.0 / (1.0 + depth * tightness)) / tightness

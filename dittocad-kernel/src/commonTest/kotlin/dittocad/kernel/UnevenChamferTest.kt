@@ -2,9 +2,12 @@ package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.FaceName
 import kotlin.math.PI
@@ -78,7 +81,61 @@ class UnevenChamferTest {
         assertNear(4000.0 - 3.0 * 2.0 / 2 * 20.0, checkedProperties(made).volume)
     }
 
+    /**
+     * An arc of a plate's rim picked alone runs out along the straight edges either side as an even chamfer does. Every section is
+     * the two distances' triangle: as large all round the arc, its middle a third of the way in, and shrunk alike along the
+     * run-outs, so what these take is the even chamfer's share, by the ratio of the triangles: round a corner of the even
+     * chamfer as large, whose run-outs are as long; round the elbow, where the cone itself runs on through the walls, of the
+     * even one as far in on the top.
+     */
+    @Test
+    fun aRimArcPickedAloneRunsOutAtBothEndsWithTwoDistancesAsWithOne() {
+        val outline = listOf(Vec2(0.0, 0.0), Vec2(40.0, 0.0), Vec2(40.0, 15.0), Vec2(20.0, 15.0), Vec2(20.0, 30.0), Vec2(0.0, 30.0))
+        val sharp = Solids.extrude(Profile.polygon(outline), Frame.WORLD, 10.0, "l").orThrow()
+        val uprights = sharp.edges.filter { it.startVertex.position.z != it.endVertex.position.z }
+        val plate = Blends.fillet(sharp, uprights, UPRIGHT, "u").orThrow()
+        val rim = plate.faceNamed(FaceName("l.top"))!!.edges
+        val elbow = rim.single { it.midpoint.distanceTo(Vec3(20.0, 15.0, 10.0)) < UPRIGHT }
+        val corner = rim.single { it.midpoint.distanceTo(Vec3(0.0, 0.0, 10.0)) < UPRIGHT }
+        val whole = checkedProperties(plate).volume
+        listOf(corner to -1.0, elbow to 1.0).forEach { (arc, outward) ->
+            val round = { inPlane: Double -> PI / 2 * (UPRIGHT + outward * inPlane / 3) }
+            val evens = listOf(0.9, 1.2).associateWith { Blends.chamfer(plate, listOf(arc), it, "c").orThrow() }
+            val wall = plate.facesOn(arc).map { it.name }.single { it != FaceName("l.top") }
+            val ways = listOf(
+                Triple(0.9, 1.2, "l.top"),
+                Triple(1.2, 0.9, "l.top"),
+                Triple(1.2, 0.9, wall.value),
+                Triple(1.2, 0.9, "none"),
+            )
+            ways.forEach { (first, second, named) ->
+                val made = Blends.chamfer(plate, listOf(arc), first, "c", second = second, along = setOf(FaceName(named))).orThrow()
+                val inPlane = if (named == "l.top" || (named == "none" && FaceName("l.top") < wall)) first else second
+                val size = if (arc === elbow) inPlane else maxOf(first, second)
+                val even = evens.getValue(size)
+                val runOuts = (whole - checkedProperties(even).volume) / (size * size / 2) - round(size)
+                val taken = first * second / 2 * (runOuts + round(inPlane))
+                assertNear(whole - taken, checkedProperties(made).volume, relative = 1e-7, what = "$first and $second along $named")
+                assertEquals(even.faces.size, made.faces.size, "$first and $second along $named: no wall stands at an end")
+            }
+        }
+    }
+
+    @Test
+    fun aRimArcPickedWithOneNeighbourRunsOutAtItsFreeEndWithTwoDistances() {
+        val block = Solids.box(Vec3(40.0, 30.0, 20.0), "b").orThrow()
+        val plate = Blends.fillet(block, Blends.edgesBetween(block, FaceName("b.side0"), FaceName("b.side1")), UPRIGHT, "u").orThrow()
+        val rim = plate.faceNamed(FaceName("b.top"))!!.edges
+        val arc = rim.single { it.curve is Circle }
+        val beside = rim.first { it !== arc && it.startVertex in listOf(arc.startVertex, arc.endVertex) }
+        val even = Blends.chamfer(plate, listOf(arc, beside), 1.2, "c").orThrow()
+        val made = Blends.chamfer(plate, listOf(arc, beside), 0.9, "c", second = 1.2, along = setOf(FaceName("b.top"))).orThrow()
+        checkedProperties(made)
+        assertEquals(even.faces.size, made.faces.size)
+    }
+
     private companion object {
+        const val UPRIGHT = 4.0
         const val RADIUS = 5.0
         const val HEIGHT = 10.0
         const val HOLE = 4.0

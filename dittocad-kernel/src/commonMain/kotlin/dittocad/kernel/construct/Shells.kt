@@ -308,6 +308,7 @@ object Shells {
             ?: hollowUnderRidges(body, face, thickness, name, tolerance)
             ?: hollowUnderGrooves(body, face, thickness, name, tolerance)
             ?: hollowUnderFlange(body, face, thickness, name, tolerance)
+            ?: ToothRooms(body, thickness, name, tolerance).opened(face) { usualShell(it, thickness, open, name, tolerance).orNull() }
     }
 
     private fun <T> made(outcome: Outcome<T>): T = when (outcome) {
@@ -323,8 +324,8 @@ object Shells {
      * ([FaceSlabs.fill]). Walls grown outward round the body are [OutwardShells]'.
      */
     fun shell(body: Body, thickness: Double, open: Set<FaceName>, name: String, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> {
-        val made = shellResult(body, thickness, open, name, tolerance)
-        return checkedShell(body, made)
+        val freed = StudOpening(body, thickness, tolerance).opened(open, name)
+        return checkedShell(body, freed?.let { Outcome.Done(it) } ?: shellResult(body, thickness, open, name, tolerance))
     }
 
     private fun shellResult(body: Body, thickness: Double, open: Set<FaceName>, name: String, tolerance: Tolerance): Outcome<Body> {

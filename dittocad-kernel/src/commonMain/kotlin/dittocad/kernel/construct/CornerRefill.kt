@@ -48,7 +48,7 @@ internal class CornerRefill(private val given: Body, private val asked: Set<Face
                 }
         }
         val ends = fillets.flatMapTo(LinkedHashSet()) { face -> face.edges.flatMap { listOf(it.startVertex, it.endVertex) } }
-        val first = fillets.flatMap(across).firstOrNull { closes(it) && it.edges.size > BallAnew.SIDES } ?: return null
+        val first = fillets.flatMap(across).firstOrNull { closes(it) && it.edges.size >= BallAnew.SIDES } ?: return null
         val patches = generateSequence(listOf(first)) { found ->
             val more = found.flatMap(across).distinct().filter { face ->
                 face !in found && face.edges.any { it.startVertex in ends || it.endVertex in ends } && closes(face)
@@ -72,7 +72,7 @@ internal class CornerRefill(private val given: Body, private val asked: Set<Face
         val rim = patches.flatMap { it.loops.single().coedges }.filter { use -> body.facesOn(use.edge).any { it !in patches } }
         val loop = generateSequence(rim.firstOrNull()) { use -> rim.firstOrNull { it.startVertex === use.endVertex && it !== rim.first() } }
             .take(rim.size).toList()
-        if (loop.size != rim.size || loop.size <= BallAnew.SIDES || loop.last().endVertex !== loop.first().startVertex) return null
+        if (loop.size != rim.size || loop.size < BallAnew.SIDES || loop.last().endVertex !== loop.first().startVertex) return null
         val rims = loop.map { use ->
             val beyond = body.facesOn(use.edge).first { it !in patches }
             val span = use.edge.start to use.edge.end

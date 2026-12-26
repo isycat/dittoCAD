@@ -50,7 +50,6 @@ import dittocad.kernel.topology.renamed
 import dittocad.numbers.Message
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.sqrt
 
 /**
  * One blended edge as the cut sees it: the faces either side, where the blend meets each at the edge's start, how far
@@ -123,7 +122,7 @@ private fun notched(wedge: Wedge, wall: Face): Nothing = fail(
 )
 
 /** The region past the planes through [centre] square to each of [towards], the way each points, out to twice [reach]. */
-private fun beyond(centre: Vec3, reach: Double, towards: List<Vec3>, corner: FaceName, tolerance: Tolerance): Body =
+internal fun beyond(centre: Vec3, reach: Double, towards: List<Vec3>, corner: FaceName, tolerance: Tolerance): Body =
     towards.mapIndexed { index, toward ->
         val frame = Frame.fromZ(centre, toward)
         val origin = centre - (frame.x + frame.y) * (2 * reach)
@@ -744,7 +743,8 @@ internal class SectionCut private constructor(
      * the radius, are the points past the three planes through it square to the edges, towards the corner: there the
      * rounded body is the ball alone, so what lies there outside the ball is cut away before the fillets' sections,
      * which then run on through it and leave the ball's face between their cylinders. Nothing of the corner lies farther
-     * from the centre than its vertex, so boxes that far reach hold it all.
+     * from the centre than its vertex, so boxes that far reach hold it all. Where they reach other faces of the body too,
+     * as the floor beside a step lower than the radius, only what lies within the faces at the ends of the corner's edges is cut.
      */
     private fun cornerCutter(vertex: Vertex, three: List<Wedge>): Body {
         val faces = three.flatMap { listOf(it.first, it.second) }.distinct()
@@ -756,35 +756,12 @@ internal class SectionCut private constructor(
             val from = if (wedge.edge.startVertex === vertex) wedge.edge.endVertex else wedge.edge.startVertex
             vertex.position - from.position
         }
-        return ballCutter(vertex.position - inward, inward.length, towards, normals, corner)
-    }
-
-    /**
-     * The region past the three planes through [centre] square to [towards], the ways along a corner's edges to it, out
-     * to twice [reach], less the ball of the fillets' radius there, whose face is named [corner]. [normals] are the
-     * corner's faces' outward normals.
-     */
-    private fun ballCutter(centre: Vec3, reach: Double, towards: List<Vec3>, normals: List<Vec3>, corner: FaceName): Body {
-        val size = checkNotNull(radius)
-        val beyond = beyond(centre, reach, towards, corner, tolerance)
-        val (a, b, c) = normals
-        val middle = (a + b + c).normalized()
-        val half = Profile(
-            ProfileLoop.Path(
-                Vec2(0.0, -size),
-                listOf(Segment.ArcTo(Vec2(0.0, size), Vec2(0.0, 0.0), true), Segment.LineTo(Vec2(0.0, -size))),
-            ),
-        )
-        // The ball turns about an axis that leaves it outside the corner, so the face cut from it holds neither pole.
-        // It is the same ball about any such axis; where the corner's planes pass through the very points one way of
-        // turning it splits its faces at, another is taken.
-        val cutters = ballAxes(normals, tolerance).asSequence().map { pole ->
-            val away = -(middle - pole * (middle dot pole)).normalized()
-            val turned = made(Solids.revolve(half, Frame(centre, away, pole), UPRIGHT, TWO_PI, corner.value, tolerance))
-            Booleans.subtract(beyond, turned.renamed { corner }, tolerance)
+        val cutter = CornerBall(vertex.position - inward, checkNotNull(radius), normals, tolerance).cutter(inward.length, towards, corner)
+        if (body.faces.none { it !in faces && it.bounds.overlaps(cutter.bounds, tolerance.linear) }) return cutter
+        val ends = three.flatMap { wedge -> heldEnds(body, wedge, onward, tolerance).map { it to wedge } }.distinctBy { it.first.face }
+        return ends.fold(cutter) { held, (end, wedge) ->
+            if (held.isEmpty) held else made(Booleans.intersect(held, heldBy(end, held, wedge), tolerance))
         }
-        val tried = cutters.take(MAX_BALL_TURNS).toList()
-        return tried.firstNotNullOfOrNull { (it as? Outcome.Done)?.value } ?: made(tried.first())
     }
 
     private fun <T> made(outcome: Outcome<T>): T = when (outcome) {
@@ -1305,9 +1282,6 @@ internal class SectionCut private constructor(
         /** How many edges meet where a ball rounds a corner. */
         private const val BALL_EDGES = 3
 
-        /** The sine of the angle a ball's band reaches either side of its middle: its caps start an eighth of a turn out. */
-        private val BAND = sqrt(HALF)
-
         /** How far along a corner's other fillets, in their sizes, and at how many points, their lumps are looked for. */
         private const val CORNER_REACH = 4.0
         private const val CORNER_SAMPLES = 32
@@ -1317,9 +1291,6 @@ internal class SectionCut private constructor(
 
         /** What the faces of a box that keeps a blend within a face it has grown past are named after the blend. */
         private const val WITHIN = "within"
-
-        /** How many ways of turning a corner's ball are tried. */
-        private const val MAX_BALL_TURNS = 4
 
         /** The axis a section turns about, drawn where x is the distance from it. */
         private val UPRIGHT = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
@@ -1411,23 +1382,8 @@ internal class SectionCut private constructor(
             val faces = meeting.flatMap { listOf(it.first, it.second) }.distinct()
             val normals = faces.takeIf { all -> all.all { it.surface is Plane } }.orEmpty().map(::outwardNormal)
             return normals.size == BALL_EDGES && around.getValue(vertex).distinct().size == BALL_EDGES &&
-                ballAxes(normals, tolerance).isNotEmpty()
+                cornerBallAxes(normals, tolerance).isNotEmpty()
         }
-
-        /**
-         * The axes a corner's ball may turn about, between three faces with these outward [normals]: along the difference
-         * of two of them no more than square apart, either way, which leaves each as far from the ball's middle as the
-         * other, where the third is no farther; so the corner's face lies in the band a ball has between its caps. The
-         * nearest two first. None where no two are that near, or the third lies beyond the band.
-         */
-        fun ballAxes(normals: List<Vec3>, tolerance: Tolerance): List<Vec3> =
-            listOf(0 to 1, 1 to 2, 0 to 2).sortedByDescending { (i, j) -> normals[i] dot normals[j] }.flatMap { (i, j) ->
-                val third = normals[BALL_EDGES - i - j]
-                val apart = normals[i] - normals[j]
-                val fits = (normals[i] dot normals[j]) >= -tolerance.angular && apart.length > tolerance.angular
-                val pole = apart.takeIf { fits }?.normalized()?.takeIf { abs(third dot it) <= BAND - tolerance.angular }
-                listOfNotNull(pole, pole?.let { -it })
-            }
 
         /** The wedge along [edge] between the two faces that use it, where the cut applies to it. */
         private fun wedgeOf(edge: Edge, users: Map<Edge, List<Pair<Coedge, Face>>>, section: Section, tolerance: Tolerance): Wedge? {

@@ -90,6 +90,55 @@ class MixedCornerTest {
         assertMeshAgrees(result)
     }
 
+    /** [quarterTurn] about an axis the section of radius [r] keeps [from] away from. */
+    private fun quarterTurn(r: Double, from: Double): Double {
+        val disc = PI * r * r / 4
+        return PI / 2 * (r * r * (from + r / 2) - disc * (from + r - 4 * r / (3 * PI)))
+    }
+
+    private fun stepFront(body: Body, foot: Double, plate: Double, riser: Double): Map<Edge, Double> =
+        edge(body, "box.top", "step.side1").associateWith { foot } +
+            edge(body, "box.top", "box.side0").associateWith { plate } +
+            edge(body, "step.side1", "box.side0").associateWith { riser }
+
+    /** The concave fillet's size is its own: the front fillets, of one size, come round it in a torus that much wider. */
+    @Test
+    fun aStepsFrontFilletsComeRoundAConcaveOneOfAnotherSize() {
+        for ((foot, front) in listOf(2.0 to 4.0, 4.0 to 2.0, 1.0 to 5.0)) {
+            val stepped = stepped()
+            val result = Blends.filletEach(stepped, stepFront(stepped, foot, front, front), "f").orThrow()
+            val lengths = (20.0 - foot) + (10.0 - foot)
+            val expected = 30000.0 + filletSection(foot) * 30.0 - filletSection(front) * lengths - quarterTurn(front, foot)
+            assertNear(expected, checkedProperties(result).volume, what = "$front round $foot")
+            assertSmooth(result, result.faces.single { it.surface is Torus })
+            assertMeshAgrees(result)
+        }
+    }
+
+    /**
+     * Three sizes, the foot's and either front edge's: the larger front ball comes round the foot's fillet in a torus, and the
+     * smaller one rolls on over that torus, to a point. No two of the faces meet at an angle.
+     */
+    @Test
+    fun aStepsFrontFilletsOfTwoSizesRunIntoEachOtherRoundTheConcaveOne() {
+        for (foot in SIZES) {
+            for ((plate, riser) in SIZES.flatMap { a -> (SIZES - a).map { a to it } }) {
+                val stepped = Booleans.union(
+                    box(60.0, 50.0, 30.0, name = "box"),
+                    box(25.0, 50.0, 20.0, Vec3(0.0, 0.0, 30.0), "step"),
+                ).orThrow()
+                val result = Blends.filletEach(stepped, stepFront(stepped, foot, plate, riser), "f").orThrow()
+                checkedProperties(result)
+                val pipe = result.faces.single { it.surface is Pipe }
+                assertEquals(3, pipe.edges.size, "the smaller ball's face runs out to a point")
+                assertEquals(minOf(plate, riser), (pipe.surface as Pipe).radius)
+                assertSmooth(result, pipe)
+                assertSmooth(result, result.faces.single { it.surface is Torus })
+                assertMeshAgrees(result)
+            }
+        }
+    }
+
     /**
      * A post on a plate with its foot and its uprights filleted: at each corner of its foot the concave fillets come round
      * the upright's convex one in a torus. The uprights take their sections all the way up, the foot's fillets add theirs
@@ -226,5 +275,9 @@ class MixedCornerTest {
         }
         assertTrue(abs(rates[0] - rates[1]) < 0.1 * abs(rates[1]), "the change per radian of lean: $rates")
         assertTrue(rates.all { abs(it) < 30.0 }, "the change per radian of lean: $rates")
+    }
+
+    private companion object {
+        val SIZES = listOf(2.0, 3.0, 4.0)
     }
 }

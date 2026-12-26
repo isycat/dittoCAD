@@ -266,6 +266,7 @@ internal class RolledRound(
     private val size: Double? = null,
     private val exact: Boolean = size != null,
     private val passing: Vec3? = null,
+    private val rolls: Double? = null,
 ) : RoundAnew {
     override val face: FaceName get() = round.name
 
@@ -280,7 +281,7 @@ internal class RolledRound(
      * A circle across a file's round written as a B-spline, where it ends on another round: its radius and centre are
      * the round's, exactly, where the surface's bend tells them only as nearly as the file fitted it.
      */
-    private val section: Circle? = if (round.surface is BSplineSurface) {
+    private val section: Circle? = if (round.surface is BSplineSurface && rolls == null) {
         round.edges.mapNotNull { it.curve as? Circle }.firstOrNull { circle ->
             listOf(sides.first, sides.second).all {
                 abs(abs(it.first().surface.signedDistance(circle.frame.origin)) - circle.radius) <=
@@ -318,11 +319,16 @@ internal class RolledRound(
         is Cylinder -> surface.radius
         is Pipe -> surface.radius
         // A file's round written as a B-spline is rolled at the radius it bends at across its length.
-        is BSplineSurface -> section?.radius ?: ball ?: (1.0 / abs(surface.bending(middle).sharpest))
+        is BSplineSurface -> rolls ?: section?.radius ?: ball ?: (1.0 / abs(surface.bending(middle).sharpest))
         else -> notBuilt(
             "a ${surface::class.simpleName} that runs smoothly from the face moved into a face the move parts it from is not made anew yet",
         )
     }
+
+    /** Where the ball that rolls at the radius told stands beside [near]; [near] where none is told. */
+    private fun standing(near: Vec3): Vec3 = rolls?.let { size ->
+        BallBetween(sides.first.first().surface, sides.second.first().surface, tolerance.linear).standing(near, size)?.centre
+    } ?: near
 
     /** The way from the middle of a round written as [surface] to its middle line. */
     private fun inward(surface: BSplineSurface): Vec3 =
@@ -330,7 +336,7 @@ internal class RolledRound(
 
     /** A point of the round's middle line, and how far it lies from each of the two faces, by their own normals. */
     private val centre: Vec3 = when (val surface = round.surface) {
-        is BSplineSurface -> section?.frame?.origin ?: (middle + inward(surface) * radius)
+        is BSplineSurface -> section?.frame?.origin ?: standing(middle + inward(surface) * radius)
         // On its own spine: an edge a file fitted along the round lies a little off it, and its middle line would too.
         is Cylinder -> surface.frame.origin + surface.frame.z * ((middle - surface.frame.origin) dot surface.frame.z)
         is Torus -> (middle - surface.frame.origin).let { offset ->

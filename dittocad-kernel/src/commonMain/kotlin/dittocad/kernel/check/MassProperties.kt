@@ -1256,8 +1256,26 @@ private fun Face.along(curve: Curve, a: Double, b: Double, areaAlone: Boolean, a
             f(a + (b - a) * (1 - cos(PI * w)) / 2) *
                 ((b - a) * PI * sin(PI * w) / 2)
         }
-        else -> gauss(a, b, SIXTEEN_POINT, f)
+        else -> piecesPassed(curve, a, b).zipWithNext().fold(Integrals.ZERO) { sum, (from, to) -> sum + gauss(from, to, SIXTEEN_POINT, f) }
     }
+}
+
+/**
+ * The parameters from [a] to [b] that a line's or a conic's piece is summed between on this face: the ends, and on a
+ * B-spline surface each place it passes from one of the patch's pieces to the next. The surface bends there, and one
+ * rule across the bend is out by a part in ten thousand of the face.
+ */
+private fun Face.piecesPassed(curve: Curve, a: Double, b: Double): List<Double> {
+    val patch = surface.splineBase?.takeIf { it.breaksU.size > 2 || it.breaksV.size > 2 } ?: return listOf(a, b)
+    val marks = listOf(minOf(a, b), (a + b) / 2, maxOf(a, b))
+    val feet = marks.drop(1).runningFold(surface.parameters(curve.point(marks.first()))) { before, mark ->
+        surface.parametersBeside(curve.point(mark), before)
+    }
+    val changes = pieceChanges(marks, patch, feet) { mark ->
+        surface.parametersBeside(curve.point(mark), feet[marks.indices.minBy { abs(marks[it] - mark) }])
+    }
+    val passed = listOf(marks.first()) + changes.sorted() + marks.last()
+    return if (a <= b) passed else passed.asReversed()
 }
 
 // A conic in a plane containing the sphere's polar axis keeps constant longitude between poles.
@@ -1319,7 +1337,9 @@ private fun Face.spans(run: Run, curve: IntersectionCurve): List<Double> {
     val patches = listOf(curve.first, curve.second, surface).filterIsInstance<BSplineSurface>()
         .fold(emptyList<BSplineSurface>()) { met, patch -> if (met.any { it === patch }) met else met + patch }
     val changes = patches.flatMap { patch ->
-        run.knots.map { patch.parameters(it.point) }.let { feet -> pieceChanges(run, patch, feet) + sideChanges(run, patch, feet) }
+        run.knots.map { patch.parameters(it.point) }.let { feet ->
+            pieceChanges(run.marks, patch, feet) { patch.parameters(run.at(it).point) } + sideChanges(run, patch, feet)
+        }
     }
     return (listOf(run.marks.first()) + changes.sorted() + run.marks.last()).distinct()
 }
@@ -1352,11 +1372,11 @@ private fun sideChanges(run: Run, patch: BSplineSurface, feet: List<Vec2>): List
 private const val SIDE_HALVINGS = 40
 
 /**
- * The marks at which [run] passes from one piece of [patch] to the next, each found between the two knots of the run
- * whose points lie either side of the line between the pieces, or at a knot on that line. A run along such a line, its
- * points on it as nearly as [ON_BREAK] of the patch's span, passes none there.
+ * The marks at which a run passes from one piece of [patch] to the next, each found between the two of its [marks]
+ * whose [feet] lie either side of the line between the pieces, or at a mark on that line. [foot] is the run's foot at
+ * any mark. A run along such a line, its points on it as nearly as [ON_BREAK] of the patch's span, passes none there.
  */
-private fun pieceChanges(run: Run, patch: BSplineSurface, feet: List<Vec2>): List<Double> {
+private fun pieceChanges(marks: List<Double>, patch: BSplineSurface, feet: List<Vec2>, foot: (Double) -> Vec2): List<Double> {
     val ways = listOf(
         Way(patch.breaksU, patch.periodU) { it.x },
         Way(patch.breaksV, null) { it.y },
@@ -1368,14 +1388,14 @@ private fun pieceChanges(run: Run, patch: BSplineSurface, feet: List<Vec2>): Lis
         // passes from one to the next, unless the knots either side lie on that line too and the run runs along it.
         val atKnots = (1 until feet.lastIndex).filter { k ->
             onBreak[k] != null && onBreak[k - 1] != onBreak[k] && onBreak[k + 1] != onBreak[k]
-        }.map { run.marks[it] }
-        atKnots + run.marks.indices.zipWithNext().flatMap { (from, to) ->
+        }.map { marks[it] }
+        atKnots + marks.indices.zipWithNext().flatMap { (from, to) ->
             val start = way.of(feet[from])
             val end = way.near(way.of(feet[to]), start)
             between(way.breaks, start, end, way.period).drop(1).dropLast(1)
                 .filter { abs(start - it) > near && abs(end - it) > near }
                 .map { level ->
-                    monotoneRoot({ way.near(way.of(patch.parameters(run.at(it).point)), level) - level }, run.marks[from], run.marks[to])
+                    monotoneRoot({ way.near(way.of(foot(it)), level) - level }, marks[from], marks[to])
                 }
         }
     }

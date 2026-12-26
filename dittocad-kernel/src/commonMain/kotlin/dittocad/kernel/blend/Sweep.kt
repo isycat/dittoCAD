@@ -55,6 +55,9 @@ internal sealed interface Section {
             other in along -> false
             else -> face < other
         }
+
+        /** This chamfer with [face] named as the one that takes its first distance, as it does beside [other]: so whatever the blend runs on beside [face]. */
+        fun facing(face: Face, other: Face): Flat = Flat(on(face, other), on(other, face), setOf(face.name))
     }
 }
 

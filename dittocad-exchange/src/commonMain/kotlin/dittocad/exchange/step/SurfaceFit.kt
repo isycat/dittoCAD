@@ -135,25 +135,50 @@ private fun cornered(run: List<Piece>): List<Piece> {
     }
 }
 
+/**
+ * [outline] in runs of edges that run straight on into each other, from a corner on: a file parts a fillet's rail where the
+ * faces beside it change, and a corner of the square laid at such a place, or a real corner laid within a side, would
+ * pinch the B-spline there. It turns a corner where it turns nearer to square than to straight on.
+ */
+private fun straightRuns(outline: List<Piece>): List<List<Piece>> {
+    val turns = { k: Int ->
+        val (one, next) = outline[k] to outline[(k + 1) % outline.size]
+        if (one is EdgePiece && next is EdgePiece) {
+            val (back, on) = one.leaving(1.0) to next.leaving(0.0)
+            -(back dot on) <= (back cross on).length
+        } else {
+            true
+        }
+    }
+    val corner = outline.indices.firstOrNull(turns) ?: return listOf(outline)
+    val from = outline.indices.map { (corner + 1 + it) % outline.size }
+    return from.fold(listOf(emptyList<Piece>())) { runs, k ->
+        val grown = runs.dropLast(1) + listOf(runs.last() + outline[k])
+        if (turns(k)) grown + listOf(emptyList()) else grown
+    }.filter { it.isNotEmpty() }
+}
+
 /** The square mapped onto a face's [outline], its outer loop, as four sides by a Coons map. */
 private class Outline(surface: Surface, private val outline: List<Piece>) : Domain(surface) {
     override val closed = false
 
     private val sides: List<Side> = run {
-        var segments = outline.map { Segment(it, 0.0, 1.0) }
+        // Edges running straight on into each other are one run, parted only where there are not four runs without.
+        val straight = straightRuns(outline).takeIf { it.size >= SIDES }
+        var runs = (straight ?: outline.map(::listOf)).map { run -> run.map { Segment(it, 0.0, 1.0) } }
         // Fewer than four edges: the longest halved until there are four runs.
-        while (segments.size < SIDES) {
-            val longest = segments.indices.maxBy { segments[it].length }
-            segments = segments.flatMapIndexed { index, segment -> if (index == longest) segment.halves() else listOf(segment) }
+        while (runs.size < SIDES) {
+            val longest = runs.indices.maxBy { runs[it].single().length }
+            runs = runs.flatMapIndexed { index, run -> if (index == longest) run.single().halves().map(::listOf) else listOf(run) }
         }
-        val total = segments.sumOf { it.length }
-        val cumulative = segments.runningFold(0.0) { sum, segment -> sum + segment.length }
+        val total = runs.sumOf { run -> run.sumOf { it.length } }
+        val cumulative = runs.runningFold(0.0) { sum, run -> sum + run.sumOf { it.length } }
         val cuts = (1 until SIDES).fold(listOf(0)) { chosen, quarter ->
             val from = chosen.last() + 1
-            val until = segments.size - (SIDES - quarter) + 1
+            val until = runs.size - (SIDES - quarter) + 1
             chosen + (from until until).minBy { abs(cumulative[it] - total * quarter / SIDES) }
-        } + segments.size
-        cuts.zipWithNext { a, b -> Side(segments.subList(a, b)) }
+        } + runs.size
+        cuts.zipWithNext { a, b -> Side(runs.subList(a, b).flatten(), straight = b == a + 1) }
     }
 
     // Each side is read once per place along it, not once per point of the grid.
@@ -266,7 +291,7 @@ private class PointPiece(private val from: Vec2, private val to: Vec2) : Piece {
     override fun at(x: Double): Vec2 = from + (to - from) * x
 }
 
-/** A coedge in its surface's parameters, sampled, the angle round a periodic surface carried on from [after]. */
+/** A coedge in its surface's parameters, sampled, the angles round and across a periodic surface carried on from [after]. */
 private class EdgePiece(val coedge: Coedge, val surface: Surface, val period: Double?, after: Vec2?) : Piece {
     val edge = coedge.edge
 
@@ -292,12 +317,15 @@ private class EdgePiece(val coedge: Coedge, val surface: Surface, val period: Do
         .zipWithNext().zipWithNext().first { (before, after) -> abs(after.second - after.first) >= abs(before.second - before.first) }
         .first.second
 
-    private fun near(uv: Vec2, guess: Double): Vec2 =
-        if (period == null) uv else Vec2(uv.x + ((guess - uv.x) / period).roundToLong() * period, uv.y)
+    /** [uv] on the turn of the surface, round it and across it, that lies nearest [guess]. */
+    private fun near(uv: Vec2, guess: Vec2): Vec2 = Vec2(turned(uv.x, guess.x, period), turned(uv.y, guess.y, surface.periodV))
+
+    private fun turned(at: Double, guess: Double, period: Double?): Double =
+        if (period == null) at else at + ((guess - at) / period).roundToLong() * period
 
     override val samples: List<Vec2> = (0..PIECE_SAMPLES).fold(emptyList()) { taken, k ->
         val uv = raw(k.toDouble() / PIECE_SAMPLES)
-        taken + near(uv, (taken.lastOrNull() ?: after ?: uv).x)
+        taken + near(uv, taken.lastOrNull() ?: after ?: uv)
     }
 
     override val length: Double = samples.zipWithNext { a, b -> a.distanceTo(b) }.sum()
@@ -305,7 +333,7 @@ private class EdgePiece(val coedge: Coedge, val surface: Surface, val period: Do
     override fun at(x: Double): Vec2 {
         val place = x.coerceIn(0.0, 1.0) * PIECE_SAMPLES
         val k = place.toInt().coerceIn(0, PIECE_SAMPLES - 1)
-        val guess = samples[k].x + (samples[k + 1].x - samples[k].x) * (place - k)
+        val guess = samples[k] + (samples[k + 1] - samples[k]) * (place - k)
         return near(raw(x.coerceIn(0.0, 1.0)), guess)
     }
 }
@@ -321,9 +349,10 @@ private class Segment(val piece: Piece, val from: Double, val to: Double) {
 
 /**
  * A side of the square: a run of segments, each taking a share of it by its length. Where a run bends from one edge to
- * the next, each edge is entered and left at no speed, so the map stays smooth across the square.
+ * the next, each edge is entered and left at no speed, so the map stays smooth across the square; a [straight] run is
+ * followed evenly.
  */
-private class Side(val segments: List<Segment>) {
+private class Side(val segments: List<Segment>, private val straight: Boolean) {
     private val total = segments.sumOf { it.length }
     private val ends = segments.runningFold(0.0) { sum, segment -> sum + segment.length / total }
 
@@ -331,7 +360,7 @@ private class Side(val segments: List<Segment>) {
         if (segments.size == 1) return segments.single().at(x)
         val k = (1 until ends.size).firstOrNull { x <= ends[it] }?.minus(1) ?: (segments.size - 1)
         val local = ((x - ends[k]) / (ends[k + 1] - ends[k])).coerceIn(0.0, 1.0)
-        return segments[k].at(smoother(local))
+        return segments[k].at(if (straight) local else smoother(local))
     }
 }
 

@@ -4,6 +4,7 @@ import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.SurfaceIntersection
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.math.Vec3
@@ -38,34 +39,6 @@ internal class PartedCorner(private val corners: Corners, val short: Edge, val a
     }
     val atB: Vertex = if (atA === short.startVertex) short.endVertex else short.startVertex
 
-    /** One end of the seam: where the blends meet over [sharp], the edge left sharp at the corner [at], between [faceA] and [faceB]. */
-    private inner class Meeting(val sharp: Edge, at: Vertex, faceA: Face, faceB: Face) {
-        private val line = lineOf(sharp)
-        private val far = if (sharp.startVertex === at) sharp.endVertex.position else sharp.startVertex.position
-        private val reachA = meet(a.contact(faceA), line, tolerance)
-        private val reachB = meet(b.contact(faceB), line, tolerance)
-        private val aFirst = reachA.distanceTo(far) <= reachB.distanceTo(far)
-
-        /** The blend whose contact reaches the sharp edge first from its far end, and its face there. */
-        val near: Sweep = if (aFirst) a else b
-        val nearFace: Face = if (aFirst) faceA else faceB
-
-        /** The other blend's face, which cuts [near]. */
-        val farFace: Face = if (aFirst) faceB else faceA
-        val foot = Vertex(if (aFirst) reachA else reachB)
-        val start = Vertex(crossingOn((if (aFirst) b else a).contact(farFace), near, foot.position))
-        val cut: Edge = along(section(near.surface, planeOf(farFace), tolerance), foot, start, at.position)
-    }
-
-    /** Where [line], a contact line of one blend, crosses the other blend's surface [sweep], nearest [near]. */
-    private fun crossingOn(line: Line, sweep: Sweep, near: Vec3): Vec3 {
-        val at = line.parameter(near)
-        val reach = sweep.setback * REACH
-        return curveSurfaceContact(line, at - reach, at + reach, sweep.surface, tolerance).parameters.map(line::point)
-            .minByOrNull { it.distanceTo(near) }
-            ?: notBuilt("whose contact misses the other blend")
-    }
-
     private fun notBuilt(what: String): Nothing = fail(
         FailureKind.UNSUPPORTED_GEOMETRY,
         "two blends meeting over a short edge left sharp between their corners $what are not built yet",
@@ -74,8 +47,8 @@ internal class PartedCorner(private val corners: Corners, val short: Edge, val a
     )
 
     /** The meeting at [a]'s corner, over the edge left sharp there, and at [b]'s. */
-    private val ofA: Meeting
-    private val ofB: Meeting
+    private val ofA: MeetingOver
+    private val ofB: MeetingOver
     private val seam: Edge
 
     init {
@@ -83,8 +56,8 @@ internal class PartedCorner(private val corners: Corners, val short: Edge, val a
             .single { it !== a.edge && it !== short }
         val sharpAtB = corners.turnsAt(atB).flatMap { listOf(it.arriving.edge, it.leaving.edge) }.distinct()
             .single { it !== b.edge && it !== short }
-        ofA = Meeting(sharpAtA, atA, a.other(shortA), shortB)
-        ofB = Meeting(sharpAtB, atB, shortA, b.other(shortB))
+        ofA = MeetingOver(sharpAtA, atA, a to a.other(shortA), b to shortB, tolerance, ::notBuilt)
+        ofB = MeetingOver(sharpAtB, atB, a to shortA, b to b.other(shortB), tolerance, ::notBuilt)
         val crossed = (intersect(a.surface, b.surface, tolerance) as? SurfaceIntersection.Curves)?.curves.orEmpty()
         val curve = crossed.minByOrNull { curve ->
             listOf(ofA.start, ofB.start).maxOf { curve.point(curve.parameter(it.position)).distanceTo(it.position) }
@@ -100,21 +73,63 @@ internal class PartedCorner(private val corners: Corners, val short: Edge, val a
         val own = if (vertex === atA) ofA else ofB
         val mine = if (vertex === atA) a else b
         val contacts = listOf(ofA, ofB).flatMap { m ->
-            val other = if (m.near === a) b else a
-            listOf((m.near.edge to m.nearFace) to m.foot, (other.edge to m.farFace) to m.start)
+            listOf((m.near.edge to m.nearFace) to m.foot, (m.other.edge to m.farFace) to m.start)
         }.filter { (key, _) -> key.first === mine.edge }.toMap()
-        val ends = listOf(ofA, ofB).filter { it.near === mine }.map { it.cut }
+        val ends = listOf(ofA, ofB).filter { it.near === mine }.mapNotNull { it.cut }
         return Joint(
             ends = mapOf(own.sharp to own.foot),
             contacts = contacts,
-            links = mapOf(own.farFace to listOf(own.cut)),
+            links = mapOf(own.farFace to listOfNotNull(own.cut)),
             blendEnds = mapOf(mine.edge to listOf(seam) + ends),
             gone = setOf(short),
         )
     }
+}
 
-    companion object {
+/**
+ * One end of the seam two blends [a] and [b], each with its face, meet in: over [sharp], the edge left sharp at the corner
+ * [at] between those faces. It ends where the first of the two contacts reaches it, coming from its far end; from there
+ * that blend runs on into the other's face, which cuts it, until the other's contact, where the seam starts.
+ */
+internal class MeetingOver(
+    val sharp: Edge,
+    at: Vertex,
+    a: Pair<Sweep, Face>,
+    b: Pair<Sweep, Face>,
+    private val tolerance: Tolerance,
+    private val notBuilt: (String) -> Nothing,
+) {
+    private val line = lineOf(sharp)
+    private val far = if (sharp.startVertex === at) sharp.endVertex.position else sharp.startVertex.position
+    private val reachA = meet(a.first.contact(a.second), line, tolerance)
+    private val reachB = meet(b.first.contact(b.second), line, tolerance)
+    private val aFirst = reachA.distanceTo(far) <= reachB.distanceTo(far)
+    private val together = reachA.distanceTo(reachB) <= tolerance.linear
+
+    /** The blend whose contact reaches the sharp edge first from its far end, and its face there. */
+    val near: Sweep = (if (aFirst) a else b).first
+    val nearFace: Face = (if (aFirst) a else b).second
+
+    /** The other blend, and its face, which cuts [near]. */
+    val other: Sweep = (if (aFirst) b else a).first
+    val farFace: Face = (if (aFirst) b else a).second
+    val foot = Vertex(if (aFirst) reachA else reachB)
+    val start: Vertex = if (together) foot else Vertex(crossingOn(other.contact(farFace), near, foot.position))
+
+    /** Where [farFace] cuts [near]; null where both contacts reach the sharp edge at one point. */
+    val cut: Edge? = if (together) null else along(section(near.surface, planeOf(farFace), tolerance), foot, start, at.position)
+
+    /** Where [line], a contact line of one blend, crosses the other blend's surface [sweep], nearest [near]. */
+    private fun crossingOn(line: Line, sweep: Sweep, near: Vec3): Vec3 {
+        val at = line.parameter(near)
+        val reach = sweep.setback * REACH
+        return curveSurfaceContact(line, at - reach, at + reach, sweep.surface, tolerance).parameters.map(line::point)
+            .minByOrNull { it.distanceTo(near) }
+            ?: notBuilt("whose contact misses the other blend")
+    }
+
+    private companion object {
         /** How far, in set-backs, along a contact line its crossing with the other blend is looked for. */
-        private const val REACH = 1000.0
+        const val REACH = 1000.0
     }
 }

@@ -42,6 +42,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -259,7 +260,9 @@ internal fun Level(
                     contentDescription = label
                     stateDescription = "$percent%"
                 }
-                .pressAndDrag(begin, end) { onChange(((it.x / bar).coerceIn(0f, 1f) * most * PERCENT).roundToInt() / PERCENT) },
+                .pressAndDrag(begin, end, sideways = true) {
+                    onChange(((it.x / bar).coerceIn(0f, 1f) * most * PERCENT).roundToInt() / PERCENT)
+                },
         ) {
             Box(Modifier.fillMaxHeight().fillMaxWidth((level / most).toFloat()).background(MaterialTheme.colorScheme.primary))
         }
@@ -342,33 +345,47 @@ private fun ColourPicker(colour: Colour, begin: () -> Unit, end: () -> Unit, onC
 
 /**
  * Picks at the pointer from the moment it goes down until it comes up, a click as much as a drag, the whole press one
- * edit. What it calls is what was given last, so a pick made after another reads what that one left.
+ * edit. What it calls is what was given last, so a pick made after another reads what that one left. Where only going
+ * [sideways] picks, a finger picks once it has gone that way or is let go where it was: going up or down it scrolls.
  */
 @Composable
-private fun Modifier.pressAndDrag(begin: () -> Unit, end: () -> Unit, pick: (Offset) -> Unit): Modifier {
+private fun Modifier.pressAndDrag(begin: () -> Unit, end: () -> Unit, sideways: Boolean = false, pick: (Offset) -> Unit): Modifier {
     val begins by rememberUpdatedState(begin)
     val ends by rememberUpdatedState(end)
     val picks by rememberUpdatedState(pick)
-    // Whether a press here is under way.
-    val pressing = remember { booleanArrayOf(false) }
+    val press = remember { PickPress() }
     return pointerSteps(Unit) { step ->
+        val starts = {
+            step.consume()
+            claim()
+            press.picking = true
+            begins()
+            picks(step.position)
+        }
         when (step.kind) {
             StepKind.PRESS -> if (!step.consumed) {
-                step.consume()
-                claim()
-                pressing[0] = true
-                begins()
-                picks(step.position)
+                press.from = step.position
+                press.waiting = sideways && step.type == PointerType.Touch
+                if (!press.waiting) starts()
             }
-            StepKind.MOVE -> if (pressing[0]) picks(step.position)
-            StepKind.RELEASE -> if (pressing[0]) {
-                pressing[0] = false
-                ends()
+            StepKind.DRAGGED -> if (press.waiting) {
+                press.waiting = false
+                if (!step.consumed && step.slides(press.from)) starts()
+            }
+            StepKind.MOVE -> if (press.picking) picks(step.position)
+            StepKind.RELEASE -> {
+                if (press.waiting && !step.consumed) starts()
+                if (press.picking) ends()
+                press.picking = false
+                press.waiting = false
             }
             else -> Unit
         }
     }
 }
+
+/** A press on a bar or square values are picked on: where it went down, whether it picks, and whether it is still [waiting] to. */
+private class PickPress(var from: Offset = Offset.Zero, var picking: Boolean = false, var waiting: Boolean = false)
 
 /** A colour by its hue, saturation and value, each from 0 to 1. */
 internal data class Hsv(val hue: Float, val saturation: Float, val value: Float)

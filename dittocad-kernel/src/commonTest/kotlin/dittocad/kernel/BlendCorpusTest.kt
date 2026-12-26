@@ -724,7 +724,7 @@ class BlendCorpusTest {
         val before = 24000.0 - filletSection(r1, PI / 2) * 20.0
         val path = (40.0 - r1) + (30.0 - r1) + PI / 2 * (r1 - sectionCentroid(r2))
         val alone = checkedProperties(Blends.fillet(rounded, arc, r2, "t").orThrow())
-        val runOuts = 2 * MatrixSweep.easedTaken(EasedStretch.lengthFor(Ease(r2, 0.0, 25.0, roundRoom = 25.0 * 0.45)), r2, 0.0, true)
+        val runOuts = 2 * MatrixSweep.easedTaken(EasedStretch.lengthFor(Ease(r2, 0.0, 25.0, roundRoom = 25.0 * 0.45)), r2, 0.0)
         assertNear(before - filletSection(r2, PI / 2) * PI / 2 * (r1 - sectionCentroid(r2)) - runOuts, alone.volume, what = "the arc alone")
         val picked = checkedProperties(Blends.fillet(rounded, arc, r2, "t", chain = true).orThrow())
         assertNear(before - filletSection(r2, PI / 2) * path, picked.volume, what = "the arc and the straight edges it runs on into")

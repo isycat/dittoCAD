@@ -670,7 +670,7 @@ internal class Arrangement(
         val raw = ahead[face to other]?.let { met ->
             // Kept by this thread as the trace asked here would have kept it.
             met.getOrThrow().also { meeting -> if (going()) remember(asked, meeting) }
-        } ?: if (sameSurface(face, other, tolerance, fit)) {
+        } ?: if (together(face, other)) {
             SurfaceIntersection.Coincident
         } else {
             val follow = asked.within?.let { stopsOf(face, other) }?.let { followOf(face, other, it, sides) }
@@ -831,9 +831,12 @@ internal class Arrangement(
         }
     }
 
+    private fun together(face: Face, other: Face): Boolean =
+        sameSurface(face, other, tolerance, fit) || laidTogether(face, other, tolerance)
+
     private fun needsTrace(face: Face, other: Face): Boolean =
         (face.surface.isSearched || other.surface.isSearched) && twins[other] !== face && !passages.apart(face, other) &&
-            !ownPair(face, other) && !sameSurface(face, other, tolerance, fit) &&
+            !ownPair(face, other) && !together(face, other) &&
             rollingContact(face, other) == null && tangentContacts.find(face, other) == null
 
     /** Whether [face] of the target and [other] of the tool are two faces of one solid, by the twin either has in the other solid. */
@@ -1266,6 +1269,24 @@ internal fun flatOnPlane(a: Surface, b: Surface, tolerance: Tolerance, fit: Doub
 
 internal fun sameSurface(face: Face, other: Face, tolerance: Tolerance, fit: Double): Boolean =
     coincident(face, other, tolerance) || flatOnPlane(face.surface, other.surface, tolerance, fit)
+
+/**
+ * Whether either of two faces, one of them on a surface that is searched, lies on the other's surface all over, within the
+ * tolerance and nowhere at a clear angle to it, as the narrow cap of a corner's fill lies on the wall beside it. The two
+ * cross then in no curve that says more than their boundaries do, and following it, all but along both, searched twenty
+ * thousand cells for each such pair.
+ */
+private fun laidTogether(face: Face, other: Face, tolerance: Tolerance): Boolean =
+    (face.surface.isSearched || other.surface.isSearched) && (laidOn(face, other, tolerance) || laidOn(other, face, tolerance))
+
+private fun laidOn(face: Face, other: Face, tolerance: Tolerance): Boolean {
+    val on = { p: Vec3 ->
+        abs(other.surface.signedDistance(p)) <= tolerance.linear &&
+            (face.surface.gradient(p).normalized() cross other.surface.gradient(p).normalized()).length < CROSSING_ALONG
+    }
+    return face.edges.isNotEmpty() && face.edges.all { edge -> edge.samples(ALONG_SAMPLES).all(on) } &&
+        face.interiorPoints().take(ALONG_SAMPLES).all(on)
+}
 
 private fun unifiedOwn(
     target: Body,

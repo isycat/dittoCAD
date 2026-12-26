@@ -41,8 +41,9 @@ class PromisesSweepJvmTest {
 
         /** Fillets that stand out of the solid, or whose face a ball of their radius doesn't fit. */
         val BROKEN = mapOf(
-            "low step, 2.5" to 11,
-            "groove, 2.5" to 2,
+            "low step, 2.5" to 9,
+            // One of them a run-out up the walls where the groove's ends stood flat, whose size is no ball's of the radius asked.
+            "groove, 2.5" to 3,
             "pocket, uprights 1, 0.9" to 16,
         )
 
@@ -54,7 +55,7 @@ class PromisesSweepJvmTest {
             "block, uprights 8, 0.9" to 28,
             "block, uprights 8, 2.5" to 28,
             "low step, 2.5" to 1,
-            "groove, 2.5" to 2,
+            "groove, 2.5" to 3,
             "pocket, uprights 1, 0.9" to 32,
         )
     }

@@ -846,7 +846,7 @@ private fun shouldPreferAnalyticMultiPiece(loops: List<OrientedLoop>, tolerance:
     if (!allowOneToOne) return false
     val counts = loops.map { it.pieces.size }.distinct()
     if (counts.size != 1 || counts.first() < 2 || !loops.all { loop -> loop.pieces.any { it.isStraight } }) return false
-    val aligned = alignEqualCountLoops(loops)
+    val aligned = alignEqualCountLoops(loops, tolerance)
     return g1JoinsAligned(aligned, tolerance)
 }
 
@@ -917,7 +917,7 @@ private fun tryAnalyticCoaxialRounds(loops: List<OrientedLoop>, spec: LoftSpec, 
 
 /** Single closed periodic BSplineSurface skin when every section is G1-smooth closed (circles, ellipses, slots). */
 private fun buildSmoothClosedSkin(loops: List<OrientedLoop>, spec: LoftSpec, loopIndex: Int): BuiltSkin {
-    val aligned = alignSmoothClosedLoops(loops)
+    val aligned = alignSmoothClosedLoops(loops, spec.tolerance)
     val splines = aligned.map { it.second }
     val linearMulti = spec.ruled && loops.size > 2
     if (linearMulti) {
@@ -952,7 +952,7 @@ private fun buildRuledClosedStrips(aligned: List<Pair<Coedge, BSplineCurve>>, sp
     }
 }
 
-private fun alignSmoothClosedLoops(loops: List<OrientedLoop>): List<Pair<Coedge, BSplineCurve>> {
+private fun alignSmoothClosedLoops(loops: List<OrientedLoop>, tolerance: Tolerance): List<Pair<Coedge, BSplineCurve>> {
     val result = mutableListOf<Pair<Coedge, BSplineCurve>>()
     val first = rotateSmoothClosed(loops.first(), 0.0)
     result.add(first)
@@ -960,7 +960,7 @@ private fun alignSmoothClosedLoops(loops: List<OrientedLoop>): List<Pair<Coedge,
     var prevCenter = loops.first().center
     for (k in 1 until loops.size) {
         val loop = loops[k]
-        val shift = optimalSmoothShift(prevSpline, prevCenter, loop)
+        val shift = optimalSmoothShift(prevSpline, prevCenter, loop, tolerance)
         val rotated = rotateSmoothClosed(loop, shift)
         result.add(rotated)
         prevSpline = rotated.second
@@ -1007,69 +1007,114 @@ private fun rotateSmoothClosed(loop: OrientedLoop, fractionShift: Double): Pair<
     }
 }
 
-private fun optimalSmoothShift(prevSpline: BSplineCurve, prevCenter: Vec3, next: OrientedLoop): Double {
-    val samples = 64
+private fun optimalSmoothShift(prevSpline: BSplineCurve, prevCenter: Vec3, next: OrientedLoop, tolerance: Tolerance): Double {
     val prevLen = curveArcLength(prevSpline)
-    val pPts = List(samples) { i -> prevSpline.point(parameterAtArcLength(prevSpline, prevLen * i / samples)) - prevCenter }
     val nextPiece = next.smoothClosedPiece ?: next.pieces.single()
-    val qPts = List(samples) { i -> nextPiece.pointAtFraction(i.toDouble() / samples) - next.center }
-    val bestIdx = bestCorrelationShift(pPts, qPts)
-    val step = 1.0 / samples
-    val center = bestIdx.toDouble() / samples
-    return goldenMax(center - step, center + step) { delta ->
-        var sum = 0.0
-        for (i in 0 until samples) {
-            val frac = wrapUnit(i.toDouble() / samples + delta)
-            sum += pPts[i] dot (nextPiece.pointAtFraction(frac) - next.center)
+    return LoopTurn(
+        prevAt = { s -> prevSpline.point(parameterAtArcLength(prevSpline, prevLen * s)) - prevCenter },
+        prevBreaks = emptyList(),
+        nextAt = { s -> nextPiece.pointAtFraction(s) - next.center },
+        nextTangent = nextPiece::unitTangentAtFraction,
+        nextBreaks = listOf(0.0),
+        tolerance,
+    ).best()
+}
+
+/**
+ * How far round one closed section starts for its points to lie closest to those of the section before it, both going
+ * round at an even pace: where the sum over the round of the products of the points across from each other, each from
+ * its section's middle, is largest. Points are at fractions of the way round.
+ */
+private class LoopTurn(
+    private val prevAt: (Double) -> Vec3,
+    private val prevBreaks: List<Double>,
+    private val nextAt: (Double) -> Vec3,
+    private val nextTangent: (Double) -> Vec3,
+    private val nextBreaks: List<Double>,
+    private val tolerance: Tolerance,
+) {
+    /** At how many points round a section its best start is looked for, and into how many spans at least a round is summed. */
+    private val samples = 64
+    private val spans = samples / 4
+
+    /**
+     * The best start. The samples only find the peak: their sum is level between one sample passing a corner and the
+     * next, and rounding would pick the place there. The place is where the whole round's sum stops growing.
+     */
+    fun best(): Double {
+        val step = 1.0 / samples
+        var low = sampled() * step
+        var high = low
+        var (rise, fall) = growth(low).let { it to it }
+        if (rise == 0.0) return wrapUnit(low)
+        repeat(samples) {
+            if (rise > 0.0 && fall <= 0.0) return wrapUnit(level(low, high, rise, fall))
+            if (rise > 0.0) {
+                low = high
+                rise = fall
+                high += step
+                fall = growth(high)
+            } else {
+                high = low
+                fall = rise
+                low -= step
+                rise = growth(low)
+            }
         }
-        sum
+        return wrapUnit(low)
+    }
+
+    /** The first of the samples the sum is largest at: those as large as within what the tolerance moves it are the same. */
+    private fun sampled(): Int {
+        val one = List(samples) { prevAt(it.toDouble() / samples) }
+        val other = List(samples) { nextAt(it.toDouble() / samples) }
+        return firstBest(List(samples) { shift -> one.indices.sumOf { one[it] dot other[(it + shift) % samples] } }, one + other, tolerance)
+    }
+
+    /** How fast the sum over the whole round grows as the next section starts [shift] further on, summed between all corners. */
+    private fun growth(shift: Double): Double {
+        val breaks = (prevBreaks + nextBreaks.map { wrapUnit(it - shift) } + List(spans) { it.toDouble() / spans } + 1.0).sorted()
+        return breaks.zipWithNext().sumOf { (from, to) ->
+            val (middle, reach) = (from + to) / 2 to (to - from) / 2
+            GAUSS_5.sumOf { (node, weight) ->
+                val at = middle + reach * node
+                weight * reach * (prevAt(at) dot nextTangent(wrapUnit(at + shift)))
+            }
+        }
+    }
+
+    /** Where the growth is none between [from], where it is [rise], and [to], where it is [fall], by the chord between them. */
+    private fun level(from: Double, to: Double, rise: Double, fall: Double): Double {
+        var (low, high) = from to to
+        var (above, below) = rise to fall
+        var last = 0
+        while (true) {
+            val at = (low * below - high * above) / (below - above)
+            if (at <= low || at >= high) return at.coerceIn(low, high)
+            val here = growth(at)
+            if (here > 0.0) {
+                low = at
+                above = here
+                if (last > 0) below /= 2
+                last = 1
+            } else {
+                high = at
+                below = here
+                if (last < 0) above /= 2
+                last = -1
+            }
+            if (here == 0.0) return at
+        }
     }
 }
 
-private fun bestCorrelationShift(pPts: List<Vec3>, qPts: List<Vec3>): Int {
-    val tieEps = 1e-9
-    val n = pPts.size
-    var bestIdx = 0
-    var bestScore = Double.NEGATIVE_INFINITY
-    for (shift in 0 until n) {
-        var score = 0.0
-        for (i in 0 until n) {
-            score += pPts[i] dot qPts[(i + shift) % n]
-        }
-        if (score > bestScore + tieEps) {
-            bestScore = score
-            bestIdx = shift
-        }
-    }
-    return bestIdx
-}
-
-private fun goldenMax(a0: Double, b0: Double, f: (Double) -> Double): Double {
-    val phi = 0.6180339887498949
-    val steps = 24
-    val half = 0.5
-    var a = a0
-    var b = b0
-    var c = b - (b - a) * phi
-    var d = a + (b - a) * phi
-    var fc = f(c)
-    var fd = f(d)
-    repeat(steps) {
-        if (fc < fd) {
-            a = c
-            c = d
-            fc = fd
-            d = a + (b - a) * phi
-            fd = f(d)
-        } else {
-            b = d
-            d = c
-            fd = fc
-            c = b - (b - a) * phi
-            fc = f(c)
-        }
-    }
-    return (a + b) * half
+/**
+ * The first of [scores] as large as the largest, each a sum of products of [points]: those apart by less than moving
+ * every point by the tolerance makes are the same, so that rounding does not choose between two starts as good.
+ */
+private fun firstBest(scores: List<Double>, points: List<Vec3>, tolerance: Tolerance): Int {
+    val best = scores.max() - points.sumOf { it.length } * tolerance.linear
+    return scores.indexOfFirst { it >= best }
 }
 
 /** Segmented lofting for general loops (polygons, slots, stars, L-shapes, real body cross-sections). */
@@ -1277,13 +1322,13 @@ private fun alignAndSubdivideLoops(loops: List<OrientedLoop>, tolerance: Toleran
     val maxOneToOneDiff = 0.25
     val counts = loops.map { it.pieces.size }.distinct()
     if (allowOneToOne && counts.size == 1 && counts.first() >= 2) {
-        val oneToOne = alignEqualCountLoops(loops)
+        val oneToOne = alignEqualCountLoops(loops, tolerance)
         if (isWellMatchedOneToOne(oneToOne, maxOneToOneDiff, tolerance)) return oneToOne
     }
     val g1Merged = loops.map { mergeG1Chains(it, tolerance) }
     val mergedCounts = g1Merged.map { it.pieces.size }.distinct()
     if (allowOneToOne && mergedCounts.size == 1 && mergedCounts.first() >= 2) {
-        val oneToOne = alignEqualCountLoops(g1Merged)
+        val oneToOne = alignEqualCountLoops(g1Merged, tolerance)
         if (isWellMatchedOneToOne(oneToOne, maxOneToOneDiff, tolerance)) return oneToOne
     }
     return alignByArcLengthClusters(g1Merged, tolerance)
@@ -1314,39 +1359,21 @@ private fun maxAdjacentSplitShift(aligned: List<List<LoopPiece>>): Double {
     return worst
 }
 
-private fun alignEqualCountLoops(loops: List<OrientedLoop>): List<List<LoopPiece>> {
-    val half = 0.5
-    val tieEps = 1e-9
-    val n = loops.first().pieces.size
+private fun alignEqualCountLoops(loops: List<OrientedLoop>, tolerance: Tolerance): List<List<LoopPiece>> {
     val aligned = mutableListOf(loops.first().pieces)
-    var prev = loops.first().pieces
-    var prevCenter = loops.first().center
-    for (k in 1 until loops.size) {
-        val cur = loops[k].pieces
-        val curCenter = loops[k].center
-        var bestShift = 0
-        var bestScore = Double.NEGATIVE_INFINITY
-        for (shift in 0 until n) {
-            var score = 0.0
-            for (j in 0 until n) {
-                val p0 = prev[j].startPoint - prevCenter
-                val pm = prev[j].pointAtFraction(half) - prevCenter
-                val q0 = cur[(j + shift) % n].startPoint - curCenter
-                val qm = cur[(j + shift) % n].pointAtFraction(half) - curCenter
-                score += (p0 dot q0) + (pm dot qm)
-            }
-            if (score > bestScore + tieEps) {
-                bestScore = score
-                bestShift = shift
-            }
-        }
-        val shifted = List(n) { j -> cur[(j + bestShift) % n] }
-        aligned.add(shifted)
-        prev = shifted
-        prevCenter = curCenter
+    for ((before, loop) in loops.zipWithNext()) {
+        val one = aligned.last().startsAndMiddles(before.center)
+        val other = loop.pieces.startsAndMiddles(loop.center)
+        val scores = loop.pieces.indices.map { shift -> one.indices.sumOf { one[it] dot other[(it + 2 * shift) % other.size] } }
+        val start = firstBest(scores, one + other, tolerance)
+        aligned.add(loop.pieces.drop(start) + loop.pieces.take(start))
     }
     return aligned
 }
+
+/** The start and the middle of each of these pieces, in turn, from [center]. */
+private fun List<LoopPiece>.startsAndMiddles(center: Vec3): List<Vec3> =
+    flatMap { listOf(it.startPoint - center, it.pointAtFraction(1.0 / 2) - center) }
 
 private fun maxMatchedFractionDiff(aligned: List<List<LoopPiece>>): Double {
     val fracLists = aligned.map { pieces ->
@@ -1371,7 +1398,7 @@ private fun maxMatchedFractionDiff(aligned: List<List<LoopPiece>>): Double {
 private fun alignByArcLengthClusters(loops: List<OrientedLoop>, tolerance: Tolerance): List<List<LoopPiece>>? {
     val shifted = mutableListOf(ShiftedLoop(loops.first(), 0.0))
     for (k in 1 until loops.size) {
-        val shift = optimalGeneralShift(shifted.last(), loops[k])
+        val shift = optimalGeneralShift(shifted.last(), loops[k], tolerance)
         shifted.add(ShiftedLoop(loops[k], shift))
     }
     val clusters = buildBreakClusters(shifted, tolerance)
@@ -1398,13 +1425,17 @@ private class ShiftedLoop(val loop: OrientedLoop, val shift: Double) {
         loop.pieces.indices.map { i -> wrapUnit(cumulativeFractions[i] - shift) }
     }
 
-    fun pointAt(s: Double): Vec3 {
+    fun pointAt(s: Double): Vec3 = pieceAt(s).let { (piece, local) -> piece.pointAtFraction(local) }
+
+    fun tangentAt(s: Double): Vec3 = pieceAt(s).let { (piece, local) -> piece.unitTangentAtFraction(local) }
+
+    /** The piece [s] of the way round, and how far along it. */
+    private fun pieceAt(s: Double): Pair<LoopPiece, Double> {
         val rawS = wrapUnit(s + shift)
         val idx = pieceIndexAt(rawS)
         val f0 = cumulativeFractions[idx]
         val f1 = cumulativeFractions[idx + 1]
-        val local = if (f1 > f0) (rawS - f0) / (f1 - f0) else 0.0
-        return loop.pieces[idx].pointAtFraction(local)
+        return loop.pieces[idx] to if (f1 > f0) (rawS - f0) / (f1 - f0) else 0.0
     }
 
     fun pieceIndexAt(rawS: Double): Int {
@@ -1417,23 +1448,16 @@ private class ShiftedLoop(val loop: OrientedLoop, val shift: Double) {
 
 private fun wrapUnit(x: Double): Double = ((x % 1.0) + 1.0) % 1.0
 
-private fun optimalGeneralShift(prev: ShiftedLoop, next: OrientedLoop): Double {
-    val samples = 64
-    val pPts = List(samples) { i -> prev.pointAt(i.toDouble() / samples) - prev.loop.center }
+private fun optimalGeneralShift(prev: ShiftedLoop, next: OrientedLoop, tolerance: Tolerance): Double {
     val nextRaw = ShiftedLoop(next, 0.0)
-    val qPts = List(samples) { i -> nextRaw.pointAt(i.toDouble() / samples) - next.center }
-    val bestIdx = bestCorrelationShift(pPts, qPts)
-    val step = 1.0 / samples
-    val center = bestIdx.toDouble() / samples
-    val wrapped = wrapUnit(
-        goldenMax(center - step, center + step) { delta ->
-            var sum = 0.0
-            for (i in 0 until samples) {
-                sum += pPts[i] dot (nextRaw.pointAt(wrapUnit(i.toDouble() / samples + delta)) - next.center)
-            }
-            sum
-        },
-    )
+    val wrapped = LoopTurn(
+        prevAt = { s -> prev.pointAt(s) - prev.loop.center },
+        prevBreaks = prev.vertexFractions,
+        nextAt = { s -> nextRaw.pointAt(s) - next.center },
+        nextTangent = nextRaw::tangentAt,
+        nextBreaks = nextRaw.vertexFractions,
+        tolerance,
+    ).best()
     if (next.pieces.size > 1) {
         val snap = 0.005
         val nearestCorner = nextRaw.cumulativeFractions.dropLast(1).minByOrNull { circularDist(it, wrapped) }

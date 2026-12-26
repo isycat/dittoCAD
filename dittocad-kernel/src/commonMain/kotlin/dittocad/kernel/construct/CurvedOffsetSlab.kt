@@ -223,12 +223,10 @@ internal object CurvedOffsetSlab {
         val shifted = back?.let { b -> safe { slabber.bsplineSlabBetween(piece, base, baseOffset, b to distance) } }
         // Its fitted sides are carried on past where they were fitted, and their misses add up where they meet the walls.
         val finer = SurfaceSlabBuilder(body, fit.copy(linear = fit.linear / 4))
-        val laid = back?.let { b ->
-            aligner.bsplineSlabsOntoWalls(piece, distance) { run ->
-                safe { finer.bsplineSlabBetween(piece, base.runOnPastBorders(run, fit), baseOffset, b to distance) }
-            }
+        val laid = aligner.bsplineSlabsOntoWalls(piece, distance, listOfNotNull(back, 0.0)) { from, run ->
+            safe { finer.bsplineSlabBetween(piece, base.runOnPastBorders(run, fit), baseOffset, from to distance) }
         }
-        return laid.orEmpty().firstNotNullOfOrNull { tryApplied(current, it, distance, fit) }
+        return laid.firstNotNullOfOrNull { tryApplied(current, it, distance, fit) }
             ?: tryApplied(current, shifted, distance, fit)
             ?: tryApplied(current, safe { slabber.buildSlab(piece, distance) }, distance, fit)
             ?: tryApplied(current, safe { slabber.bsplineSlabBetween(piece, base, baseOffset, 0.0 to distance) }, distance, fit)
@@ -2052,22 +2050,32 @@ private class WallAligner(private val body: Body, private val fit: Tolerance) {
 
     /**
      * The slabs of a [BSplineSurface] [face] moved by [distance], their sides on the analytic walls beside it that they
-     * can be laid onto ([OntoWalls]), each with the surface it lands on. [slabOf] makes the slab on the face's surface
-     * run on past its borders as far as asked: laid onto a wall that leans, it reaches past where the face ended.
+     * can be laid onto ([OntoWalls]), each with the surface it lands on. [slabOf] makes the slab from one of [starts] on
+     * the face's surface run on past its borders as far as asked: laid onto a wall that leans, it reaches past where the
+     * face ended.
      */
-    fun bsplineSlabsOntoWalls(face: Face, distance: Double, slabOf: (Double) -> Pair<Body, Surface>?): Sequence<Pair<Body, Surface>> =
-        sequence {
-            val all = WallLimit(1.0 - fit.angular, includeTorus = true)
-            val gentle = WallLimit(maxLean = 0.5, includeTorus = false)
-            val (allSlab, allOnto) = bsplineSlabAndWalls(face, distance, all, slabOf)
-            val full = allSlab?.let { (slab, landing) -> applyOntoWalls(slab, allOnto)?.to(landing) }
-            if (full != null) yield(full)
-            val (gentleSlab, gentleOnto) = bsplineSlabAndWalls(face, distance, gentle, slabOf)
+    fun bsplineSlabsOntoWalls(
+        face: Face,
+        distance: Double,
+        starts: List<Double>,
+        slabOf: (Double, Double) -> Pair<Body, Surface>?,
+    ): Sequence<Pair<Body, Surface>> = sequence {
+        val all = WallLimit(1.0 - fit.angular, includeTorus = true)
+        val gentle = WallLimit(maxLean = 0.5, includeTorus = false)
+        val built = starts.map { from -> lazy { bsplineSlabAndWalls(face, distance, all) { slabOf(from, it) } } }
+        val whole = built.map { lazy { it.value.let { (slab, onto) -> slab?.let { applyOntoWalls(it.first, onto)?.to(it.second) } } } }
+        // From one start the walls close over a short side that stands from another: all are tried before a wall is left out.
+        yieldAll(whole.asSequence().mapNotNull { it.value })
+        starts.forEachIndexed { index, from ->
+            val (allSlab, allOnto) = built[index].value
+            val (gentleSlab, gentleOnto) = bsplineSlabAndWalls(face, distance, gentle) { slabOf(from, it) }
             if (gentleOnto.size < allOnto.size || allSlab == null) {
                 gentleSlab?.let { (slab, landing) -> applyOntoWalls(slab, gentleOnto)?.to(landing) }?.let { yield(it) }
             }
-            if (full == null) allSlab?.let { (slab, landing) -> layGreedyOntoWalls(slab, allOnto)?.to(landing) }?.let { yield(it) }
+            val greedy = allSlab.takeIf { whole[index].value == null }
+            greedy?.let { (slab, landing) -> layGreedyOntoWalls(slab, allOnto)?.to(landing) }?.let { yield(it) }
         }
+    }
 
     private fun bsplineSlabAndWalls(
         face: Face,

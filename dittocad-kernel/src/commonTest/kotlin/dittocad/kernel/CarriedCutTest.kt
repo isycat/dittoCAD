@@ -89,11 +89,22 @@ class CarriedCutTest {
         }
     }
 
+    /** Two sides of a top crossing at its corner: a level stands in from both, so the square at the corner is taken once. */
     @Test
-    fun edgesThatDoNotRunOnIntoEachOtherSmoothlyAreNoRun() {
+    fun twoEdgesThatCrossAtACornerAreEachCutOnPastIt() {
         val block = box(LONG, WIDE, LOW)
         val corner = listOf(block.line(Vec3(0.0, 0.0, LOW), Vec3(LONG, 0.0, LOW)), block.line(Vec3(LONG, 0.0, LOW), Vec3(LONG, WIDE, LOW)))
-        assertEquals(null, outcomeOf { CarriedCut.of(block, corner, Section.Round(RADIUS), "f", Tolerance.DEFAULT) }.orThrow())
+        val twice = RADIUS * RADIUS * RADIUS * (5.0 / 3 - PI / 2)
+        val made = carried(block, corner)
+        assertNear(SECTION * (LONG + WIDE) - twice, block.properties.volume - made.properties.volume, EXACT, "what the fillets take:")
+        assertEquals(block.faces.size + corner.size, made.faces.size, "its faces")
+    }
+
+    @Test
+    fun edgesThatNeitherRunOnIntoEachOtherNorCrossAreNoRun() {
+        val block = box(LONG, WIDE, LOW)
+        val apart = listOf(block.line(Vec3(0.0, 0.0, LOW), Vec3(LONG, 0.0, LOW)), block.line(Vec3(0.0, WIDE, LOW), Vec3(LONG, WIDE, LOW)))
+        assertEquals(null, outcomeOf { CarriedCut.of(block, apart, Section.Round(RADIUS), "f", Tolerance.DEFAULT) }.orThrow())
     }
 
     private companion object {

@@ -45,12 +45,14 @@ class PlaneCornersTest {
         assertNear(removed, stock.properties.volume - checkedProperties(result).volume)
     }
 
-    private fun socket(width: Double): Body {
+    private fun socket(width: Double): Body = socket(1.0 to 1.0, 2.0 to width)
+
+    private fun socket(low: Pair<Double, Double>, top: Pair<Double, Double>): Body {
         fun end(z: Double, x: Double, y: Double): LoftSection {
             val shape = Profile.polygon(listOf(Vec2(-x, -y), Vec2(x, -y), Vec2(x, y), Vec2(-x, y)))
             return LoftSection.Planar(shape, Frame(Vec3(4.0, 4.0, z), Vec3.X, Vec3.Y))
         }
-        val tool = Solids.loft(listOf(end(4.0, 1.0, 1.0), end(9.0, 2.0, width)), "socket").orThrow()
+        val tool = Solids.loft(listOf(end(4.0, low.first, low.second), end(9.0, top.first, top.second)), "socket").orThrow()
         return Booleans.subtract(blank, tool, precision).orThrow()
     }
 
@@ -124,6 +126,26 @@ class PlaneCornersTest {
         }
         assertTrue(counts.first() > 0)
         assertEquals(counts.first(), counts.last())
+    }
+
+    @Test
+    fun aCornerUnderLeaningWallsIsFilledWhereTheHollowStillReachesIt() {
+        val part = socket(2.0 to 2.0, 1.0 to 1.0)
+        val corners = PlaneCorners(wall, precision, part)
+        val at = part.edges.flatMap { listOf(it.startVertex, it.endVertex) }.first { it.position.distanceTo(Vec3(6.0, 6.0, 4.0)) < wall }
+        val upright = part.edgesEnding(at).single { abs(it.startVertex.position.z - it.endVertex.position.z) > wall }
+        fun joins(entered: Boolean) = corners.joins(part.faces, emptySet(), FaceSlabs(wall, precision), { entered }) { edge ->
+            if (edge === upright) part.edgesEnding(at) else emptyList()
+        }
+        assertEquals(1, assertNotNull(joins(false)).size)
+        val made = assertNotNull(joins(true))
+        assertEquals(4, made.size)
+        // Three slabs meet in a cell of the thickness cubed over the triple product of their normals.
+        val lean = 0.2
+        val cell = wall * wall * wall * (1.0 + lean * lean)
+        assertEquals(1, made.count { abs(checkedProperties(it).volume - cell) <= precision.linear })
+        val overFloor = Vec3(6.2, 6.2, 4.04)
+        assertTrue(made.any { it.locate(overFloor, precision) == Containment.INSIDE })
     }
 
     @Test

@@ -142,6 +142,7 @@ internal fun UiRun.framedWhole() {
  * - `assembly-parameters`: a box in an assembly that gives a parameter: the assembly picked shows its own parameter and
  *   the document's, each with a lock, and Add parameter; a click opens the lock; the box follows it ([assemblyParameters]).
  * - `loft-profiles`: three discs in a new document lofted through, two clicked and the middle one added ([loftProfiles]).
+ * - `loft-follows`: a loft's square profile rounded in its sketch, which the loft follows ([loftFollows]).
  * - `numbers-sketch`, `numbers-unlinked`, `numbers-scaled`, `numbers-palette`, `numbers-reopened`: every number the
  *   window shows is a plain decimal, as a sketch point is dragged, a construction point and plane unlinked, a volume
  *   scaled by its handle, parameters listed in the palette, and a file saved and opened again (UiNumberChecks.kt).
@@ -420,6 +421,7 @@ private val OWN_MODEL_CHECKS: Map<String, UiRun.() -> String> = mapOf(
     SKETCH_ON_FACE_CHECK to UiRun::sketchOnFace,
     REVOLVE_SKETCH_CHECK to UiRun::revolveSketch,
     LOFT_CHECK to UiRun::loftProfiles,
+    LOFT_FOLLOWS_CHECK to UiRun::loftFollows,
     NUMBERS_SKETCH_CHECK to UiRun::numbersInSketch,
     NUMBERS_UNLINKED_CHECK to UiRun::numbersUnlinked,
     NUMBERS_SCALED_CHECK to UiRun::numbersScaled,

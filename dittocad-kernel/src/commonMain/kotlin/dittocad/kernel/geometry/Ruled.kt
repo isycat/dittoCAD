@@ -28,7 +28,7 @@ class NormalFoot internal constructor(
     private val side: Double,
     private val within: ClosedFloatingPointRange<Double>? = null,
 ) : Curve {
-    override val period: Double? get() = edge.period
+    override val period: Double? get() = edge.period?.takeUnless { within != null && within.endInclusive - within.start < it }
 
     override fun point(t: Double): Vec3 = foot(t)
 
@@ -109,7 +109,7 @@ class NormalFoot internal constructor(
      * ends, where a cut running on past them does not: there the normal plane is found by Newton's method from it.
      */
     override fun parameter(p: Vec3): Double {
-        val start = edge.parameter(p)
+        val start = edge.parameter(p).let { if (period == null) nearStretch(it) else it }
         val spline = edge as? BSplineCurve ?: return start
         return (0 until STEPS).fold(start) { t, _ ->
             val (offset, tangent) = (p - spline.point(t)) to spline.derivative(t)
@@ -164,10 +164,13 @@ class NormalFoot internal constructor(
     }
 
     /** [u] held where the foot runs, brought first round the turn of a closed edge to the side of it nearer that stretch. */
-    internal fun held(u: Double): Double = open?.let { range ->
-        val near = edge.period?.let { wrapped(u, (range.start + range.endInclusive) / 2 - it / 2, it) } ?: u
-        near.coerceIn(range)
-    } ?: u
+    internal fun held(u: Double): Double = open?.let { nearStretch(u).coerceIn(it) } ?: u
+
+    private fun nearStretch(u: Double): Double {
+        val turn = edge.period ?: return u
+        val span = within ?: return u
+        return wrapped(u, (span.start + span.endInclusive - turn) / 2, turn)
+    }
 
     /**
      * The span of the edge's parameter after which the foot comes round to where it started, beside the whole of an
@@ -175,7 +178,7 @@ class NormalFoot internal constructor(
      * edge that does not close, or beside part of one.
      */
     internal val turn: Double? by lazy {
-        edge.period
+        period
             ?: (edge as? BSplineCurve)?.takeIf {
                 within == null && it.point(it.from).distanceTo(it.point(it.to)) <= Tolerance.DEFAULT.linear
             }
@@ -183,10 +186,10 @@ class NormalFoot internal constructor(
     }
 
     /** Where the edge's parameter starts a turn: zero on a periodic curve, else the start of its stretch. */
-    internal val turnStart: Double get() = if (edge.period != null) 0.0 else stretch.start
+    internal val turnStart: Double get() = if (period != null) 0.0 else stretch.start
 
     /** How far the edge's parameter runs over a whole turn of a closed curve, else over the foot's stretch: what its chords are counted against. */
-    internal val reach: Double get() = edge.period ?: (stretch.endInclusive - stretch.start)
+    internal val reach: Double get() = period ?: (stretch.endInclusive - stretch.start)
 
     /** Where the tangent's share along [axis] changes sign, bracketed between evenly spread parameters of the edge's reach. */
     override fun extremes(axis: Vec3): List<Double> = sampledExtremes(listOf(axis), stretch, EXTREME_SAMPLES, ::derivative).single()

@@ -2,12 +2,15 @@ package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Pipe
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.FaceMesh
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.transformed
 import kotlin.math.abs
 import kotlin.test.Test
@@ -68,4 +71,32 @@ class MirroredRunOutMeshTest {
             eachArcRounded(placed, rim).forEachIndexed { at, filleted -> assertMirrored(filleted, "$rim turned, corner $at") }
         }
     }
+
+    /**
+     * A fillet as wide as the corner it runs from, along one side and round the corner: the next corner's arc is left no
+     * length, and where rounding put its end just before its start it was taken for a whole circle and the run-out refused.
+     */
+    @Test
+    fun aSideFilletedWithItsCornerRunsOutHoweverThePartIsTurned() {
+        for (radius in listOf(3.0, 8.0)) {
+            val uprights = slab.edges.filter { it.startVertex.position.z != it.endVertex.position.z }
+            val rounded = Blends.fillet(slab, uprights, radius, "u").orThrow()
+            for (turn in listOf(0.0, 0.7, 1.9, 2.6)) {
+                val placed = rounded.transformed(Transform.rotation(Vec3(3.0, 1.0, 2.0), turn, Vec3(1.0, 2.0, 0.5).normalized()))
+                cornersWithASide(placed).forEachIndexed { at, picked ->
+                    val made = Blends.fillet(placed, picked, radius, "f").orThrow()
+                    assertEquals(1, made.faces.count { it.surface is Pipe }, "$radius turned $turn, corner $at: it runs out")
+                    assertEquals(placed.faces.size + 3, made.faces.size, "$radius turned $turn, corner $at: with no end face")
+                }
+            }
+        }
+    }
+
+    /** Each rounded corner's arc on [body] with either straight edge its rim runs on into. */
+    private fun cornersWithASide(body: Body): List<List<Edge>> = body.edges.filter { it.curve is Circle }.flatMap { arc ->
+        val flat = body.facesOn(arc).single { it.surface is Plane }
+        listOf(arc.startVertex, arc.endVertex).map { end -> listOf(arc, flat.edges.single { it !== arc && it in body.edgesEnding(end) }) }
+    }
+
+    private val slab = box(40.0, 30.0, 20.0)
 }

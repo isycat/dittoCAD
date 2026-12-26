@@ -31,6 +31,9 @@ internal class FillRim(
     /** [way] laid in the plane the face beyond has at [s]. */
     fun level(way: Vec3, s: Double): Vec3 = normal(point(s)).normalized().let { way - it * (way dot it) }
 
+    /** The start of this rim alone, a rim of no length. */
+    fun startOnly() = FillRim(curve, span.first to span.first, put.first to put.first, normal)
+
     /** This rim taken to start at [start] and end at [end], where a file left it a little short of its corners. */
     fun between(start: Vec3, end: Vec3) =
         FillRim(curve, span, (start - curve.point(span.first)) to (end - curve.point(span.second)), normal)
@@ -73,13 +76,31 @@ internal class SmoothFill(given: List<FillRim>, private val fit: Double) {
         fun level(way: Vec3, t: Double): Vec3 = at(t) { rim, s, _ -> rim.level(way, s) }
     }
 
-    private val sides: List<Side> = run {
-        val turns = rims.indices.map { i ->
-            val (before, after) = rims[(i + rims.size - 1) % rims.size].slope(1.0) to rims[i].slope(0.0)
-            i to acos(((before dot after) / (before.length * after.length)).coerceIn(-1.0, 1.0))
+    private val sides: List<Side> = if (rims.size < CORNERS) fanned() else parted()
+
+    /** Three rims as the sides of a fan: its pole at the sharpest corner, a side with no length there. */
+    private fun fanned(): List<Side> {
+        val pole = rims.indices.maxBy { turnAt(it) }
+        val round = rims.indices.map { rims[(pole + it) % rims.size] }
+        return (listOf(round.last(), round.first().startOnly()) + round.dropLast(1)).mapIndexed { k, rim ->
+            Side(
+                listOf(rim),
+                back =
+                k >= CORNERS / 2,
+            )
         }
+    }
+
+    /** How far the way round the hole turns at the start of the rim [i], in radians. */
+    private fun turnAt(i: Int): Double {
+        val (before, after) = rims[(i + rims.size - 1) % rims.size].slope(1.0) to rims[i].slope(0.0)
+        return acos(((before dot after) / (before.length * after.length)).coerceIn(-1.0, 1.0))
+    }
+
+    private fun parted(): List<Side> {
+        val turns = rims.indices.map { it to turnAt(it) }
         val corners = turns.sortedByDescending { it.second }.take(CORNERS).map { it.first }.sorted()
-        corners.zip(corners.drop(1) + (corners.first() + rims.size)).mapIndexed { k, (from, to) ->
+        return corners.zip(corners.drop(1) + (corners.first() + rims.size)).mapIndexed { k, (from, to) ->
             Side((from until to).map { rims[it % rims.size] }, back = k >= CORNERS / 2)
         }
     }

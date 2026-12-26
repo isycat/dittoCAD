@@ -10,6 +10,8 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.platform.LocalFocusManager
 import kotlin.math.abs
 import kotlin.math.floor
@@ -86,6 +88,7 @@ internal fun Modifier.inBoxSlider(slider: InBoxSlider?, typing: Boolean): Modifi
     val last = remember { arrayOfNulls<String>(1) }
     // Whether the box was being typed in as the press under way came, before the press gave it the keyboard.
     val typingAtPress = remember { BooleanArray(1) }
+    val pressedAt = remember { arrayOf(Offset.Zero) }
     val focus = LocalFocusManager.current
     if (slider == null) return this
     // Over the field's own filled frame, which would hide it beneath: faint enough that its text reads through.
@@ -99,12 +102,16 @@ internal fun Modifier.inBoxSlider(slider: InBoxSlider?, typing: Boolean): Modifi
     }.pointerSteps(Unit, PointerEventPass.Initial) { step ->
         val sliding = now ?: return@pointerSteps
         val dragging = last[0] != null
-        if (step.kind == StepKind.PRESS) typingAtPress[0] = typed
+        if (step.kind == StepKind.PRESS) {
+            typingAtPress[0] = typed
+            pressedAt[0] = step.position
+        }
         // Typing in it, a drag selects its text as in any field.
         if (typingAtPress[0] && !dragging) return@pointerSteps
         val written = { sliding.written(sliding.valueAt((step.position.x / size.width.coerceAtLeast(1)).toDouble())) }
         when (step.kind) {
-            StepKind.DRAGGED -> {
+            // A drag something around the box took, or one that scrolls what the box is in, never sets its value.
+            StepKind.DRAGGED -> if (!step.consumed && step.slides(pressedAt[0])) {
                 claim()
                 step.consume()
                 // The press gave the box the keyboard: let go, so what it held as typed is not taken over the drag.
@@ -121,6 +128,16 @@ internal fun Modifier.inBoxSlider(slider: InBoxSlider?, typing: Boolean): Modifi
             else -> Unit
         }
     }
+}
+
+/**
+ * Whether this drag, pressed at [from], is one that slides a value: the first button's, and a finger's only sideways, as
+ * a finger going up or down scrolls the panel.
+ */
+internal fun PointerStep.slides(from: Offset): Boolean {
+    if (type != PointerType.Touch) return buttons.isPrimaryPressed
+    val gone = position - from
+    return abs(gone.x) > abs(gone.y)
 }
 
 private const val DETENTS = 10.0

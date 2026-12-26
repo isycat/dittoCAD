@@ -99,12 +99,13 @@ private fun Corners.threeSeams(vertex: Vertex, fan: Fan, sharp: Edge, triple: Ve
 
 /**
  * Two opposite edges of the four at a vertex blended alike, sharing no face: they meet each other in one seam between
- * the two edges left sharp, which each reaches where both blends' contacts on its faces cross it. Fillets' seam is the
+ * the two edges left sharp, which each reaches where both blends' contacts on its faces cross it, or, where one's crosses
+ * it further on, where that one's face cuts the other blend ([MeetingOver]). Fillets' seam is the
  * ellipse in the plane their axes mirror each other in, which needs their axes to meet; chamfers' is their planes' line.
  */
 internal fun Corners.twoApart(vertex: Vertex, a: Sweep, b: Sweep, between: (Face, Face) -> Edge): Joint {
     val names = listOf(a.forward, a.backward, b.forward, b.backward).map(Face::name)
-    val notBuilt = { what: String ->
+    val notBuilt: (String) -> Nothing = { what ->
         fail(
             FailureKind.UNSUPPORTED_GEOMETRY,
             "two opposite blends at a vertex of four faces $what are not built yet",
@@ -113,34 +114,28 @@ internal fun Corners.twoApart(vertex: Vertex, a: Sweep, b: Sweep, between: (Face
         )
     }
     // Each sharp edge lies between one face of each blend: a's forward face meets one of b's, its backward face the other.
-    val sharp = listOf(a.forward, a.backward).map { face ->
+    val meetings = listOf(a.forward, a.backward).map { face ->
         val partner = listOf(b.forward, b.backward).single { other ->
             face.edges.any { edge -> edge in other.edges && (edge.startVertex === vertex || edge.endVertex === vertex) }
         }
-        Triple(face, partner, between(face, partner))
-    }
-    val feet = sharp.map { (face, partner, edge) ->
-        val reach = meet(a.contact(face), lineOf(edge), tolerance)
-        if (reach.distanceTo(meet(b.contact(partner), lineOf(edge), tolerance)) > tolerance.linear) {
-            notBuilt("whose contacts reach an edge left sharp apart")
-        }
-        Vertex(reach)
+        MeetingOver(between(face, partner), vertex, a to face, b to partner, tolerance, notBuilt)
     }
     if (a.section is Section.Round) {
         val meeting = meet(checkNotNull(a.axis), checkNotNull(b.axis), tolerance)
         val apart = (meeting - checkNotNull(b.axis).origin).let { it - b.direction * (it dot b.direction) }.length
         if (apart > tolerance.linear) notBuilt("whose balls meet at no one point")
     }
-    val seamEdge = along(seam(a, b, vertex), feet[0], feet[1], vertex.position)
+    val seamEdge = along(seam(a, b, vertex), meetings.first().start, meetings.last().start, vertex.position)
     val middle = seamEdge.midpoint
     if (listOf(a, b).any { abs(it.surface.signedDistance(middle)) > tolerance.linear || it.across(middle) !in 0.0..1.0 }) {
         notBuilt("whose seam leaves their sections")
     }
     return Joint(
-        ends = sharp.zip(feet) { (_, _, edge), foot -> edge to foot }.toMap(),
-        contacts = sharp.zip(feet).flatMap { (meeting, foot) ->
-            listOf((a.edge to meeting.first) to foot, (b.edge to meeting.second) to foot)
-        }.toMap(),
-        blendEnds = mapOf(a.edge to listOf(seamEdge), b.edge to listOf(seamEdge)),
+        ends = meetings.associate { it.sharp to it.foot },
+        contacts = meetings.flatMap { listOf((it.near.edge to it.nearFace) to it.foot, (it.other.edge to it.farFace) to it.start) }.toMap(),
+        links = meetings.filter { it.cut != null }.associate { it.farFace to listOfNotNull(it.cut) },
+        blendEnds = listOf(a, b).associate { blend ->
+            blend.edge to listOf(seamEdge) + meetings.filter { it.near === blend }.mapNotNull { it.cut }
+        },
     )
 }

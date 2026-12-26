@@ -78,8 +78,8 @@ internal class Setback(private val fit: Tolerance) {
     }
 }
 
-/** Whether both the chamfer's sides lie on the solid's skin, their whole distance from its edge, all along it. */
-internal fun CarriedChamferContext.liesOnTheSkin(): Boolean {
+/** Whether both the chamfer's sides lie on the solid's skin, their whole distance from its edge, all along it, or past one of [stops]. */
+internal fun CarriedChamferContext.liesOnTheSkin(stops: List<Face> = emptyList()): Boolean {
     val within = fit.copy(linear = max(fit.linear, body.fit))
     val setback = Setback(fit)
     val steps = listOf(0.0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1.0)
@@ -92,7 +92,10 @@ internal fun CarriedChamferContext.liesOnTheSkin(): Boolean {
             val foot = into.takeIf { it.length > fit.angular }?.let { way ->
                 setback.at(face, p, travel, way.normalized(), distance, onward.getValue(face))
             }
-            foot != null && body.locate(foot, within) == Containment.BOUNDARY
+            foot != null && (stops.any { it.isPassedBy(foot, within.linear) } || body.locate(foot, within) == Containment.BOUNDARY)
         }
     }
 }
+
+/** Whether [p] lies on the body's side of this face's surface, carried on, by more than [within]. */
+internal fun Face.isPassedBy(p: Vec3, within: Double): Boolean = surface.signedDistance(p) * (if (forward) 1.0 else -1.0) < -within

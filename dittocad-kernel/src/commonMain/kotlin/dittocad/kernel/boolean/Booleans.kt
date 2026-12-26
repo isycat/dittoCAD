@@ -201,6 +201,29 @@ private class Standing(private val kept: List<Face>, private val far: Set<Face>,
     }
 }
 
+// Record the local slots while emitting the shells in the same order as separateShellVertices.
+private class ShellOrder(body: Body, joined: List<Face>) {
+    private val slots = ArrayList<Int>(joined.size)
+    private val ordered = ArrayList<Face>(body.faces.size)
+
+    init {
+        val near = joined.toSet()
+        body.shells.forEach { shell ->
+            shell.forEach { face ->
+                if (face in near) slots += ordered.size
+                ordered += face
+            }
+        }
+    }
+
+    val local = slots.map(ordered::get)
+
+    fun withFaces(settled: List<Face>): Body {
+        if (settled !== local) slots.forEachIndexed { index, slot -> ordered[slot] = settled[index] }
+        return Body(ordered)
+    }
+}
+
 /** The Boolean with every face of its result gone over after the arrangement, to check that going over those changed alone changes nothing. */
 internal fun settlingEveryFace(kind: BooleanKind, target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
     outcomeOf { BooleanOperation(kind, target, tool, tolerance.meeting(target, tool), tolerance, settlingNearChange = false).run() }
@@ -553,8 +576,7 @@ private class BooleanOperation(
      * it did: every face at a vertex of a face changed is a face changed or a far face that shares that vertex, so what
      * the passes ask at such a vertex, they are told whole; they join or part nothing where only faces that stand
      * meet, since the solid they come from was left as it is by them ([Body.settledAt]). Null where no far face stands
-     * so, where a solid was not left so, and where the result is of more shells than one, which are put one after
-     * another whole.
+     * so, where a solid was not left so, or where shells must part a vertex.
      */
     private fun settledNearChange(
         kept: List<Face>,
@@ -573,11 +595,37 @@ private class BooleanOperation(
         val source = solids.first().first
         val made = { faces: List<Face> -> standing.among(merged, faces).let { descendedBody(source, it) ?: (Body(it) to null) } }
         val whole = made(joined)
-        if (whole.first.shelledHeld.value.count > 1) return null
-        val parted = separatePinchedVertices(joined, standing.touched::contains)
+        val body = whole.first
+        val order = if (body.shelledHeld.value.count > 1) {
+            if (shareVertex(body, joined)) return null
+            ShellOrder(body, joined)
+        } else {
+            null
+        }
+        // Keep the whole pass's edge order when centring loose vertices, even across a split.
+        val local = order?.local ?: joined
+        val parted = separatePinchedVertices(local, standing.touched::contains)
         val edges = parted.flatMap(Face::edges).distinct()
         val (settled, loosened) = settled(parted, edges, arrangement.loosened, arrangement.looserThanBoth, arrangement.corners)
-        return (if (settled === joined) whole.also { it.first.settledAt = tolerance } else made(settled)) to loosened
+        val result = when {
+            order != null -> descended(order.withFaces(settled), far)
+            settled === joined -> whole
+            else -> made(settled)
+        }
+        if (settled === local) result.first.settledAt = tolerance
+        return result to loosened
+    }
+
+    // Away from the cut each vertex still has one connected fan, hence one shell.
+    private fun shareVertex(body: Body, joined: List<Face>): Boolean {
+        val shells = body.shelledHeld.value
+        val owners = mutableMapOf<Vertex, Int>()
+        return joined.any { face ->
+            val shell = shells.shellOf(face)
+            face.edges.any { edge ->
+                owners.getOrPut(edge.startVertex) { shell } != shell || owners.getOrPut(edge.endVertex) { shell } != shell
+            }
+        }
     }
 
     /** Whether the passes over a Boolean's result leave [solid], whole, as it is at this tolerance: found once for it. */

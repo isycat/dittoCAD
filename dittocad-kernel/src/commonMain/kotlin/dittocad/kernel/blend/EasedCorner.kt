@@ -110,8 +110,22 @@ internal class EasedStretch(
     val fits: Boolean get() = spine.size.keepsCirclesApart(1.0 / perLength)
 
     val spine = EasedSpine(curve, lay.lift, lay.spread, Easing(from, to, start, end), minOf(start, end)..maxOf(start, end), lay.bow)
-    val onPlane = ContactCurve(spine, plane.surface)
-    val onSide = ContactCurve(spine, side.surface)
+    val onPlane = contactOn(plane, side)
+    val onSide = contactOn(side, plane)
+
+    /** The contact on [face]: under the balls' centres, a chamfer of two distances' under centres at the face's own share of its size. */
+    private fun contactOn(face: Face, other: Face): ContactCurve {
+        val share = (section as? Section.Flat)?.let { it.on(face, other) / it.size } ?: 1.0
+        val size = spine.size
+        val centres = if (share ==
+            1.0
+        ) {
+            spine
+        } else {
+            EasedSpine(curve, lay.lift, lay.spread, size.copy(from = size.from * share, to = size.to * share), spine.span, lay.bow)
+        }
+        return ContactCurve(centres, face.surface)
+    }
 
     /** The size's section across the base at [t], from its contact with the plane to the one with the side. */
     fun sectionAt(t: Double, onPlane: Vertex, onSide: Vertex): Edge = when (section) {
@@ -159,7 +173,8 @@ internal class EasedStretch(
          * How long a stretch [ease] takes along a straight edge: 2.5·√(size·easing), or as long as keeps its rate within
          * its steepest, and longer, a tenth at a time, where the size bends too sharply for the canal's circles to keep
          * apart all round it, along a [straight] edge within its round room; where that is too short, or round an arc,
-         * the least within its room that keeps them apart where the blend lies.
+         * the least within its room that keeps them apart where the blend lies. Where its room is shorter than that, it
+         * leaves a tenth of it if it can: an edge taken whole would end on its far corner, there or not as rounding has it.
          */
         fun lengthFor(ease: Ease, straight: Boolean = true): Double {
             val (from, to) = ease.from to ease.to
@@ -169,7 +184,9 @@ internal class EasedStretch(
             val allRound = lengths(ease.roundRoom).firstOrNull { Easing(from, to, 0.0, it).keepsCirclesApart(1.0, true) }
             return allRound.takeIf { straight }
                 ?: lengths(ease.room).firstOrNull { Easing(from, to, 0.0, it).keepsCirclesApart(1.0) }
-                ?: minOf(least, ease.room)
+                ?: minOf(least, ease.room).let { most ->
+                    (most / LONGER).takeIf { most == ease.room && Easing(from, to, 0.0, it).keepsCirclesApart(1.0) } ?: most
+                }
         }
 
         /** A stretch along [onward]'s edge from [at], between [plane] and its side, laid as its sweep or rim has it. */
@@ -499,7 +516,23 @@ internal fun Corners.roomAlong(edge: Edge, vertex: Vertex): Double {
  * smoothly there too. So the two ends of a blend ease over one length though the edges they run along differ: each was
  * as long as its own edge had room for, a rounded corner's one end twice the other.
  */
-internal fun Corners.roundRoom(edge: Edge, from: Edge, vertex: Vertex): Double {
+internal fun Corners.roundRoom(edge: Edge, from: Edge, vertex: Vertex): Double =
+    minOf(EasedStretch.lengthOf(edge), EasedStretch.lengthOf(mirrored(edge, from, vertex)?.first ?: edge)) * SHARED
+
+/**
+ * How much of [edge], not blended, the blend of [from], of [size], may take running out along it from [vertex]: no more
+ * than it may of the straight edge it runs out along at its other end, so that both run-outs are as long, whichever edge
+ * is longer; what the edge has of its own where the other end leaves no room for one.
+ */
+internal fun Corners.runOutRoom(edge: Edge, from: Edge, vertex: Vertex, size: Double): Double {
+    val own = roomAlong(edge, vertex)
+    val other = mirrored(edge, from, vertex)?.takeIf { (beyond, _) -> beyond.curve is Line && edge.curve is Line }
+    return other?.let { (beyond, at) -> roomAlong(beyond, at) }
+        ?.takeIf { it < own && Easing(size, 0.0, 0.0, it).keepsCirclesApart(1.0) } ?: own
+}
+
+/** The edge the blend of [from] runs on along at its other end, as it does along [edge] from [vertex], and the vertex there. */
+private fun Corners.mirrored(edge: Edge, from: Edge, vertex: Vertex): Pair<Edge, Vertex>? {
     val passed = linkedSetOf(from)
     var at = from.otherEnd(vertex)
     var beyond = onwardAt(at, from)
@@ -509,8 +542,7 @@ internal fun Corners.roundRoom(edge: Edge, from: Edge, vertex: Vertex): Double {
         at = beyond.otherEnd(at)
         beyond = onwardAt(at, beyond)
     }
-    val mirrored = beyond?.takeIf { it !in passed && isBlended(it) == isBlended(edge) }
-    return minOf(EasedStretch.lengthOf(edge), EasedStretch.lengthOf(mirrored ?: edge)) * SHARED
+    return beyond?.takeIf { it !in passed && isBlended(it) == isBlended(edge) }?.let { it to at }
 }
 
 private fun Edge.otherEnd(vertex: Vertex): Vertex = if (startVertex === vertex) endVertex else startVertex

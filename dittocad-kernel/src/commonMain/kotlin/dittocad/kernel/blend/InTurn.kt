@@ -69,14 +69,6 @@ internal class InTurn(
         fun carried(round: Boolean): Body = blend(once, if (round) chained else pieces)
     }
 
-    /** Whether the faces beside [edge], given by [on], meet in a convex crease: the second turns away from the first's side of it. */
-    private fun convex(edge: Edge, on: Map<Edge, List<Face>> = facesOf): Boolean {
-        val at = edge.midpoint
-        val tangent = edge.curve.derivative((edge.start + edge.end) / 2)
-        val (first, second) = on.getValue(edge).let { faces ->
-            val forward = faces.single { face -> face.loops.any { loop -> loop.coedges.any { it.edge === edge && it.forward } } }
-            forward to faces.single { it !== forward }
-        }
-        return ((first.normalAt(at) cross tangent) dot second.normalAt(at)) < 0.0
-    }
+    /** Whether the faces beside [edge], given by [on], meet in a convex crease. */
+    private fun convex(edge: Edge, on: Map<Edge, List<Face>> = facesOf): Boolean = convexAlong(edge, on.getValue(edge))
 }

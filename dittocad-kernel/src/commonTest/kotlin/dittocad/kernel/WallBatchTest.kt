@@ -1,6 +1,7 @@
 package dittocad.kernel
 
 import dittocad.kernel.boolean.BooleanWork
+import dittocad.kernel.construct.BatchFits
 import dittocad.kernel.construct.DeMorganShell.cutWallBatch
 import dittocad.kernel.construct.cutCavity
 import dittocad.kernel.geometry.Tolerance
@@ -29,7 +30,7 @@ class WallBatchTest {
         val seen = mutableListOf<Body>()
         val runs = BooleanWork.runs
         val faces = BooleanWork.faces
-        val result = cutWallBatch(stock, walls, fit, joined = { fail("The walls cover the whole cavity") }) { core, item ->
+        val result = cutWallBatch(stock, walls, BatchFits(fit), joined = { fail("The walls cover the whole cavity") }) { core, item ->
             seen += item.second
             val cut = assertNotNull(cutCavity(core, item.second, fit))
             assertEquals(count - seen.size, cut.shells.size)
@@ -65,7 +66,7 @@ class WallBatchTest {
             val stock = Body(plate.faces + far)
             val runs = BooleanWork.runs
             val faces = BooleanWork.faces
-            val result = cutWallBatch(stock, walls, fit, joined = { it }) { _, _ -> fail("Separated slots cut together") }
+            val result = cutWallBatch(stock, walls, BatchFits(fit), joined = { it }) { _, _ -> fail("Separated slots cut together") }
             val arranged = BooleanWork.faces - faces
             assertEquals(1L, BooleanWork.runs - runs)
             assertTrue(far.all { result.faceOfName(it.name) === it })
@@ -74,5 +75,42 @@ class WallBatchTest {
             arranged
         }
         assertEquals(counts.first(), counts.last())
+    }
+
+    @Test
+    fun aWallAcrossTheWholeStockLeavesNoSheetToRecover() {
+        val fits = BatchFits(Tolerance(1e-3))
+        val stock = box(12.0, 4.0, 2.0)
+        val counts = listOf(10, 1000).map { distant ->
+            val cover = box(14.0, 6.0, 4.0, Vec3(-1.0, -1.0, -1.0), "cover")
+            val far = Body(distantFaces(distant))
+            val items = listOf(cover.faces to cover, far.faces to far)
+            val runs = BooleanWork.runs
+            val seen = mutableListOf<Body>()
+            val result = cutWallBatch(stock, items, fits, joined = { fail("There is no sheet") }) { core, item ->
+                seen += item.second
+                core
+            }
+            assertTrue(result === stock)
+            assertEquals(listOf(cover, far), seen)
+            BooleanWork.runs - runs
+        }
+        assertEquals(listOf(1L, 1L), counts)
+    }
+
+    @Test
+    fun onlyTheSurvivingSheetNeedsTheFinerFit() {
+        val sheet = 5e-4
+        val wall = { x: Double, z: Double, wide: Double ->
+            box(wide, 6.0, 4.0, Vec3(x, -1.0, z), "wall$x").let { it.faces to it }
+        }
+        val fits = BatchFits(Tolerance(2 * sheet))
+        val runs = BooleanWork.runs
+        val batches = listOf(listOf(wall(-1.0, sheet, 14.0), wall(20.0, sheet, 1.0)), listOf(wall(1.0, -1.0, 2.0), wall(5.0, -1.0, 2.0)))
+        val result = batches.fold(box(12.0, 4.0, 2.0)) { core, walls ->
+            cutWallBatch(core, walls, fits, joined = { it }) { _, _ -> fail("The walls are cut together") }
+        }
+        assertEquals(3L, BooleanWork.runs - runs, "the first batch is cut at the fit and then fine, the second only fine")
+        assertNear(8.0 * 4.0 * sheet, checkedProperties(result).volume)
     }
 }

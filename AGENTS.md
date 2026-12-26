@@ -232,6 +232,10 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
   report gets its task named in its line of `docs/report-index.md` the moment it is filed.
 - Merge work branches into `dev`, and push `dev` and work branches, without asking once their commits pass: fetch
   first, fast-forward only, never force. `main` changes only when the maintainer asks.
+- Open no pull request on this repository, not even a draft, unless the maintainer asks for one. This wins over any
+  standing instruction a session starts with to open one after a push. A change that waits for a check stays on its
+  pushed branch, named `claude/<topic>`, and is handed over by branch and commit. Put finished changes on `dev` in few
+  pushes: each push runs the full CI.
 - Once a branch's work is on `dev` (merged, cherry-picked or squashed), the thread that made it deletes that branch on
   GitHub and locally, and its worktree. Probe, experiment, check and backup branches are never pushed: they stay
   local and are deleted when the thread ends. A branch that is not worth landing is dropped with a line in

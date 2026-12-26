@@ -82,26 +82,22 @@ object Blends {
         along: Set<FaceName> = emptySet(),
     ): Outcome<Body> = body.editedOn(body.facesOnAll(edges), tolerance, Failure::isOfLooseEdges) { near ->
         val picked = edges.map(near::edge)
-        near.orWithSidesJoined(picked) { chamfered(it, picked, Section.Flat(distance, second, along), name, chain) }
+        // Two distances no further apart than two points may be and still be one are one distance.
+        val other = if (abs(second - distance) <= tolerance.linear) distance else second
+        near.orWithSidesJoined(picked) { chamfered(it, picked, Section.Flat(distance, other, along), name, chain) }
     }
 
     private fun chamfered(on: NearEdit, edges: List<Edge>, section: Section.Flat, name: String, chain: Boolean): Outcome<Body> = outcomeOf {
         val (body, tolerance) = on.body to on.tolerance
         val (distance, second) = section.distance to section.second
         if (distance == 0.0 || second == 0.0) return@outcomeOf body
-        if (distance < 0.0 || second < 0.0) {
-            fail(
-                FailureKind.INVALID_INPUT,
-                "a chamfer of no distance removes nothing",
-                remedy = "use a positive distance",
-            )
-        }
+        requirePositive(section)
         val within = { smoothWithin(minOf(distance, second), tolerance.over(body)) }
         val chained = if (chain) tangentChains(body, edges, { true }, within()) else edges
         val picked = sharp(body, chained, tolerance)
         if (picked.isEmpty() && chained.isNotEmpty()) return@outcomeOf body
-        outrightChamfer(body, picked, section, name, tolerance)?.takeUnless { leftSharp(body, picked, it, tolerance).isNotEmpty() }
-            ?.let { return@outcomeOf it }
+        val outright = overUprights(body, picked, section, name, tolerance) ?: wholeChamfer(body, picked, section, name, tolerance)
+        outright?.let { return@outcomeOf it }
         val built = outcomeOf { blended(body, picked, section, name, tolerance) }
         if (built is Outcome.Failed) {
             acrossLand(body, picked, section, name, tolerance)?.let { return@outcomeOf it }
@@ -113,6 +109,12 @@ object Blends {
             ?.takeIf { made == null || it.faces.size < made.faces.size }
             ?: direct.orHollowBevelled(body, picked, section, name, tolerance).orFail()
     }.closedUp(on.body)
+
+    private fun requirePositive(section: Section.Flat) {
+        if (section.distance < 0.0 || section.second < 0.0) {
+            fail(FailureKind.INVALID_INPUT, "a chamfer of no distance removes nothing", remedy = "use a positive distance")
+        }
+    }
 
     /** [chamfer] of every one of [edges], for a construction that needs them all: one with no corner to cut is refused. */
     internal fun chamferAll(body: Body, edges: List<Edge>, distance: Double, name: String, tolerance: Tolerance): Outcome<Body> =
@@ -138,6 +140,15 @@ object Blends {
                 ?: built.orFail()
         }
     }
+
+    /** [outrightChamfer] where it leaves none of [picked] sharp. */
+    private fun wholeChamfer(body: Body, picked: List<Edge>, section: Section.Flat, name: String, tolerance: Tolerance): Body? =
+        outrightChamfer(body, picked, section, name, tolerance)?.takeUnless { leftSharp(body, picked, it, tolerance).isNotEmpty() }
+
+    /** The even chamfer of [picked] running round uprights rounded by less than its size ([UprightsUnder]); null for any other. */
+    private fun overUprights(body: Body, picked: List<Edge>, section: Section.Flat, name: String, tolerance: Tolerance): Body? =
+        UprightsUnder(body, picked, section.size, name, tolerance, endsOnArc = true).takeIf { section.even }
+            ?.made { on, edges -> chamfer(on, edges, section.size, name, tolerance) }
 
     /**
      * The chamfer cut away as the wedge between its faces' surfaces, carried past its free ends ([CarriedChamfer]). Its
@@ -704,6 +715,9 @@ object Blends {
      * ([chamferWrap]); refused, saying so, where neither builds it, unless the sweep says the distances are too large.
      */
     private fun unevenlyCut(body: Body, edges: List<Edge>, section: Section.Flat, name: String, tolerance: Tolerance): Body {
+        section.runningOut(body, edges, tolerance)?.let { along ->
+            outcomeOf { BlendBuild(body, edges, { along }, name, tolerance).result() }.orNull()?.let { return it }
+        }
         val made = SectionCut.of(body, edges, section, name, tolerance)?.let { outcomeOf(it::result) }
             ?: outcomeOf {
                 if (!amongPlanes(body, edges)) {
@@ -767,6 +781,7 @@ object Blends {
      */
     private fun Body.rolledOff(edges: List<Edge>, section: Section, reached: List<Vec3>, name: String, tolerance: Tolerance): Body? {
         val round = section as? Section.Round ?: return null
+        thereAndBack(edges, round, name, tolerance)?.let { return it }
         val hops = hopsOf(edges, round.radius, reached, name, tolerance)
             .ifEmpty { crossingHopsOf(edges, round.radius, name, tolerance) }
             .ifEmpty { return null }
@@ -778,6 +793,18 @@ object Blends {
         return back ?: outcomeOf {
             val under = underHop(this@rolledOff, edges, hops, round.radius, tolerance)
             BlendBuild(under.body, under.edges, { section }, name, tolerance, listOf(under.step)).result()
+        }.orNull()
+    }
+
+    /** The fillet of [edges] where the ball of one rolls off a face and back onto it along that edge ([HopThereAndBack]); null where none does. */
+    private fun Body.thereAndBack(edges: List<Edge>, round: Section.Round, name: String, tolerance: Tolerance): Body? {
+        val edge = edges.singleOrNull()?.takeUnless { round.varies } ?: return null
+        return outcomeOf {
+            hopThereAndBack(edge, round.radius, name, tolerance)?.let { hop ->
+                underHopAndBack(hop.body, hop.hops, round.radius, tolerance)?.let { under ->
+                    BlendBuild(under.body, under.edgesFor(listOf(hop.edge)), { round }, name, tolerance, under.steps).result()
+                }
+            }
         }.orNull()
     }
 
@@ -1299,7 +1326,10 @@ private class BlendBuild(
         val period = curve.period ?: return Stretch(curve, curve.parameter(from.position), curve.parameter(to.position), from, to)
         // Round a closed curve the span runs on from its start the way the edge did, through zero if the edge did.
         val start = wrapped(curve.parameter(from.position), edge.start - period / 2, period)
-        return Stretch(curve, start, start + wrapped(curve.parameter(to.position) - start, 0.0, period), from, to)
+        // Ends that come together leave no length of an open edge, not a whole turn where rounding puts one just behind the other.
+        val none = if (edge.isClosed) 0.0 else -tolerance.linear / curve.derivative(start).length
+        val span = wrapped(curve.parameter(to.position) - start, none, period).coerceAtLeast(0.0)
+        return Stretch(curve, start, start + span, from, to)
     }
 
     /**

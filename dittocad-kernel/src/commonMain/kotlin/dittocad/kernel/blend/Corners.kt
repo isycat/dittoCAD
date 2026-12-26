@@ -157,7 +157,8 @@ internal class Corners(
         val sides = sidesOf(edge)
         return onward?.let { (way, plane) ->
             val round = roundRoom(way.edge, checkNotNull(edge), vertex)
-            val ease = Ease(checkNotNull(section).size, 0.0, roomAlong(way.edge, vertex), roundRoom = round)
+            val size = checkNotNull(section).size
+            val ease = Ease(size, 0.0, runOutRoom(way.edge, checkNotNull(edge), vertex, size), roundRoom = round)
             val end = FadedEnd(vertex, checkNotNull(edge), ease, plane to sides.single { it !== plane }, way, cornerName(faces))
                 .takeIf { it.fits }
             if (lone == null) end?.joint() else end?.handedFrom(lone, turns, tolerance, fit, ::cornerName)
@@ -183,7 +184,9 @@ internal class Corners(
             (side.normalAt(vertex.position) - sides.single { it !== plane }.normalAt(vertex.position)).length <= SMOOTH
         return if (smooth && onward != null) {
             val g = edges.single { it !== edge && it !== onward }
-            Onward.of(onward, checkNotNull(side) to g, uses, section, tolerance)?.let { it to checkNotNull(plane) }
+            val flat = checkNotNull(plane)
+            val kept = (section as? Section.Flat)?.takeUnless { it.even }?.facing(flat, sides.single { it !== flat }) ?: section
+            Onward.of(onward, checkNotNull(side) to g, uses, kept, tolerance)?.let { it to flat }
         } else {
             null
         }

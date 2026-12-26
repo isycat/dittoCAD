@@ -817,9 +817,22 @@ class Tessellator(
                 triangulation.insert(Vec2(corners.sumOf { it.x } / TRIANGLE, corners.sumOf { it.y } / TRIANGLE), index)
                 if (triangulation.points.size == known) stuck += index else added++
             }
-            if (added > limit) refinementFailed(placed.chart.face, limit)
+            if (added > limit) return requireNear(placed, limit)
         }
-        refinementFailed(placed.chart.face, limit)
+        requireNear(placed, limit)
+    }
+
+    /**
+     * Refuses a mesh refinement ran out of points on, unless each triangle that seems to stray lies near the surface
+     * after all. A triangle is measured from the chart's middle, which beside an edge the chart is stretched along, as
+     * at a patch's point, lies along the surface from the triangle's own: no point put in brings the two together.
+     */
+    private fun requireNear(placed: Placed, limit: Int) {
+        val near = placed.triangulation.live.all { index ->
+            val stray = straying(index, placed)
+            stray <= chordTolerance || (stray < TURNING && placed.farthest(index) <= chordTolerance)
+        }
+        if (!near) refinementFailed(placed.chart.face, limit)
     }
 
     /**
@@ -891,8 +904,9 @@ class Tessellator(
             // Measured over a spread of its points where the face lies; the refinement checks every triangle against the surface itself.
             is BSplineSurface, is OffsetSurface -> chart.reach
             // Measured on the chart's own points: the face's bounds would trace its edges' extremes.
-            is Pipe -> if (!surface.varies && surface.spine is BSplineCurve) {
-                // A fitted spine gives no bound on its bend: the pipe's own bend is measured at the points instead.
+            is Pipe -> if (!surface.varies && (surface.spine is BSplineCurve || surface.spine is TouchingBranch)) {
+                // A fitted spine gives no bound on its bend, and a branch through a touching point one far too large beside
+                // that point: the pipe's own bend is measured at the points instead.
                 reachAt(1.0 / points.maxOf { surface.bendAt(chart.point(it)) })
             } else if (!surface.varies) {
                 reachAt(1.0 / surface.curvatureBound(chart.point(points.first()), points.maxOf { it.distanceTo(points.first()) }))
@@ -1108,6 +1122,25 @@ internal class Placed(val triangulation: Triangulation, val chart: Chart, privat
                 corners.sumOf { points[it].y } / count,
             ),
         )
+    }
+
+    /** How far triangle [index]'s middle, or that of a side no edge runs along, lies from the point of the surface nearest it. */
+    fun farthest(index: Int): Double {
+        val corners = cornersOf(index).map(::get)
+        val sides = corners.indices.filterNot { triangulation.isConstrained(index, it) }.map {
+            listOf(
+                corners[it],
+                corners[
+                    (it + 1) %
+                        corners.size,
+                ],
+            )
+        }
+        val surface = chart.face.surface
+        return (sides + listOf(corners)).maxOf { ends ->
+            val middle = ends.reduce(Vec3::plus) / ends.size.toDouble()
+            surface.point(surface.parameters(middle)).distanceTo(middle)
+        }
     }
 
     // The corners of the triangle and of the side asked last ([cornersOf], [sideStraying]), written over for each.

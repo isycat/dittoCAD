@@ -31,6 +31,7 @@ import dittocad.model.document.SketchPointId
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.SolvedSketch
 import dittocad.model.evaluation.lifted
+import dittocad.model.evaluation.loopPoints
 import dittocad.numbers.Notation
 import dittocad.viewport.Annotation
 import dittocad.viewport.Camera

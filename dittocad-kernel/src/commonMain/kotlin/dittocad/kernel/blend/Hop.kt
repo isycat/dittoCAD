@@ -28,6 +28,29 @@ import dittocad.kernel.topology.over
 internal class Hop(val edge: Edge, val wall: Face, val left: Face, val onto: Face, val valley: Edge, val crossing: Crossing? = null) {
     /** Whether the ball beside [at], a point of the edge, rolls on the next face. */
     fun rollsAt(at: Vec3): Boolean = crossing == null || (edge.curve.parameter(at) > crossing.from) == crossing.ahead
+
+    /**
+     * The points of the valley where the ball, of [size], stands over it touching the face it leaves and the wall, each
+     * with its centre, inside the solid along a [convex] edge, in order along the valley as far as the ball rolls: none
+     * where it comes to none there, several as on the rim round a post a corner's round comes near twice.
+     */
+    fun crossings(size: Double, convex: Boolean): List<Pair<Vec3, Vec3>> {
+        val out = if (convex) -size else size
+        val centreOver = { p: Vec3 -> p + left.normalAt(p) * out }
+        val (from, to) = stretchBeside(valley, edge, size)
+        return rootsOn(valley, from, to) { p -> outward(wall, centreOver(p)) - out }
+            .map(valley.curve::point)
+            .map { it to centreOver(it) }
+    }
+
+    /** The crossing of a ball with its [centre] over the valley at [foot], rolling onto the next face [ahead] of it or behind. */
+    fun crossingAt(foot: Vec3, centre: Vec3, convex: Boolean, ahead: Boolean): Crossing? {
+        val along = (wall.normalAt(centre) cross left.normalAt(foot)).normalized()
+        val square = Plane(Frame.fromZ(centre, along))
+        // The plane may cut an edge that turns back twice: the ball stands at the cut nearest where it touches.
+        val cuts = rootsOn(edge, edge.start, edge.end) { square.signedDistance(it) }
+        return cuts.minByOrNull { edge.curve.point(it).distanceTo(foot) }?.let { Crossing(it, ahead, square, foot, centre, convex) }
+    }
 }
 
 /**
@@ -112,7 +135,7 @@ private fun Body.hopsAcross(
 
 /** Whether [plain], the ball of [size] between the edge's own faces, fills an inside edge and stands somewhere over the valley. */
 private fun Hop.crossesFilling(plain: RollingBall?, size: Double): Boolean =
-    plain?.convex == false && crossingOf(this, size, convex = false) != null
+    plain?.convex == false && crossings(size, convex = false).isNotEmpty()
 
 // A hop has to touch the next face itself, even when the path continues past its ends.
 private fun Face.missesRollFrom(wall: Face, size: Double, tolerance: Tolerance): Boolean {
@@ -125,7 +148,7 @@ private fun Face.missesRollFrom(wall: Face, size: Double, tolerance: Tolerance):
  * The smooth edges of [left] the ball of [edge] may roll across, each with the face beyond it: those [among] takes, or
  * where it is null any but those from one of the edge's own ends, and none that [wall] lies beyond.
  */
-private fun Body.valleysOf(
+internal fun Body.valleysOf(
     edge: Edge,
     left: Face,
     wall: Face,
@@ -166,15 +189,8 @@ private fun hopOf(whole: Hop, plain: RollingBall?, rolled: RollingBall, size: Do
         // A ball that never touches the face it leaves rolls on the next face all along: its corners see to its ends.
         touches.none { it } && rolls[STATIONS / 2] -> whole
         !crosses -> null
-        else -> crossingOf(whole, size, rolled.convex)?.let { (foot, centre) ->
-            val along = (whole.wall.normalAt(centre) cross whole.left.normalAt(foot)).normalized()
-            val square = Plane(Frame.fromZ(centre, along))
-            // The plane may cut an edge that turns back twice: the ball stands at the cut nearest where it touches.
-            val cuts = rootsOn(edge, edge.start, edge.end) { square.signedDistance(it) }
-            cuts.minByOrNull { edge.curve.point(it).distanceTo(foot) }?.let { from ->
-                val crossing = Crossing(from, ahead, square, foot, centre, rolled.convex)
-                Hop(edge, whole.wall, whole.left, whole.onto, whole.valley, crossing)
-            }
+        else -> whole.crossings(size, rolled.convex).minByOrNull { (foot, _) -> edge.distanceTo(foot) }?.let { (foot, centre) ->
+            whole.crossingAt(foot, centre, rolled.convex, ahead)?.let { Hop(edge, whole.wall, whole.left, whole.onto, whole.valley, it) }
         }
     }
 }
@@ -207,28 +223,13 @@ private fun touchesWithin(ball: RollingBall, p: Vec3, left: Face, tolerance: Tol
  * touches that face within it and passes over the face it leaves: that one's surface is nearest it outside the face,
  * or no nearer than the ball reaches.
  */
-private fun rollsOnto(rolled: RollingBall, p: Vec3, hop: Hop, size: Double, tolerance: Tolerance): Boolean {
+internal fun rollsOnto(rolled: RollingBall, p: Vec3, hop: Hop, size: Double, tolerance: Tolerance): Boolean {
     val (left, onto) = hop.left to hop.onto
     val centre = rolled.path.point(rolled.path.parameter(p))
     val onOnto = onto.surface.point(onto.surface.parameters(centre))
     val onLeft = left.surface.point(left.surface.parameters(centre))
     return onto.locate(onOnto, tolerance) != Containment.OUTSIDE &&
         (left.locate(onLeft, tolerance) == Containment.OUTSIDE || onLeft.distanceTo(centre) >= size - tolerance.linear)
-}
-
-/**
- * The point of [hop]'s valley where a ball of [size] standing on both faces there, its centre that far off them, inside
- * the solid along a [convex] edge, is also that far from the wall, with that centre; the one nearest the edge where
- * there are more, as on the rim round a post a corner's round comes near twice; null where there is none within the
- * valley as far as the ball rolls.
- */
-private fun crossingOf(hop: Hop, size: Double, convex: Boolean): Pair<Vec3, Vec3>? {
-    val valley = hop.valley
-    val out = if (convex) -size else size
-    val centreOver = { p: Vec3 -> p + hop.left.normalAt(p) * out }
-    val (from, to) = stretchBeside(valley, hop.edge, size)
-    val feet = rootsOn(valley, from, to) { p -> outward(hop.wall, centreOver(p)) - out }.map { valley.curve.point(it) }
-    return feet.minByOrNull(hop.edge::distanceTo)?.let { it to centreOver(it) }
 }
 
 /** The parameters of [valley] between which a ball of [size] rolled along [edge] can touch it: all of it where it is no longer. */

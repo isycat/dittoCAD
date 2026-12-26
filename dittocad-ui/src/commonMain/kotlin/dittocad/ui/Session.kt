@@ -61,6 +61,7 @@ import dittocad.model.evaluation.eachChangedSince
 import dittocad.model.evaluation.edited
 import dittocad.model.evaluation.elementMaking
 import dittocad.model.evaluation.followingInstances
+import dittocad.model.evaluation.followingRegions
 import dittocad.model.evaluation.isMirrorImage
 import dittocad.model.evaluation.laidOutView
 import dittocad.model.evaluation.leadSharedWith
@@ -933,7 +934,7 @@ class Session(
                 was.importChanged(next)
             }?.let { why -> return refuse(Problem(why, remedy = Language.spoken.changeItInTheDocumentIt())) }
         }
-        val kept = if (refreshing) proposed else keepingImportValues(changed, proposed)
+        val kept = if (refreshing) proposed else keepingWhatItReads(changed, proposed)
         // Every linked assembly holds what its source holds, so an edit of the source shows in each instance.
         val next = instancesFollowing(kept)
         // Nothing of it is left once what is held stays as it was: no edit.
@@ -949,11 +950,12 @@ class Session(
         show(next)
     }
 
-    /** [proposed] with each part [changed] in it, given with what it was, keeping its imports' values. */
-    private fun keepingImportValues(changed: List<Pair<Part, Part>>, proposed: Document): Document =
+    /** [proposed] with each part [changed] in it, given with what it was, keeping its imports' values, and its profiles the regions they run through. */
+    private fun keepingWhatItReads(changed: List<Pair<Part, Part>>, proposed: Document): Document =
         // Found by the part it replaces, never by a map of every part.
         changed.fold(proposed) { kept, (was, next) ->
-            was.keepingImportValues(next).let { part -> if (part === next) kept else kept.updatingPart(next.id) { part } }
+            was.keepingImportValues(next).followingRegions(was, resultOf(was.id).evaluation.parameters.inScope)
+                .let { part -> if (part === next) kept else kept.updatingPart(next.id) { part } }
         }
 
     // The last document made to follow its instances: an edit that changes no more than what parts hold follows them as it did.

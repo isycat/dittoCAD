@@ -11,6 +11,7 @@ import dittocad.kernel.construct.Solids
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.BSplineCurve
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Ellipse
@@ -441,5 +442,35 @@ class LoftsTest {
         ).orThrow()
         assertEquals(emptyList(), BodyCheck.findings(lofted, tol))
         assertTrue(MassProperties.of(lofted).volume > 1000.0)
+    }
+
+    /** A side between an arc and a rectangle's edge is a patch of two pieces: its straight edges cross from one to the other. */
+    @Test
+    fun aSideOfTwoPiecesMeasuresAsItsPiecesDo() {
+        val sections =
+            listOf(
+                LoftSection.Planar(Profile.circle(6.0), frameAt(0.0)),
+                LoftSection.Planar(Profile.rectangle(20.0, 14.0, Vec2(-10.0, 0.0)), frameAt(20.0)),
+            )
+        val body = Solids.loft(sections, "l").orThrow()
+        val sides = body.faces.filter { it.surface is BSplineSurface }
+        assertTrue(sides.any { (it.surface as BSplineSurface).breaksU.size > 2 }, "no side of two pieces")
+        for (side in sides) {
+            val patch = side.surface as BSplineSurface
+            val (stepsU, stepsV) = listOf(patch.breaksU, patch.breaksV).map { breaks -> breaks.zipWithNext().flatMap(::middles) }
+            val summed = stepsU.sumOf { (u, du) ->
+                stepsV.sumOf { (v, dv) ->
+                    val (su, sv) = patch.derivatives(Vec2(u, v))
+                    (patch.point(Vec2(u, v)) dot (su cross sv)) * du * dv / 3.0
+                }
+            }
+            assertNear(abs(summed), abs(side.measure.volume), relative = 1e-5, what = side.name.value)
+        }
+    }
+
+    /** The middles of small steps from one parameter to another, and the step. */
+    private fun middles(ends: Pair<Double, Double>): List<Pair<Double, Double>> {
+        val step = (ends.second - ends.first) / 200
+        return List(200) { ends.first + (it + 0.5) * step to step }
     }
 }

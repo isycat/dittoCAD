@@ -48,7 +48,8 @@ object Heals {
         // A whole chain comes off as chains do.
         val named = fillets?.takeIf { it.any { face -> Rounds.roundOf(body, face, tolerance)?.chain?.let(it::containsAll) == false } }
         val off = named?.let { outcomeOf { refusingFaults(it.toList(), FAULT) { Rounds.offAlone(body, it, tolerance) } }.orNull() }
-        return (off?.let { Outcome.Done(it) } ?: opened(body, faces, tolerance, rounds)).closedUp(body)
+        val made = off?.let { Outcome.Done(it) } ?: opened(body, faces, tolerance, rounds)
+        return (if (made is Outcome.Done) Outcome.Done(MeetingRounds.closed(made.value, body, faces, tolerance)) else made).closedUp(body)
     }
 
     /** [deleted], or where that is refused for one face, it taken off as a fillet its body is not read to have ([Rounds.cornerOpened]). */

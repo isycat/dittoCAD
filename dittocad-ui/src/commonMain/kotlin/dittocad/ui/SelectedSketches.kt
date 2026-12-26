@@ -14,6 +14,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.model.document.FeatureId
 import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.lifted
+import dittocad.model.evaluation.loopPoints
 import dittocad.viewport.Camera
 
 /**

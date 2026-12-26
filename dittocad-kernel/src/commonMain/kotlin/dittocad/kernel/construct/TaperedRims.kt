@@ -193,14 +193,27 @@ internal class TaperedRims(private val open: Set<FaceName>, private val fit: Tol
 
     private fun splitLip(wall: Face, end: List<Rim>, profile: List<Vec2>, thickness: Double): List<Vec2>? {
         if (wall.forward || end.size < 2 || abs(end.sumOf { it.sweep } - TWO_PI) > fit.angular) return null
-        val rim = end.first()
-        val cone = rim.cone
-        val mates = end.map { rimUse -> incident(rimUse.edge).singleOrNull { it !== wall && it.name !in open } ?: return null }
-        val tube = mates.any { it.surface is Cylinder }
-        val lid = mates.any { it.surface is Plane }
-        if (!tube || !lid || !end.indices.all { fitsLip(end[it], mates[it]) }) return null
-        // The shifted cone meets the tube within one wall thickness, where the flat sector is already solid.
-        return bores.atTube(profile, cone, thickness, rim.radius, rim.height)
+        val mates = end.map { rim -> rim to (kept(wall, rim) ?: return null) }
+        return if (mates.any { it.second.surface is Plane }) onTube(mates, profile, thickness) else null
+    }
+
+    /** The outline [profile] of the wall behind [walls], sectors of a bore's cone, ended on the wall behind the tube it opens onto. */
+    fun atLip(walls: List<Face>, cone: Cone, span: ClosedFloatingPointRange<Double>, profile: List<Vec2>, wall: Double): List<Vec2>? {
+        if (walls.any { it.forward || it.name in open }) return null
+        val lip = if (cone.slope > 0.0) span.endInclusive else span.start
+        val mates = walls.flatMap { face ->
+            val rims = face.edges.mapNotNull { edge -> circle(edge, cone)?.let { Rim(edge, it, cone) } }
+            rims.filter { abs(it.height - lip) <= fit.linear }.map { it to (kept(face, it) ?: return null) }
+        }
+        return onTube(mates, profile, wall)
+    }
+
+    private fun kept(wall: Face, rim: Rim): Face? = incident(rim.edge).singleOrNull { it !== wall && it.name !in open }
+
+    // The shifted cone meets the tube within one wall thickness, where the flat sector is already solid.
+    private fun onTube(mates: List<Pair<Rim, Face>>, profile: List<Vec2>, thickness: Double): List<Vec2>? {
+        val rim = mates.firstOrNull { it.second.surface is Cylinder }?.first ?: return null
+        return if (mates.all { fitsLip(it.first, it.second) }) bores.atTube(profile, rim.cone, thickness, rim.radius, rim.height) else null
     }
 
     private fun fitsLip(rim: Rim, mate: Face): Boolean {

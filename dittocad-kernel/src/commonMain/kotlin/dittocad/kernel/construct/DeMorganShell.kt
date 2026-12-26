@@ -38,6 +38,8 @@ import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.math.least
+import dittocad.kernel.math.most
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Containment
@@ -81,14 +83,13 @@ internal object DeMorganShell {
     internal fun cutWallBatch(
         start: Body,
         items: List<Pair<List<Face>, Body>>,
-        fit: Tolerance,
+        fits: BatchFits,
         joined: (Body) -> Body,
         single: (Body, Pair<List<Face>, Body>) -> Body,
     ): Body {
         if (items.isEmpty() || start.isEmpty) return start
         if (items.size > 1) {
-            val merged = cutBands(start, items, fit)
-            if (merged != null && !merged.isEmpty) return joined(merged)
+            fits.cut(start, items) { fit -> cutBands(start, items, fit) }?.let { return joined(it) }
         }
         return items.fold(start) { core, item -> if (core.isEmpty) core else single(core, item) }
     }
@@ -217,7 +218,9 @@ internal object DeMorganShell {
         if (torus == null || innerTorus == null || !coaxialTorusOffset(torus, innerTorus, wall, fit)) return null
         val samples = edgeSamples(listOf(inner)) + inner.interiorPoints()
         val phi = torusAngleSpan(samples, torus, fit)
-        val lon = phi?.let { angularSpan(samples, torus.frame, fit) } ?: return null
+        // A rim all the way round has no way to leave out between its samples: a strip of the face opened would stand there.
+        val allRound = AngleSpan(0.0, TWO_PI).takeIf { hasCoaxialCircle(inner.edges, torus.frame.z, fit) }
+        val lon = phi?.let { allRound ?: angularSpan(samples, torus.frame, fit) } ?: return null
         val quarter = 0.25
         val ext = wall * quarter
         val rIn = torus.minor - wall - ext
@@ -367,6 +370,9 @@ private fun subtractJoins(start: Body, joins: List<Body>, fit: Tolerance): Body?
     }
 }
 
+/** [hollow] less [joins], the corner walls it still lacks, or as it is where one of them cannot be made. */
+private fun withLastJoins(hollow: Body, joins: List<Body>?, fit: Tolerance): Body = joins?.let { subtractJoins(hollow, it, fit) } ?: hollow
+
 private fun Vec3.spatialKey(face: Face): Double {
     val center = face.bounds.center
     return when {
@@ -400,7 +406,10 @@ private class Session(
     private val pockets = FoldedPockets(open, fit, body::facesOn)
     private val grooves = GrooveWalls(open, fit, body::facesOn)
     private val sides = CylinderSides(open, fit, body::facesOn)
+    private val seamEnds = WallsPastSeams(body, thickness, fit, open)
     private val slabs = FaceSlabs(thickness, fit)
+    private val batchFits = BatchFits(fit)
+    private val corners = SplineCorners(thickness, fit, body::facesOn)
     private val tapers = TaperedRims(open, fit, body::facesOn)
     private val groove = RoundGroove(open, thickness, fit, body::facesOn)
     private val shoulders = RoundedShoulders(open, fit, body::facesOn)
@@ -602,6 +611,8 @@ private class Session(
         }
         val joined = hollow?.let { inner -> slabs.joins(local, open, inner, body)?.let { subtractJoins(inner, it, fit) } }
         return joined?.let { InsetJunctions(body, thickness, fit, open).trim(it, local) }
+            ?.let(seamEnds::trim)
+            ?.let { withLastJoins(it, corners.left(local, open, it, slabs), fit) }
     }
 
     private fun trimWithPriorityFirst(start: Body, priority: List<Face>, local: List<Face>, trimmer: SmoothRegionTrimmer): Body? {
@@ -777,7 +788,7 @@ private class Session(
     private fun applyWallBatch(start: Body, items: List<Pair<List<Face>, Body>>, state: TrimState): Body = DeMorganShell.cutWallBatch(
         start,
         items,
-        fit,
+        batchFits,
         joined = { merged ->
             for ((fs, _) in items) state.handled += fs
             compactNames(merged)
@@ -929,7 +940,7 @@ private class Session(
         return tapers.slots.wall(body, f, thickness)
             ?: grooves.wall(body, f, thickness)
             ?: pockets.wall(body, f, thickness)
-            ?: regularWall(f, index)
+            ?: regularWall(f, index)?.let { (mates, tool) -> mates to seamEnds.clear(tool, mates) }
     }
 
     private fun regularWall(f: Face, index: CoaxialIndex): Pair<List<Face>, Body>? {
@@ -1084,6 +1095,35 @@ internal fun cutCavity(body: Body, cavity: Body, fit: Tolerance): Body? {
 }
 
 private fun Tolerance.forCavity(): Tolerance = if (linear > LOOSEST_FIT) copy(linear = LOOSEST_FIT) else this
+
+internal class BatchFits(private val fit: Tolerance) {
+    private val fine = Tolerance.DEFAULT
+
+    fun cut(start: Body, items: List<Pair<List<Face>, Body>>, walls: (Tolerance) -> Body?): Body? {
+        val stock = if (fit.linear > fine.linear) safeBounds(start) else null
+        if (stock != null && isSheet(stock)) return walls(fine)?.takeUnless { it.isEmpty }
+        val cut = walls(fit)
+        return when {
+            cut != null && !cut.isEmpty -> cut
+            stock == null || items.none { (_, wall) -> mayLeaveSheet(stock, wall) } -> null
+            // A wall's box can reach across the stock even where the wall itself stops short.
+            else -> walls(fine)?.takeIf { !it.isEmpty && safeBounds(it)?.let(::isSheet) == true }
+        }
+    }
+
+    private fun thin(width: Double): Boolean = width > fine.linear && width <= fit.linear
+
+    private fun isSheet(box: Aabb): Boolean = (0..2).any { thin(box.most(it) - box.least(it)) }
+
+    private fun mayLeaveSheet(stock: Aabb, wall: Body): Boolean {
+        val cut = safeBounds(wall) ?: return false
+        return stock.overlaps(cut) && (0..2).any { axis ->
+            val low = cut.least(axis) - stock.least(axis)
+            val high = stock.most(axis) - cut.most(axis)
+            (thin(low) && high <= 0.0) || (thin(high) && low <= 0.0)
+        }
+    }
+}
 
 private class CavityFinisher(
     private val body: Body,
@@ -2230,8 +2270,9 @@ private class AnalyticWalls(
         tapers?.interrupted(faces, cone, thickness)?.let { return it }
         val roots = if (forward) tapers?.bores?.shoulders(faces, cone, thickness, poly) else null
         val neck = if (forward) null else tapers?.atBore(faces, cone, axial.zMin..axial.zMax, poly, thickness)
-        val outline = roots ?: neck ?: tapers?.joined(faces, cone, axial.zMin..axial.zMax, poly)
-        return Profile.polygon(outline ?: poly)
+        val outline = roots ?: neck ?: tapers?.joined(faces, cone, axial.zMin..axial.zMax, poly) ?: poly
+        val ended = if (forward) null else tapers?.atLip(faces, cone, axial.zMin..axial.zMax, outline, thickness)
+        return Profile.polygon(ended ?: outline)
     }
 
     private fun coneAxialSpan(samples: List<Vec3>, cone: Cone): AxialSpan? {
@@ -3475,7 +3516,7 @@ private fun clipGlobalCylList(start: Body, globalCyls: List<Face>, st: GlobalCli
     return hollow to missed
 }
 
-private class OffsetSplineFitter(private val fit: Tolerance) {
+internal class OffsetSplineFitter(private val fit: Tolerance) {
     private val posTol = fit.linear * 0.25
     private val normTol = sqrt(sqrt(fit.angular)) * 2.0
 

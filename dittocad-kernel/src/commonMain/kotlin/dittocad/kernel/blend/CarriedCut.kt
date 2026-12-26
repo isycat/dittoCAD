@@ -664,11 +664,12 @@ internal class CarriedCut(
 
         /**
          * [body] with [edges] filleted: one edge, or a run of edges each running on into the next smoothly, the ball rolling
-         * on over them, one wedge to each edge, the wedges meeting square to the path where the edges join. Null where the
-         * edges are no such run, or where the solid so made is not sound. Each ball rolls between its edge's two faces,
-         * or, where it passes over one of them whole, on that one's far edge ([turns]) or, where that one runs smoothly
-         * into the next face, on the next face ([hops]). With [trimmed], only what the part's own walls can end is made,
-         * and in one way: a wedge no wall ends keeps its flat ends however it is made. Edges parted by [steps], where a ball
+         * on over them, one wedge to each edge, the wedges meeting square to the path where the edges join. Edges that cross
+         * at plain corners ([mitresOf]) are each cut away on past them. Null where the edges are neither, or where the
+         * solid so made is not sound. Each ball rolls between its edge's two faces, or, where it passes over one of them
+         * whole, on that one's far edge ([turns]) or, where that one runs smoothly into the next face, on the next face
+         * ([hops]). With [trimmed], only what the part's own walls can end is made, and in one way: a wedge no wall ends
+         * keeps its flat ends however it is made. Edges parted by [steps], where a ball
          * rolls onto the next face, end there as at a joint.
          */
         fun of(
@@ -687,8 +688,7 @@ internal class CarriedCut(
                 list.any { e -> body.facesOn(e).let { it.size == 2 && smoothAlong(e, it[0], it[1], tolerance) } }
             } ?: return null
             stillWanted()
-            val ends = active.filterNot(Edge::isClosed).flatMap { listOf(it.startVertex, it.endVertex) }
-            val joints = ends.filterTo(LinkedHashSet()) { vertex -> vertex in steps || ends.count { it === vertex } > 1 }
+            val joints = body.jointsOf(active, steps)
             val ask = CutAsk(body, joints, section, name, tolerance, Passed(turns, hops, trimmed))
             val reach = body.runOnReach((section as? Section.Round)?.radius ?: 0.0)
             val plain = outcomeOf { active.map { buildPiece(ask, it, Mode.CURVED, null, reach) } }.orNull()
@@ -994,7 +994,7 @@ internal class CarriedCut(
 
         private fun activeEdges(body: Body, edges: List<Edge>, section: Section): List<Edge>? {
             if (edges.isEmpty()) return null
-            if (tangentChains(body, edges.take(1)).containsAll(edges)) return edges
+            if (tangentChains(body, edges.take(1)).containsAll(edges) || body.mitresOf(edges).isNotEmpty()) return edges
             val sliverShare = 0.05
             // Edges between the same pair of faces where a tiny sliver meets a long edge at a slight kink: carry the main edge over it.
             val samePair = edges.map { body.facesOn(it).mapTo(LinkedHashSet()) { f -> f.name } }.distinct().singleOrNull()

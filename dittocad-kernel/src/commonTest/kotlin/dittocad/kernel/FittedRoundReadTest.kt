@@ -9,13 +9,19 @@ import dittocad.kernel.construct.Solids
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.splineBase
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.Vertex
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -107,6 +113,61 @@ class FittedRoundReadTest {
         listOf(RADIUS / 2, RADIUS * 1.5).forEach { radius ->
             assertNear(volume(filleted(radius)), volume(Rounds.resize(file, setOf(name), radius).orThrow()), 1e-9, "made again at $radius")
         }
+    }
+
+    /** [file] with the plate's top in two faces of one plane, parted across the middle of the fillet's rail, as some files write a wide face. */
+    private fun partedTop(): Body {
+        val top = file.faces.single { it.surface is Plane && it.normalAt(it.edges.first().midpoint).z > 0.5 }
+        val rail = top.edges.single { edge -> file.facesOn(edge).any { it.name == name } }
+        val ends = listOf(rail.startVertex, rail.endVertex)
+        val back = top.edges.single { it.startVertex !in ends && it.endVertex !in ends }
+        val halves = listOf(rail, back).associateWith { edge ->
+            val middle = (edge.start + edge.end) / 2
+            val vertex = Vertex(edge.curve.point(middle))
+            Edge(edge.curve, edge.start, middle, edge.startVertex, vertex) to Edge(edge.curve, middle, edge.end, vertex, edge.endVertex)
+        }
+        val uses = { loop: Loop ->
+            loop.coedges.flatMap { use ->
+                val (one, other) = halves[use.edge] ?: return@flatMap listOf(use)
+                listOf(Coedge(one, use.forward), Coedge(other, use.forward)).let { if (use.forward) it else it.reversed() }
+            }
+        }
+        val (from, to) = listOf(rail, back).map { halves.getValue(it).first.endVertex }
+        val across = (to.position - from.position).let { Edge(Line(from.position, it.normalized()), 0.0, it.length, from, to) }
+        // Round the top from the middle of the rail to the middle of the back, and on from there.
+        val round = uses(top.loops.single()).let { all ->
+            val first = all.indexOfFirst { it.startVertex == from }
+            all.drop(first) + all.take(first)
+        }
+        val turn = round.indexOfFirst { it.startVertex == to }
+        val near = Face(top.surface, top.forward, listOf(Loop(round.take(turn) + Coedge(across, false))), FaceName("near"))
+        val far = Face(top.surface, top.forward, listOf(Loop(round.drop(turn) + Coedge(across, true))), FaceName("far"))
+        return Body(
+            file.faces.flatMap { face ->
+                if (face ===
+                    top
+                ) {
+                    listOf(near, far)
+                } else {
+                    listOf(Face(face.surface, face.forward, face.loops.map { Loop(uses(it)) }, face.name))
+                }
+            },
+        )
+    }
+
+    /** One of its sides in two faces of one plane, it rolls between the same two planes. */
+    @Test
+    fun aFilletIsReadBesideASideWrittenInTwoPieces() {
+        val body = partedTop()
+        assertEquals(file.properties.volume, body.properties.volume, 1e-9)
+        val round = Rounds.withSwept(body).single()
+        assertEquals(name, round.face)
+        // Read through another place of the spline, which lies a few ten-thousandths off the fillet.
+        assertNear(RADIUS, round.radius, 1e-3, "its radius")
+        assertTrue(
+            setOf(FaceName("near"), FaceName("far")) in listOf(round.sides.first, round.sides.second),
+            "both pieces are one side: ${round.sides}",
+        )
     }
 
     /** A face that runs smoothly into the two beside it along an ellipse, not an arc, is no fillet: no ball of one radius rolls along it. */

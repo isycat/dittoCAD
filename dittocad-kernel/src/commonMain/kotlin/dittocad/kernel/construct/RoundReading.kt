@@ -1,6 +1,6 @@
 package dittocad.kernel.construct
+
 import dittocad.kernel.blend.Blends
-import dittocad.kernel.boolean.coincident
 import dittocad.kernel.boolean.withSplitEdgesJoined
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
@@ -337,14 +337,14 @@ internal object RoundReading {
          */
         private fun rolledOf(face: Face): Swept? {
             val surface = face.surface
-            val edges = face.loops.singleOrNull()?.takeIf { surface.splineBase != null }?.coedges?.map { it.edge } ?: return null
+            val edges = face.loops.singleOrNull()?.takeIf { sweepable(surface) }?.coedges?.map { it.edge } ?: return null
             val onFace = { p: Vec3 -> surface.point(surface.parameters(p)) }
             val middle = onFace(edges.map { it.midpoint }.reduce(Vec3::plus) / edges.size.toDouble())
             val about = surface.bending(middle).takeIf { it.runs && it.sharpest != 0.0 }?.let { 1.0 / abs(it.sharpest) }
             // Its rails are looked for only where it bends as a round does.
             val rails = about?.let { railsOf(face, edges, onFace) }
             if (about == null || rails == null) return null
-            val (a, b) = rails.map { it.second.surface }
+            val (a, b) = rails.map { it.first().second.surface }
             // A round on an outside edge has its middle line inside, against its normal.
             val convex = abs(abs(a.signedDistance(middle - face.normalAt(middle) * about)) - about) <
                 abs(abs(a.signedDistance(middle + face.normalAt(middle) * about)) - about)
@@ -360,24 +360,33 @@ internal object RoundReading {
             val rolls = RollsAt { r ->
                 points.all { (it.value.let { (p, way) -> ball.off(p, way, r) } ?: Double.POSITIVE_INFINITY) <= within }
             }
-            val sweep = acos((face.normalAtMiddleOf(rails[0].first) dot face.normalAtMiddleOf(rails[1].first)).coerceIn(-1.0, 1.0))
-            val ends = edges.toSet() - rails.map { it.first }.toSet()
+            val sweep =
+                acos((face.normalAtMiddleOf(rails[0].first().first) dot face.normalAtMiddleOf(rails[1].first().first)).coerceIn(-1.0, 1.0))
+            val ends = edges.toSet() - rails.flatten().map { it.first }.toSet()
             val radius = ball.radiusThrough(middle, inward(middle), about)
             return radius?.let { Swept(it, ends, sweep, convex, rolls) }?.takeIf { rolls(it.radius) }
         }
 
         /**
-         * The two of [edges] that run along [face], the way it bends least, each smoothly into another face, with that
-         * face; null where there are not two. [onFace] gives the point of the face nearest another.
+         * Those of [edges] that run along [face], the way it bends least, each smoothly into another face, with that face:
+         * the ones along either side of it, several where a file wrote the surface there in pieces; null where they run
+         * not along two surfaces. [onFace] gives the point of the face nearest another.
          */
-        private fun railsOf(face: Face, edges: List<Edge>, onFace: (Vec3) -> Vec3): List<Pair<Edge, Face>>? {
+        private fun railsOf(face: Face, edges: List<Edge>, onFace: (Vec3) -> Vec3): List<List<Pair<Edge, Face>>>? {
             val rails = edges.mapNotNull { edge ->
                 val beside = neighbours[edge].orEmpty().firstOrNull { it !== face } ?: return@mapNotNull null
                 val way = edge.curve.derivative((edge.start + edge.end) / 2.0).normalized()
                 val least = face.surface.bending(onFace(edge.midpoint)).along
                 (edge to beside).takeIf { fitted(face, beside, edge) && abs(way dot least) >= ALONG }
             }
-            return rails.takeIf { it.size == RAILS && it[0].second !== it[1].second }
+            val alike = { one: Pair<Edge, Face>, other: Pair<Edge, Face> ->
+                // Asked where the one surface is, not on the edge, which a file may lay a little off it.
+                val on = one.second.surface.let { it.point(it.parameters(one.first.midpoint)) }
+                one.second.surface.coincidesWith(other.second.surface, tolerance, on)
+            }
+            val near = rails.filter { alike(it, rails.first()) }
+            val far = rails - near.toSet()
+            return listOf(near, far).takeIf { far.isNotEmpty() && far.all { alike(it, far.first()) } }
         }
 
         /**

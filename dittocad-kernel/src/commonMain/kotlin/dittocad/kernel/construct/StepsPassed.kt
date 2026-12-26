@@ -144,11 +144,14 @@ internal class StepsPassed(private val body: Body, private val steps: List<Passe
         /** Whether [face], moved, has passed the floor's loop [floorRim]: each corner of it lies on the other side of it from where it lay. */
         private fun passed(face: Face, floorRim: Loop): Boolean = corners(floorRim).all { passed(face, it) }
 
-        /** Whether [face], moved, has passed [at]: it lies on the other side of it from where it lay. */
+        /**
+         * Whether [face], moved, has passed [at]: it lies on the other side of it from where it lay. A corner on the face's
+         * own surface lay on neither side, as the far rim of a groove's lies in line with the wall before the groove.
+         */
         private fun passed(face: Face, at: Vec3): Boolean {
             val side = { surface: Surface -> surface.signedDistance(at) * (if (face.forward) 1.0 else -1.0) }
             val (before, after) = side(face.surface) to side(moved(face))
-            return before * after < 0.0 && abs(after) > tolerance.linear
+            return before * after < 0.0 && minOf(abs(before), abs(after)) > tolerance.linear
         }
 
         /**

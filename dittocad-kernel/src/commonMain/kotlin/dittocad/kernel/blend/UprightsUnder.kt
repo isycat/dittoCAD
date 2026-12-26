@@ -8,22 +8,24 @@ import dittocad.kernel.construct.pairs
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.diagnostics.outcomeOf
-import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.facesCalledAny
-import kotlin.math.abs
 
 /**
- * Fillets of [picked] by [size], running round uprights rounded by less than that: no ball of the fillet's size rolls round
- * such an upright's arc. The uprights' rounds come off with the chains they run on into, the fillets are made up to the sharp corner at their full size, and
- * each round goes back after them, its ball rolling on from the upright along the line where the two fillets meet. The
- * corner is then one face, as wide as the round at its foot and narrowing to a point where the fillets' far sides meet,
- * smooth to the round and to both fillets.
+ * Fillets or even chamfers of [picked] by [size], running round uprights rounded by less than that: no ball of the
+ * blend's size rolls round such an upright's arc. The uprights' rounds come off with the chains they run on into, the
+ * blend is made up to the sharp corner at its full size, and each round goes back after it, its ball rolling on from the
+ * upright along the line where the blend's two sides meet. The corner is then one face smooth to both sides: between
+ * fillets it is as wide as the round at its foot, smooth to it too, and narrows to a point; between chamfers it runs on
+ * as a round of the same radius up to the face they end on. Where a blend may end on the arc ([endsOnArc]), picked with the
+ * edge at one end of it alone, it runs out to the wall beyond, the round rolling on between it and that wall.
  */
 internal class UprightsUnder(
     private val body: Body,
@@ -31,34 +33,36 @@ internal class UprightsUnder(
     private val size: Double,
     private val name: String,
     private val tolerance: Tolerance,
+    private val endsOnArc: Boolean = false,
 ) {
     private val rounds: List<Round> = picked.mapNotNull(::swallowed).distinctBy(Round::face)
 
     /** The round smaller than the blend whose arc [edge] is, the blends either side of it picked with it; null elsewhere. */
     private fun swallowed(edge: Edge): Round? {
-        val arc = (edge.curve as? Circle)?.takeIf { !edge.isClosed && it.radius < size - tolerance.linear } ?: return null
+        if (edge.isClosed || edge.curve is Line) return null
         val (flat, others) = body.facesOn(edge).partition { it.surface is Plane }
-        val onPlane = flat.singleOrNull()?.takeIf { insideArc(it, edge, arc) } ?: return null
-        val goesOn = listOf(edge.startVertex, edge.endVertex).all { end ->
+        val onPlane = flat.singleOrNull()?.takeIf { insideArc(it, edge) } ?: return null
+        val on = listOf(edge.startVertex, edge.endVertex).count { end ->
             picked.any { it !== edge && (it.startVertex === end || it.endVertex === end) && onPlane in body.facesOn(it) }
         }
+        val goesOn = on == 2 || (on == 1 && endsOnArc)
         return others.singleOrNull()?.takeIf { goesOn }?.let { Rounds.roundOf(body, it.name, tolerance) }
-            ?.takeIf { abs(it.radius - arc.radius) <= tolerance.linear }
+            ?.takeIf { it.radius < size - tolerance.linear }
     }
 
-    /** Whether [face] lies on the centre's side of its [edge] along [arc]. */
-    private fun insideArc(face: Face, edge: Edge, arc: Circle): Boolean {
+    /** Whether [face] lies on the hollow side of its [edge], an arc of a circle or, on a leaning upright, of an ellipse. */
+    private fun insideArc(face: Face, edge: Edge): Boolean {
         val use = face.loops.flatMap { it.coedges }.first { it.edge === edge }
         val at = edge.midpoint
         val along = edge.curve.derivative((edge.start + edge.end) / 2) * (if (use.forward) 1.0 else -1.0)
-        return ((face.normalAt(at) cross along) dot (arc.frame.origin - at)) > 0.0
+        return ((face.normalAt(at) cross along) dot ((edge.startVertex.position + edge.endVertex.position) / 2.0 - at)) > 0.0
     }
 
     /** The rounds with every round of the chains they run on into, which come off and go back with them. */
     private val taken: List<Round> = rounds.flatMap { round -> round.chain.mapNotNull { Rounds.roundOf(body, it, tolerance) } + round }
         .distinctBy(Round::face)
 
-    /** The body blended so, [larger] making the fillets of [size]; null where they run round no smaller round, or it is not made so. */
+    /** The body blended so, [larger] making the blend of [size]; null where they run round no smaller round, or it is not made so. */
     fun made(larger: (Body, List<Edge>) -> Outcome<Body>): Body? {
         if (rounds.isEmpty()) return null
         val under = rounds.mapTo(LinkedHashSet(), Round::face)
@@ -87,7 +91,7 @@ internal class UprightsUnder(
     private fun back(bare: Body, made: Body, radius: Double, rounds: List<Round>): Body {
         val had = bare.faces.mapTo(LinkedHashSet(), Face::name)
         val edges = rounds.flatMap { it.pairs() }.flatMap { (one, other) -> Blends.edgesBetween(made, one, other) }.distinct()
-        val run = tangentChains(made, edges) { edge -> made.facesOn(edge).any { it.name !in had } }
+        val run = tangentChains(made, edges + ridges(made, edges)) { edge -> made.facesOn(edge).any { it.name !in had } }
         val names = rounds.flatMap { round ->
             round.pairs().map { (one, other) -> listOf(one.value, other.value).sorted().joinToString("|", "$name[", "]") to round.face }
         }.toMap()
@@ -98,6 +102,23 @@ internal class UprightsUnder(
             was?.let { Face(face.surface, face.forward, face.loops, it, face.origins) } ?: face
         }
         return Body(faces, rolled.motion)
+    }
+
+    /**
+     * The edges that run on over a chamfer from the ends of [uprights], where it meets the chamfer or the wall beside it:
+     * such an edge turns off its upright, where the line two fillets meet in runs on from it. Of the edges there it lies
+     * nearest straight on; a chamfer's foot, square to the upright or leaning with it, does not.
+     */
+    private fun ridges(made: Body, uprights: List<Edge>): List<Edge> {
+        val away = { edge: Edge, from: Vertex ->
+            if (edge.startVertex === from) edge.curve.derivative(edge.start).normalized() else -edge.curve.derivative(edge.end).normalized()
+        }
+        return uprights.filter { it.curve is Line }.flatMap { upright ->
+            listOf(upright.startVertex, upright.endVertex).mapNotNull { end ->
+                val opposed = made.edgesEnding(end).filter { it !== upright }.associateWith { away(it, end) dot away(upright, end) }
+                opposed.minByOrNull { it.value }?.takeIf { it.value < -tolerance.angular }?.key
+            }
+        }
     }
 
     private fun sameBall(one: Face, other: Face): Boolean {

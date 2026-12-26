@@ -12,6 +12,18 @@ feature type: those are listed last as recommendations and wait for the owner.
   bead made from 1.0 to 1.5 mm grows evenly all round, wider and higher, about the same axis. Dragging the face and
   typing its radius give the same solid. The fillets at its foot go out with it and keep their own size. A real
   fillet is still made anew between its two sides. The change adds no element kind and no stored type.
+- **A rounded edge a file stores as a free-form face is a Fillet where it is one.** Some systems write a fillet as a
+  free-form face that lies a few microns off the true one. Opening or importing such a file, a face no further off a
+  true fillet than the document counts (its own number of decimals, four unless changed) becomes a Fillet without a
+  question. One further off, up to 0.02 mm, stays a face, and the app asks once per file whether to make all of those
+  Fillets. Anything further off stays a face and is not asked about: from there on, faces that are no fillets come in
+  between. So do a letter's or a gear's outline and a face between two free-form faces.
+- **What becomes a Fillet is made exact.** The true fillet, at the radius it was drawn with, takes the place of the
+  file's face, and the corners it shares are made to meet it. So the exported file differs from the one opened, for the
+  better: opened again, it has the same Fillets and asks nothing. Where the solid would not stay sound, or would get a
+  new crease, the face stays as the file has it and is not asked about.
+- Model rule both comply with: closed kinds. They use the Fillet element as it is and store nothing new. A saved
+  document opens exactly as it was saved.
 
 ### Coordinator's default; the owner's to reverse
 

@@ -87,7 +87,40 @@ class SettledNearChangeTest {
         flat(BooleanKind.SUBTRACTION, { box(2.0, 2.0, 2.0, Vec3(-1.0, -1.0, THICK - 1.0), "nick") }, standing = true)
     }
 
-    /** A slot through the bar between two holes leaves two solids, which are settled whole: the same two either way. */
+    @Test
+    fun splittingOneBarKeepsTheOtherShellsOutOfTheJoin() {
+        val bar = box(10.0, 2.0, 2.0)
+        val slot = box(1.0, 4.0, 4.0, Vec3(4.0, -1.0, -1.0), "slot")
+        val sizes = listOf(10, 1000)
+        val counts = sizes.map { size ->
+            val far = (1..size).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (10.0 + it * 2.0), "far$it").faces }
+            val group = Body(bar.faces + far)
+            val (made, work) = counted { Booleans.subtract(group, slot).orThrow() }
+            assertEquals(size + 2, made.shells.size)
+            assertTrue(far.all(made::holds))
+            if (size == sizes.first()) {
+                val whole = settlingEveryFace(BooleanKind.SUBTRACTION, group, slot).orThrow()
+                assertSameSolid(whole, made, group, "a slot through one bar")
+            }
+            work.settled
+        }
+        assertTrue(counts.first() > 0)
+        assertEquals(counts.first(), counts.last())
+    }
+
+    @Test
+    fun aShellThatTouchesAnotherAtACornerKeepsItsOwnVertex() {
+        val block = box(2.0, 2.0, 2.0)
+        val far = box(1.0, 1.0, 1.0, Vec3.X * 8.0, "far")
+        val group = Body(block.faces + far.faces)
+        val corner = Vec3(2.0, 2.0, 2.0)
+        val other = box(1.0, 1.0, 1.0, corner, "other")
+        val made = Booleans.union(group, other).orThrow()
+        assertEquals(2, made.vertices.count { it.position == corner })
+        assertSameSolid(settlingEveryFace(BooleanKind.UNION, group, other).orThrow(), made, group, "one shared point")
+    }
+
+    /** A slot between two holes separates the bar into two solids. */
     @Test
     fun aCutThatPartsTheSolidInTwoMakesTheSolidsGoingOverEveryFaceMakes() {
         flat(

@@ -28,8 +28,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  lint:
-    runs-on: [self-hosted, linux, x64, gcp-spot]
+  lint-and-core-tests:
+    # Agents run tools/check.sh themselves, so their pull requests start no paid runner; a person's do.
+    if: ${{ !startsWith(github.head_ref, 'claude/') && !startsWith(github.head_ref, 'rbt/') }}
+    # A pull request from a fork runs on GitHub's own machine: a job on gcp-spot can act as that machine's Google account.
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted", "linux", "x64", "gcp-spot"]') }}
     permissions:
       contents: read
     steps:
@@ -44,7 +47,8 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
-      - uses: gradle/actions/setup-gradle@v4
+      - id: gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' }}
 
@@ -53,25 +57,9 @@ jobs:
           chmod +x gradlew
           ./gradlew lint --max-workers=8 -Dorg.gradle.priority=normal
 
-  kernel-and-core-tests:
-    runs-on: [self-hosted, linux, x64, gcp-spot]
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      - uses: actions/setup-java@v4
-        with:
-          java-version: '21'
-          distribution: 'temurin'
-
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' }}
-
+      # A lint failure fails the job but never hides the test results.
       - name: Run headless CPU-only kernel & core JVM tests
+        if: ${{ !cancelled() && steps.gradle.outcome == 'success' }}
         run: |
           chmod +x gradlew
           EXTRA=""

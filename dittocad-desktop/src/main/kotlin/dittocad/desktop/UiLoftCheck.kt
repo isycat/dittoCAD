@@ -1,6 +1,8 @@
 package dittocad.desktop
 
+import dittocad.kernel.check.MassProperties
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.BodyId
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.LoftFeature
@@ -12,6 +14,7 @@ import dittocad.model.evaluation.FeatureOutcome
 import dittocad.ui.Selection
 import dittocad.ui.Session
 import dittocad.ui.SketchCommands
+import dittocad.ui.SketchTool
 import dittocad.ui.change
 import dittocad.ui.newDocument
 import java.awt.event.KeyEvent
@@ -65,6 +68,58 @@ internal fun UiRun.loftProfiles(): String {
     return "Loft chosen, one region of a sketch under a slab clicked, then a disc and a third between them: one volume through all three"
 }
 
+internal const val LOFT_FOLLOWS_CHECK = "loft-follows"
+
+/**
+ * `loft-follows` (CAD-115): a loft from a square's region up to a disc, the square's sketch opened and two of its corners
+ * rounded with the sketch's own Fillet, each clicked: the loft still runs through the region, smaller by the corners.
+ */
+internal fun UiRun.loftFollows(): String {
+    val session = step("a new document") {
+        workspace.newDocument()
+        workspace.front ?: fail("$name: a new document opened no part")
+    }
+    val (sketch, loft) = step("a square, a disc and a loft") {
+        val (square, region) = square()
+        val (one, low) = session.part.adding("square", SketchFeature(square))
+        val (two, high) = one.adding("disc", SketchFeature(discs(DISCS.last().first, DISCS.last().second)))
+        val profiles = listOf(ProfileDefinition.Sketched(low, listOf(region)), ProfileDefinition.Sketched(high))
+        val (made, loft) = two.adding("loft", LoftFeature(profiles))
+        session.change(made)
+        low to loft
+    }
+    stands(session, "the loft made")
+    framedWhole()
+    fun volume() = step("the loft's volume") { MassProperties.of(session.evaluation.solids.getValue(BodyId(loft.value))).volume }
+    val whole = volume()
+    step("the square's sketch opened") { session.view.sketch.open(sketch) }
+    settles("the view turned to the sketch") { session.view.turning == null }
+    var last = whole
+    listOf(CORNER to -CORNER, -CORNER to CORNER).forEach { (x, y) ->
+        step("the fillet tool") { session.view.sketch.use(SketchTool.FILLET) }
+        clickAt(pixelOf(session, Vec3(x, y, 0.0)) ?: fail("$name: the square's corner is out of view"), "a corner of the square")
+        if (!settles("the loft's corner rounded") { session.evaluation.problems.isEmpty() && volume() < last }) {
+            fail("$name: a corner rounded left the loft at ${volume()} mm3 of $last: ${session.evaluation.outcomes[loft]}")
+        }
+        last = volume()
+    }
+    step("the sketch closed") { session.view.sketch.open(null) }
+    stands(session, "the loft following")
+    return "two corners of a square rounded in its sketch: the loft through its region followed, from $whole to $last mm3"
+}
+
+/** A square about the origin, with the name of its region. */
+private fun square(): Pair<SketchDefinition, String> {
+    var sketch = SketchDefinition()
+    val corners = listOf(-CORNER to -CORNER, CORNER to -CORNER, CORNER to CORNER, -CORNER to CORNER).map { (x, y) ->
+        sketch.addingPoint(x, y).also { sketch = it.first }.second
+    }
+    corners.indices.forEach { at ->
+        sketch = sketch.addingCurve { SketchCurve.Line(it, corners[at], corners[(at + 1) % corners.size]) }.first
+    }
+    return sketch to corners.map { it.value }.sorted().joinToString("+")
+}
+
 /** Where on the screen the middle of the sketch [at] among [DISCS] is. */
 private fun UiRun.middleOf(session: Session, at: Int) =
     pixelOf(session, Vec3(0.0, 0.0, DISCS[at].first)) ?: fail("$name: the sketch ${DISCS[at].first} mm up is out of view")
@@ -87,3 +142,6 @@ private fun discs(height: Double, radii: List<Double>): SketchDefinition {
 // over it; and how far across the slab over the lowest is.
 private val DISCS = listOf(0.0 to listOf(20.0, 12.0), 30.0 to listOf(10.0), 60.0 to listOf(8.0))
 private const val SLAB = 60
+
+// How far from the origin the corners of a square to loft from are.
+private const val CORNER = 20.0

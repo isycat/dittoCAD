@@ -14,7 +14,7 @@ caps	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/step/StepSplit.kt
 caps	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/step/StepSplit.kt	LIMIT	256
 caps	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/step/StepStyles.kt	MAX	255.0
 caps	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/step/SurfaceFit.kt	MAX_POINTS	1L shl 18
-caps	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/blend/SectionCut.kt	MAX_BALL_TURNS	4
+caps	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/blend/CornerBall.kt	MAX_BALL_TURNS	4
 caps	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/boolean/Booleans.kt	SAMPLE_LIMIT	16
 caps	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/boolean/Registries.kt	CELLS_PER_TOLERANCE	4.0
 caps	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/Resurfacing.kt	PAST_MOST	64
@@ -344,6 +344,8 @@ iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/FaceQu
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/RoundTheTube.kt	EDGE_STEPS	64
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/StrayWork.kt	PEAK_STEPS	20
 iterations	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/Ahead.kt	MIN_STEPS	8
+iterations	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/RegionsFollowed.kt	CURVE_STEPS	4
+iterations	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/RegionsFollowed.kt	STEPS	72
 iterations	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/Sketches.kt	TRACE_STEPS	24
 iterations	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/Threads.kt	EDGE_STEPS	16
 iterations	dittocad-numbers/src/commonMain/kotlin/dittocad/numbers/Trigonometry.kt	HALVINGS	3
@@ -361,8 +363,6 @@ iterations	dittocad-ui/src/commonMain/kotlin/dittocad/ui/Session.kt	STEPS_LISTED
 iterations	dittocad-ui/src/commonMain/kotlin/dittocad/ui/SizeSearch.kt	HALVINGS	12
 iterations	dittocad-ui/src/commonMain/kotlin/dittocad/ui/SketchDrawing.kt	SLOT_STEPS	24
 iterations	dittocad-ui/src/commonMain/kotlin/dittocad/ui/SketchMode.kt	STEPS	72
-iterations	dittocad-ui/src/commonMain/kotlin/dittocad/ui/SketchRegions.kt	CURVE_STEPS	4
-iterations	dittocad-ui/src/commonMain/kotlin/dittocad/ui/SketchRegions.kt	STEPS	72
 iterations	dittocad-ui/src/commonMain/kotlin/dittocad/ui/SketchTrim.kt	STEPS	48
 iterations	dittocad-ui/src/commonMain/kotlin/dittocad/ui/SketchView.kt	CIRCLE_STEPS	72
 iterations	dittocad-ui/src/commonMain/kotlin/dittocad/ui/ViewCube.kt	AXIS_STEPS	27
@@ -1458,6 +1458,7 @@ thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/Locati
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/MadeSolving.kt	PARALLEL	1e-9
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/MeshOverlap.kt	NUDGE	1.234_567e-7
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/MeshOverlap.kt	NUDGE_Y	0.7_654_321
+thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/NearFillets.kt	NEAR_FILLET	0.02
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/PlainStanding.kt	STRAIGHT	1e-12
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/RemadeFromFile.kt	DEGREES_PER_TURN	360.0
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/RemadeFromFile.kt	EXACT_SHARE	1e-12

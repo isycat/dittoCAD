@@ -6,6 +6,7 @@ import dittocad.kernel.construct.LoftSection
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.geometry.Pipe
+import dittocad.kernel.geometry.TraceWork
 import dittocad.kernel.geometry.TracingWork
 import dittocad.kernel.geometry.forgetLately
 import dittocad.kernel.math.Frame
@@ -18,9 +19,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class LoftRimContactTest {
-    private fun loft(): Body {
+    private fun loft(radius: Double = 15.0): Body {
         val foot = LoftSection.Planar(Profile.rectangle(40.0, 30.0, Vec2(-20.0, -15.0)), Frame.WORLD)
-        val top = LoftSection.Planar(Profile.circle(15.0), Frame(Vec3.Z * 20.0, Vec3.X, Vec3.Y))
+        val top = LoftSection.Planar(Profile.circle(radius), Frame(Vec3.Z * 20.0, Vec3.X, Vec3.Y))
         return Solids.loft(listOf(foot, top), "loft").orThrow()
     }
 
@@ -43,18 +44,28 @@ class LoftRimContactTest {
     }
 
     @Test
-    fun distantBoxesAddNoSurfaceMeetings() {
+    fun distantBoxesAddNoSurfaceMeetings() = checkWork(15.0) { TracingWork.meetings }
+
+    @Test
+    fun aTightRimKeepsTheSeamOnTheOutsideOfTheBend() = checkWork(8.0) { TraceWork.ringPieces }
+
+    private fun checkWork(radius: Double, work: () -> Long) {
         val counts = listOf(10, 1000).map { count ->
-            val part = loft()
+            val part = loft(radius)
             val boxes = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (30.0 + 2.0 * it), "far$it").faces }
             val body = Body(part.faces + boxes)
             forgetLately()
-            val before = TracingWork.meetings
+            val before = work()
             val made = rounded(body)
-            val meetings = TracingWork.meetings - before
+            val done = work() - before
             assertEquals(body.faces.size + 4, made.faces.size)
             assertEquals(boxes.last(), made.faceCalled(boxes.last().name))
-            meetings
+            val local = Body(made.faces - boxes.toSet())
+            assertEquals(emptyList(), BodyCheck.findings(local))
+            val pipes = local.faces.mapNotNull { it.surface as? Pipe }
+            assertEquals(4, pipes.size)
+            pipes.forEach { assertNear(4.0, it.radius) }
+            done
         }
         assertTrue(counts.first() > 0)
         assertEquals(counts.first(), counts.last())

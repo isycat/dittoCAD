@@ -90,10 +90,40 @@ class SketchFreedom(
  * swept as a whole sweeps the regions it fills ([filled]): a loop's inside is a hole through the region round it, and a
  * region to pick on its own.
  */
-data class SketchRegion(val name: String, val profile: Profile, val filled: Boolean)
+data class SketchRegion(val name: String, val profile: Profile, val filled: Boolean) {
+    /** The corners the region's outside runs through, by name, or its circle. */
+    val corners: Set<String> get() = cornersNamed(name)
 
-/** The regions among these that a sweep of [picked] sweeps: those it names, or naming none (null), those the sketch fills. */
-fun List<SketchRegion>.swept(picked: List<String>?): List<SketchRegion> = filter { if (picked == null) it.filled else it.name in picked }
+    internal companion object {
+        /** The corners, or the circle, that region name [name] is made of. */
+        fun cornersNamed(name: String): Set<String> = name.substringBefore(ARCS).split(CORNERS).toSet()
+    }
+}
+
+/** A sketch's regions, each [found] under its name now, and by a name none has now, what became of it ([followed]). */
+private class SketchRegions(private val found: List<SketchRegion>, private val followed: (String) -> List<String>) :
+    AbstractList<SketchRegion>() {
+    override val size: Int get() = found.size
+
+    override fun get(index: Int): SketchRegion = found[index]
+
+    // What each name asked for became, found once: a new map each time, so whoever reads it reads one that stays.
+    private var became: Map<String, List<String>> = emptyMap()
+
+    fun nowNamed(gone: String): List<String> = became[gone] ?: followed(gone).also { became = became + (gone to it) }
+}
+
+/**
+ * The regions among these that a sweep of [picked] sweeps: those it names, or what became of them where a curve dragged
+ * across cuts them or a line was drawn anew; or naming none (null), those the sketch fills.
+ */
+fun List<SketchRegion>.swept(picked: List<String>?): List<SketchRegion> {
+    if (picked == null) return filter { it.filled }
+    val named = filter { it.name in picked }
+    if (this !is SketchRegions || named.size == picked.size) return named
+    val now = picked.flatMapTo(LinkedHashSet()) { name -> if (named.any { it.name == name }) listOf(name) else nowNamed(name) }
+    return filter { it.name in now }
+}
 
 /**
  * A sketch as solved: its plane's [frame], where everything is, how much can still move, the constraints, by index, that
@@ -151,8 +181,13 @@ class SketchSolve(
     private var placed: SolvedSketch? = null
 
     fun on(frame: Frame): SolvedSketch = placed?.takeIf { it.frame == frame }
-        ?: SolvedSketch(frame, geometry, freedom, redundant, conflicting, regionsOf(sketch, geometry, frame, memory), unsettled)
+        ?: SolvedSketch(frame, geometry, freedom, redundant, conflicting, regionsIn(frame), unsettled)
             .also { placed = it }
+
+    private fun regionsIn(frame: Frame): Outcome<List<SketchRegion>> = when (val found = regionsOf(sketch, geometry, frame, memory)) {
+        is Outcome.Done -> Outcome.Done(SketchRegions(found.value) { gone -> followed(gone, sketch, geometry, frame, found.value) })
+        is Outcome.Failed -> found
+    }
 }
 
 /**
@@ -912,7 +947,7 @@ private class Setup(
  * lie close. A region is named by the corners round its outside, or by its circle, which last through edits that move
  * them.
  */
-private fun regionsOf(
+internal fun regionsOf(
     sketch: SketchDefinition,
     geometry: SketchGeometry,
     frame: Frame,
@@ -956,7 +991,9 @@ private fun regionsOf(
     val crossings = found.cut.crossings.map { (i, j) -> owned[i].second to owned[j].second }
     return when (val regions = found.regions) {
         is Outcome.Done -> {
-            val naming = RegionNames(sketch, SketchGeometry(points, radii), corners, all.size, found.cut.corners, crossings)
+            val used = pieces.flatMapTo(LinkedHashSet()) { it.corners }
+            val named = corners.mapIndexed { index, corner -> corner.takeIf { index in used } }
+            val naming = RegionNames(sketch, SketchGeometry(points, radii), named, all.size, found.cut.corners, crossings)
             Outcome.Done(naming.named(regions.value) + letters)
         }
         is Outcome.Failed -> regions
@@ -964,14 +1001,14 @@ private fun regionsOf(
 }
 
 /**
- * How a sketch's regions are named, as [geometry] has them, from [corners], the points that are corners, the first of [places], the corners
- * the regions run through; after the first [drawn] of them, corners where curves cross, the curves of each in
- * [crossings]. A region runs through corners, which name it; a whole circle is named by the circle.
+ * How a sketch's regions are named, as [geometry] has them, from [corners], the points that are corners, null for one no
+ * curve ends at or is cut at: the first of [places], the corners the regions run through. After the first [drawn] of
+ * those come corners where curves cross, the curves of each in [crossings]. A region runs through corners, which name it; a whole circle is named by the circle.
  */
 private class RegionNames(
     private val sketch: SketchDefinition,
     geometry: SketchGeometry,
-    private val corners: List<SketchPointId>,
+    private val corners: List<SketchPointId?>,
     private val drawn: Int,
     private val places: List<Vec2>,
     crossings: List<Pair<SketchCurveId, SketchCurveId>>,
@@ -986,14 +1023,18 @@ private class RegionNames(
     }
 
     private fun cornerName(index: Int): String? = when {
-        index < corners.size -> corners[index].value
+        index < corners.size -> corners[index]?.value
         index - drawn in crossingNames.indices -> crossingNames[index - drawn]
         else -> null
     }
 
-    // Each place by the first of its indices, and each circle by its centre and radius: found at once, not by a search.
+    // Each place by the first of its indices, and each circle by its centre and radius: found at once, not by a search. A
+    // point no curve runs through names no corner, though it lies at one: the origin, under a corner drawn there and not
+    // joined to it, would name the region anew once the corner is dragged away.
     private val placeIndex: Map<Vec2, Int> by lazy {
-        LinkedHashMap<Vec2, Int>(places.size * 2).also { found -> places.forEachIndexed { index, at -> found.getOrPut(at) { index } } }
+        LinkedHashMap<Vec2, Int>(places.size * 2).also { found ->
+            places.forEachIndexed { index, at -> if (index >= corners.size || corners[index] != null) found.getOrPut(at) { index } }
+        }
     }
     private val circles: Map<Pair<Vec2?, Double?>, SketchCurveId> by lazy {
         LinkedHashMap<Pair<Vec2?, Double?>, SketchCurveId>().also { found ->
@@ -1023,14 +1064,38 @@ private class RegionNames(
             radii[curve.id]?.let { abs(it - radius) <= radius * SAME_RADIUS } == true
     }?.let { it.id.value + if (arc.counterclockwise) "+" else "-" }
 
-    /** [regions] each with its name; one no other region shares stays as it was, and those that share tell their arcs. */
+    /**
+     * The lines round [region] and which way each runs: the two parts of a circle a line cuts have the same corners and
+     * run the same way round the circle, and are told apart by the line.
+     */
+    private fun linesOf(region: Profile): String = (region.outer as? ProfileLoop.Path)?.let { path ->
+        (listOf(path.start) + path.segments.map { it.end }).zipWithNext().zip(path.segments).mapNotNull { (ends, segment) ->
+            (segment as? Segment.LineTo)?.let { lineName(ends.first, ends.second) }
+        }.sorted().joinToString(ARCS)
+    }.orEmpty()
+
+    private fun lineName(from: Vec2, to: Vec2): String? = sketch.curves.filterIsInstance<SketchCurve.Line>().firstNotNullOfOrNull { line ->
+        val (a, b) = (points[line.start] ?: return@firstNotNullOfOrNull null) to (points[line.end] ?: return@firstNotNullOfOrNull null)
+        val near = a.distanceTo(b) * SAME_RADIUS
+        val on = listOf(from, to).all { abs(a.distanceTo(it) + it.distanceTo(b) - a.distanceTo(b)) <= near }
+        if (on) line.id.value + (if (((b - a) dot (to - from)) > 0) "+" else "-") else null
+    }
+
+    /**
+     * [regions] each with its name; one no other region shares stays as it was, those that share tell their arcs, and
+     * those that share still their lines.
+     */
     fun named(regions: List<Region>): List<SketchRegion> {
-        val names = regions.map { nameOf(it.profile) }
-        val shared = names.groupingBy { it }.eachCount()
-        return regions.mapIndexed { index, region ->
-            val name = names[index]
-            SketchRegion(if (shared.getValue(name) > 1) name + ARCS + arcsOf(region.profile) else name, region.profile, region.filled)
-        }
+        val corners = regions.map { nameOf(it.profile) }
+        val arcs = corners.toldApart { ARCS + arcsOf(regions[it].profile) }
+        return arcs.toldApart { ARCS + linesOf(regions[it].profile) }
+            .zip(regions) { name, region -> SketchRegion(name, region.profile, region.filled) }
+    }
+
+    /** These names, those that several share each with what [more] says of its place in the list. */
+    private fun List<String>.toldApart(more: (Int) -> String): List<String> {
+        val shared = groupingBy { it }.eachCount()
+        return mapIndexed { index, name -> if (shared.getValue(name) > 1) name + more(index) else name }
     }
 }
 
@@ -1053,6 +1118,9 @@ private class Split(
 
     private val ends = curve.ends.map(cornerOf).toSet()
     private val inside = on.filterNot { it in ends }
+
+    /** The corners it is drawn between. */
+    val corners: Set<Int> get() = ends + inside
     private val radius = geometry.radii[curve.id]
 
     /** Where a circle with one corner on it is cut a second time: across from that corner. */
@@ -1108,7 +1176,7 @@ private fun turnFrom(start: Vec2, point: Vec2, centre: Vec2): Double {
 private const val CORNERS = "+"
 private const val CROSSING = "x"
 private const val ORDINAL = "#"
-private const val ARCS = "~"
+internal const val ARCS = "~"
 
 // Two radii this close, as a share of them, are one circle's.
 private const val SAME_RADIUS = 1e-9

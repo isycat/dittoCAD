@@ -38,6 +38,9 @@ internal fun underHopAndBack(body: Body, hops: List<Hop>, size: Double, toleranc
 /** [hops] in turn from the one whose ball rolls off to the one whose ball rolls back, each from where the last ends; null where not so. */
 private fun runOf(hops: List<Hop>): List<Hop>? {
     val ends = hops.filter { it.crossing != null }
+    // A ball that rolls off and back along one edge is a run of that edge, told by its two crossings.
+    val alone = hops.size == 2 && ends.size == 2 && ends[0].edge === ends[1].edge
+    if (alone) return ends.sortedBy { if (it.crossing?.ahead == true) 0 else 1 }
     if (ends.size != 2 || hops.distinctBy { Triple(it.left, it.onto, it.valley) }.size > 1) return null
     val left = hops.toMutableList()
     val run = generateSequence(ends[0].also(left::remove) to over(ends[0])) { (_, at) ->
@@ -73,6 +76,9 @@ private class HopAndBackCut(
     private val onto = run[0].onto
     private val valley = run[0].valley
 
+    /** The run's edges in turn, each once: one alone where the ball rolls off and back along it. */
+    private val along: List<Hop> = run.distinctBy { it.edge }
+
     /** A crossing's step: [q] on the edge, [p] on the valley, [low] where the wall and the face rolled onto meet on its plane. */
     private inner class Step(val hop: Hop, index: Int) {
         val crossing = checkNotNull(hop.crossing)
@@ -101,7 +107,7 @@ private class HopAndBackCut(
     }
 
     /** Each corner between two edges of the run, with the edge between their walls and the corner's place on the face rolled onto. */
-    private val corners: List<Triple<Vertex, Edge, Vertex>> = run.zipWithNext { a, b ->
+    private val corners: List<Triple<Vertex, Edge, Vertex>> = along.zipWithNext { a, b ->
         val at = listOf(a.edge.startVertex, a.edge.endVertex).first { it === b.edge.startVertex || it === b.edge.endVertex }
         val upright = body.edgesEnding(at).singleOrNull { it !== a.edge && it !== b.edge }
             ?: notBuilt("where more than two walls stand at a corner", at.position)
@@ -109,32 +115,35 @@ private class HopAndBackCut(
         Triple(at, upright, Vertex(low))
     }
 
-    private val split: Map<Edge, List<Edge>> = ends.associate { it.hop.edge to parted(it.hop.edge, listOf(it.crossing.from to it.q)) }
+    private val split: Map<Edge, List<Edge>> = ends.groupBy { it.hop.edge }
+        .mapValues { (edge, cut) -> parted(edge, cut.map { it.crossing.from to it.q }.sortedBy { it.first }) }
     private val valleyPieces: List<Edge> = parted(valley, ends.map { it.at to it.p }.sortedBy { it.first })
     private val pieces: Map<Edge, List<Edge>> =
         split + (valley to valleyPieces) + corners.associate { (at, upright, low) -> upright to listOf(extendedTo(upright, at, low)) }
 
     /** The part of each end's edge whose ball stays on the face it leaves further on. */
     private val kept: List<Edge> = ends.map { end ->
-        val parts = split.getValue(end.hop.edge)
-        if (end.crossing.ahead) parts.first() else parts.last()
+        split.getValue(end.hop.edge).single { if (end.crossing.ahead) it.endVertex === end.q else it.startVertex === end.q }
     }
+
+    /** Where the balls roll on the next face along one edge alone: the piece of it there, or the first of two about its seam. */
+    private val rolledFrom: Edge get() = split.values.first().first { it !in kept }
 
     /** The valley's pieces the balls roll over whole: between the crossings, or round the other way of a valley that closes. */
     private val valleyGone: List<Edge> = valleyPieces.let { (before, between, after) ->
-        val middle = corners[corners.size / 2].first.position
+        val middle = corners.getOrNull(corners.size / 2)?.first?.position ?: rolledFrom.midpoint
         val near = { piece: Edge -> piece.distanceTo(middle) }
         val round = valley.isClosed && minOf(near(before), near(after)) < near(between)
         if (round) listOf(before, after) else listOf(between)
     }
-    private val gone: Set<Edge> = (valleyGone + run.map { it.edge } + split.values.flatten()).toSet() - kept.toSet()
+    private val gone: Set<Edge> = (valleyGone + along.map { it.edge } + split.values.flatten()).toSet() - kept.toSet()
 
     /** The corners along the face rolled onto, from step to step. */
     private fun lows(): List<Vertex> = listOf(ends[0].low) + corners.map { it.third } + ends[1].low
 
     /** The foot of each wall on the face rolled onto. */
     private val feet: List<Edge> = lows().zipWithNext().mapIndexed { i, (from, to) ->
-        joined(run[i].wall.surface, onto.surface, from, to)
+        joined(along[i].wall.surface, onto.surface, from, to)
             ?: notBuilt("where a wall's foot on the face rolled onto is not found", from.position)
     }
 
@@ -143,7 +152,7 @@ private class HopAndBackCut(
         val add = { face: Face, edges: List<Edge> -> fresh[face] = fresh[face].orEmpty() + edges }
         add(left, ends.map { it.chord })
         add(onto, ends.map { it.bottom } + feet)
-        run.zip(feet).forEach { (hop, foot) -> add(hop.wall, listOf(foot)) }
+        along.zip(feet).forEach { (hop, foot) -> add(hop.wall, listOf(foot)) }
         ends.forEach { add(it.hop.wall, listOf(it.side)) }
         fresh.mapValues { (face, edges) -> outlines(face, edges) }
     }
@@ -161,8 +170,8 @@ private class HopAndBackCut(
     val made = Body(body.faces.map { rebuilt[it] ?: it } + stepFaces)
 
     /** Each of the run's edges as it is in [made]: an end's kept part and its wall's foot, or the foot alone. */
-    val blended: Map<Edge, List<Edge>> = run.indices.associate { i ->
-        run[i].edge to listOfNotNull(kept.firstOrNull { it in split[run[i].edge].orEmpty() }, feet[i])
+    val blended: Map<Edge, List<Edge>> = along.indices.associate { i ->
+        along[i].edge to kept.filter { it in split[along[i].edge].orEmpty() }.distinct() + feet[i]
     }
 
     val steps: List<OverStep> = ends.mapIndexed { index, end ->

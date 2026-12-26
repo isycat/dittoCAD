@@ -20,6 +20,7 @@ import dittocad.model.document.FaceRotation
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.LoftFeature
 import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
@@ -495,7 +496,8 @@ private class GatedNeeds(private val explicit: Map<OrderStep, Set<OrderStep>>, p
  * What placed the faces each feature reads, which it comes after whatever their priorities (owner reports 314, 315): an
  * edge lies where its two faces do, and a face where its moves leave it. Every face move or draft of a face it blends
  * round or reads by link, or of any face of a volume it blends whole; a shell comes after the face moves of every
- * face of the volumes it hollows, a draft after those of its faces, and a face move reads none. So a chamfer of an
+ * face of the volumes it hollows, a loft after those of every face of a volume a profile of it is a face of, a draft
+ * after those of its faces, and a face move reads none. So a chamfer of an
  * extended face's edge comes after the extension, and a shell's walls keep their thickness round a face pulled out,
  * however either was added or listed, and the same elements give the same shape. A shell and a draft of the same
  * volume go by which was made first, as a shell and a blend do ([featureNeeds], regression case 374): walls of one
@@ -522,6 +524,8 @@ private fun placers(active: List<Feature>): (Feature) -> List<FeatureId> {
             // Its walls lie within every outside face of the volumes it hollows, those it opens through or names.
             is ShellFeature ->
                 (definition.bodies + definition.open.flatMap(::featuresIn).map { BodyId.of(it) }).distinct().flatMap { ofBody(moves, it) }
+            // A face's outline is where the faces round it end: one of them moved reshapes the profile the loft runs through.
+            is LoftFeature -> definition.faceLinksRead.flatMap { ofBody(moves, it.body) }
             else -> emptyList()
         } + feature.faceLinks.flatMap { ofFace(it.made) }
     }

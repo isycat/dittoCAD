@@ -4,6 +4,7 @@ import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.boolean.Simplifier
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
+import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.wantedStill
 import dittocad.kernel.diagnostics.whileWanted
 import dittocad.kernel.geometry.Cone
@@ -159,16 +160,36 @@ internal class DraftThrough(private val body: Body, private val face: Face, priv
      * is drafted to, as far as the faces beside the face let it. Null where a piece runs out to the sides of [beyond]:
      * it ends on the body's own faces and on [target] alone, or the target closes no cut off.
      */
-    fun cutBy(beyond: Body, target: Surface): Body? {
-        val limits = face.edges.map { edge -> limitAt(edge, true) ?: return null }.filterIsInstance<Limit.At>() +
-            face.edges.filter { it.liesOn(target) }.mapNotNull(::ownSideAt)
-        val room = limits.fold(beyond as Body?) { left, limit -> left?.within(limit) } ?: return null
-        val taken = Booleans.intersect(body, room, tolerance).orNull()?.takeIf { it.faces.isNotEmpty() } ?: return null
-        val lumps = lumpsOf(taken) ?: return null
+    fun cutBy(beyond: Body, target: Surface): Body? =
+        closedOff(beyond, target, cuts = true) { Booleans.intersect(body, it, tolerance) }?.fold(body as Body?) { left, lump ->
+            left?.let { Booleans.subtract(it, lump, tolerance).orNull() }
+        }
+
+    /**
+     * [body] with what lies open beside the face in [behind], the solid on the inside of the surface [target] the face is
+     * drafted to, added to it: the target runs on past the faces beside the face until it meets the body again. Null
+     * where the body's own faces and [target] do not close that off.
+     */
+    fun fillBy(behind: Body, target: Surface): Body? =
+        closedOff(behind, target, cuts = false) { Booleans.subtract(it, body, tolerance) }?.fold(body as Body?) { left, lump ->
+            left?.let { Booleans.union(it, lump, tolerance).orNull() }
+        }?.let(::carriedOn)
+
+    /**
+     * The lumps beside the face [taken] makes of the part of [side] its neighbours leave; null where another surface
+     * than theirs, the body's or [target] ends one.
+     */
+    private fun closedOff(side: Body, target: Surface, cuts: Boolean, taken: (Body) -> Outcome<Body>): List<Body>? {
+        val limits = face.edges.map { edge -> limitAt(edge, cuts) ?: return null }.filterIsInstance<Limit.At>() +
+            face.edges.filter { cuts && it.liesOn(target) }.mapNotNull(::ownSideAt)
         val held = body.faces.mapTo(LinkedHashSet()) { it.surface } + target + limits.map { it.surface }
-        if (lumps.any { lump -> lump.faces.any { it.surface !in held } }) return null
-        return lumps.fold(body as Body?) { left, lump -> left?.let { Booleans.subtract(it, lump, tolerance).orNull() } }
+        return limits.fold(side as Body?) { left, limit -> left?.within(limit) }
+            ?.let { taken(it).orNull() }?.takeIf { it.faces.isNotEmpty() }
+            ?.let(::lumpsOf)?.takeIf { lumps -> lumps.all { lump -> lump.faces.all { it.liesOnOneOf(held) } } }
     }
+
+    private fun Face.liesOnOneOf(surfaces: Set<Surface>): Boolean =
+        surface in surfaces || edges.take(1).any { edge -> surfaces.any { it.coincidesWith(surface, tolerance, edge.midpoint) } }
 
     private fun Edge.liesOn(surface: Surface): Boolean =
         listOf(startVertex.position, midpoint, endVertex.position).all { abs(surface.signedDistance(it)) <= tolerance.linear }

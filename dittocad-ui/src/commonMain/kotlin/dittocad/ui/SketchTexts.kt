@@ -16,6 +16,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchText
 import dittocad.model.evaluation.SolvedSketch
+import dittocad.model.evaluation.loopPoints
 import dittocad.model.evaluation.textProfiles
 
 /** What a new text says until it is written over. */

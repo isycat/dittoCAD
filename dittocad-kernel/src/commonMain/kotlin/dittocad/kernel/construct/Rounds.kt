@@ -174,9 +174,10 @@ object Rounds {
         underLaid: Lazy<Outcome<Body>?> = lazy { removeFromUnder(body, faces, tolerance) },
     ): Outcome<Body> {
         RoundWork.removals++
-        val alone = RoundRemoval.removeAmong(body, faces, tolerance) { withSwept(it, tolerance) }
-        if (alone is Outcome.Done) return alone
         val worked = tolerance.over(body)
+        val landed = LandsBetween(body, worked, RoundPutting::landName).putBack(faces) ?: body
+        val alone = RoundRemoval.removeAmong(landed, faces, tolerance) { withSwept(it, tolerance) }
+        if (alone is Outcome.Done) return alone
         return underLaid.value
             ?.takeIf { laid -> laid.orNull()?.let { BodyCheck.soundSince(it, listOf(body), worked) } == true }
             ?: faces.singleOrNull()?.let { BetweenBalls(body, tolerance).remove(it) }?.let { Outcome.Done(it) }
@@ -273,15 +274,16 @@ object Rounds {
                     Reach.CHAIN -> inPlaceChain(body, faces, radius, tolerance, runsOut = true)
                     Reach.OWN -> soundInPlace(body, faces, radius, tolerance, runsOut = true)
                         ?: soundInPlace(body, faces, radius, tolerance, refilling = true)
-                        ?: outcomeOf { faces.singleOrNull()?.let { NarrowedRound.of(body, it, radius, tolerance) } }.orNull()
+                        ?: faces.singleOrNull()?.let { narrowed(body, it, radius, tolerance) }
                 } ?: made.orFail()
             }
 
     private fun resizedDirect(body: Body, faces: Set<FaceName>, radius: Double, tolerance: Tolerance, reach: Reach): Body {
         val all = withSwept(body, tolerance)
         // A fillet on the same line, past a slot, is resized with the one asked as a piece of it, but not where [faces] alone are.
+        // They go back in the order they were laid in, whichever the body lists first.
         val chains = chainsOf(all, faces).flatMap { if (reach == Reach.OWN) listOf(it) else piecesOf(body, it, all, tolerance) }
-            .distinctBy { chain -> chain.map { it.face } }
+            .distinctBy { chain -> chain.map { it.face } }.let(RoundRemoval::underFirst)
         val flat = chains.flatten()
         val directBare = outcomeOf { RoundRemoval.removed(body, flat, tolerance, RoundRemoval.Mode.NO_CURVED_WEDGE) }
         val bare = (directBare.orNull() ?: bareOnceMore(body, flat, chains.size, reach, tolerance) ?: directBare.orFail())
@@ -340,7 +342,8 @@ object Rounds {
         val over = generateSequence(laterThan(all, asked)) { held ->
             (held + laterThan(all, held)).distinct().takeIf { it.size > held.size }
         }
-            .last().ifEmpty { return null }
+            // One of [asked] laid over another is resized with it, not held at its own radius: it is not taken off first.
+            .last().minus(asked.toSet()).ifEmpty { return null }
         val overFaces = over.mapTo(LinkedHashSet()) { it.face }
         val taken = RoundRemoval.takenOff(body, overFaces, tolerance, mode = RoundRemoval.Mode.NO_CURVED_WEDGE) {
             withSwept(it, tolerance)
@@ -949,6 +952,26 @@ private object RoundRemoval {
     private const val WIDER = 3.0
 }
 
+/**
+ * The corners of [was] gone from [made] with the fillets that ran on into them, that are no fillets themselves: a file
+ * may close the corner between fillets with a face of its own shape.
+ */
+private class LostCorners(private val made: Body, private val was: Body) {
+    /** The corners two or more of [chain]'s fillets ran on into smoothly. */
+    fun between(chain: List<Round>): List<Face> {
+        val own = chain.flatMapTo(LinkedHashSet()) { it.chain + it.face }
+        return was.facesCalledAny(own).flatMap(was::facesBeside).distinct().filter { face ->
+            face.name !in own && face.surface.splineBase != null && made.facesAnswering(face.name).isEmpty() &&
+                chain.count { meets(face, listOf(it)) } > 1
+        }
+    }
+
+    /** Whether one of [chain]'s fillets runs on into [corner] smoothly. */
+    fun meets(corner: Face, chain: List<Round>): Boolean = was.facesCalledAny(chain.mapTo(LinkedHashSet()) { it.face }).any { round ->
+        round.edges.any { edge -> edge in corner.edges && RoundReading.smooth(round, corner, edge) }
+    }
+}
+
 /** Putting fillets back onto a body under their prior names. */
 private object RoundPutting {
     /** The most edges a parted corner leaves between two fillets that ran on into each other ([partedBy]). */
@@ -982,7 +1005,9 @@ private object RoundPutting {
             val names = chain.flatMapTo(LinkedHashSet()) { it.chain } - own
             rounds.filter { it.face in names }.flatMapTo(LinkedHashSet()) { it.sides.first + it.sides.second }
         }
-        val groups = onTighter(merged(chains).let { if (edgesGone) crowded(it, body) else it }, body, tolerance)
+        val size = { chain: List<Round> -> Sizes.of(chain, radius, sized).radius }
+        val together = acrossCorners(merged(chains), LostCorners(body, was), size)
+        val groups = onTighter(together.let { if (edgesGone) crowded(it, body) else it }, body, tolerance)
         if (radius != null && !meetingOnly && !edgesGone) {
             tryBatchedRound(body, was, groups, radius, tolerance)?.let { return it }
         }
@@ -1038,6 +1063,12 @@ private object RoundPutting {
         return (listOf(-1) + parts).zip(parts + between.length).map { (from, to) -> between.substring(from + 1, to) }.toSet()
     }
 
+    /** What the flat face the fillets [a] and [b] both round is called: the side both their names say they lie on. */
+    fun landName(a: Face, b: Face): FaceName {
+        val sides = listOf(a, b).map { sidesNamed(it.name.value.substringAfter('[', "")) }
+        return FaceName(sides[0].firstOrNull { it.isNotEmpty() && it in sides[1] } ?: "${a.name.value}.land")
+    }
+
     private fun tryBatchedRound(body: Body, was: Body, groups: List<List<Round>>, radius: Double, tolerance: Tolerance): Body? {
         if (groups.size <= 1) return null
         val allRounds = groups.flatten()
@@ -1070,6 +1101,14 @@ private object RoundPutting {
         val (same, others) = groups.partition { group -> group.any { round -> round.pairs().any { it in pairs } } }
         others + listOf(same.flatten() + chain)
     }
+
+    /** [groups] with those of one [size] that ran on into one corner now gone joined: it goes back between their fillets, in one build. */
+    private fun acrossCorners(groups: List<List<Round>>, corners: LostCorners, size: (List<Round>) -> Double): List<List<Round>> =
+        groups.fold(emptyList()) { made, chain ->
+            val meets = { group: List<Round> -> corners.between(group + chain).any { corner -> corners.meets(corner, chain) } }
+            val (same, others) = made.partition { size(it) == size(chain) && meets(it) }
+            others + listOf(same.flatten() + chain)
+        }
 
     private fun crowded(groups: List<List<Round>>, body: Body): List<List<Round>> {
         val edges = groups.map { group -> group.flatMap { it.pairs() }.flatMap { (a, b) -> Blends.edgesBetween(body, a, b) }.distinct() }
@@ -1130,7 +1169,7 @@ private object RoundPutting {
                 val along = Blends.edgesBetween(made, into(a), into(b)) + Blends.edgesBetween(made, a, b)
                 val pieces = parted(a).flatMap { one -> parted(b).flatMap { other -> Blends.edgesBetween(made, one, other) } }
                 (along + pieces).distinct()
-            }
+            }.let { edges -> edges.filterNot { stoodSharp(it, was, worked) }.ifEmpty { edges } }
         }
         val left = meeting.values.any { it.isNotEmpty() }
         val picked = meeting.mapValues { (round, edges) ->
@@ -1169,6 +1208,13 @@ private object RoundPutting {
             filleted.motion,
         )
     }
+
+    /**
+     * Whether [edge] already stood in [was], sharp beside the fillets taken off it: two faces that meet along several
+     * edges, as a shaft and the flat across it, had a fillet on those only that did not.
+     */
+    private fun stoodSharp(edge: Edge, was: Body, tolerance: Tolerance): Boolean =
+        was.edges.any { it.bounds.contains(edge.midpoint, tolerance.linear) && it.distanceTo(edge.midpoint) <= tolerance.linear }
 
     /** The sharp edges of the fillets [about] that run from one of [edges] to another: a fillet round those rolls on along them. */
     private fun edgesAbout(made: Body, about: Set<FaceName>, edges: List<Edge>, tolerance: Tolerance): List<Edge> {
@@ -1209,14 +1255,16 @@ private object RoundPutting {
         val open = all.flatMap { listOf(it.startVertex, it.endVertex) }.groupingBy { it }.eachCount().filterValues { it == 1 }.keys
         if (open.size < 2) return emptyList()
         val sides = chain.associateWith { round -> (round.sides.first + round.sides.second).mapTo(LinkedHashSet(), into) }
-        val names = sidesOf(made, sides.values.flatten().toSet())
+        val corners = LostCorners(made, was).between(chain)
+        val besideCorners = corners.flatMap(was::facesBeside).map { it.name } - chain.mapTo(LinkedHashSet()) { it.face }
+        val names = sidesOf(made, sides.values.flatten().toSet() + besideCorners)
         val endsAt = chain.flatMap { round ->
             picked.getValue(round).flatMap { listOf(it.startVertex, it.endVertex) }.filter { it in open }.map { it to round }
         }.groupBy({ it.first }, { it.second })
         // Rounds with no edge left between two of the faces they rounded: a run may pass where they went, whatever else they keep.
         val lost = { round: Round -> round.pairs().any { (a, b) -> Blends.edgesBetween(made, into(a), into(b)).isEmpty() } }
-        val linked = ranOnThrough(was, chain, { picked.getValue(it).isEmpty() })
-        val through = ranOnThrough(was, chain, lost, smoothly = false)
+        val linked = ranOnThrough(was, chain, { picked.getValue(it).isEmpty() }, corners)
+        val through = ranOnThrough(was, chain, lost, corners, smoothly = false)
         val fresh = { run: List<Edge> -> run.all { edge -> names(edge).let { (a, b) -> Blends.edgesBetween(was, a, b).isEmpty() } } }
         val between = { edge: Edge -> edge !in all && names(edge).size == 2 }
         val walks = EdgeWalks(made, between)
@@ -1239,6 +1287,7 @@ private object RoundPutting {
         was: Body,
         chain: List<Round>,
         gone: (Round) -> Boolean,
+        corners: List<Face>,
         smoothly: Boolean = true,
     ): (Round, Round) -> Boolean {
         val wasFaces = was.faces.associateBy { it.name }
@@ -1247,7 +1296,7 @@ private object RoundPutting {
             a != null && b != null && a.edges.any { edge -> edge in b.edges && (!smoothly || RoundReading.smooth(a, b, edge)) }
         }
         val held = chain.filterNot(gone).mapTo(LinkedHashSet()) { it.face }
-        val empty = chain.flatMap { it.chain + it.face }.distinct().filter { it !in held }
+        val empty = (chain.flatMap { it.chain + it.face } + corners.map { it.name }).distinct().filter { it !in held }
         return { one, other ->
             val reached = generateSequence(setOf(one.face)) { seen ->
                 (seen + empty.filter { mid -> mid !in seen && seen.any { ranOn(it, mid) } }).takeIf { it.size > seen.size }
@@ -1532,6 +1581,14 @@ private fun soundInPlace(
     val made = ResizedInPlace.of(body, faces, radius, tolerance, crossed, runsOut, refilling)
     made.orNull()?.takeIf { BodyCheck.newFindings(it, listOf(body), tolerance.over(body)).isEmpty() }
 }
+
+/** The fillet [face] made smaller as one cut ([NarrowedRound]), or with the rim round over it rolled on ([RimRolledOn]). */
+private fun narrowed(body: Body, face: FaceName, radius: Double, tolerance: Tolerance): Body? =
+    outcomeOf { NarrowedRound.of(body, face, radius, tolerance) }.orNull() ?: outcomeOf {
+        body.faceCalled(face)?.let { fillet ->
+            RimRolledOn(body, fillet, tolerance.over(body)).result(radius) { soundInPlace(it, setOf(face), radius, tolerance) }
+        }
+    }.orNull()
 
 /**
  * [faces] with their whole chains resized where they lie ([ResizedInPlace]) when taking them off and laying them back

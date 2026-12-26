@@ -16,6 +16,7 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
+import kotlin.math.ulp
 
 /** Where a bounded curve meets a surface: isolated [parameters] sorted ascending, or the whole span lying on it. */
 data class CurveContact(val parameters: List<Double>, val liesOnSurface: Boolean) {
@@ -457,6 +458,9 @@ private fun harmonicRoots(a: Double, b: Double, c: Double): List<Double> {
 /** How near the amplitude a level lies, as a share of it, to touch rather than cross: above the rounding of a model's sizes. */
 private const val HARMONIC_SLACK = 1e-12
 
+/** What rounding leaves of a place, as a share of how far out it lies, once it has been turned and moved. */
+private val PLACE_ROUNDING = 64 * 1.0.ulp
+
 private fun lineCylinderRoots(line: Line, cylinder: Cylinder, tolerance: Tolerance): List<Double> {
     val axis = cylinder.frame.z
     val offset = line.origin - cylinder.frame.origin
@@ -578,10 +582,14 @@ private fun squareCircleCylinderRoots(circle: Circle, cylinder: Cylinder, tolera
     // squaring sizes of millimetres and taking them from each other would leave rounding of their squares in it.
     val chord = -external * (apart + r1 - r2) * (apart + r2 - r1) * (apart + r1 + r2)
     val half = sqrt(maxOf(0.0, chord)) / (2.0 * apart)
+    // Two circles that just touch overlap by the rounding of where they lie, and that alone sets crossings further apart
+    // than the tolerance: a cylinder and its mirror image touching along a line were cut there twice, turned about.
+    val placed = PLACE_ROUNDING * (circle.frame.origin.length + cylinder.frame.origin.length + r1 + r2)
+    val touches = abs(external) <= placed || abs(internal) <= placed
     return when {
         // Crossings further apart than the tolerance are two however near the circles come to touching: the curves
         // where the faces meet end at each, and an edge between them that runs within the tolerance is still an edge.
-        2.0 * half > tolerance.linear -> {
+        !touches && 2.0 * half > tolerance.linear -> {
             val unit = toCentre / apart
             val sideways = circle.frame.z cross unit
             val foot = circle.frame.origin + unit * ((apart * apart + r1 * r1 - r2 * r2) / (2.0 * apart))

@@ -7,7 +7,6 @@ import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Line
-import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Frame
@@ -155,7 +154,7 @@ class RimFilletTest {
 
     /**
      * A rim filleted by more than its uprights' radius keeps its size, one face at each corner between the fillets either
-     * side ([dittocad.kernel.blend.UprightsUnder]); a chamfer eases down to it, two stretches a corner. Each takes more than the blend just as wide as the uprights' radius.
+     * side ([dittocad.kernel.blend.UprightsUnder]); so does a chamfer. Each takes more than the blend just as wide as the uprights' radius.
      * The volumes are held by the sweep's closed form ([MatrixSubsetTest]), the face's smoothness by [LargerRimCornerTest].
      */
     @Test
@@ -171,7 +170,7 @@ class RimFilletTest {
             listOf(0.5 to 0.75, 1.0 to 1.5, 1.0 to 3.0, 2.0 to 2.1).forEach { (radius, size) ->
                 val column = Blends.fillet(sharp, uprights, radius, "u").orThrow()
                 listOf(true, false).forEach { round ->
-                    assertOneFaceEach(column, "$what uprights $radius", if (round) points.size else 2 * points.size, size to radius, round)
+                    assertOneFaceEach(column, "$what uprights $radius", points.size, size to radius, round)
                 }
             }
         }
@@ -185,8 +184,8 @@ class RimFilletTest {
         val made = blend(sizes.first)
         assertEquals(
             corners,
-            made.faces.count { if (round) it.name.value.startsWith("r[r[") else it.surface is Ruled },
-            "$case: corner faces, or a chamfer's eased stretches",
+            made.faces.count { it.name.value.startsWith("r[r[") },
+            "$case: corner faces",
         )
         assertTrue(
             checkedProperties(made).volume < checkedProperties(blend(sizes.second)).volume,

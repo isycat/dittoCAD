@@ -94,15 +94,17 @@ internal object DraftBoolean {
 
     /**
      * The draft of the round face [name] with its surface carried on through the body along the face's own, until the
-     * body's faces close the cut off; null where they do not, or the face has no such surface.
+     * body's faces close the cut off, or what it fills in; null where they do not, or the face has no such surface.
      */
     fun carriedThrough(body: Body, name: FaceName, angle: Double, neutral: Frame, asked: Tolerance): Body? {
         val fit = asked.over(body)
         val face = body.faceCalled(name)?.takeIf { it.edges.isNotEmpty() } ?: return null
         val about = body.bounds.grown(face.bounds.size.length)
         val (target, forward) = outcomeOf { DraftMove(setOf(name), angle, neutral, fit).carriedOn(face, about) }.orNull() ?: return null
-        return outcomeOf { RuledDraft(body, face, target, forward, fit).draftThrough() }.orNull()
-            ?.takeIf { BodyCheck.wholeSince(it, listOf(body), fit) }?.calledAsBefore(body, face, target, fit)
+        val ruled = RuledDraft(body, face, target, forward, fit)
+        return sequenceOf(ruled::draftThrough, ruled::draftFilled).firstNotNullOfOrNull { draft ->
+            outcomeOf { draft() }.orNull()?.takeIf { BodyCheck.wholeSince(it, listOf(body), fit) }
+        }?.calledAsBefore(body, face, target, fit)
     }
 
     /** The draft of the round hole's wall [name] about a plane slanting across the hole ([DraftHollow]); null where it is no such wall. */
@@ -1327,15 +1329,20 @@ private class RuledDraft(
     }
 
     /** [body] cut along the whole ruled target, run on past the face until it comes out of the body; null where it does not close so. */
-    fun draftThrough(): Body? {
+    fun draftThrough(): Body? = slabBeside(1.0, face.bounds.size.length)?.let { DraftThrough(body, face, fit).cutBy(it, target) }
+
+    /** [body] filled behind the whole ruled target, run on past the face until it meets the body again; null where it does not close so. */
+    fun draftFilled(): Body? = slabBeside(-1.0, body.bounds.size.length)?.let { DraftThrough(body, face, fit).fillBy(it, target) }
+
+    /** The solid [depth] deep on the whole ruled target, outside it where [way] is 1 and inside where it is -1. */
+    private fun slabBeside(way: Double, depth: Double): Body? {
         val ruled = (target as? BSplineSurface)?.takeIf { it.degreeV == 1 && it.weights == null && it.net.first().size == 2 } ?: return null
         val whole = { knots: List<Double>, degree: Int -> knots[degree] to knots[knots.size - degree - 1] }
         val (u0, u1) = whole(ruled.knotsU, ruled.degreeU)
         val (v0, v1) = whole(ruled.knotsV, ruled.degreeV)
         val patch = UvPatch(u0, u1, v0, v1, v0, v1)
         val (direction, leastCos) = sectorDirection(ruled, patch)?.second ?: return null
-        val slab = buildRuledSlabBody(ruled, patch, direction, face.bounds.size.length / leastCos)
-        return slab?.let { DraftThrough(body, face, fit).cutBy(it, ruled) }
+        return buildRuledSlabBody(ruled, patch, direction * way, depth / leastCos)
     }
 
     /**

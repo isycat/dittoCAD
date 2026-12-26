@@ -57,6 +57,14 @@ internal class Offset(private val piecing: Piecing, val distance: Double) {
     /** The bend that turns the whole surface under a radian, which no bound need come nearer than. */
     val flat: Double get() = piecing.flat
 
+    // Toward the base, k becomes k / (1 + |d| k) until a principal direction folds.
+    fun towardBase(piece: Piece): Double {
+        val span = piece.curvatures ?: return Double.POSITIVE_INFINITY
+        if (max(distance * span.lowest, distance * span.highest) >= 1.0) return bend(piece)
+        val toward = max(0.0, if (distance < 0.0) span.highest else -span.lowest)
+        return toward / (1.0 + reach * toward)
+    }
+
     /** The bound on the offset's bend over [piece]. */
     fun bend(piece: Piece): Double = if (distance == 0.0) piece.found else piece.curvatures?.offset(distance) ?: Double.POSITIVE_INFINITY
 

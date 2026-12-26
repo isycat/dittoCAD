@@ -65,8 +65,16 @@ internal class RingReads(private val curve: IntersectionCurve) {
         val (middle, chord, extent) = reachOf(index)
         val turns = numbers.curvatureOf(index) * extent
         val (a, b) = listOf(curve.first, curve.second).map { it.bendAlong(listOf(chord), middle, extent) }
-        val most = { bend: BendAlong -> NormalBends(maxOf(bend.high(turns), 0.0), maxOf(-bend.low(turns), 0.0)) }
-        PieceBends(most(a), most(b), a.turning(turns), b.turning(turns), extent)
+
+        fun most(bend: BendAlong, surface: Surface): NormalBends {
+            val high = maxOf(bend.high(turns), 0.0)
+            val low = maxOf(-bend.low(turns), 0.0)
+            if (surface !is OffsetSurface || surface.distance == 0.0) return NormalBends(high, low)
+            val toward = surface.bends.bound(middle, extent, towardBase = true) * RING_ROUNDED
+            return if (surface.distance < 0.0) NormalBends(min(high, toward), low) else NormalBends(high, min(low, toward))
+        }
+
+        PieceBends(most(a, curve.first), most(b, curve.second), a.turning(turns), b.turning(turns), extent)
     }.also { alongs[index] = it }
 
     /**

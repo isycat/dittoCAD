@@ -11,6 +11,7 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.inOnePlane
 import dittocad.model.evaluation.laidOutView
 import dittocad.model.evaluation.lifted
+import dittocad.model.evaluation.loopPoints
 import dittocad.model.evaluation.planeAmong
 
 /**

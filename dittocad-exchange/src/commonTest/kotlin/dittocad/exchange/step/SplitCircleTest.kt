@@ -4,6 +4,8 @@ import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.geometry.Circle
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -12,6 +14,9 @@ import kotlin.test.assertTrue
 private const val RADIUS = 2.85
 private const val HEIGHT = 1.0
 private const val EXACT = 1e-9
+
+/** How long the short one of two arcs of a rim is. */
+private const val SHORT = 5e-4
 
 /**
  * A rim the file writes as two half circles, each on a circle of its own, the second turned the other way, as the RC
@@ -92,5 +97,35 @@ END-ISO-10303-21;
         assertEquals(emptyList(), BodyCheck.findings(body).map { it.message })
         val volume = PI * RADIUS * RADIUS * HEIGHT
         assertTrue(abs(body.properties.volume - volume) <= volume * EXACT, "the head's volume ${body.properties.volume}, not $volume")
+    }
+
+    @Test
+    fun aRimWhoseTwoEndsAreWrittenApartInOnePlaceIsReadAsOneCircle() {
+        val body = StepImport.read(rimEndingAt("$RADIUS,0.0,0.0")).single().body
+        val rim = body.faces.single { it.name.value == "bottom" }.edges.single()
+        assertTrue(rim.isClosed, "the bottom's rim is closed: $rim")
+        assertEquals(3, body.faces.size)
+        assertEquals(emptyList(), BodyCheck.findings(body).map { it.message })
+    }
+
+    @Test
+    fun aFileWhoseRimDoesNotCloseStillOpens() {
+        assertEquals(3, StepImport.read(rimEndingAt("$RADIUS,0.01,0.0")).single().body.faces.size)
+    }
+
+    @Test
+    fun anArcShorterThanTheFilesAccuracyStaysOne() {
+        val turn = SHORT / RADIUS
+        val beside = "${RADIUS * cos(turn)},${RADIUS * sin(turn)},"
+        val loose = file.replace("(-$RADIUS,0.0,", "($beside").replace("LENGTH_MEASURE(1.0E-7)", "LENGTH_MEASURE(${2 * SHORT})")
+        val body = StepImport.read(loose).single().body
+        assertEquals(emptyList(), BodyCheck.findings(body).map { it.message })
+        assertEquals(PI * RADIUS * RADIUS * HEIGHT, body.properties.volume, EXACT)
+    }
+
+    /** The file with the bottom's rim begun at a vertex of its own at [place], and ended where the wall's seam does. */
+    private fun rimEndingAt(place: String): String {
+        val own = "#27=CARTESIAN_POINT('',($place));\n#28=VERTEX_POINT('',#27);\n#30=EDGE_CURVE('',#28,#23,"
+        return file.replace("#30=EDGE_CURVE('',#23,#23,", own).also { check(it != file) }
     }
 }

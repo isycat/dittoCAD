@@ -748,11 +748,10 @@ private fun Part.withOff(row: BlendFeature, evaluator: Evaluator): Outcome<Part>
                 is Outcome.Failed -> Outcome.Failed(off.failure.scoped(scope))
                 is Outcome.Done -> {
                     val kept = off.value.faces.mapTo(LinkedHashSet()) { it.name }
-                    val solids =
-                        listOf(StepSolid(file.name, off.value, file.colour, file.faceColours.filterKeys { it in kept }, file.accuracy))
+                    val bare = StepSolid(file.name, off.value, file.colour, file.faceColours.filterKeys { it in kept }, file.accuracy)
                     Outcome.Done(
                         part.updating(solid.id) {
-                            it.copy(definition = read.copy(step = PackedText.of(StepExport.write(file.name, solids, ""))))
+                            it.copy(definition = read.copy(step = PackedText.of(StepExport.writeOne(bare))))
                         },
                     )
                 }
@@ -766,6 +765,18 @@ private class Unscoped(val original: BlendFeature, val row: SizedRow)
 private fun Part.sizedRows(scope: String): List<Unscoped> = blendRows { measuredLength(it, "size", emptyMap()) }.map { row ->
     Unscoped(row.definition, row.copy(definition = row.definition.unscoped(scope)))
 }
+
+/**
+ * Whether each of [rows] is a blend row that only holds blends of [body], a file's solid named under [scope], at the size
+ * the file made them: it has changed nothing, and stands for what the file is read as.
+ */
+internal fun Part.standAsFiled(rows: Set<FeatureId>, scope: String, body: Body): Boolean =
+    features.filter { it.id in rows }.all { feature ->
+        val near = maxOf(TOUCHING, body.fit)
+        val row = copy(features = listOf(feature)).sizedRows(scope).singleOrNull()?.row
+        val held = row?.let { heldBlendsOf(it.definition, body, Tolerance.DEFAULT) }.orEmpty()
+        held.isNotEmpty() && held.all { sizeOf(it.size, near) == row?.size }
+    }
 
 /** This part's blend rows, each at its size as [length] reads it; a row whose size reads as none is left out. */
 internal fun Part.blendRows(length: (String) -> Double): List<SizedRow> = features.mapNotNull { feature ->

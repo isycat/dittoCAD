@@ -137,9 +137,11 @@ internal class DraftMove(
         if ((axis cross pull).length <= tolerance.angular) return null
         val meeting = intersect(face.surface, Plane(neutral), tolerance, about) as? SurfaceIntersection.Curves ?: return null
         val curve = meeting.curves.minByOrNull { c -> nearest(face, c) }?.takeIf { it.period == null } ?: return null
-        val ends = about.corners.map { curve.parameter(it - pull * above(it)) }
         val own = face.edges.minBy { abs(above(it.midpoint)) }.midpoint
         val middle = curve.parameter(own - pull * above(own))
+        // Past its turn the curve comes back along the other side of the cone, where the face does not lie.
+        val ends = (about.corners.map { curve.parameter(it - pull * above(it)) } + middle)
+            .filter { (curve.derivative(it) dot curve.derivative(middle)) > 0.0 }
         val out = neutralOutwardDir(face, curve, middle, within) ?: return null
         val nc = NeutralCurve(curve, ends.min(), ends.max(), closed = false)
         return buildRuledBspline(face, nc, nc.sTo - nc.sFrom, middle, out, about.size.length)

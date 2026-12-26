@@ -107,6 +107,17 @@ class OffsetSurfaceTest {
     }
 
     @Test
+    fun theBendTowardTheBaseKeepsTheWholeBoundPastAFold() {
+        for (distance in listOf(1.0, -RADIUS - 1.0)) {
+            val offset = OffsetSurface(quarter, distance)
+            val p = offset.point(Vec2(MIDDLE, TALL / 2))
+            val toward = offset.bends.bound(p, OFF, towardBase = true)
+            assertTrue(toward >= 1.0 / abs(RADIUS + distance) - EXACT)
+            assertTrue(toward <= offset.curvatureBound(p, OFF) + EXACT)
+        }
+    }
+
+    @Test
     fun aPlaneCutsAnOffsetPastTheAxisInOneCurve() {
         val offset = OffsetSurface(quarter, -RADIUS - 1.0)
         val plane = Plane(Frame(offset.point(Vec2(MIDDLE, TALL / 2)), Vec3.X, Vec3(0.0, 1.0, -LEAN).normalized()))

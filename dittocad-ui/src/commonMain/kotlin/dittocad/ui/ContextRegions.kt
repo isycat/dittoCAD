@@ -20,6 +20,7 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RevolveFeature
 import dittocad.model.document.SweepFeature
 import dittocad.model.evaluation.lifted
+import dittocad.model.evaluation.loopPoints
 import dittocad.model.evaluation.swept
 import dittocad.viewport.Camera
 
@@ -31,9 +32,10 @@ internal fun profileOf(definition: FeatureDefinition): ProfileDefinition.Sketche
     else -> null
 } as? ProfileDefinition.Sketched
 
-/** The regions [profile] names: those it lists, or the regions its sketch fills where it lists none. */
+/** The regions [profile] names: those it lists, by their names now, or the regions its sketch fills where it lists none. */
 internal fun Session.regionsIn(profile: ProfileDefinition.Sketched): List<String> =
-    profile.regions ?: evaluation.sketches[profile.sketch]?.let(::regionsOf)?.swept(null)?.map { it.name }.orEmpty()
+    evaluation.sketches[profile.sketch]?.let(::regionsOf)?.swept(profile.regions)?.map { it.name }.orEmpty()
+        .ifEmpty { profile.regions.orEmpty() }
 
 internal fun withProfile(definition: FeatureDefinition, profile: ProfileDefinition.Sketched): FeatureDefinition = when (definition) {
     is ExtrudeFeature -> definition.copy(profile = profile)

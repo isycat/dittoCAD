@@ -29,7 +29,8 @@ internal class BallBetween(private val a: Surface, private val b: Surface, priva
             ) ?: return null
             centre += step
             if (step.length <= nearly) return shortest(alongA, alongB, besideA, besideB)?.let { Stand(centre, it) }
-            if (!(step.length < last)) return null
+            // A ball that stands near closes in by far more than half each time: one that creeps stands nowhere near.
+            if (!(step.length + step.length < last)) return null
             last = step.length
         }
     }

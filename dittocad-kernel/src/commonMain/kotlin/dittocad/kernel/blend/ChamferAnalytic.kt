@@ -101,7 +101,8 @@ internal class ChamferAnalytic(private val ctx: CarriedChamferContext) {
         val freeLow = ctx.isFree(lowVertex)
         val freeHigh = ctx.isFree(highVertex)
         val carry = max(size * four, (to - from) * half)
-        return ChamferCurveSweep(ctx).sectionTriangle(frame, mid, pA, pB)?.let { poly ->
+        val overhang = { depth: Double -> if (ctx.convex) size else ChamferCurveSweep(ctx).insideOverhang(depth) }
+        return sectionTriangle(frame, mid, pA to pB, fit, overhang)?.let { poly ->
             val section = ctx.noses.deepened(poly) { way -> Vec2(way dot frame.x, way dot frame.y) }
             LineSetup(line, frame, section, from to to, freeLow to freeHigh, carry)
         }

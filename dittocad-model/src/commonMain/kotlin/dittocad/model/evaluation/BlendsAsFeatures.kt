@@ -41,6 +41,29 @@ class BlendsAsFeatures(val part: Part, val rows: List<FeatureId>, val left: List
 fun Part.withBlendsAsFeatures(feature: FeatureId, evaluator: Evaluator = Evaluator()): BlendsAsFeatures? =
     blendsRead(feature) { step -> evaluator.files.of(this, step, leave = true) }?.let { withRows(it) }
 
+/**
+ * This part with those fillets of [body], the solid [feature] reads from its file as it now is, that run through [faces] a
+ * Fillet each, as [withBlendsAsFeatures] makes them: on those faces alone, as the rest of the file's are held already.
+ */
+internal fun Part.withFilletsOn(feature: FeatureId, body: Body, faces: Set<FaceName>): Part {
+    val original = featureOrNull(feature) ?: return this
+    val near = maxOf(TOUCHING, body.fit)
+    val blends = blendsOf(body, Tolerance.DEFAULT.over(body)).first
+    val rows = blends.mapNotNull { blend ->
+        val pieces = blend.pieces.filter { it.face in faces }
+        Blend(
+            pieces.mapTo(LinkedHashSet()) {
+                it.face
+            },
+            pieces.map { it.sides },
+            blend.shape,
+            blend.size,
+            pieces = pieces,
+        ).takeIf { pieces.isNotEmpty() }
+    }
+    return withRows(ReadBlends(original, body, near, rows, emptyList()), blends)?.part ?: this
+}
+
 /** What [blendsRead] reads of a solid read from a file: the feature that reads it, how near its file makes it, its blends, and why any could not be. */
 private class ReadBlends(val original: Feature, val body: Body, val near: Double, val blends: List<Blend>, val unread: List<String>)
 
@@ -58,11 +81,11 @@ private fun Part.blendsRead(feature: FeatureId, solidsOf: (PackedText) -> List<I
     return ReadBlends(original, solid.body, maxOf(TOUCHING, solid.body.fit), blends, unread)
 }
 
-/** This part with [read]'s blends rows after its feature; null where it has none, and none could not be read. */
-private fun Part.withRows(read: ReadBlends): BlendsAsFeatures? {
+/** This part with [read]'s blends rows after its feature, told apart from [all] its solid has; null where it has none, and none could not be read. */
+private fun Part.withRows(read: ReadBlends, all: List<Blend> = read.blends): BlendsAsFeatures? {
     val original = read.original
     val scope = "${original.id.value}/"
-    val naming = PiecesNaming(read.body, read.blends)
+    val naming = PiecesNaming(read.body, all)
     val (part, rows) = rowsOf(underFirst(read.blends), read.near).fold(this to emptyList<FeatureId>()) { (at, rows), row ->
         val name = freeName(row.first().shape.title, at.features.map { it.name })
         val (next, id) = at.adding(name, featureOf(row, scope, read.near, naming), original.priority, original.element)

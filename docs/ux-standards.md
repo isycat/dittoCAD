@@ -1146,6 +1146,10 @@ elements), over its rows: a row is found by its name, listed with every row it s
 model and the folds never change. Escape empties it, and empty, puts it away. `SettingsSearchTest` and
 `ElementsSearchTest` check them.
 
+**A gesture never changes a number it passes over.** Only a drag that is a slider's own sets a value: the first
+button's, or a finger going sideways (`PointerStep.slides`). A finger going up or down scrolls, the other buttons turn and
+move the view, and a press something else took is left alone. `GestureKeepsValueTest` checks it.
+
 **Quick actions** (owner, 2026-11-19, as JetBrains' Actions). The user's own list of commands, quicklists among them,
 made on the Quick actions page of the settings (each moved, taken out, or added from a search). With nothing typed in
 the command palette they stand first, numbered 1 to 9 then 0, a line under them; a number pressed there runs its action,

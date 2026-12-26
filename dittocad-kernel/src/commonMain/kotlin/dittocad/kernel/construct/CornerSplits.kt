@@ -44,7 +44,11 @@ internal class CornerSplits(
     private val tolerance: Tolerance,
     private val peeled: Map<Vertex, Int> = emptyMap(),
     private val seams: Seams? = null,
+    private val stood: (Vertex, List<Face>) -> Boolean = { _, _ -> false },
 ) {
+    /** The face [at] its turn round a corner taken off: whether every other face has [kept] the new corner, how far it lies [past] a border. */
+    private class Peel(val at: Int, val kept: Boolean, val past: Double, val stood: Boolean)
+
     private val facesOf: Map<Edge, List<Face>> = facesOfEdges(body)
 
     private val facesAt: Map<Vertex, List<Face>> = facesAtVertices(body)
@@ -84,7 +88,9 @@ internal class CornerSplits(
      * The ways a corner of five faces or more may be split: one face of it, B, taken to a corner of its own with A and
      * C either side of it, a new edge on A and C between that and the corner left to the rest, which splits again in
      * its turn. A fillet that ended on several faces at once leaves such a corner when it closes. Each way is the
-     * number to make this with as [peeled], those whose new corner every other face keeps first.
+     * number to make this with as [peeled], those whose new corner every other face keeps first, and of those the ones
+     * whose three faces [stood] at a corner of their own before: the face taken off keeps the corner it had, where another way
+     * would run a face on over the gap, as a chamfer's next piece over the piece deleted beside it.
      */
     private fun peels(corner: Vertex): List<Int> {
         val round = round(corner)
@@ -99,14 +105,21 @@ internal class CornerSplits(
             if (hits.size == rest.size) {
                 val own = hits.first()!!.first
                 val past = if (bounded) peelBeyond(corner, three, rest, own) else 0.0
-                Triple(at, hits.all { it?.second == true }, past)
+                Peel(at, hits.all { it?.second == true }, past, stood(corner, three))
             } else {
-                stays(corner, three, rest)?.let { Triple(at, false, 0.0) }
+                stays(corner, three, rest)?.let { Peel(at, kept = false, past = 0.0, stood = false) }
             }
         }.sortedWith(
-            compareBy<Triple<Int, Boolean, Double>> { if (it.third <= tolerance.linear) 0.0 else it.third }
-                .thenByDescending { it.second },
-        ).map { it.first }
+            compareBy<Peel> {
+                if (it.past <=
+                    tolerance.linear
+                ) {
+                    0.0
+                } else {
+                    it.past
+                }
+            }.thenByDescending { it.kept }.thenByDescending { it.stood },
+        ).map { it.at }
     }
 
     private fun peelBeyond(corner: Vertex, three: List<Face>, rest: List<Face>, own: Vec3): Double {
@@ -256,17 +269,26 @@ internal class CornerSplits(
      * Whether [way] leaves each edge at [corner] running on towards its new corner the way it ran towards the corner,
      * from its other end: a way that takes a corner back past an edge's other end, as a plate's flank and its floor a
      * degree apart meeting the side wall the round between them came off, crossed far along their meeting by the
-     * plate's round outside, closes that edge up where the other way leaves it as it ran.
+     * plate's round outside, closes that edge up where the other way leaves it as it ran. So does one that takes it to
+     * the other end itself ([meetAt]).
      */
     private fun onward(corner: Vertex, way: Way): Boolean {
-        val b = way.across[1]
+        val (a, b, c, d) = way.across
         return edgesAt(corner).all { edge ->
             if (edge.isClosed) return@all true
             val far = (if (edge.startVertex === corner) edge.endVertex else edge.startVertex).position
-            val to = if (b in facesOf.getValue(edge)) way.one.first else way.other.first
-            ((to - far) dot (corner.position - far)) > 0.0
+            val (to, three) = if (b in facesOf.getValue(edge)) way.one.first to listOf(a, b, c) else way.other.first to listOf(c, d, a)
+            ((to - far) dot (corner.position - far)) > 0.0 && !meetAt(three, far, to)
         }
     }
+
+    /**
+     * Whether [found], where [three] faces were found to meet, is [at] as far as can be told: they pass through that and
+     * halfway to it as well. Where they only touch, as a cone, its end and a flat beside its end's circle do, the search
+     * for where they meet stops anywhere along that way.
+     */
+    private fun meetAt(three: List<Face>, at: Vec3, found: Vec3): Boolean =
+        listOf(at, (at + found) * HALF).all { on -> three.all { abs(it.surface.signedDistance(on)) <= tolerance.linear } }
 
     /**
      * The way [corner] splits where one of its new corners is placed away from it and the three faces of the other
@@ -402,16 +424,18 @@ internal class CornerSplits(
 
         /**
          * [body] with one face taken off each corner of [corners] (none adjacent) to a corner of its own, and the
-         * edges made, each way it may be ([peels]).
+         * edges made, each way it may be ([peels]). [stood] says whether three of a corner's faces
+         * had a corner of their own before others closed.
          */
         fun peeling(
             body: Body,
             corners: Collection<Vertex>,
             placed: (Vertex, List<Face>, Face) -> Pair<Vec3, Boolean>?,
             tolerance: Tolerance,
+            stood: (Vertex, List<Face>) -> Boolean,
         ): List<() -> Pair<Body, Set<Edge>>> {
             val batch = nonAdjacent(body, corners)
-            val splitter = CornerSplits(body, batch, placed, tolerance)
+            val splitter = CornerSplits(body, batch, placed, tolerance, stood = stood)
             val ranked = LinkedHashMap<Vertex, List<Int>>()
             batch.forEach { corner ->
                 val ways = splitter.peels(corner)

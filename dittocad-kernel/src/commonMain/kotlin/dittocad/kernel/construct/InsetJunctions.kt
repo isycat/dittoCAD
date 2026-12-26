@@ -57,20 +57,9 @@ internal class InsetJunctions(
         if (edge.isClosed || edge.curve !is BSplineCurve) return null
         val round = source.facesOn(edge).singleOrNull { it !== base && it.forward && it.name !in open } ?: return null
         return when (round.surface) {
-            is Cylinder, is Cone -> insetReach(base, round, use)?.let { Seam(base, edge, round, it) }
+            is Cylinder, is Cone -> insideReach(base, round, use, wall, fit)?.let { Seam(base, edge, round, it) }
             else -> null
         }
-    }
-
-    private fun insetReach(face: Face, round: Face, use: Coedge): Double? {
-        val edge = use.edge
-        val tangent = edge.curve.derivative((edge.start + edge.end) / 2.0)
-        val along = if (use.forward) -tangent else tangent
-        val normal = face.normalAt(edge.midpoint)
-        val side = round.normalAt(edge.midpoint)
-        if (((normal cross side) dot along) <= fit.angular * along.length) return null
-        val reach = wall * sqrt(2.0 / (1.0 + (normal dot side)))
-        return reach.takeIf { reach.isFinite() && reach - wall > fit.linear }
     }
 
     private fun third(vertex: Vertex, first: Face, second: Face): Face? {
@@ -205,6 +194,18 @@ internal class InsetJunctions(
             return made.takeIf { BodyCheck.wholeSince(it, listOf(core), fit) } ?: core
         }
     }
+}
+
+/** How far from the seam [use] of [face] and [other] their walls, [wall] thick, meet; null where it is no inside seam. */
+internal fun insideReach(face: Face, other: Face, use: Coedge, wall: Double, fit: Tolerance): Double? {
+    val edge = use.edge
+    val tangent = edge.curve.derivative((edge.start + edge.end) / 2.0)
+    val along = if (use.forward) -tangent else tangent
+    val normal = face.normalAt(edge.midpoint)
+    val side = other.normalAt(edge.midpoint)
+    if (((normal cross side) dot along) <= fit.angular * along.length) return null
+    val reach = wall * sqrt(2.0 / (1.0 + (normal dot side)))
+    return reach.takeIf { reach.isFinite() && reach - wall > fit.linear }
 }
 
 private fun turnedEnd(end: Vec2, radius: Double, span: Double): Profile {

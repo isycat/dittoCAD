@@ -313,8 +313,10 @@ with a Boolean:
   closing to a point at the top and smooth to all three faces round it.
 - At each vertex a `Joint` says where each edge and contact now ends and what closes the corner: a mitre where two
   blends meet, a sphere's patch where three fillets of one radius meet (`BallCorner`; of two radii they
-  are made in turn, the largest first, each smaller ball rolling on round the larger fillet, `UnequalInTurn`, and of
-  three radii at one corner, or varying ones, refused), the point three chamfers' surfaces
+  are made in turn, the largest first, each smaller ball rolling on round the larger fillet, `UnequalInTurn`; of
+  three radii the two larger run straight on to where they meet, and the smallest ball rolls round the first it comes to
+  and on along that line to a point; varying radii that differ at a corner are refused; where one of the three edges turns the other way
+  than its two others, that one is made first whatever its size, and the pair's balls roll round it, the larger first), the point three chamfers' surfaces
   share where they meet on curved faces or edges, each two meeting in a ridge from where their contacts cross up to it (`ChamferApex`), a shared section where a blend runs on
   smoothly into the next (`SmoothRun`; `SmoothPass` where both its faces run on into others there, with a piece of its own
   between the two sections where the ball comes to one of those edges before the other, `StaggeredPass`), a cut by the
@@ -379,12 +381,15 @@ that ball rolls, the fillet lies between two faces that share no edge, and the r
 A concave fillet whose contact on a wall would lie past the wall's top edge, as along a pocket's wall lower than the
 fillet's contact on it (report 162), rolls over that edge: its ball touches the floor and passes through the top edge,
 its centre a radius from each, and the wall under it goes (`OverRim`). Its surface runs from its contact on the floor
-to the top edge itself and meets the face beyond there at an angle, as others makes it. Along a rounded
+to the top edge itself and meets the face beyond there at an angle, as others makes it. A wall that closes
+on itself, as a stepped shaft's or a shallow counterbore's, is rolled over the same way, in one face all the way round
+where the floor and the top edge are turned about one axis (`ClosedRim`). Along a rounded
 corner whose wall meets the floor at a changing angle, the contact comes to the top edge partway along: the edge, and
 the top edge, are split there, and the ball rolls on both faces before and over the top edge past it, both pieces
 ending on the ball's arc through the split. The tube round the top edge that the ball's centre is a radius from is
 framed by the wall, which holds the edge: a tube's frame must be square to its spine. Where two walls under the ball
-meet, the edge between them goes and both pieces end on the ball through the top of it. A ball rolling over a top
+meet, the edge between them goes and both pieces end on the ball through the top of it; in an inside corner, as of a
+shallow pocket with sharp uprights, they end in a mitre up to the top of it. A ball rolling over a top
 edge whose contact on the floor comes to a smooth edge with a round beside it hands over onto the round there, the
 edge cut where the ball's centre lies over it, and the stretch beyond rolls on the round and over the top edge. Where
 the top face beyond the top edge comes under the ball before the stretch ends, it cuts the ball's end: the top edge
@@ -407,7 +412,8 @@ meet a face at a slight angle there, where rolling on over the round leaves fewe
 
 A blend picked on part of a tangent chain, its edge running on smoothly at a vertex into an edge not blended along a
 flat face, runs out along that edge, its size easing to nothing (`FadedEnd`): a fillet or a chamfer, on a straight
-edge, an arc or any curved edge. Where a sloping flat face makes a curved chamfer's cut come to the edge between the
+edge, an arc or any curved edge. Run out at both its ends, it takes as long a stretch at each, the longer edge no more
+than the shorter has room for (`runOutRoom`), and leaves a tenth of an edge it would else need whole. Where a sloping flat face makes a curved chamfer's cut come to the edge between the
 round and the side before its edge comes to the vertex, as along a shelled box's rounded inner corner under a sloping
 top, the chamfer is handed over as to a chamfer of its size along the edge beyond (`SmoothRun`) and the run-out starts
 from there (report 86). A blend of a whole body blends its sharp edges and leaves the lines where its rounds meet their

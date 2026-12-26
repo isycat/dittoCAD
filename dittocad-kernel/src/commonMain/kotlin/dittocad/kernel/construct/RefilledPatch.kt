@@ -8,8 +8,11 @@ import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.cubicThrough
+import dittocad.kernel.geometry.intersect
+import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
@@ -88,7 +91,14 @@ internal class RefilledPatch(
             when {
                 stays -> edge.curve
                 on is Plane -> ledOn(edge, on, start to end)
-                else -> anew(beside)?.let { sectionOf(it.frame, it, start) } ?: laidOn(edge, on, start to end)
+                else -> anew(beside)?.let { round ->
+                    sectionOf(round.frame, round, start).takeIf {
+                        it.point(it.parameter(end)).distanceTo(end) <=
+                            tolerance.linear
+                    }
+                        ?: endOn(round, start, end)
+                }
+                    ?: laidOn(edge, on, start to end)
             }
         }
 
@@ -116,6 +126,19 @@ internal class RefilledPatch(
                 val moved = edge.curve.point(t) + from + (to - from) * (s * s * (1 + 2 * (1 - s)))
                 on.point(on.parameters(moved))
             } ?: notBuilt("an edge of a patch between rounds is not laid on the face beside it")
+        }
+
+        /** The end of a round on [on], a cylinder, between the corners [start] and [end], in the plane through both nearest square to its axis. */
+        private fun endOn(on: Cylinder, start: Vec3, end: Vec3): Curve? {
+            val across = (end - start).normalized()
+            val square = (on.frame.z - across * (on.frame.z dot across)).normalized()
+            val middle = (start + end) / 2.0
+            // Seen from either side of the plane the end turns one way or the other: from the side it runs on from [start] to [end].
+            return listOf(square, -square).firstNotNullOfOrNull { out ->
+                (intersect(Plane(Frame.fromZ(start, out)), on, tolerance) as? SurfaceIntersection.Curves)?.curves
+                    ?.minByOrNull { it.point(it.parameter(middle)).distanceTo(middle) }
+                    ?.takeIf { (it.derivative(it.parameter(middle)) dot across) > 0.0 }
+            }
         }
 
         /** Where along its rim [edge] starts and ends. */

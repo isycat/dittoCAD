@@ -251,7 +251,7 @@ internal class CornerFills(private val thickness: Double, private val tolerance:
             val upright = w.ups?.let { ups ->
                 val run = w.bottom.curve.point(half) - e.curve.point(half)
                 face(
-                    Ruled(e.curve, w.bottom.curve),
+                    Ruled(e.curve, w.bottom.curve, e.start..e.end),
                     -(ahead - run * ((ahead dot run) / (run dot run))),
                     listOf(kept to edgeAt[0], ups[1] to edgeAt[1], w.bottom to w.near[1], ups[0] to w.near[0]),
                     name,

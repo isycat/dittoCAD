@@ -45,13 +45,15 @@ internal object ResizedInPlace {
         crossed: Boolean = false,
         runsOut: Boolean = false,
         refilling: Boolean = false,
+        known: Map<FaceName, Round> = emptyMap(),
+        filling: Boolean = false,
     ): Outcome<Body> = outcomeOf {
         val worked = tolerance.over(given)
         val refill = if (refilling) CornerRefill(given, faces, worked).result() else null
         if (refilling && refill == null) notBuilt(faces.first(), "a fillet no patch closes a corner of")
         val body = refill?.body ?: given
         val facesOf = facesOfEdges(body)
-        val roundOf = reading(body, tolerance, crossed)
+        val roundOf = reading(body, tolerance, crossed, known)
         // A ball where three of the fillets meet at a corner is made anew at the new radius after them ([BallAnew]).
         val named = faces.mapNotNull { body.facesCalled(it).lastOrNull() }
         val balls = named.filter { it.surface !is Plane && roundOf(it) == null && BallAnew.sphereOf(it) != null }
@@ -64,14 +66,16 @@ internal object ResizedInPlace {
         val continued = if (asked.size > 1) RoundSections(body, asked.associateBy { it.face }, radius, worked).continued() else body
         val corners = if (crossed) PartedBalls.of(continued, asked, radius, roundOf, worked) else null
         val whole = balls.filter { corners?.roundOf(it) == null }
-        val selection = Selection(asked, whole, patches, crossed, corners?.rolled.orEmpty(), runsOut, refill?.patches.orEmpty())
+        val (filled, moved) = patches.partition { filling }
+        val selection =
+            Selection(asked, whole, moved, crossed, corners?.rolled.orEmpty(), runsOut, refill?.patches.orEmpty() + filled, known)
         roll(corners?.body ?: continued, faces, radius, tolerance, selection)
     }
 
     /** The fillets of [body] as read; [parted] where one is crossed by others, which are rolled along it and are no sides of it. */
-    private fun reading(body: Body, tolerance: Tolerance, parted: Boolean): (Face) -> Round? {
+    private fun reading(body: Body, tolerance: Tolerance, parted: Boolean, known: Map<FaceName, Round>): (Face) -> Round? {
         val worked = tolerance.over(body)
-        val read = { face: Face -> if (face.surface is Plane) null else Rounds.roundOf(body, face.name, tolerance) }
+        val read = { face: Face -> if (face.surface is Plane) null else known[face.name] ?: Rounds.roundOf(body, face.name, tolerance) }
         if (!parted) return read
         return { face ->
             read(face)?.let { round ->
@@ -91,6 +95,7 @@ internal object ResizedInPlace {
         val corners: List<PartedBalls.Rolled>,
         val runsOut: Boolean,
         val refilled: List<Face>,
+        val known: Map<FaceName, Round>,
     )
 
     private fun roll(body: Body, faces: Set<FaceName>, radius: Double, tolerance: Tolerance, selection: Selection): Body {
@@ -99,7 +104,7 @@ internal object ResizedInPlace {
         val facesOf = facesOfEdges(body)
         val beside = { face: Face -> face.edges.flatMap { edge -> facesOf.getValue(edge) }.filter { it !== face }.distinct() }
         val corners = selection.corners.associateBy { it.round.face }
-        val read = reading(body, tolerance, selection.crossed)
+        val read = reading(body, tolerance, selection.crossed, selection.known)
         val roundOf = { face: Face -> corners[face.name]?.round ?: read(face) }
         // A round that ends at a parted ball ends where that ball rolls on, whatever else rounds the walls it lies along.
         val crosses = { round: Round ->
@@ -132,7 +137,8 @@ internal object ResizedInPlace {
             val between = round.sides.first.map(support) to round.sides.second.map(support)
             when {
                 round.face in corners -> corners.getValue(round.face).let { RolledRound(face, between, worked, it.size, passing = it.near) }
-                round in asked -> pinned[round.face] ?: RolledRound(face, between, worked, radius)
+                round in asked -> pinned[round.face]
+                    ?: (selection.known[round.face]?.radius).let { own -> RolledRound(face, between, worked, own ?: radius, rolls = own) }
                 // A file's patch where three rounds meet at a corner, running smoothly into each along one edge, as an
                 // upright round's foot turns into the foot rounds either side of it: made anew between them as they lie.
                 !crosses(round) && cornerPatch(face, facesOf, roundOf, worked) -> patchAnew(face)

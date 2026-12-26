@@ -1,0 +1,76 @@
+package dittocad.kernel
+
+import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.construct.Axis2
+import dittocad.kernel.construct.DeMorganShell
+import dittocad.kernel.construct.Profile
+import dittocad.kernel.construct.Solids
+import dittocad.kernel.geometry.TWO_PI
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
+import kotlin.math.PI
+import kotlin.math.asin
+import kotlin.math.sqrt
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+
+class WallsPastSeamsTest {
+    private val fit = Tolerance.DEFAULT
+    private val wall = 0.5
+    private val radius = 20.0
+    private val chamfer = 0.5
+    private val depth = 1.25
+    private val rise = 5.0
+    private val near = Vec2(5.0, 8.0)
+    private val far = Vec2(24.0, 24.0)
+
+    /** A round plate with a chamfered top edge and a block over a part of that edge, two of its sides oblique to it. */
+    private fun part(): Body {
+        val outline = listOf(
+            Vec2(0.0, -depth),
+            Vec2(radius, -depth),
+            Vec2(radius, -chamfer),
+            Vec2(radius - chamfer, 0.0),
+            Vec2(0.0, 0.0),
+        )
+        val axis = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
+        val plate = Solids.revolve(Profile.polygon(outline), Frame(Vec3.ZERO, Vec3.X, Vec3.Z), axis, TWO_PI, "plate").orThrow()
+        val block = box(far.x - near.x, far.y - near.y, depth + rise, Vec3(near.x, near.y, -depth), "block")
+        return Booleans.union(plate, block).orThrow()
+    }
+
+    /** The area of the plate's round [rho] in radius and of the block together, the block's sides moved in by [inset]. */
+    private fun section(rho: Double, inset: Double): Double {
+        fun under(y: Double) = (y * sqrt(rho * rho - y * y) + rho * rho * asin(y / rho)) / 2
+        val side = near.x + inset
+        val (from, to) = near.y + inset to sqrt(rho * rho - side * side)
+        val shared = under(to) - under(from) - side * (to - from)
+        return PI * rho * rho + (far.x - near.x - 2 * inset) * (far.y - near.y - 2 * inset) - shared
+    }
+
+    /** The volume of the part above its floor with every other face moved in by [inset]. */
+    private fun volume(inset: Double): Double {
+        val straight = radius - inset
+        val slope = radius - chamfer - inset * sqrt(2.0)
+        val (low, top) = slope - straight to -inset
+        val radii = listOf(straight, (straight + slope - top) / 2, slope - top)
+        val simpson = radii.zip(listOf(1, 4, 1)) { rho, share -> share * section(rho, inset) }
+        val block = (far.x - near.x - 2 * inset) * (far.y - near.y - 2 * inset) * rise
+        return section(straight, inset) * (low + depth) + simpson.sum() * (top - low) / 6 + block
+    }
+
+    @Test
+    fun plateAndBlockAreHollowUpToTheirWallsWhereTheChamferEndsAtTheBlock() {
+        val body = part()
+        // Faces off by the precision leave the volume off by that times their area.
+        val off = checkedProperties(body).area * fit.linear
+        assertEquals(volume(0.0), checkedProperties(body).volume, off)
+        val floor = body.faces.single { face -> face.edges.all { it.midpoint.z == -depth } }
+        val shell = assertNotNull(DeMorganShell.hollow(body, wall, setOf(floor.name), "shell", fit))
+        assertEquals(volume(0.0) - volume(wall), checkedProperties(shell).volume, off)
+    }
+}

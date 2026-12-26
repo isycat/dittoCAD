@@ -156,7 +156,8 @@ private fun towardShallowEnd(meeting: Meeting, from: Vec3, to: Vec3, tolerance: 
         last = at
         back || ((at - to) dot chord) >= 0.0
     }
-    if (back) return null
+    // One that cannot take a step, as where the surfaces turn out to touch at its start, runs nowhere.
+    if (back || walked.points.size < 2) return null
     val points = walked.points
     // At a point the walk arrived at the surfaces' normals do not say which way the curve runs: the walk that came to it does.
     val tangents = walked.arrived?.let { meeting.tangents(points, false, upTo = points.lastIndex) + it } ?: meeting.tangents(points, false)

@@ -13,31 +13,33 @@ class CubicFit(val points: List<Vec3>, val knots: List<Double>, val multipliciti
  * stray past [tolerance] are halved, so knots gather where the curve bends sharply and stay sparse elsewhere; the knots
  * are the curve's own parameters.
  */
-fun cubicFit(curve: Curve, from: Double, to: Double, tolerance: Double): CubicFit {
-    val pieces = ArrayList<Pair<Double, List<Vec3>>>()
-    val unfitted = { "a curve could not be fitted within ${Notation.DEFAULT.length(tolerance)} by $MAX_PIECES cubic pieces" }
+fun cubicFit(curve: Curve, from: Double, to: Double, tolerance: Double): CubicFit =
+    checkNotNull(cubicFitOrNull(curve, from, to, tolerance)) {
+        "a curve could not be fitted within ${Notation.DEFAULT.length(tolerance)} by $MAX_PIECES cubic pieces"
+    }
 
-    fun fitSpan(a: Double, b: Double) {
+/** [cubicFit], or null where the curve cannot be followed within [tolerance]. */
+internal fun cubicFitOrNull(curve: Curve, from: Double, to: Double, tolerance: Double): CubicFit? {
+    val pieces = ArrayList<Pair<Double, List<Vec3>>>()
+
+    fun fitSpan(a: Double, b: Double): Boolean {
         val control = hermite(curve, a, b)
         val targets = SAMPLES.map { share -> curve.point(a + (b - a) * share) }
         val within = SAMPLES.indices.all { i -> bezier(control, SAMPLES[i]).distanceTo(targets[i]) <= tolerance }
         if (within) {
             pieces += b to control
-            return
+            return true
         }
         val mid = (a + b) * 0.5
         val linear = chord(control.first(), control.last())
         val chordFits = SAMPLES.indices.all { i -> bezier(linear, SAMPLES[i]).distanceTo(targets[i]) <= tolerance }
         if (chordFits || mid == a || mid == b) {
-            check(chordFits, unfitted)
             pieces += b to linear
-            return
+            return chordFits
         }
-        check(pieces.size + 1 < MAX_PIECES, unfitted)
-        fitSpan(a, mid)
-        fitSpan(mid, b)
+        return pieces.size + 1 < MAX_PIECES && fitSpan(a, mid) && fitSpan(mid, b)
     }
-    fitSpan(from, to)
+    if (!fitSpan(from, to)) return null
     val knots = listOf(from) + pieces.map { it.first }
     val points = pieces.flatMapIndexed { index, (_, control) -> if (index == 0) control else control.drop(1) }
     val multiplicities = listOf(DEGREE + 1) + List(pieces.size - 1) { DEGREE } + (DEGREE + 1)

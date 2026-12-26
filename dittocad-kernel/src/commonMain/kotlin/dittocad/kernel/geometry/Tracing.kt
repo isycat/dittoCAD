@@ -1538,7 +1538,17 @@ internal class Marcher(
                 val found = meeting.projectionOnSheets(here + chord * share, way, on)?.point
                 found != null && found.distanceTo(here + chord * share) <= sagitta(bend, chord.length) + reach * OFF_SURFACE
             }.also { if (!it) missedAt[index] = chord.length }
-        }?.let { Arrival(point, bend, it * (2 * (it dot heading)) - heading) }
+        }?.let { Arrival(point, bend, arrivalHeading(point, it * (2 * (it dot heading)) - heading)) }
+    }
+
+    // Where two offsets touch, the centre path ends in their common tangent plane.
+    private fun arrivalHeading(point: Vec3, estimated: Vec3): Vec3 {
+        if (a !is OffsetSurface || b !is OffsetSurface) return estimated
+        val first = a.gradient(point)
+        val second = b.gradient(point)
+        if ((first cross second).length > TOUCHING_SINE * first.length * second.length) return estimated
+        val along = (first cross estimated) cross first
+        return if (along.length > 0.0) along.normalized() else estimated
     }
 
     // How near the walk was to each of [closed] when an arrival there last failed: none has yet, each walk anew.
