@@ -50,7 +50,6 @@ internal class UnequalInTurn(
         if (three == null && mixed.isEmpty()) return inTurn(steps)
         val refuse = three?.let { { unequal(it.key, it.value.flatMap(body::facesOn).map(Face::name).distinct()) } }
         if (corners.values.any { it.size > CORNER_FACES && sizesOf(it).size > 2 }) refuse?.invoke()
-        // At a slanted corner the smallest ball may reach the larger two in the other order than its edge does: no edge there leads it.
         return outcomeOf { inTurn(steps) }.orNull() ?: refuse?.invoke()
     }
 

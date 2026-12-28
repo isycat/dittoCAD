@@ -26,6 +26,9 @@ internal class ShapeRead : Forgettable {
         }
 
     @Volatile
+    var positiveWeights: Boolean? = null
+
+    @Volatile
     var pieceTree: BoxTree? = null
         set(value) {
             field = value
@@ -121,6 +124,7 @@ internal class ShapeRead : Forgettable {
         bends = null
         sideBends = null
         pieceTree = null
+        positiveWeights = null
         spread = null
         bezier = null
         spans = null

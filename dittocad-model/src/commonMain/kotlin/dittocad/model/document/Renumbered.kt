@@ -7,7 +7,7 @@ import dittocad.model.evaluation.edited
  * of the list since: each place after a gone one is one sooner, worked out as it is asked for, so a place taken out
  * renumbers none of the others (change isolation). Listed whole only where every entry is asked for.
  */
-internal class Renumbered<K>(private val base: Map<K, Int>, private val gone: IntArray) : AbstractMap<K, Int>() {
+internal class Renumbered<K>(val base: Map<K, Int>, private val gone: IntArray) : AbstractMap<K, Int>() {
     override val size: Int get() = base.size
 
     override fun containsKey(key: K): Boolean = base.containsKey(key)
@@ -22,6 +22,9 @@ internal class Renumbered<K>(private val base: Map<K, Int>, private val gone: In
     /** These places with [key] put at [place], after every other: numbered past every place [base] has, gone ones too. */
     fun with(key: K, place: Int): Renumbered<K> = Renumbered(base.edited(mapOf(key to place + gone.size)), gone)
 }
+
+// Taking a part out leaves the surviving parts in the same relative order.
+internal fun <K> Map<K, Int>.stablePlaces(): Map<K, Int> = (this as? Renumbered<K>)?.base ?: this
 
 /** Places in a list by key with [key]'s taken out of the list, those after it each one sooner: renumbered as they are asked for. */
 internal fun <K> Map<K, Int>.withoutPlace(key: K): Map<K, Int> = (this as? Renumbered<K> ?: Renumbered(this, IntArray(0))).without(key)

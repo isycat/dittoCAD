@@ -5,7 +5,11 @@ import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Closing
+import dittocad.kernel.geometry.Ellipse
+import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
@@ -31,6 +35,7 @@ import dittocad.kernel.topology.windings
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.floor
+import kotlin.math.sin
 
 /**
  * Splits a region of [surface] into the faces its edges bound. [boundary] are the region's own boundary uses, each with
@@ -109,7 +114,8 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
             val polyline = loop.parameterPolyline(surface, forward)
             val low = Vec2(polyline.minOf { it.x }, polyline.minOf { it.y })
             val high = Vec2(polyline.maxOf { it.x }, polyline.maxOf { it.y })
-            LoopOutline(polyline.windings(surface.periodU), parameterArea(polyline), low, high)
+            val area = (surface as? Plane)?.let { loop.areaOn(it) } ?: parameterArea(polyline)
+            LoopOutline(polyline.windings(surface.periodU), area, low, high)
         }
         return Traced(loop, outline.windings * sign, outline.area * sign, outline.low, outline.high, stands)
     }
@@ -249,9 +255,28 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
     private fun bySides(uses: List<Coedge>, reach: Double): List<Coedge> =
         uses.sortedWith { a, b -> (side(b, a, reach) - side(a, b, reach)).compareTo(0.0) }
 
+    // Where a shifted tangent point still lies on the curve within rounding, the unshifted offset orders the parallel curves.
+    private fun departure(use: Coedge, other: Coedge, reach: Double): Vec3 {
+        val point = chordEnd(other, reach)
+        val a = use.edge.curve
+        val b = other.edge.curve
+        val from = if (use.forward) use.edge.start else use.edge.end
+        val to = if (other.forward) other.edge.start else other.edge.end
+        val start = b.point(to)
+        val shift = a.point(from) - start
+        val floor = ROUNDED * (1.0 + maxOf(start.largestComponent, point.largestComponent))
+        if (shift.length > tolerance.linear || shift.length <= floor) return point
+        val first = a.derivative(from).let { if (use.forward) it else -it }
+        val second = b.derivative(to).let { if (other.forward) it else -it }
+        val tangent = (first dot second) > 0.0 && (first cross second).length <= tolerance.angular * first.length * second.length
+        if (!tangent) return point
+        val shifted = point + shift
+        return if (shifted.distanceTo(a.point(use.edge.parameterOf(shifted))) > floor) shifted else point
+    }
+
     /** The angle, counterclockwise from [use]'s own way along its curve, at which [other]'s point [reach] along lies off it. */
     private fun side(use: Coedge, other: Coedge, reach: Double): Double {
-        val p = chordEnd(other, reach)
+        val p = departure(use, other, reach)
         val at = use.edge.parameterOf(p)
         val q = use.edge.curve.point(at)
         val along = use.edge.curve.derivative(at).let { if (use.forward) it else -it }
@@ -474,8 +499,28 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
         /** How many times as far as a vertex stands off its uses' curves they are told apart at. */
         const val LOOSE_REACH = 8.0
         const val HALF = 0.5
+
+        /** What rounding moves a point by, against how far out it lies. */
+        const val ROUNDED = 1e-12
         val PROBE_NAME = FaceName("probe")
     }
+}
+
+// Different subdivisions of two arcs can reverse a crescent. Add each arc's signed segment to the chord polygon.
+private fun Loop.areaOn(plane: Plane): Double? {
+    val origin = coedges.first().startVertex.position
+    val normal = plane.frame.z
+    return coedges.sumOf { use ->
+        val chord = ((use.startVertex.position - origin) cross (use.endVertex.position - origin)) dot normal
+        val span = use.endParameter - use.startParameter
+        val scale = when (val curve = use.edge.curve) {
+            is Line -> 0.0
+            is Circle -> (curve.frame.z dot normal) * curve.radius * curve.radius
+            is Ellipse -> (curve.frame.z dot normal) * curve.major * curve.minor
+            else -> return null
+        }
+        chord + scale * (span - sin(span))
+    } / 2
 }
 
 /** `-∮ v du`, the region's area in parameter space for contractible loops and a pair of rings alike. */

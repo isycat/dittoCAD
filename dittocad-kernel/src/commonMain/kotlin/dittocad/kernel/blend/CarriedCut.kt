@@ -237,12 +237,23 @@ internal class CarriedCut(
         return (if (convex) rise else -rise) > (if (stopsThere) -tolerance.angular else tolerance.angular)
     }
 
-    /** The flat faces that end the wedge: the [walls] but, carried along a curved path, those it rolls by. */
+    private val stops by lazy {
+        val straight = path is Line && edge.curve is Line
+        if (mode == Mode.PLAIN && straight && !ball.turns) {
+            listOf(edge.startVertex, edge.endVertex).filterNot { it in joints }.mapNotNull { end ->
+                RoundStop.of(body, ball, end, tolerance)?.let { end to it }
+            }.toMap()
+        } else {
+            emptyMap()
+        }
+    }
+
+    /** The faces that end the wedge, except those it rolls by. */
     private val ending: List<Face> by lazy { walls.filterNot { curvedCarry && alongside(it) } }
 
     /**
      * The faces beside either of the wedge's two faces across an inside corner (filling, an outside one), which stand
-     * in the ball's way, the whole edge lying to one side of each: the flat ones, and the round ones of an edge that
+     * in the ball's way, the whole edge lying to one side of each: the flat ones, and round ones covering a section ([stops]) or where an edge
      * ends on such a wall at both ends ([roundWalled]), and the countersinks beside the edge's end ([countersinks]).
      */
     private val walls: List<Face> by lazy {
@@ -260,7 +271,7 @@ internal class CarriedCut(
         }
         val (sinks, others) = standing.partition { it.surface is Cone }
         val round = roundWalled(others)
-        others.filter { it.surface is Plane || round } + countersinks(sinks)
+        (others.filter { it.surface is Plane || round } + countersinks(sinks) + stops.values.map { it.wall }).distinct()
     }
 
     private fun standsWhole(surface: Surface): Boolean = surface is Plane || surface is Cylinder || surface is Cone || surface is Torus
@@ -533,7 +544,9 @@ internal class CarriedCut(
     }
 
     private fun endPast(at: Double, way: Double, free: Boolean, rest: Double?): Double {
+        val stop = stops[endAt(at)]
         val raw = when {
+            stop != null -> at + way * stop.reach / speed(at)
             endAt(at) in joints -> at
             free -> at + way * room(at, way, rest)
             !blockedAt(at) -> at
@@ -546,8 +559,12 @@ internal class CarriedCut(
     private fun carry(stopLow: Boolean, stopHigh: Boolean): Carry {
         val (from, to) = span()
         val rest = path.period?.let { it - (to - from) }
-        val freeLow = endAt(from) !in joints && (edge.isClosed || !stopLow)
-        val freeHigh = endAt(to) !in joints && (edge.isClosed || !stopHigh)
+        fun free(at: Double, stopped: Boolean): Boolean {
+            val end = endAt(at)
+            return end !in joints && end !in stops && (edge.isClosed || !stopped)
+        }
+        val freeLow = free(from, stopLow)
+        val freeHigh = free(to, stopHigh)
         return Carry(from, to, endPast(from, -1.0, freeLow, rest), endPast(to, 1.0, freeHigh, rest), freeLow, freeHigh)
     }
 

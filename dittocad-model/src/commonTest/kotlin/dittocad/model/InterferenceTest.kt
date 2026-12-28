@@ -1,7 +1,12 @@
 package dittocad.model
 
+import dittocad.kernel.construct.Profile
+import dittocad.kernel.construct.ProfileLoop
+import dittocad.kernel.construct.Solids
 import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
@@ -12,6 +17,7 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.CollisionAnswer
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.Interference
+import dittocad.model.evaluation.Volume
 import dittocad.model.evaluation.overlapThresholdOf
 import dittocad.numbers.Order
 import dittocad.numbers.Rational
@@ -368,5 +374,25 @@ class InterferenceTest {
         }, mapOf(p2 to Transform.translation(Vec3(10.0, 0.0, 0.0))), meshOf, meshTolerance = 0.02)
         assertEquals(null, touching.collisionOf(touching.pairs.single()))
         assertEquals(1, touching.exact, "asked exactly, at no threshold")
+    }
+
+    @Test
+    fun aPinSeatedInItsBoreNeedsNeitherMeshNorBoolean() {
+        val bore = ProfileLoop.Round(Vec2(4.0, 4.0), 2.0)
+        val profile = Profile(Profile.rectangle(8.0, 8.0).outer, listOf(bore))
+        val holder = Volume.of(Solids.extrude(profile, Frame.WORLD, 6.0, "holder").orThrow())
+        val pin = Volume.of(Solids.cylinder(2.0, 4.0, "pin").orThrow())
+        val parts = mapOf(p1 to listOf(holder), p2 to listOf(pin))
+        fun at(x: Double) = Interference.candidates(
+            document,
+            { parts.getValue(it) },
+            mapOf(p2 to Transform.translation(Vec3(x, 4.0, 1.0))),
+        )
+        val seated = at(4.0)
+        assertEquals(CollisionAnswer.Compared(null), seated.asked(seated.pairs.single()))
+        assertEquals(0, seated.exact)
+        val shifted = at(4.5)
+        assertNotNull(shifted.collisionOf(shifted.pairs.single()))
+        assertEquals(1, shifted.exact)
     }
 }

@@ -11,6 +11,7 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.WorkCounted
 import dittocad.kernel.geometry.curvatureBound
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.geometry.offset
@@ -29,8 +30,10 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sign
 
+internal val seamPasses = WorkCounted()
+
 /**
- * Three inside fillets of one radius along a run of edges where the faces either side make two smooth chains: a
+ * Three fillets of one radius along a run of edges where the faces either side make two smooth chains: a
  * between A1 and B1, the short [b] between A2 and B1, and c between A2 and B2, A1 running on smoothly into A2 across
  * the seam A at [b]'s start and B1 into B2 across the seam B at its end, as a disc's foot round, the round of a wall's
  * foot and an upright round between the wall and the disc meet where the upright stands on the foot round. The ball
@@ -64,7 +67,11 @@ internal class ChainPass private constructor(val b: Edge?, val seams: Set<Edge>,
                     return@mapNotNull null
                 }
                 // A pass whose path or faces cannot be made is none: the edges are then blended each along itself, as without it.
-                alike.firstNotNullOfOrNull { run -> tried { passed(run, radius, name, fit) } }
+                alike.firstNotNullOfOrNull { run ->
+                    val convex = body.turnsOut(run.a) == true
+                    if (convex && body.turnsOut(run.c) != true) return@firstNotNullOfOrNull null
+                    tried { passed(run, radius, convex, name, fit) }
+                }
             }
         }
 
@@ -132,21 +139,18 @@ internal class ChainPass private constructor(val b: Edge?, val seams: Set<Edge>,
             return run.takeIf { body.facesOn(seamA).toSet() == setOf(a1, a2) && body.facesOn(seamB).toSet() == setOf(b1, b2) }
         }
 
-        /** Whether [face]'s outward side is where a ball of the fillets rolls: the inside fillets' balls lie outside the solid. */
-        private fun outward(face: Face, p: Vec3): Vec3 = face.normalAt(p)
-
         /** How far [p] lies out from [face]'s surface, on its outward side. */
         private fun outFrom(face: Face, p: Vec3): Double = face.surface.signedDistance(p) * (if (face.forward) 1.0 else -1.0)
 
         /**
          * Where the ball of [radius] touching the two faces of [chain] at a point of its seam also touches [across]: its centre
-         * a radius out from the seam's faces there and a radius out from [across], the first such point from the run along
+         * at the same signed offset from both sides, the first such point from the run along
          * the seam. Null where no point of the seam has it, or its foot on [across] lies off that face.
          */
-        private fun passOver(chain: Chain, across: Face, radius: Double, fit: Tolerance): Pass? {
+        private fun passOver(chain: Chain, across: Face, offset: Double, fit: Tolerance): Pass? {
             val (seam, on) = chain.seam to chain.first
-            val centreAt = { t: Double -> seam.curve.point(t).let { p -> p + outward(on, p) * radius } }
-            val gap = { t: Double -> outFrom(across, centreAt(t)) - radius }
+            val centreAt = { t: Double -> seam.curve.point(t).let { p -> p + on.normalAt(p) * offset } }
+            val gap = { t: Double -> outFrom(across, centreAt(t)) - offset }
             val (near, far) = if (seam.endVertex === chain.at) seam.end to seam.start else seam.start to seam.end
             // Over a stretch of the seam the centre moves at most 1 + r κ times as far as the seam point does, κ bounding how
             // the face bends within that stretch, and [gap] by no more than the centre: the longest stretch found by halving
@@ -154,7 +158,7 @@ internal class ChainPass private constructor(val b: Edge?, val seams: Set<Edge>,
             // has no bound at the seam point itself, no stretch is proven.
             val reach = { t: Double, g: Double ->
                 val p = seam.curve.point(t)
-                val moved = { stretch: Double -> stretch * (1.0 + radius * on.surface.curvatureBound(p, stretch)) }
+                val moved = { stretch: Double -> stretch * (1.0 + abs(offset) * on.surface.curvatureBound(p, stretch)) }
                 val stretch = if (moved(0.0).isFinite()) generateSequence(abs(g)) { it / 2 }.first { moved(it) <= abs(g) } else 0.0
                 stretch / seam.curve.derivative(t).length
             }
@@ -214,11 +218,13 @@ internal class ChainPass private constructor(val b: Edge?, val seams: Set<Edge>,
             }
         }
 
-        private fun passed(run: Run, radius: Double, name: String, fit: Tolerance): ChainPass? {
+        private fun passed(run: Run, radius: Double, convex: Boolean, name: String, fit: Tolerance): ChainPass? {
+            seamPasses.add()
+            val offset = if (convex) -radius else radius
             // Onto B2 first: the ball on the seam B1|B2 touches A1, and the one on the seam A1|A2 touches B2.
-            val ontoB = passOver(run.chainB, run.chainA.first, radius, fit) ?: return null
-            val ontoA = passOver(run.chainA, run.chainB.second, radius, fit) ?: return null
-            val path = middlePath(run, radius, ontoB.centre, ontoA.centre, fit) ?: return null
+            val ontoB = passOver(run.chainB, run.chainA.first, offset, fit)
+            val ontoA = ontoB?.let { passOver(run.chainA, run.chainB.second, offset, fit) } ?: return null
+            val path = middlePath(run, offset, ontoB.centre, ontoA.centre, fit) ?: return null
             val reference = run.chainA.first.surface
             val probe = Pipe(path, radius, reference, -PI)
             val (onA1, onB2) = listOf(run.chainA.first, run.chainB.second).map { footOf(path, it.surface, fit) }
@@ -232,8 +238,8 @@ internal class ChainPass private constructor(val b: Edge?, val seams: Set<Edge>,
             val names = listOf(run.chainA.first, run.chainB.second).map { it.name.value }.sorted()
             val face = Face(
                 surface,
-                false,
-                listOf(closedLoop(listOf(arcB, alongB2, arcA, alongA1), surface, false)),
+                convex,
+                listOf(closedLoop(listOf(arcB, alongB2, arcA, alongA1), surface, convex)),
                 FaceName(names.joinToString("|", "$name[", "]")),
             )
             val gone = setOfNotNull(run.b)
@@ -276,11 +282,11 @@ internal class ChainPass private constructor(val b: Edge?, val seams: Set<Edge>,
          * The ball's centre path from [from] to [to] where it rolls on A1 and B2: their offsets' meeting between the two. Null
          * where the ball does not fit inside one of them, a round of its own size or tighter: it rolls on neither there.
          */
-        private fun middlePath(run: Run, radius: Double, from: Vec3, to: Vec3, fit: Tolerance): Curve? {
+        private fun middlePath(run: Run, offset: Double, from: Vec3, to: Vec3, fit: Tolerance): Curve? {
             val (first, second) = listOf(run.chainA.first, run.chainB.second).map {
-                tried { it.surface.offset(radius * (if (it.forward) 1.0 else -1.0)) } ?: return null
+                tried { it.surface.offset(offset * (if (it.forward) 1.0 else -1.0)) } ?: return null
             }
-            val region = Aabb(from, from).including(to).grown(radius)
+            val region = Aabb(from, from).including(to).grown(abs(offset))
             val meeting = intersect(Meet(first, second, fit, region, null, ends = emptyList(), followedPast = 0.0), null) { true }
             val near = { curve: Curve, p: Vec3 -> curve.point(curve.parameter(p)).distanceTo(p) }
             val branch = (meeting as? SurfaceIntersection.Curves)?.curves.orEmpty()

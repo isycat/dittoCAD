@@ -47,7 +47,7 @@ internal class CornerSplits(
     private val stood: (Vertex, List<Face>) -> Boolean = { _, _ -> false },
 ) {
     /** The face [at] its turn round a corner taken off: whether every other face has [kept] the new corner, how far it lies [past] a border. */
-    private class Peel(val at: Int, val kept: Boolean, val past: Double, val stood: Boolean)
+    private class Peel(val at: Int, val kept: Boolean, val past: Double, val stood: Boolean, val tip: Boolean = false)
 
     private val facesOf: Map<Edge, List<Face>> = facesOfEdges(body)
 
@@ -105,7 +105,11 @@ internal class CornerSplits(
             if (hits.size == rest.size) {
                 val own = hits.first()!!.first
                 val past = if (bounded) peelBeyond(corner, three, rest, own) else 0.0
-                Peel(at, hits.all { it?.second == true }, past, stood(corner, three))
+                val tip = edgesAt(corner).any { edge ->
+                    val end = if (edge.startVertex === corner) edge.start else edge.end
+                    facesOf.getValue(edge).all { it in three } && edge.curve.point(end).distanceTo(own) <= tolerance.linear
+                }
+                Peel(at, hits.all { it?.second == true }, past, stood(corner, three), tip)
             } else {
                 stays(corner, three, rest)?.let { Peel(at, kept = false, past = 0.0, stood = false) }
             }
@@ -118,7 +122,7 @@ internal class CornerSplits(
                 } else {
                     it.past
                 }
-            }.thenByDescending { it.kept }.thenByDescending { it.stood },
+            }.thenByDescending { it.kept }.thenByDescending { it.stood }.thenByDescending { it.tip },
         ).map { it.at }
     }
 

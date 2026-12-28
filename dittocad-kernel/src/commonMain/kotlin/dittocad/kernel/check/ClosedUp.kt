@@ -13,7 +13,7 @@ import dittocad.kernel.topology.facesSince
  * Every edit's last step, whichever way made it: a body that does not close is no result, however near it comes.
  */
 internal fun Body.closedUp(before: Body): Body {
-    if (this === before) return this
+    if (this === before || answers.paired) return this
     // An edge between faces both bodies hold is used alike in both.
     val changed = (facesSince(before) + before.facesSince(this)).flatMapTo(LinkedHashSet()) { it.edges }
     val near = openAmong(changed)
@@ -32,6 +32,9 @@ internal fun Outcome<Body>.closedUp(before: Body): Outcome<Body> = if (this is O
 
 private fun Body.openAmong(edges: Set<Edge>): List<Edge> {
     val faces = edges.flatMapTo(LinkedHashSet(), ::facesOn)
-    val uses = faces.flatMap { face -> face.loops.flatMap { it.coedges } }.filter { it.edge in edges }.groupBy { it.edge }
+    val uses = faces.flatMap { face -> face.loops.flatMap { it.coedges } }
+        .also { CheckWork.boundaryReads += it.size }
+        .filter { it.edge in edges }
+        .groupBy { it.edge }
     return uses.filterValues { it.size != 2 || it[0].forward == it[1].forward }.keys.toList()
 }

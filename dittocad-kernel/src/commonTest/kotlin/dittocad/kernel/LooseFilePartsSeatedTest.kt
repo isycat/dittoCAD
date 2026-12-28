@@ -13,6 +13,7 @@ import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.TracingWork
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -22,9 +23,13 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.laidBeside
+import dittocad.kernel.topology.meeting
+import dittocad.kernel.topology.over
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
@@ -57,7 +62,9 @@ class LooseFilePartsSeatedTest {
     @Test
     fun aPinInItsHoleTouchesIt() {
         val plate = loosened(Booleans.subtract(box(20.0, 20.0, 10.0, name = "plate"), cylinder(PIN, 12.0, at(-1.0), "hole")).orThrow())
-        assertSeated(plate, cylinder(PIN, 16.0, at(-3.0, OFF), "pin"), "a pin in its hole")
+        for (off in listOf(OFF, TENTH_MICRON)) {
+            assertSeated(plate, cylinder(PIN, 16.0, at(-3.0, off), "pin"), "a pin in its hole")
+        }
     }
 
     @Test
@@ -65,13 +72,32 @@ class LooseFilePartsSeatedTest {
         val sink =
             turned(listOf(Vec2(6.0, 11.0), Vec2(6.0, 10.0), Vec2(3.0, 7.0), Vec2(3.0, -1.0), Vec2(0.0, -1.0), Vec2(0.0, 11.0)), 0.0, "sink")
         val plate = loosened(Booleans.subtract(box(20.0, 20.0, 10.0, name = "plate"), sink).orThrow())
-        val screw = turned(listOf(Vec2(6.0, 10.0), Vec2(3.0, 7.0), Vec2(3.0, -3.0), Vec2(0.0, -3.0), Vec2(0.0, 10.0)), OFF, "screw")
-        assertSeated(plate, screw, "a countersunk screw in its sink")
+        val profile = listOf(Vec2(6.0, 10.0), Vec2(3.0, 7.0), Vec2(3.0, -3.0), Vec2(0.0, -3.0), Vec2(0.0, 10.0))
+        for (off in listOf(OFF, TENTH_MICRON)) {
+            assertSeated(plate, turned(profile, off, "screw"), "a countersunk screw in its sink")
+        }
+    }
+
+    @Test
+    fun aLocalEditStillCutsTheMaterialBeyondTheBore() {
+        val drilled = Booleans.subtract(box(20.0, 20.0, 10.0, name = "plate"), cylinder(PIN, 12.0, at(-1.0), "hole")).orThrow()
+        val remote = loosened(box(20.0, 20.0, 10.0, Vec3(0.0, 40.0, 0.0), name = "remote"))
+        val whole = Body(drilled.faces + remote.faces)
+        val bore = drilled.faces.single { it.surface is Cylinder }
+        val near = whole.laidBeside(listOf(bore), Tolerance.DEFAULT)
+        val pin = cylinder(PIN + TENTH_MICRON, 16.0, at(-3.0), "pin")
+        val cut = Booleans.intersect(near.body, pin, near.tolerance).orThrow()
+        val expected = PI * TENTH_MICRON * (2 * PIN + TENTH_MICRON) * 10
+        assertNear(expected, MassProperties.of(cut).volume)
+        assertEquals(Tolerance.DEFAULT, Tolerance.DEFAULT.over(whole))
+        assertEquals(Tolerance.DEFAULT.linear, near.tolerance.meeting(whole).linear)
+        assertTrue(Tolerance.DEFAULT.meeting(whole).linear > TENTH_MICRON)
     }
 
     private fun assertSeated(plate: Body, part: Body, what: String) {
         assertTrue(plate.fit > LOOSEST_FIT, "the plate is loose: ${plate.fit}")
         listOf(plate to part, part to plate).forEach { (one, other) ->
+            val cells = TracingWork.cells
             when (val met = Booleans.intersect(one, other)) {
                 is Outcome.Done -> assertTrue(
                     met.value.isEmpty || abs(MassProperties.of(met.value).volume) <= SHARED,
@@ -79,6 +105,7 @@ class LooseFilePartsSeatedTest {
                 )
                 is Outcome.Failed -> fail("$what refused: ${met.failure}")
             }
+            assertEquals(0L, TracingWork.cells - cells)
         }
     }
 
@@ -118,6 +145,7 @@ class LooseFilePartsSeatedTest {
 
         /** How far off the hole's axis the file placed the screw's, in millimetres. */
         const val OFF = 1.2e-7
+        const val TENTH_MICRON = 1e-4
         const val HELD = 6e-4
         const val WRONG = 2 * LOOSEST_FIT
 

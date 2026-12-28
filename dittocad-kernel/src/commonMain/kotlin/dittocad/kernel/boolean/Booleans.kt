@@ -3,6 +3,10 @@ package dittocad.kernel.boolean
 import dittocad.kernel.Tasks
 import dittocad.kernel.ambientTraces
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.construct.Rejoined
+import dittocad.kernel.construct.Resurfacing
+import dittocad.kernel.construct.SurfaceMove
+import dittocad.kernel.diagnostics.FailureException
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.ambientGoing
@@ -12,7 +16,9 @@ import dittocad.kernel.diagnostics.refusingFaults
 import dittocad.kernel.diagnostics.stillWanted
 import dittocad.kernel.diagnostics.unlessDropped
 import dittocad.kernel.diagnostics.wanting
+import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
@@ -36,6 +42,8 @@ import dittocad.kernel.topology.holds
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.meeting
+import dittocad.kernel.topology.over
+import dittocad.kernel.topology.refitConeTrims
 import dittocad.kernel.topology.touches
 import dittocad.numbers.Message
 import kotlin.concurrent.Volatile
@@ -394,6 +402,7 @@ private class BooleanOperation(
     private val collectTaken: Boolean = false,
     /** Whether pieces of one surface join however loosely a file drew their edges, where the work is finer than those ([Simplifier]). */
     private val joiningBySurface: Boolean = false,
+    private val fittedCones: Boolean = false,
 ) {
     private val near = near?.takeIf { it.within >= farReach(tolerance, target, tool) }
 
@@ -401,7 +410,27 @@ private class BooleanOperation(
     var taken: List<Body> = emptyList()
         private set
 
-    fun run(parts: List<Body> = emptyList()): Body {
+    fun run(parts: List<Body> = emptyList()): Body = try {
+        arrange(parts)
+    } catch (failure: FailureException) {
+        if (kind != BooleanKind.INTERSECTION || tolerance.linear <= asked.linear) throw failure
+        when (failure.failure.kind) {
+            FailureKind.NON_MANIFOLD_RESULT, FailureKind.UNCLASSIFIABLE_REGION, FailureKind.OPEN_BOUNDARY ->
+                outcomeOf { onFittedTrims() }.orNull() ?: throw failure
+            else -> throw failure
+        }
+    }
+
+    private fun onFittedTrims(): Body? {
+        val a = target.refitConeTrims(tool, asked)
+        val b = tool.refitConeTrims(target, asked)
+        if (a === target && b === tool) return null
+        val cut = BooleanOperation(kind, a, b, asked.meeting(a, b), asked, spreading, apart, going, split, fittedCones = true)
+        val hit = cut.arrange(emptyList()).joinCones(asked)
+        return hit.takeIf { !it.isEmpty && BodyCheck.wholeSince(it, listOf(target, tool), asked.over(it)) }
+    }
+
+    private fun arrange(parts: List<Body>): Body {
         stillWanted()
         if (target.isEmpty || tool.isEmpty || !target.bounds.overlaps(tool.bounds, tolerance.linear)) return disjoint()
         // The faces of each solid the other cannot reach lie outside it whole, and are carried over or left as they are.
@@ -410,13 +439,30 @@ private class BooleanOperation(
             val (nearTarget, nearTool) = listOf(target, tool).map { body ->
                 if (body.faces.none(far::contains)) body else Body(body.faces.filterNot(far::contains))
             }
-            (runLocal(far, nearTarget, nearTool) ?: made(far, nearTarget, nearTool))?.let { return it }
+            closeBy(far, nearTarget, nearTool)?.let { return it }
         }
         return made(emptySet(), target, tool) ?: error("a Boolean of the whole solids is always made")
     }
 
+    // A loose edge beyond the contact may make two distinct cuts at a seat indistinguishable.
+    private fun closeBy(far: Set<Face>, nearTarget: Body, nearTool: Body): Body? {
+        if (localTolerance) runLocal(far, nearTarget, nearTool)?.let { return it }
+        return try {
+            made(far, nearTarget, nearTool)
+        } catch (failure: FailureException) {
+            val loose = kind == BooleanKind.INTERSECTION && tolerance.linear > asked.linear
+            (if (loose) afterMiss(failure.failure.kind, far, nearTarget, nearTool) else null) ?: throw failure
+        }
+    }
+
+    private fun afterMiss(missed: FailureKind, far: Set<Face>, nearTarget: Body, nearTool: Body): Body? = when (missed) {
+        FailureKind.UNCLASSIFIABLE_REGION -> runLocal(far, nearTarget, nearTool)
+        FailureKind.OPEN_BOUNDARY, FailureKind.INVALID_RESULT, FailureKind.NON_MANIFOLD_RESULT ->
+            Body.EMPTY.takeIf { seatedPin(target, tool, tolerance) || seatedPin(tool, target, tolerance) }
+        else -> null
+    }
+
     private fun runLocal(far: Set<Face>, nearTarget: Body, nearTool: Body): Body? {
-        if (!localTolerance) return null
         val local = asked.meeting(nearTarget, nearTool)
         if (local.linear >= tolerance.linear) return null
         val inner = BooleanOperation(
@@ -464,8 +510,9 @@ private class BooleanOperation(
         val wholeTool = if (nearTool === tool) cutTool else tool
         val targetFaces = targetPieces.map { it.first }
         val toolFaces = toolPieces.map { it.first }
-        val targetSides = sides(targetFaces, wholeTarget, wholeTool, arrangement)
-        val toolSides = sides(toolFaces, wholeTool, wholeTarget, arrangement)
+        val crossings = ConeCrossings(arrangement, targetFaces, toolFaces, fittedCones, asked)
+        val targetSides = sides(targetFaces, wholeTarget, wholeTool, arrangement, crossings)
+        val toolSides = sides(toolFaces, wholeTool, wholeTarget, arrangement, crossings)
         if (collectTaken) taken = takenBodies(targetFaces, targetSides, toolFaces, toolSides)
         val thin = slivers(targetFaces) + slivers(toolFaces)
         val keptNear = targetPieces.filter { (piece, _) -> piece !in thin && keepsTargetFace(targetSides.getValue(piece)) }
@@ -515,6 +562,9 @@ private class BooleanOperation(
     private fun settledResult(kept: List<Face>, arrangement: Arrangement, far: Set<Face>, near: List<Body>): Body {
         val (made, loosened) = settledNearChange(kept, arrangement, far, near) ?: settledWhole(kept, arrangement, far)
         val (body, since) = made
+        if (kind == BooleanKind.INTERSECTION && !fittedCones && loosened.values.any { it > LOOSEST_FIT }) {
+            outcomeOf { onFittedTrims() }.orNull()?.let { return it }
+        }
         val gapped = arrangement.missesPlane(body) || (arrangement.looserThanBoth.isNotEmpty() && gapped(body, far, near))
         if (kind == BooleanKind.SUBTRACTION && tolerance.linear > asked.linear && gapped) {
             preciseCut(far, near)?.let { return it }
@@ -756,7 +806,7 @@ private class BooleanOperation(
      * between two such cuts, lies the other way from a proven piece across one of them ([acrossACut]), or as the face of
      * [other] it lies on all over ([lyingOn]).
      */
-    private fun sides(pieces: List<Face>, whole: Body, other: Body, arrangement: Arrangement): Map<Face, Side> {
+    private fun sides(pieces: List<Face>, whole: Body, other: Body, arrangement: Arrangement, crossings: ConeCrossings): Map<Face, Side> {
         val cuts = arrangement.cutEdges
         val byEdge = LinkedHashMap<Edge, MutableList<Face>>()
         pieces.forEach { piece -> piece.edges.forEach { byEdge.getOrPut(it) { ArrayList(2) } += piece } }
@@ -791,13 +841,20 @@ private class BooleanOperation(
                 else -> sides[seed] = side
             }
         }
-        generateSequence { acrossACut(unproven, sides, byEdge, arrangement) }.forEach { (piece, side) -> give(piece, side) }
+        generateSequence { acrossACut(unproven, sides, byEdge, crossings) }.forEach { (piece, side) -> give(piece, side) }
+        // Across a surviving spline intersection, a narrow strip can be inside despite lying within the fit.
+        val crossed = unproven.filter { piece -> piece.edges.any { it in crossings.through && it.splineCrossing } }
+        refineUnproven(crossed, sides, other, give)
         sides += lyingOnTheirFaces(unproven.filter { it !in sides }, other)
+        sides += acrossFittedCones(unproven.filter { it !in sides }, crossings)
         refineUnproven(unproven, sides, other, give)
         unproven.firstOrNull { it !in sides }?.let(::unclassifiable)
-        unpartedAt(arrangement, byEdge, sides)?.let { unparted(it, passedAlong(it, passedFrom), arrangement, whole, other) }
+        unpartedAt(crossings, byEdge, sides)?.let { unparted(it, passedAlong(it, passedFrom), arrangement, whole, other) }
         return sides
     }
+
+    private fun acrossFittedCones(pieces: List<Face>, crossings: ConeCrossings): Map<Face, Side> =
+        if (fittedCones) pieces.mapNotNull { piece -> crossings.side(piece)?.let { piece to it } }.toMap() else emptyMap()
 
     private fun refineUnproven(unproven: List<Face>, sides: Map<Face, Side>, other: Body, give: (Face, Side) -> Unit) {
         val tighter = listOfNotNull(
@@ -814,8 +871,8 @@ private class BooleanOperation(
     }
 
     /** The two pieces of one face either side of a cut where a face of each solid passes through the other's that lie alike, if any. */
-    private fun unpartedAt(arrangement: Arrangement, byEdge: Map<Edge, List<Face>>, sides: Map<Face, Side>): List<Face>? =
-        arrangement.throughEdges.firstNotNullOfOrNull { edge ->
+    private fun unpartedAt(crossings: ConeCrossings, byEdge: Map<Edge, List<Face>>, sides: Map<Face, Side>): List<Face>? =
+        crossings.through.firstNotNullOfOrNull { edge ->
             byEdge[edge]?.takeIf { it.size == 2 && oneFace(it[0], it[1]) && alike(sides[it[0]], sides[it[1]]) }
         }
 
@@ -838,10 +895,15 @@ private class BooleanOperation(
         unproven: List<Face>,
         sides: Map<Face, Side>,
         byEdge: Map<Edge, List<Face>>,
-        arrangement: Arrangement,
+        crossings: ConeCrossings,
     ): Pair<Face, Side>? = unproven.filter { it !in sides }.firstNotNullOfOrNull { piece ->
+        if (crossings.seams.isNotEmpty()) {
+            val known = piece.edges.filter { it in crossings.seams }.flatMap(byEdge::getValue)
+                .filter { oneFace(it, piece) }.mapNotNull { sides[it] }.distinct().singleOrNull()
+            if (known == Side.INSIDE || known == Side.OUTSIDE) return@firstNotNullOfOrNull piece to known
+        }
         piece.edges.filter {
-            it in arrangement.throughEdges
+            it in crossings.through
         }.flatMap(byEdge::getValue).filter { oneFace(it, piece) }.firstNotNullOfOrNull { beside ->
             when (sides[beside]) {
                 Side.INSIDE -> piece to Side.OUTSIDE
@@ -1096,3 +1158,55 @@ private fun farReach(tolerance: Tolerance, target: Body, tool: Body): Double =
 
 /** What an intersection says where a fault of the kernel's own stopped it. */
 private const val INTERSECTION_STOPPED = "the intersection stopped"
+
+// A cut left along just one solid after splitting is a seam, with no change of side across it.
+private class ConeCrossings(
+    arrangement: Arrangement,
+    target: List<Face>,
+    tool: List<Face>,
+    fitted: Boolean,
+    private val tolerance: Tolerance,
+) {
+    private val cones = if (fitted) arrangement.conics() else emptyMap()
+
+    private fun used(pieces: List<Face>) = pieces.asSequence().filter { it.surface is Cone }
+        .flatMap { it.edges }.filter { it in cones }.toSet()
+
+    val seams = if (cones.isEmpty()) emptySet() else cones.keys - used(target).intersect(used(tool))
+    val through = if (seams.isEmpty()) arrangement.throughEdges else arrangement.throughEdges - seams
+
+    // The inward tangent on a piece points into the other solid where it opposes that solid's outward normal.
+    fun side(piece: Face): Side? {
+        if (piece.surface !is Cone || cones.isEmpty()) return null
+        val signs = piece.loops.flatMap { it.coedges }.mapNotNull { use ->
+            val edge = use.edge
+            if (edge in seams) return@mapNotNull null
+            val faces = cones[edge] ?: return@mapNotNull null
+            val other = faces.singleOrNull { it.surface !== piece.surface } ?: return@mapNotNull null
+            val direction = edge.curve.derivative((edge.start + edge.end) / 2).normalized() * (if (use.forward) 1.0 else -1.0)
+            val way = (piece.normalAtMiddleOf(edge) cross direction) dot other.normalAtMiddleOf(edge)
+            when {
+                way < -tolerance.angular -> Side.INSIDE
+                way > tolerance.angular -> Side.OUTSIDE
+                else -> null
+            }
+        }.distinct()
+        return signs.singleOrNull()
+    }
+}
+
+// A rim inherited from one cone can miss the corner where a different cone now meets it.
+internal fun Body.joinCones(tolerance: Tolerance): Body {
+    if (isEmpty || fit <= LOOSEST_FIT) return this
+    val rims = looseness.filter { (edge, stray) ->
+        stray > LOOSEST_FIT && edge.curve is Circle && facesOn(edge).let { pair -> pair.size == 2 && pair.all { it.surface is Cone } }
+    }.keys
+    if (rims.isEmpty()) return this
+    return Resurfacing(this, FixedCones, tolerance, rejoinedBefore = Rejoined(rims, emptySet())).result()
+}
+
+private object FixedCones : SurfaceMove {
+    override fun surfaceOf(face: Face) = face.surface
+    override fun distanceOf(face: Face) = 0.0
+    override fun smooth(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Curve? = null
+}

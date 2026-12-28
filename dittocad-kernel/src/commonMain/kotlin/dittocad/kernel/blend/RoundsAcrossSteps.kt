@@ -225,7 +225,7 @@ internal class RoundsAcrossSteps(
         if (same != null && lean == null && !ringed) return null
         // Edges that meet at a corner are no step's two sides: their rounds are the corner's to join.
         val apart = setOf(convex.startVertex, convex.endVertex).intersect(setOf(concave.startVertex, concave.endVertex)).isEmpty()
-        val sections = if (lean == null && apart) narrowest(convex, concave).mapNotNull(across) else emptyList()
+        val sections = if (lean == null && apart) narrowest(convex, concave, between.surface).mapNotNull(across) else emptyList()
         // Rounds that only touch somewhere along a step whose width changes are laid as those that pass are.
         val passes = lean != null || sections.any { it.pass(round, fill, -tolerance.linear) }
         val rests = (sections + listOfNotNull(same)).any { if (holdOutside) it.reversed().rests(round) else it.rests(fill) }
@@ -262,13 +262,21 @@ internal class RoundsAcrossSteps(
      * [concave]'s ends and middle, and across from the centre of a circle [concave] runs on, where two circles in one
      * plane lie nearest and furthest: only where [convex] itself runs there, not the rest of the circle it is a part of.
      */
-    private fun narrowest(convex: Edge, concave: Edge): List<Vec3> {
-        val own = listOf(convex.start, (convex.start + convex.end) / 2, convex.end)
-        val theirs = listOf(concave.start, (concave.start + concave.end) / 2, concave.end).map(concave.curve::point)
+    private fun narrowest(convex: Edge, concave: Edge, across: Surface): List<Vec3> {
+        val own = convex.stations(concave, across)
+        val theirs = concave.stations(convex, across).map(concave.curve::point)
         val centres = listOfNotNull((concave.curve as? Circle)?.frame?.origin).flatMap { centre ->
             convex.curve.parameter(centre).let { listOf(it, it + PI) }.map(convex.curve::point)
         }.filter { convex.distanceTo(it) <= tolerance.linear }
         return (own + theirs.map(convex::parameterOf)).map(convex.curve::point) + centres
+    }
+
+    // The width opposite a line turns where the other edge stops moving across the line.
+    private fun Edge.stations(other: Edge, across: Surface): List<Double> {
+        val points = listOf(start, (start + end) / 2, end)
+        val line = other.curve as? Line ?: return points
+        if (across !is Plane || curve is Line) return points
+        return points + curve.extremes(across.frame.z cross line.direction, start, end)
     }
 
     /**

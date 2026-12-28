@@ -199,7 +199,7 @@ internal class Meeting(val first: Surface, val second: Surface) {
      * Whether one surface bends along a direction less than across it, as a cylinder along its lines or a B-spline along
      * a fold's axis, so that how each bends along the curve ([turnAlong]) may prove a step that their sharpest bends do not.
      */
-    val bendsAlong: Boolean = listOf(first, second).any { it is Cylinder || it is Cone || it is BSplineSurface }
+    val bendsAlong: Boolean = listOf(first, second).any { it is Cylinder || it is Cone || it is Torus || it is BSplineSurface }
 
     /** Where both surfaces are tubes, the level of their squared distances' difference they meet on. */
     val tubes: TubePair? = TubePair.of(first, second)

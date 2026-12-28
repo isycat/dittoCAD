@@ -13,6 +13,10 @@ import dittocad.kernel.topology.over
  * one alone ([ChamferMoves.chamferOf]) or several that turn round corners ([ChamferChains]).
  */
 object Chamfers {
+    /** The cut at [face], including the stretches that turn with it, with the same side first throughout. */
+    fun at(body: Body, face: FaceName, tolerance: Tolerance = Tolerance.DEFAULT): List<Chamfer>? =
+        ChamferMoves.isolatedOf(body, face, tolerance)?.let(::listOf) ?: ChamferChains.stretchesOf(body, face, tolerance)
+
     /**
      * Every chamfer of [body]. Of two faces that each lie between the other and a third, as a chamfer and the face it
      * leaves narrower, only the one whose sharp edge lies nearer is a chamfer; neither where both lie as near, as the
@@ -25,21 +29,21 @@ object Chamfers {
         val found = ArrayList<List<Chamfer>>()
         val claimed = LinkedHashSet<FaceName>()
         val stretches = LinkedHashMap<FaceName, Chamfer?>()
-        val alone = LinkedHashMap<Face, Chamfer?>()
+        val read = LinkedHashMap<Face, Chamfer?>()
         body.faces.filter { it.surface is Plane || it.surface is Cone }.forEach { face ->
             if (face.name in claimed) return@forEach
             val (chamfer, stretch) = ChamferMoves.chamferAndStretchOf(body, face.name, tolerance, work)
             stretches[face.name] = stretch
-            // Read as a chamfer alone by its name: kept for the face so called ([ChamferMoves.chamferOf]).
-            if (body.faceCalled(face.name) === face) alone[face] = chamfer
+            if (body.faceCalled(face.name) === face) read[face] = chamfer
             // A face that is no stretch of a chamfer leaves its strip none: its strip is not walked, nor its faces read.
             val cut = chamfer?.let(::listOf) ?: stretch?.let { ChamferChains.stretchesOf(body, face.name, tolerance, stretches, work) }
             if (cut != null) {
                 found += cut
+                if (cut.size > 1) read.putAll(turningFaces(body, cut))
                 cut.forEach { claimed += it.faces }
             }
         }
-        body.chamfersRead.of(tolerance) { ChamfersRead() }.remember(alone)
+        body.chamfersRead.of(tolerance) { ChamfersRead() }.remember(read)
         val fine = tolerance.over(body)
         return found.filter { cut ->
             found.none { other -> other !== cut && besideEachOther(cut, other) && sizeOf(other) <= sizeOf(cut) + fine.linear }
@@ -52,5 +56,13 @@ object Chamfers {
         val faces = { cut: List<Chamfer> -> cut.flatMapTo(LinkedHashSet()) { it.faces } }
         val sides = { cut: List<Chamfer> -> cut.flatMapTo(LinkedHashSet()) { it.first + it.second } }
         return sides(a).any { it in faces(b) } && sides(b).any { it in faces(a) }
+    }
+}
+
+internal fun turningFaces(body: Body, strip: List<Chamfer>): Map<Face, Chamfer> = buildMap {
+    strip.forEach { stretch ->
+        stretch.shape.pieces.forEach { face ->
+            if (body.faceCalled(face.name) === face) put(face, stretch.inChain(face.name))
+        }
     }
 }

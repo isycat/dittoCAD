@@ -62,6 +62,14 @@ data class Finding(val said: Message, val at: Vec3? = null, val faces: List<Face
  * does. Read between two points of one thread's work.
  */
 object CheckWork {
+    /** Boundary uses read to check closure, including a moved circular wall's old and new rims. */
+    var boundaryReads: Long = 0L
+        internal set
+
+    /** Faces returned by the swept wall's query of the original face tree. */
+    var rimFaces: Long = 0L
+        internal set
+
     /** How many whole solids the check has gone over. */
     var solids: Long = 0L
         internal set
@@ -115,6 +123,19 @@ object CheckWork {
 
 /** Structural and geometric checks every solid must pass. An empty list means the body is a valid closed solid. */
 object BodyCheck {
+    // Only a whole, clean check can be carried across an unchanged topology with a proven clear sweep.
+    internal fun checkedRims(before: Body, moved: Body, tolerance: Tolerance): Boolean {
+        val descent = moved.descent?.takeIf { it.from === before.answers } ?: return false
+        val rims = descent.rims ?: return false
+        if (before.fit > minOf(tolerance.linear, Tolerance.DEFAULT.linear)) return false
+        if (!RimSweep(before, moved, tolerance).clear(rims)) return false
+        val prior = findings(before, Tasks.ONE_BY_ONE, crossings = true) { tolerance }
+        if (prior.isNotEmpty() || !before.answers.paired) return false
+        if (moved.checked(tolerance, crossings = true) { prior }.isNotEmpty()) return false
+        moved.answers.paired = true
+        return true
+    }
+
     private const val VERTEX_OFF_ITS_CURVE = "vertex is off its curve"
     private const val EDGE_OFF_A_FACE = "an edge lies "
 
@@ -307,7 +328,7 @@ object BodyCheck {
     /**
      * Whether [finding], a vertex off its edge at [at], is one a cut's curve stopped at as far off as the edge misses it
      * ([stopped]): a file's loose vertex, held as loosely as the file wrote it. Each end of each edge there lies within
-     * what its own vertex is [held] to: the check names an edge by one end alone.
+     * what its own vertex is [held] to.
      */
     private fun heldLoosely(finding: Finding, at: Vec3, index: Excusing, stopped: Set<Vertex>, held: (Vertex, Vec3) -> Boolean): Boolean {
         if (!finding.said.texts.first().endsWith(VERTEX_OFF_ITS_CURVE)) return false
@@ -332,6 +353,11 @@ object BodyCheck {
         return { end, point -> end.position.distanceTo(point) <= (loosened[end] ?: written(end)) + tolerance.linear }
     }
 
+    private fun Edge.gapAt(at: Vec3): Double = maxOf(
+        if (startVertex.position == at) curve.point(start).distanceTo(at) else 0.0,
+        if (endVertex.position == at) curve.point(end).distanceTo(at) else 0.0,
+    )
+
     /**
      * Whether [finding], a vertex off its edge or an edge off its face at [at], is no more than an operand's loose edge
      * makes it: where a file's edge that lies off its faces is crossed, the crossing is that far off them, and the curve
@@ -340,7 +366,7 @@ object BodyCheck {
     private fun looselyKnown(finding: Finding, at: Vec3, index: Excusing, tolerance: Tolerance): Boolean {
         val text = finding.said.texts.first()
         val gap = when {
-            text.endsWith(VERTEX_OFF_ITS_CURVE) -> index.edgesEndingAt(at).maxOfOrNull { it.endGap }
+            text.endsWith(VERTEX_OFF_ITS_CURVE) -> index.edgesEndingAt(at).maxOfOrNull { it.gapAt(at) }
             text.startsWith(EDGE_OFF_A_FACE) -> finding.said.lengths().firstOrNull()
             else -> null
         } ?: return false
@@ -636,6 +662,7 @@ object BodyCheck {
     private fun closedLoops(faces: List<Face>): List<Finding> = faces.flatMap { face ->
         face.loops.flatMap { loop ->
             loop.coedges.indices.mapNotNull { index ->
+                CheckWork.boundaryReads++
                 val here = loop.coedges[index]
                 val next = loop.coedges[(index + 1) % loop.coedges.size]
                 if (here.endVertex === next.startVertex) {
@@ -661,24 +688,40 @@ object BodyCheck {
         } else {
             (gone.flatMap { it.edges } + fresh.flatMap { it.edges }).filter { it in uses }.toSet().sortedWith(body.inEdgeOrder)
         }
-        val findings = edges.mapNotNull { edge -> edgeUse(edge, uses.getValue(edge), tolerance, kept?.before.orEmpty()) }
+        val findings = buildList {
+            edges.forEach { edge -> edgeUse(edge, uses.getValue(edge), tolerance, kept?.before.orEmpty()) }
+        }
         if (findings.isEmpty() && edges.size == uses.size) body.answers.paired = true
         return findings
     }
 
-    private fun edgeUse(edge: Edge, users: List<Pair<Face, Coedge>>, tolerance: Tolerance, before: List<Body>): Finding? = when {
-        users.size != 2 -> Finding("an edge has ${users.size} uses", edge.midpoint, users.map { it.first.name })
-        users[0].second.forward == users[1].second.forward ->
-            Finding("an edge is used twice in one direction", edge.midpoint, users.map { it.first.name })
-        edge.endGap > tolerance.linear && edge.endGap > slantedMiss(edge, users.map { it.first }, tolerance) -> {
-            val atStart = edge.startVertex.position.distanceTo(edge.curve.point(edge.start)) > tolerance.linear
-            Finding(
-                "an edge's ${if (atStart) "start" else "end"} vertex is off its curve",
-                (if (atStart) edge.startVertex else edge.endVertex).position,
-            )
+    private fun MutableList<Finding>.edgeUse(edge: Edge, users: List<Pair<Face, Coedge>>, tolerance: Tolerance, before: List<Body>) {
+        when {
+            users.size != 2 -> add(Finding("an edge has ${users.size} uses", edge.midpoint, users.map { it.first.name }))
+            users[0].second.forward == users[1].second.forward ->
+                add(Finding("an edge is used twice in one direction", edge.midpoint, users.map { it.first.name }))
+            else -> {
+                val within = if (edge.endGap <= tolerance.linear) {
+                    tolerance.linear
+                } else {
+                    maxOf(tolerance.linear, slantedMiss(edge, users.map { it.first }, tolerance))
+                }
+                if (edge.endGap > within) {
+                    checkEnds(edge, within)
+                } else {
+                    Lids.at(edge, users[0].first, users[1].first, tolerance, before)?.let { add(it) }
+                }
+            }
         }
+    }
 
-        else -> Lids.at(edge, users[0].first, users[1].first, tolerance, before)
+    private fun MutableList<Finding>.checkEnds(edge: Edge, within: Double) {
+        if (edge.startVertex.position.distanceTo(edge.curve.point(edge.start)) > within) {
+            add(Finding("an edge's start vertex is off its curve", edge.startVertex.position))
+        }
+        if (edge.endVertex.position.distanceTo(edge.curve.point(edge.end)) > within) {
+            add(Finding("an edge's end vertex is off its curve", edge.endVertex.position))
+        }
     }
 
     /**

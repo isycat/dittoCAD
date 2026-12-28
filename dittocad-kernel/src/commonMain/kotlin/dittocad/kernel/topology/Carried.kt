@@ -29,7 +29,8 @@ internal class Ranked(val ranks: Trie<Face, Rank>, val runs: Runs?, val last: In
         val gone = replaced.mapValues { (face, _) -> rankOf(face) }
         val left = replaced.keys.fold(ranks) { kept, face -> kept.remove(face) }
         val inPlace = replaced.entries.fold(left) { made, (face, faces) ->
-            faces.withIndex().fold(made) { into, (index, now) -> into.put(now, gone.getValue(face).inPlace(index)) }
+            val rank = gone.getValue(face)
+            faces.withIndex().fold(made) { into, (index, now) -> into.put(now, if (faces.size == 1) rank else rank.inPlace(index)) }
         }
         val all = appended.withIndex().fold(inPlace) { into, (index, now) -> into.put(now, Rank.of(last + 1 + index)) }
         val rankOf = { face: Face -> checkNotNull(all[face] ?: ranks[face]) { "every face of a body is ranked" } }
@@ -62,12 +63,16 @@ internal class Ranked(val ranks: Trie<Face, Rank>, val runs: Runs?, val last: In
  * One of a body's lookups, from a key to what the faces holding it give, in the body's order of faces: each face's
  * [entriesOf], each value told by its face ([ownerOf]). A face's entries come in its own order.
  */
-internal class Lookup<K : Any, V : Any>(val entriesOf: (Face) -> List<Pair<K, V>>, val ownerOf: (V) -> Face) {
+internal class Lookup<K : Any, V : Any>(
+    val entriesOf: (Face) -> List<Pair<K, V>>,
+    val ownerOf: (V) -> Face,
+    val withOwner: (V, Face) -> V,
+) {
     /** [from] with the entries of the faces [gone] taken out and those of [added] put in, each list in the order [rankOf] says. */
-    fun carried(from: Trie<K, List<V>>, gone: Set<Face>, added: List<Face>, rankOf: (Face) -> Rank): Trie<K, List<V>> {
-        val left = gone.fold(from) { trie, face ->
+    fun carried(from: LookupMap<K, V>, gone: Set<Face>, added: List<Face>, rankOf: (Face) -> Rank, owners: Owners): Trie<K, List<V>> {
+        val left = gone.fold(from.trie) { trie, face ->
             entriesOf(face).fold(trie) { into, (key, _) ->
-                val kept = into[key]?.filter { ownerOf(it) !in gone }
+                val kept = into[key]?.filter { from.owners.current(ownerOf(it)) !in gone }
                 when {
                     kept == null -> into
                     kept.isEmpty() -> into.remove(key)
@@ -75,7 +80,7 @@ internal class Lookup<K : Any, V : Any>(val entriesOf: (Face) -> List<Pair<K, V>
                 }
             }
         }
-        val order = compareBy<V> { rankOf(ownerOf(it)) }
+        val order = compareBy<V> { rankOf(owners.current(ownerOf(it))) }
         return added.fold(left) { trie, face ->
             entriesOf(face).fold(trie) { into, (key, value) -> into.put(key, (into[key].orEmpty() + value).sortedWith(order)) }
         }
@@ -85,22 +90,24 @@ internal class Lookup<K : Any, V : Any>(val entriesOf: (Face) -> List<Pair<K, V>
     fun keysOf(faces: List<Face>): List<K> = faces.flatMap { face -> entriesOf(face).map { it.first } }.distinct()
 
     companion object {
-        val FACES_OF = Lookup<Edge, Face>({ face -> face.edges.map { it to face } }, { it })
+        val FACES_OF = Lookup<Edge, Face>({ face -> face.edges.map { it to face } }, { it }, { _, face -> face })
         val USES_OF = Lookup<Edge, Pair<Face, Coedge>>(
             { face -> face.loops.flatMap { it.coedges }.map { it.edge to (face to it) } },
             { it.first },
+            { value, face -> face to value.second },
         )
         val FACES_AT = Lookup<Vertex, Face>(
             { face -> face.loops.flatMap { it.coedges }.flatMap { listOf(it.startVertex, it.endVertex) }.distinct().map { it to face } },
             { it },
+            { _, face -> face },
         )
-        val CALLED = Lookup<FaceName, Face>({ face -> listOf(face.name to face) }, { it })
-        val ANSWERING = Lookup<FaceName, Face>({ face -> face.origins.map { it to face } }, { it })
+        val CALLED = Lookup<FaceName, Face>({ face -> listOf(face.name to face) }, { it }, { _, face -> face })
+        val ANSWERING = Lookup<FaceName, Face>({ face -> face.origins.map { it to face } }, { it }, { _, face -> face })
     }
 }
 
 /** A body's lookup kept in a [Trie], walked in the order [keysInOrder] gives, the body's own, never the trie's. */
-internal class TrieMap<K : Any, V : Any>(val trie: Trie<K, V>, keysInOrder: () -> List<K>) : AbstractMap<K, V>() {
+internal open class TrieMap<K : Any, V : Any>(val trie: Trie<K, V>, keysInOrder: () -> List<K>) : AbstractMap<K, V>() {
     private val ordered: List<K> by lazy(keysInOrder)
 
     override val size: Int get() = trie.size
@@ -110,10 +117,27 @@ internal class TrieMap<K : Any, V : Any>(val trie: Trie<K, V>, keysInOrder: () -
     override fun containsKey(key: K): Boolean = trie[key] != null
 
     override val entries: Set<Map.Entry<K, V>> by lazy {
-        ordered.mapTo(LinkedHashSet()) { key -> Kept(key, checkNotNull(trie[key]) { "a key in order is in the trie" }) }
+        ordered.mapTo(LinkedHashSet()) { key -> Kept(key, checkNotNull(get(key)) { "a key in order is in the trie" }) }
     }
 
     private class Kept<K, V>(override val key: K, override val value: V) : Map.Entry<K, V>
+}
+
+internal class LookupMap<K : Any, V : Any>(
+    trie: Trie<K, List<V>>,
+    private val lookup: Lookup<K, V>,
+    val owners: Owners = Owners(),
+    keysInOrder: () -> List<K>,
+) : TrieMap<K, List<V>>(trie, keysInOrder) {
+    override fun get(key: K): List<V>? {
+        val values = trie[key] ?: return null
+        if (values.none { owners.changed(lookup.ownerOf(it)) }) return values
+        return values.map { entry ->
+            val owner = lookup.ownerOf(entry)
+            val face = owners.current(owner)
+            if (owner === face) entry else lookup.withOwner(entry, face)
+        }
+    }
 }
 
 /**
@@ -123,6 +147,9 @@ internal class TrieMap<K : Any, V : Any>(val trie: Trie<K, V>, keysInOrder: () -
  */
 internal fun carriedBody(from: Body, replaced: Map<Face, List<Face>>, appended: List<Face>, passing: Boolean = false): Body =
     carriedWith(from, replaced, appended, passing).also { (body, descent) -> body.descent = descent }.first
+
+internal fun carriedRims(from: Body, replaced: Map<Face, List<Face>>, rims: RimChanges): Body =
+    carriedWith(from, replaced, emptyList(), rims = rims).also { (body, descent) -> body.descent = descent }.first
 
 /**
  * [carriedBody] with how it was made from [from], which the body itself is not told: what is kept with [from] of its
@@ -134,6 +161,7 @@ internal fun carriedWith(
     replaced: Map<Face, List<Face>>,
     appended: List<Face>,
     passing: Boolean = false,
+    rims: RimChanges? = null,
 ): Pair<Body, Body.Descent> {
     // What the check of the body made asks of it, carried: made for [from] where it has not been, once for a chain of bodies.
     val shelled = from.shelledHeld.value
@@ -151,20 +179,25 @@ internal fun carriedWith(
     val through = from.descent?.takeIf { passing && it.added != null }
     val madeBefore = through?.added.orEmpty()
     val descent = if (through == null) {
-        Body.Descent(from, replaced.keys, added.toSet())
+        Body.Descent(from, replaced.keys, added.toSet(), rims)
     } else {
         Body.Descent(through.from, through.gone + replaced.keys.filterNot { it in madeBefore }, madeBefore - replaced.keys + added)
     }
     body.ranksHeld.seed(ranked)
     val change = Change(replaced.keys, added, faces, ranked::rankOf)
-    change.carry(from.facesOfHeld, body.facesOfHeld, Lookup.FACES_OF)
-    change.carry(from.usesOfHeld, body.usesOfHeld, Lookup.USES_OF)
-    change.carry(from.facesAtHeld, body.facesAtHeld, Lookup.FACES_AT)
+    val edgesAdded = if (rims == null) {
+        change.carry(from.facesOfHeld, body.facesOfHeld, Lookup.FACES_OF)
+        change.carry(from.usesOfHeld, body.usesOfHeld, Lookup.USES_OF)
+        change.carry(from.facesAtHeld, body.facesAtHeld, Lookup.FACES_AT)
+        added.flatMap { it.edges }.distinct().filterNot { from.holds(it) }
+    } else {
+        RimKeys(rims).carry(from, body)
+    }
     change.carry(from.calledHeld, body.calledHeld, Lookup.CALLED)
     change.carry(from.answeringHeld, body.answeringHeld, Lookup.ANSWERING)
-    shelled.carried(from, body, replaced.keys, added, madeBefore)?.let(body.shelledHeld::seed)
+    val shells = rims?.let { shelled.withRims(from, it) } ?: shelled.carried(from, body, replaced.keys, added, madeBefore)
+    shells?.let(body.shelledHeld::seed)
     body.faceLevelsHeld.seed(faceLevels.carried(added, { it.box }) { body.holds(it) })
-    val edgesAdded = added.flatMap { it.edges }.distinct().filterNot { from.holds(it) }
     body.edgeLevelsHeld.seed(edgeLevels.carried(edgesAdded, { it.box }) { body.holds(it) })
     return body to descent
 }
@@ -222,16 +255,23 @@ private class Change(val gone: Set<Face>, val added: List<Face>, val faces: List
     // A lookup [from] has not made is not made for this: the new body makes it from its faces when asked.
     fun <K : Any, V : Any> carry(from: TillRest<Map<K, List<V>>>, into: TillRest<Map<K, List<V>>>, lookup: Lookup<K, V>) {
         if (!from.isInitialized()) return
-        val trie = lookup.carried(trieOf(from), gone, added, rankOf)
-        into.seed(TrieMap(trie) { lookup.keysOf(faces) })
+        val kept = lookup.indexOf(from)
+        val owners = kept.owners
+        // A face put back by identity may itself stand for another face. Give that face its own entries first.
+        val restored = added.filter(owners::changed).map(owners::current).filterNot { it in gone }
+        val remove = if (restored.isEmpty()) gone else gone + restored
+        val insert = if (restored.isEmpty()) added else added + restored
+        val left = owners.without(remove)
+        val trie = lookup.carried(kept, remove, insert, rankOf, left)
+        into.seed(LookupMap(trie, lookup, left) { lookup.keysOf(faces) })
     }
 }
 
 // The lookup as a trie: made from its map once, and kept in its place, the map walked in the same order.
-private fun <K : Any, V : Any> trieOf(held: TillRest<Map<K, List<V>>>): Trie<K, List<V>> = held.value.let { map ->
-    (map as? TrieMap<K, List<V>>)?.trie
-        ?: map.entries.fold(Trie.empty<K, List<V>>()) { trie, (key, value) -> trie.put(key, value) }.also { trie ->
-            val keys = map.keys.toList()
-            held.seed(TrieMap(trie) { keys })
-        }
+internal fun <K : Any, V : Any> Lookup<K, V>.indexOf(held: TillRest<Map<K, List<V>>>): LookupMap<K, V> {
+    val map = held.value
+    (map as? LookupMap<K, V>)?.let { return it }
+    val trie = map.entries.fold(Trie.empty<K, List<V>>()) { into, (key, value) -> into.put(key, value) }
+    val keys = map.keys.toList()
+    return LookupMap(trie, this) { keys }.also(held::seed)
 }

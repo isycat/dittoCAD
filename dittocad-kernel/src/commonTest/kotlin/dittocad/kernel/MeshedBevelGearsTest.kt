@@ -1,6 +1,8 @@
 package dittocad.kernel
 
+import dittocad.kernel.boolean.BooleanWork
 import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.construct.Axis2
 import dittocad.kernel.construct.Profile
@@ -141,6 +143,50 @@ class MeshedBevelGearsTest {
         return Booleans.subtract(blank(PINION, Frame(Vec3.ZERO, Vec3.X, Vec3.Z), RIM, "pinion"), side).orThrow()
     }
 
+    @Test
+    fun offsetBackConesLeaveOneContinuousBranch() {
+        val pinion = cutPinion(1e-3)
+        val pitch = PITCH_POINT.normalized()
+        val volumes = listOf(-1e-5, 0.0, 1e-5).map { shift ->
+            val both = meshed(pinion, pitch * shift, Tolerance.DEFAULT)
+            assertTrue(abs(both.first() - both.last()) <= PRECISION, "shift $shift, either order: $both")
+            both.first()
+        }
+        val (before, touching, after) = volumes
+        assertTrue(before > touching && touching > after, "overlap decreases: $volumes")
+        assertTrue(abs(touching - (before + after) / 2) <= PRECISION, "touching midway: $volumes")
+    }
+
+    @Test
+    fun tangentFlanksPartInTheSameOrderEitherSideOfContact() {
+        for ((turn, fit) in listOf(1e-2 to Tolerance.DEFAULT, 1.0 to FILE)) {
+            val pinion = cutPinion(turn)
+            val offset = PITCH_POINT.normalized() * (fit.linear / 2)
+            val volumes = listOf(-offset, Vec3.ZERO, offset).map { shift ->
+                val both = meshed(pinion, shift, fit)
+                assertTrue(abs(both.first() - both.last()) <= PRECISION, "turn $turn at $shift: $both")
+                both.first()
+            }
+            assertTrue(volumes.first() > volumes.last(), "moving apart reduces the overlap: $volumes")
+            assertTrue(abs(volumes[1] - (volumes.first() + volumes.last()) / 2) <= PRECISION, "touching midway: $volumes")
+        }
+    }
+
+    @Test
+    fun onlyPairsAtTheGearsAreSplit() {
+        fun pairs(count: Int): Long {
+            val pinion = cutPinion(1e-3)
+            val other = List(count) { i -> box(1.0, 1.0, 1.0, Vec3.X * (2 * LENGTH + 2 * i), "other$i") }
+            val stock = Body(pinion.faces + other.flatMap { it.faces })
+            val before = BooleanWork.pairs
+            val both = meshed(stock, PITCH_POINT.normalized() * 1e-5, Tolerance.DEFAULT)
+            assertTrue(both.first() > 0.0 && abs(both.first() - both.last()) <= PRECISION)
+            return BooleanWork.pairs - before
+        }
+        val small = pairs(10)
+        assertTrue(small > 0 && small == pairs(1000))
+    }
+
     /** What [pinion] and the wheel, moved by [off], share, worked out either way round. */
     private fun meshed(
         pinion: Body,
@@ -151,7 +197,11 @@ class MeshedBevelGearsTest {
         val wheel = blank(PI / 2 - PINION, Frame(off, Vec3.Z, Vec3.X), RIM, "wheel")
         return listOf(pinion to wheel, wheel to pinion).map { (one, other) ->
             when (val meeting = Booleans.intersect(one, other, tolerance) { true }) {
-                is Outcome.Done -> if (meeting.value.isEmpty) 0.0 else MassProperties.of(meeting.value).volume
+                is Outcome.Done -> {
+                    val findings = BodyCheck.findingsSince(meeting.value, listOf(one, other), tolerance)
+                    assertTrue(findings.isEmpty(), "offset $off: $findings")
+                    if (meeting.value.isEmpty) 0.0 else MassProperties.of(meeting.value).volume
+                }
                 is Outcome.Failed -> fail(refused(meeting.failure))
                 null -> fail("stopped")
             }

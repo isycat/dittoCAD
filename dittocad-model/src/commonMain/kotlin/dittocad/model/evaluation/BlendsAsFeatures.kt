@@ -245,7 +245,10 @@ private fun rowsOf(blends: List<Blend>, near: Double): List<List<Blend>> = blend
         if (first.corner != null || blend.corner != null) return@takeIf false
         val same = first.shape == BlendShape.CHAMFER && blend.shape == BlendShape.CHAMFER &&
             sizeOf(first.size, near) == sizeOf(blend.size, near) && sizeOf(first.second, near) == sizeOf(blend.second, near)
-        same && row.none { blend.liesOver(it) }
+        if (!same) return@takeIf false
+        val even = sizeOf(first.size, near) == sizeOf(first.second, near)
+        val sameSide = first.sides.first().first == blend.sides.first().first
+        (even || sameSide) && row.none { blend.liesOver(it) }
     }
     if (last == null) rows += mutableListOf(blend) else last += blend
     rows

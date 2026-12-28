@@ -36,7 +36,10 @@ fun Tolerance.over(vararg bodies: Body): Tolerance {
  * it keeps near the faces that change ([Tolerance.beside]).
  */
 fun Tolerance.meeting(vararg bodies: Body): Tolerance {
-    val fit = bodies.maxOf { if (it.fit > LOOSEST_FIT) it.heldFit else minOf(it.fit, beside ?: it.fit) }
+    val fit = bodies.maxOf { body ->
+        val held = if (body.fit > LOOSEST_FIT) body.heldFit else body.fit
+        minOf(held, beside ?: held)
+    }
     val worked = fit * FIT_MARGIN
     return if (fit > linear) copy(linear = worked, angular = angular * (worked / linear)) else this
 }

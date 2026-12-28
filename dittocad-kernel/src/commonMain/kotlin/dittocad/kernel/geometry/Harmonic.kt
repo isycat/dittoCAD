@@ -147,3 +147,10 @@ internal data class Harmonic(val c0: Double, val c1: Double = 0.0, val s1: Doubl
         const val SECOND_BEND = 4.0
     }
 }
+
+/** The harmonic as a function of the angle from [start]. */
+internal fun Harmonic.from(start: Double): Harmonic {
+    val (c, s) = cos(start) to sin(start)
+    val (c2x, s2x) = cos(2 * start) to sin(2 * start)
+    return Harmonic(c0, c1 * c + s1 * s, -c1 * s + s1 * c, c2 * c2x + s2 * s2x, -c2 * s2x + s2 * c2x)
+}

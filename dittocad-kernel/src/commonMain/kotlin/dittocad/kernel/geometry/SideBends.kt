@@ -46,7 +46,10 @@ internal class SideBends private constructor(private val sides: List<Side>) {
         val bends: DoubleArray,
         val carried: DoubleArray,
         val stands: DoubleArray,
-    )
+    ) {
+        val reach = stands.max()
+        val lookup by lazy { BendLookup.Side(points) }
+    }
 
     /**
      * Whether [uv] lies on an open side of the surface, and if so the bound taken for the bend along the side of its
@@ -73,11 +76,11 @@ internal class SideBends private constructor(private val sides: List<Side>) {
         for (side in sides) {
             if (!side.holds(uv)) continue
             val values = of(side)
-            // Asked of most points a search finds past a side: read in place, nothing made.
             var bend = 0.0
-            for (k in side.points.indices) {
+            side.lookup.any(p, reach + side.reach) { k ->
                 val stands = side.points[k].distanceTo(p) <= reach + side.stands[k]
                 if (stands) bend = maxOf(bend, values[k].takeUnless(Double::isNaN) ?: Double.POSITIVE_INFINITY)
+                bend == Double.POSITIVE_INFINITY
             }
             most = maxOf(most ?: 0.0, bend * BEND_MARGIN)
         }

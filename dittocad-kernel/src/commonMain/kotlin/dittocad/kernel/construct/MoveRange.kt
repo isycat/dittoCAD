@@ -61,7 +61,7 @@ internal class MoveRange(
     private val unrounds: Boolean by lazy { rounds.any { face in it.sides.first || face in it.sides.second } }
 
     /** The face as a chamfer, which a move cuts again at its new size ([ChamferMoves]): no walk follows it. */
-    private val chamfer: Chamfer? by lazy { ChamferMoves.chamferOf(body, face, tolerance) }
+    private val chamfer: Chamfer? by lazy { ChamferMoves.isolatedOf(body, face, tolerance) }
 
     /**
      * A chamfer's ends are read off its section, each tried by one move ([ChamferMoves.ends]), as is where a chamfer

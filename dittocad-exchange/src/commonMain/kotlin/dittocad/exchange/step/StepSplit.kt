@@ -22,6 +22,7 @@ class SolidUse(
     val solid: Int = 0,
     val occurrence: String = "",
     val packed: PackedText = PackedText.of(step),
+    val material: StepMaterial? = null,
 )
 
 /**
@@ -72,7 +73,16 @@ object StepSplit {
                 val within = (0 until maxOf(assemblies, 0)).map { at ->
                     AssemblyUse(instance.uses.take(at + 1).joinToString("/"), instance.path[at], productUsed(file, instance.uses[at]))
                 }
-                SolidUse(unique(name, names), step, instance.placing, within, solid.id, instance.uses.joinToString("/"), packed)
+                SolidUse(
+                    unique(name, names),
+                    step,
+                    instance.placing,
+                    within,
+                    solid.id,
+                    instance.uses.joinToString("/"),
+                    packed,
+                    instance.material,
+                )
             }
         }
     }

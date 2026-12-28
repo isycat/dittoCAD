@@ -61,8 +61,8 @@ internal fun BSplineSurface.keepsOff(quadric: Surface, tolerance: Tolerance, nat
  * Past its border, as far as faces on it [reach], the surface runs on along its slope there ([beyond]): a point out
  * there is a border point moved no further than the reach across the plane it touches. That moves it from the quadric
  * by no more than the reach times the sine of how far that plane tilts from the quadric's, and the quadric's bend over
- * the reach. Either the whole surface keeps within the tolerance less the reach, whatever the tilt, or it keeps within
- * half the tolerance and each border keeps within the rest: tilted by less than the rest allows, or lying far enough
+ * the reach. Either the whole surface keeps within the tolerance less the reach, whatever the tilt, or each border keeps
+ * half the tolerance for its tilt while the interior keeps the full tolerance. A border can also lie far enough
  * off the quadric on the kept side that no tilt brings it across.
  */
 private class Keeping(
@@ -73,7 +73,7 @@ private class Keeping(
     private val near: Aabb?,
 ) {
     /** Where the surface is asked after, in the quadric's frame: a piece of it whose points all lie outside keeps anything. */
-    private val within = near?.let { box ->
+    private val within = near?.let { if (reach > 0.0) it.grown(reach) else it }?.let { box ->
         listOf(box.minX, box.maxX).flatMap { x ->
             listOf(box.minY, box.maxY).flatMap { y -> listOf(box.minZ, box.maxZ).map { Vec3(x, y, it) } }
         }
@@ -146,9 +146,10 @@ private class Keeping(
         }
         if (reach <= 0.0) return all(form(t))
         val anyTilt = form(t - reach - bent)
+        val half = form(t / 2) ?: return false
         val tilt = (t / 2 - bent) / reach
         return (t - reach - bent > 0.0 && all(anyTilt)) ||
-            (tilt > 0.0 && all(form(t / 2)) && borders.all { (rim, next) -> rimKeeps(rim, next, anyTilt, tilt) })
+            (tilt > 0.0 && all(form(t)) && borders.all { (rim, next) -> rimKeeps(rim, next, anyTilt, tilt, half) })
     }
 
     private fun cornersHold(pieces: List<List<List<List<Homogeneous>>>>, form: KeptSide): Boolean {
@@ -192,21 +193,23 @@ private class Keeping(
 
     /**
      * Whether the surface carried past [rim], [next] the row within, keeps the side: off it on the kept side by the
-     * reach ([far]), or tilted by less than [tilt].
+     * reach ([far]), or within [half] and tilted by less than [tilt].
      */
-    private fun rimKeeps(rim: List<Homogeneous>, next: List<Homogeneous>, far: KeptSide?, tilt: Double): Boolean {
+    private fun rimKeeps(rim: List<Homogeneous>, next: List<Homogeneous>, far: KeptSide?, tilt: Double, half: KeptSide): Boolean {
         if (away(rim + next)) return true
+        SplineQuadricWork.borders++
         val off = far?.over(listOf(rim))?.first()
         if (off?.all { it >= 0.0 } == true) return true
+        val gap = half.over(listOf(rim)).first()
         val turned = turn(rim, next, tilt)
-        val ends = listOf(0 to 0, turned.lastIndex to (off?.lastIndex ?: 0))
-        val endFails = ends.any { (a, b) -> turned[a] < 0.0 && (off == null || off[b] < 0.0) }
+        val ends = listOf(0 to 0, turned.lastIndex to gap.lastIndex)
+        val endFails = ends.any { (a, b) -> (turned[a] < 0.0 || gap[b] < 0.0) && (off == null || off[b] < 0.0) }
         return when {
-            turned.all { it >= 0.0 } -> true
+            turned.all { it >= 0.0 } && gap.all { it >= 0.0 } -> true
             endFails || wide(listOf(rim)) <= Tolerance.DEFAULT.linear -> false
             else -> {
                 val (rims, nexts) = halved(rim) to halved(next)
-                rimKeeps(rims.first, nexts.first, far, tilt) && rimKeeps(rims.second, nexts.second, far, tilt)
+                rimKeeps(rims.first, nexts.first, far, tilt, half) && rimKeeps(rims.second, nexts.second, far, tilt, half)
             }
         }
     }

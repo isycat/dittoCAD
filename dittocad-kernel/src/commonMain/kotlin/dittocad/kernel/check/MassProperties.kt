@@ -1363,12 +1363,13 @@ private fun Face.inRuns(curve: Curve): Boolean = curve is IntersectionCurve &&
  * rule converges as fast as rules do; from piece to piece it has only as many as the surface.
  */
 private fun Face.spans(run: Run, curve: IntersectionCurve): List<Double> {
-    val patches = listOf(curve.first, curve.second, surface).filterIsInstance<BSplineSurface>()
-        .fold(emptyList<BSplineSurface>()) { met, patch -> if (met.any { it === patch }) met else met + patch }
-    val changes = patches.flatMap { patch ->
-        run.knots.map { patch.parameters(it.point) }.let { feet ->
-            pieceChanges(run.marks, patch, feet) { patch.parameters(run.at(it).point) } + sideChanges(run, patch, feet)
-        }
+    val patches = listOf(curve.first, curve.second, surface)
+        .fold(emptyList<Surface>()) { met, side -> if (met.any { it === side }) met else met + side }
+    val changes = patches.flatMap { side ->
+        val patch = side.splineBase ?: return@flatMap emptyList()
+        val foot = { mark: Double -> side.parameters(run.at(mark).point) }
+        val feet = run.knots.map { side.parameters(it.point) }
+        pieceChanges(run.marks, patch, feet, foot) + sideChanges(run, patch, feet, foot)
     }
     return (listOf(run.marks.first()) + changes.sorted() + run.marks.last()).distinct()
 }
@@ -1380,7 +1381,7 @@ private fun Face.spans(run: Run, curve: IntersectionCurve): List<Double> {
  * across that bend: the cowling's overlap with the coupler came out 5 parts in a million apart by three rules. Each
  * mark is found between the two knots of the run whose feet lie one on the side and the other off it, by halving.
  */
-private fun sideChanges(run: Run, patch: BSplineSurface, feet: List<Vec2>): List<Double> {
+private fun sideChanges(run: Run, patch: BSplineSurface, feet: List<Vec2>, foot: (Double) -> Vec2): List<Double> {
     val onSide = { uv: Vec2 ->
         (patch.periodU == null && (uv.x == patch.breaksU.first() || uv.x == patch.breaksU.last())) ||
             uv.y == patch.breaksV.first() || uv.y == patch.breaksV.last()
@@ -1391,7 +1392,7 @@ private fun sideChanges(run: Run, patch: BSplineSurface, feet: List<Vec2>): List
         var high = run.marks[to]
         repeat(SIDE_HALVINGS) {
             val middle = (low + high) / 2
-            if (onSide(patch.parameters(run.at(middle).point)) == held[from]) low = middle else high = middle
+            if (onSide(foot(middle)) == held[from]) low = middle else high = middle
         }
         (low + high) / 2
     }

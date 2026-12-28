@@ -53,6 +53,7 @@ internal fun splineQuadricBranches(
 
 /** How many pairs were traced in a spline's parameters ([splineQuadricBranches]) and how many were left to be traced in space: counted work. */
 internal object SplineQuadricWork {
+    var borders = 0L
     var knots = 0L
     var settled = 0L
     var unsettled = 0L
@@ -343,7 +344,13 @@ private class InParameters(
 
     private fun settledMonotone(piece: CrossingPiece, alongU: Boolean): Boolean {
         val c = if (alongU) transposed(piece.f) else piece.f
-        val stretches = stretchesAcross(c, piece.rounding, smallest / piece.size)
+        val stretches = stretchesAcross(c, piece.rounding, smallest / piece.size) {
+            val patch = piece.patch
+            val span = patch.span
+            val rates = patch.bounds(1)
+            val speed = if (alongU) rates.of(0, 1) * (span.toV - span.fromV) else rates.of(1, 0) * (span.toU - span.fromU)
+            smallest / maxOf(speed, piece.size)
+        }
         if (stretches != null && stretches.isEmpty()) return true
         val needsHalving = !resolvable(piece) || ((pass != Pass.CHECK_REST || stretches == null) && worthHalving(piece))
         if (needsHalving) {
@@ -589,37 +596,32 @@ private fun stretchesInside(inside: List<Boolean>): List<Pair<Int, Int>> {
  * where F's values on the two sides across differ in sign: each stretch's ends, and the side across each lies on, none
  * at the piece's own ends along s. Null where a sign on a side is not told from the rounding [r] in a stretch [shortest] long.
  */
-private fun stretchesAcross(c: Array<DoubleArray>, r: Double, shortest: Double): List<Pair<ArcEnd, ArcEnd>>? {
+private inline fun stretchesAcross(
+    c: Array<DoubleArray>,
+    r: Double,
+    shortest: Double,
+    cornerStep: () -> Double,
+): List<Pair<ArcEnd, ArcEnd>>? {
     val low = DoubleArray(c.size) { c[it][0] }
     val high = DoubleArray(c.size) { c[it][c[it].lastIndex] }
-    val (lows, highs) = roots(low, r, shortest, 0.0, 1.0) to roots(high, r, shortest, 0.0, 1.0)
+    val step = if (listOf(low, high).any { abs(it.first()) <= r || abs(it.last()) <= r }) cornerStep() else shortest
+    val (lows, highs) = roots(low, r, step, 0.0, 1.0) to roots(high, r, step, 0.0, 1.0)
     if (lows == null || highs == null) return null
     val ends =
         listOf(ArcEnd(0.0, null)) + (lows.map { ArcEnd(it, 0) } + highs.map { ArcEnd(it, 1) }).sortedBy { it.s } + listOf(ArcEnd(1.0, null))
-    val crossed = ends.zipWithNext { p, q ->
-        val middle = (p.s + q.s) / 2
-        val (below, above) = valueAt(low, middle) to valueAt(high, middle)
-        if (q.s <= p.s || abs(below) <= r || abs(above) <= r) null else (below < 0.0) != (above < 0.0)
-    }
-    if (null in crossed) return null
-    val stretches = ArrayList<Pair<ArcEnd, ArcEnd>>()
-    var open: ArcEnd? = null
-    for ((k, across) in crossed.withIndex()) {
-        if (across == true && open == null) open = ends[k]
-        if (across == false && open != null) {
-            stretches += open to ends[k]
-            open = null
-        }
-    }
-    open?.let { stretches += it to ends.last() }
-    return stretches
+    // Each isolated side root changes the sign, even when the value halfway to the next root rounds to zero.
+    val acrossAtStart = startsBelow(low, r) != startsBelow(high, r)
+    if ((1 until ends.size).any { ends[it].s <= ends[it - 1].s }) return null
+    val start = if (acrossAtStart) 0 else 1
+    return (start until ends.lastIndex step 2).map { ends[it] to ends[it + 1] }
 }
+
+private fun startsBelow(b: DoubleArray, r: Double): Boolean = (if (abs(b.first()) <= r) b[1] else b.first()) < 0.0
 
 /**
  * The arcs joined where they meet: an arc's end on a piece's side is another's on the piece beside it, the root of F
  * on the same side found from each, the two within the rounding of the roots of each other. An end with no other there
- * ends the branch, and lies outside the bounds the pieces were looked at within; an end with
- * more than one other is not told apart, and nothing is joined.
+ * ends the branch only where the trace may end. A pairing must be unique in both directions.
  */
 private class Joined(private val arcs: List<Arc>, private val spline: BSplineSurface, private val mayEnd: (ArcKnot, Double) -> Boolean) {
     private class End(val arc: Int, val last: Boolean) {
@@ -630,11 +632,13 @@ private class Joined(private val arcs: List<Arc>, private val spline: BSplineSur
 
     private val sameEnd = (spline.spanU.endInclusive - spline.spanU.start + spline.spanV.endInclusive - spline.spanV.start) * SMALLEST_CELL
     private val ends = arcs.indices.flatMap { listOf(End(it, false), End(it, true)) }
+    private val alongU = (spline.spanU.endInclusive - spline.spanU.start) * SMALLEST_CELL
+    private val alongV = (spline.spanV.endInclusive - spline.spanV.start) * SMALLEST_CELL
     private val byU = ends.sortedBy { knotOf(it).uv.x }
 
     private fun knotOf(end: End): ArcKnot = arcs[end.arc].knots.let { if (end.last) it.last() else it.first() }
 
-    /** The other end each end meets, none where it meets none; throws where it meets more than one. */
+    // The branch check requires both ends to choose each other.
     private val partners: Map<End, End?> by lazy { ends.associateWith(::partnerOf) }
 
     /** The parameters an end may be met at: its own, and across each seam of a spline closed round, a turn on. */
@@ -642,18 +646,24 @@ private class Joined(private val arcs: List<Arc>, private val spline: BSplineSur
         listOfNotNull(spline.periodU).flatMap { listOf(Vec2(it, 0.0), Vec2(-it, 0.0)) } +
         listOfNotNull(spline.periodV).flatMap { listOf(Vec2(0.0, it), Vec2(0.0, -it)) }
 
+    private fun candidates(end: End): List<End> = turns.flatMap { turn ->
+        near(knotOf(end).uv + turn).filterNot { other -> other.arc == end.arc && (turn.length == 0.0 || other.last == end.last) }
+    }.distinct()
+
+    private fun exact(end: End, other: End): Boolean = turns.any { knotOf(end).uv + it == knotOf(other).uv }
+
     private fun partnerOf(end: End): End? {
-        val found = turns.flatMap { turn ->
-            // An arc meets itself only round a seam, as a loop across one span closed round.
-            near(knotOf(end).uv + turn).filterNot { other -> other.arc == end.arc && (turn.length == 0.0 || other.last == end.last) }
-        }.distinct()
-        if (found.size > 1) throw Unjoined
-        return found.firstOrNull()
+        val found = candidates(end)
+        if (found.size <= 1) return found.firstOrNull()
+        // A short arc across a seam can have both ends within reach. Pair identical parameters first.
+        val same = found.filter { exact(end, it) }
+        if (same.isNotEmpty()) return same.singleOrNull() ?: throw Unjoined
+        return found.singleOrNull { other -> candidates(other).none { exact(other, it) } } ?: throw Unjoined
     }
 
-    /** The ends within [sameEnd] of [at]. */
-    private fun near(at: Vec2): List<End> = (lowerBound(at.x - sameEnd) until byU.size).asSequence().map { byU[it] }
-        .takeWhile { knotOf(it).uv.x <= at.x + sameEnd }.filter { (knotOf(it).uv - at).length <= sameEnd }.toList()
+    /** Each coordinate of a knot is measured against its own parameter interval. */
+    private fun near(at: Vec2): List<End> = (lowerBound(at.x - alongU) until byU.size).asSequence().map { byU[it] }
+        .takeWhile { knotOf(it).uv.x <= at.x + alongU }.filter { abs(knotOf(it).uv.y - at.y) <= alongV }.toList()
 
     private fun lowerBound(u: Double): Int {
         var (low, high) = 0 to byU.size
@@ -724,9 +734,21 @@ private fun roots(b: DoubleArray, r: Double, shortest: Double, from: Double, to:
     return when {
         b.all { it > r } || b.all { it < -r } -> emptyList()
         changes == 1 && b.all { abs(it) > r } -> listOf(from + (to - from) * signChange(b))
+        from == 0.0 && atCorner(b, 0, r, shortest / (to - from)) -> emptyList()
+        to == 1.0 && atCorner(b, b.lastIndex, r, shortest / (to - from)) -> emptyList()
         middle <= from || middle >= to || to - from <= shortest -> null
         else -> bothHalves(halvedLine(b), r, shortest, from, to)
     }
+}
+
+// The first two Bernstein weights have ratio n s / (1 - s). Past the corner step the second alone beats the first.
+private fun atCorner(b: DoubleArray, end: Int, r: Double, step: Double): Boolean {
+    if (abs(b[end]) > r) return false
+    val sign = if (b[b.lastIndex - end] > 0.0) 1.0 else -1.0
+    val rest = if (end == 0) 1..b.lastIndex else 0 until b.lastIndex
+    if (rest.any { sign * b[it] <= r }) return false
+    val beside = if (end == 0) 1 else b.lastIndex - 1
+    return (sign * b[beside] - r) * b.lastIndex * step > (r - sign * b[end]) * (1.0 - step)
 }
 
 /**

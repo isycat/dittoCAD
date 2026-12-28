@@ -3,6 +3,7 @@ package dittocad.kernel.construct
 import dittocad.kernel.boolean.BooleanKind
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.boolean.Simplifier
+import dittocad.kernel.boolean.coincident
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
@@ -25,6 +26,8 @@ import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.over
+import dittocad.kernel.topology.reachable
+import dittocad.kernel.topology.renamed
 import kotlin.math.abs
 import kotlin.math.atan2
 
@@ -45,7 +48,7 @@ internal object Pins {
      * goes in, [face] is no such wall, or no whole solid is made.
      */
     fun moved(body: Body, face: FaceName, distance: Double, tolerance: Tolerance, ways: Ways): Body? {
-        val footing = footingOf(Asked(body, face, distance, tolerance.over(body)), ways.move) ?: return null
+        val footing = footingOf(Asked(body, face, distance, tolerance), ways.move) ?: return null
         val (rest, end) = ways.cut { footing.cut() } ?: return null
         return ways.alone(end)?.let { footing.made(rest, it) }
     }
@@ -57,14 +60,16 @@ internal object Pins {
     class Ways(val move: SurfaceMove, val cut: (() -> Pair<Body, Body>?) -> Pair<Body, Body>?, val alone: (Body) -> Body?)
 
     /** A move asked for: [face] of [body] out [distance]. */
-    private class Asked(val body: Body, val face: FaceName, val distance: Double, val tolerance: Tolerance)
+    private class Asked(val body: Body, val face: FaceName, val distance: Double, val requested: Tolerance) {
+        val tolerance = requested.over(body)
+    }
 
     private fun footingOf(asked: Asked, move: SurfaceMove): Footing? {
         val wall = asked.body.faceCalled(asked.face)?.takeIf { asked.distance > 0.0 } ?: return null
         val turned = Turned.of(wall.surface) ?: return null
         val surface = move.surfaceOf(wall)
         return Turned.of(surface)?.takeIf { turned.sharesAxis(it, asked.tolerance) }?.let { shifted ->
-            Pin.of(asked.body, wall, move, turned)?.let { pin -> Footing(asked, turned, shifted, surface, pin) }
+            Pin.of(asked.body, wall, move, turned, asked.tolerance)?.let { pin -> Footing(asked, turned, shifted, surface, pin) }
         }
     }
 
@@ -94,9 +99,10 @@ internal object Pins {
              * are all rings round the axis, as of a pin on a flat face square to it, it has no end, any seam between
              * them is not a straight line, or the foot and the end are not apart along the axis.
              */
-            fun of(body: Body, wall: Face, move: SurfaceMove, turned: Turned): Pin? {
-                val moving = body.faces.filterTo(LinkedHashSet()) { move.surfaceOf(it) != it.surface }
-                val pieces = moving.filterTo(LinkedHashSet()) { it.surface == wall.surface }
+            fun of(body: Body, wall: Face, move: SurfaceMove, turned: Turned, tolerance: Tolerance): Pin? {
+                val pieces = reachable(wall) { piece ->
+                    body.facesBeside(piece).filter { move.surfaceOf(it) != it.surface && coincident(wall, it, tolerance) }
+                }.toSet()
                 val users = body.facesOf
                 val edges = pieces.flatMap { it.edges }.distinct()
                 val others = { edge: Edge -> users.getValue(edge).filter { it !in pieces } }
@@ -104,23 +110,26 @@ internal object Pins {
                 // The end rings the axis, the faces past it carried with the wall or running along its move, as an end
                 // square to the axis does.
                 val (ends, foot) = bounding.partition { edge ->
-                    turned.rings(edge) && others(edge).all { it in moving || turned.square(it) }
+                    turned.rings(edge) && others(edge).all { move.surfaceOf(it) != it.surface || it.squareTo(turned.frame.z) }
                 }
                 if (foot.isEmpty() || ends.isEmpty() || seams.any { it.curve !is Line }) return null
-                val footAt = foot.flatMap { corners(it.bounds.min, it.bounds.max) }.map(turned::along).let { it.min()..it.max() }
+                val footAt = foot.flatMap(turned::heights).let { it.min()..it.max() }
                 val endAt = ends.map { turned.along(it.midpoint) }.let { it.min()..it.max() }
                 val apart = endAt.start > footAt.endInclusive || endAt.endInclusive < footAt.start
                 return if (apart) Pin(footAt, endAt, pieces, foot.flatMapTo(LinkedHashSet()) { others(it) }, seams) else null
             }
-
-            private fun corners(low: Vec3, high: Vec3): List<Vec3> =
-                listOf(low.x, high.x).flatMap { x -> listOf(low.y, high.y).flatMap { y -> listOf(Vec3(x, y, low.z), Vec3(x, y, high.z)) } }
         }
     }
 
     /** A cone or cylinder about its frame's axis: its radius where it stands at each place along that axis. */
     private class Turned(val frame: Frame, val radius: Double, val slope: Double) {
         fun along(p: Vec3): Double = (p - frame.origin) dot frame.z
+
+        fun heights(edge: Edge): List<Double> {
+            MoveWork.pinEdges++
+            val ends = listOf(edge.startVertex.position, edge.endVertex.position)
+            return (ends + edge.extremes(frame.z).map(edge.curve::point)).map(::along)
+        }
 
         fun radiusAt(along: Double): Double = radius + slope * along
 
@@ -148,9 +157,6 @@ internal object Pins {
         /** Whether [edge] runs round the axis at one place along it. */
         fun rings(edge: Edge): Boolean = (edge.curve as? Circle)?.let { (it.frame.z cross frame.z).length == 0.0 } == true
 
-        /** Whether [face] is flat and square to the axis. */
-        fun square(face: Face): Boolean = (face.surface as? Plane)?.let { (it.frame.z cross frame.z).length == 0.0 } == true
-
         /** How far round the axis [p] lies, from the frame's x axis. */
         fun angleOf(p: Vec3): Double = (p - frame.origin).let { d -> wrapped(atan2(d dot frame.y, d dot frame.x), 0.0, TWO_PI) }
 
@@ -169,6 +175,7 @@ internal object Pins {
         val face = asked.face
         val distance = asked.distance
         val tolerance = asked.tolerance
+        private val requested = asked.requested
         val axis = turned.frame.z * pin.toward
         val names = body.faces.mapTo(LinkedHashSet()) { it.name }
 
@@ -216,10 +223,24 @@ internal object Pins {
             }
             return flats.fold(whole as Body?) { layer, flat ->
                 // The face's outline whole, its holes filled: the wall rises over none of what the face goes round.
-                val outline = Face(flat.surface, flat.forward, listOf(flat.loops.maxBy(::reach)), flat.name)
-                val prism = Prisms.of(outline, distance * 2.0, "${face.value}~over~${flat.name.value}", tolerance).orNull()
-                prism?.let { layer?.let { Booleans.apply(BooleanKind.SUBTRACTION, it, prism, tolerance, pieces).orNull() } }
+                layer?.let { stock ->
+                    val prism = over(flat) ?: return null
+                    Booleans.apply(BooleanKind.SUBTRACTION, stock, prism, requested, pieces).orNull()
+                }
             }
+        }
+
+        private fun over(flat: Face): Body? {
+            val rim = flat.loops.maxBy(::reach)
+            val outline = Face(flat.surface, flat.forward, listOf(rim), flat.name)
+            val name = "${face.value}~over~${flat.name.value}"
+            val prism = Prisms.of(outline, distance * 2.0, name, tolerance).orNull() ?: return null
+            // A side follows the face beside the rim when a mirror reverses the loop.
+            val sides = rim.coedges.mapIndexed { index, use ->
+                val beside = body.facesOn(use.edge).single { it !== flat }
+                FaceName("$name.${ExtrusionRoles.side(0, index)}") to FaceName("$name~beside~${beside.name.value}")
+            }.toMap()
+            return prism.renamed { sides[it] ?: it }
         }
 
         /** How far across [loop] reaches. */
@@ -239,7 +260,8 @@ internal object Pins {
             val inner = faceOf(turned.surface(low), innerLoops, radial * -1.0, FaceName("$PIN.inner"))
             val (outer0, outer1, walls) = walls(c0, c1)
             val end = { outer: List<Coedge>, ring: Edge, center: Vec3, outward: Vec3, name: String ->
-                val loops = listOf(Loop(outer) to radial * -1.0, Loop(listOf(Coedge(ring, true))) to radial)
+                val inward = center - outer.first().edge.midpoint
+                val loops = listOf(Loop(outer) to inward, Loop(listOf(Coedge(ring, true))) to (ring.midpoint - center))
                 faceOf(Plane(Frame.fromZ(center, outward)), loops, outward, FaceName(name))
             }
             return Body(walls + listOf(inner, end(outer0, inner0, c0, axis * -1.0, "$PIN.from"), end(outer1, inner1, c1, axis, "$PIN.to")))
@@ -342,3 +364,6 @@ internal object Pins {
     /** The name the solids the move is made with are made under: none of it is left. */
     private const val PIN = "pin~"
 }
+
+/** Whether this face is flat and square to [axis]. */
+private fun Face.squareTo(axis: Vec3): Boolean = (surface as? Plane)?.let { (it.frame.z cross axis).length == 0.0 } == true

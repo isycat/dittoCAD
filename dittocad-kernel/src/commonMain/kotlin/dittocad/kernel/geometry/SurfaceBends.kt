@@ -3,7 +3,6 @@ package dittocad.kernel.geometry
 import dittocad.kernel.diagnostics.stillWanted
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.BoxTree
-import dittocad.kernel.math.LargestOf
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.ValueTest
 import dittocad.kernel.math.Vec3
@@ -57,27 +56,15 @@ internal class SurfaceBends private constructor(
         stillWanted()
         TracingWork.bendSearches++
         val at = read(p)
-        return pieces.tree.largestOf(at, reach + reading.reach, Asked(at, reach, towardBase)).let { if (it > 0.0) it else 0.0 }
-    }
-
-    /**
-     * A bound asked: of the spans near, each read as the most of its own pieces near, none of them halved that cannot
-     * raise the most found in the spans read before it.
-     */
-    private inner class Asked(val p: Vec3, val reach: Double, towardBase: Boolean) :
-        BendWalk(this@SurfaceBends.reading, this@SurfaceBends.pieces, towardBase),
-        LargestOf {
-        private var best = Double.NEGATIVE_INFINITY
-
-        override fun holds(box: Aabb): Boolean {
-            val near = reach + reading.reach
-            return nearestSq(box, p) <= near * near
+        val near = reach + reading.reach
+        val walk = BendWalk(reading, pieces, towardBase)
+        var best = Double.NEGATIVE_INFINITY
+        pieces.lookup.any(at, near) { index ->
+            val box = pieces.hulls[index]
+            if (box.contains(at, near) && nearestSq(box, at) <= near * near) best = walk.most(walk.root(index), at, reach, best)
+            best == Double.POSITIVE_INFINITY
         }
-
-        override fun of(index: Int): Double {
-            if (holds(pieces.hulls[index])) best = most(root(index), p, reach, best)
-            return best
-        }
+        return if (best > 0.0) best else 0.0
     }
 
     /**
@@ -89,8 +76,8 @@ internal class SurfaceBends private constructor(
         val nearSq = near * near
         val q = read(p)
         val walk = BendWalk(reading, pieces)
-        !pieces.tree.any(q, near, { false }) { at ->
-            nearestSq(pieces.hulls[at], q) <= nearSq &&
+        !pieces.lookup.any(q, near) { at ->
+            pieces.hulls[at].contains(q, near) && nearestSq(pieces.hulls[at], q) <= nearSq &&
                 !walk.fitsIn(walk.root(at), q, reach, fits)
         }
     }
@@ -175,6 +162,7 @@ internal class SurfaceBends private constructor(
 private class SpanPieces(private val spans: List<SpanPatch>, val piecing: Piecing) {
     val hulls = spans.map { it.hull() }
     val tree = BoxTree(hulls)
+    val lookup = BendLookup.Spans(tree, hulls)
     private val roots = arrayOfNulls<Piece>(spans.size)
 
     // Each query checks on entry, then at each new root and each new subdivision in Piece.halves.

@@ -59,6 +59,7 @@ class ImportedSolid(
     val accuracy: Double = Tolerance.DEFAULT.linear,
     val colour: Colour? = null,
     val faceColours: Map<FaceName, Colour> = emptyMap(),
+    val material: StepMaterial? = null,
 )
 
 /**
@@ -181,6 +182,7 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
                     checkedTo,
                     colours[solid.id] ?: colours[outerShell.id],
                     faceColoured,
+                    instance.material,
                 )
             }
         }
@@ -635,4 +637,4 @@ private const val REPRESENTATION_ATTRIBUTES = 3
 
 /** The records a solid B-rep is written as. */
 internal val SOLIDS = listOf("MANIFOLD_SOLID_BREP", "BREP_WITH_VOIDS")
-private val PREFIXES = mapOf("MILLI" to 1e-3, "CENTI" to 1e-2, "DECI" to 1e-1, "KILO" to 1e3, "MICRO" to 1e-6, "NANO" to 1e-9)
+internal val PREFIXES = mapOf("MILLI" to 1e-3, "CENTI" to 1e-2, "DECI" to 1e-1, "KILO" to 1e3, "MICRO" to 1e-6, "NANO" to 1e-9)

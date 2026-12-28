@@ -182,6 +182,6 @@ class PromisesTest {
 
     private companion object {
         /** The faults still open. */
-        val OPEN = setOf(7, 10)
+        val OPEN = setOf(7)
     }
 }

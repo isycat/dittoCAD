@@ -2,6 +2,7 @@ package dittocad.kernel.construct
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
@@ -191,8 +192,22 @@ internal class DraftMove(
                 NeutralCurve(edge.curve, min(edge.start, edge.end), max(edge.start, edge.end), edge.isClosed)
                     .takeUnless { edge.curve !is Line && edge.curve !is Circle && reachesPast(face, it) }
             }
+            ?: beyondBorder(face)
             ?: intersectNeutralCurve(face, within, face.edges)
         return nc?.takeIf { it.sTo - it.sFrom > tolerance.linear }
+    }
+
+    private fun beyondBorder(face: Face): NeutralCurve? {
+        val spline = face.surface as? BSplineSurface ?: return null
+        return when (val section = spline.draftSection(neutral, tolerance)) {
+            is Circle -> NeutralCurve(section, -PI, PI, closed = true)
+            is Line -> NeutralCurve(section, 0.0, face.bounds.size.length, closed = false)
+            is BSplineCurve -> {
+                val closed = section.point(section.from).distanceTo(section.point(section.to)) <= tolerance.linear
+                NeutralCurve(section, section.from, section.to, closed)
+            }
+            else -> null
+        }
     }
 
     /** Whether [face] reaches past the ends of [nc] by more than the drafted surface is run on there. */
@@ -207,10 +222,14 @@ internal class DraftMove(
 
     /** The curve [face]'s surface crosses the neutral plane in, as far as [edges] of the face reach along it. */
     private fun intersectNeutralCurve(face: Face, within: Vec3, edges: List<Edge>): NeutralCurve? {
-        val box = face.bounds.grown(face.bounds.size.length)
-        val meeting = intersect(face.surface, Plane(neutral), tolerance, box) as? SurfaceIntersection.Curves ?: return null
+        val meeting = intersect(face.surface, Plane(neutral), tolerance, face.bounds.grown(face.bounds.size.length))
+            as? SurfaceIntersection.Curves ?: return null
         val projected = within - pull * above(within)
         val curve = meeting.curves.minByOrNull { c -> c.point(c.parameter(projected)).distanceTo(projected) } ?: return null
+        // A whole conic rim turns round the axis even when its projection misses the centre of a distant section.
+        val turned = curve is Ellipse && (face.surface is Cylinder || face.surface is Cone)
+        val whole = turned && face.edges.any { it.isClosed && (it.curve is Circle || it.curve is Ellipse) }
+        if (whole) return NeutralCurve(curve, 0.0, 2 * PI, closed = true)
         val period = curve.period
         val reach = if (period != null) {
             spanned(face, curve, period)

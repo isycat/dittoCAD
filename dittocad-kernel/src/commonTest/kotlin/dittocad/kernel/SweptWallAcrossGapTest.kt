@@ -2,6 +2,7 @@ package dittocad.kernel
 
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.MassProperties
+import dittocad.kernel.check.MeasureWork
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
@@ -9,6 +10,7 @@ import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.forgetLately
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -16,6 +18,8 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
 import kotlin.math.abs
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * A raised U on a plate, its walls written as B-splines swept straight up as a file writes a mark's (an RC buggy
@@ -61,6 +65,25 @@ class SweptWallAcrossGapTest {
     private fun wallAt(body: Body, y: Double): Face = body.faces.filter { face ->
         face.surface is BSplineSurface && face.edges.all { it.midpoint.x in 3.6..4.15 }
     }.minBy { abs(it.bounds.center.y - y) }
+
+    @Test
+    fun aSweptWallBeforeTheGapClosesMeasuresTheSameInItsMirror() {
+        val counts = listOf(10, 1000).map { count ->
+            forgetLately()
+            val part = marked(u)
+            val moved = Shells.moveFace(part, wallAt(part, 7.5).name, 0.1).orThrow()
+            val boxes = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (30.0 + 2.0 * it), "far$it").faces }
+            val stock = Body(part.faces + boxes)
+            val made = Body(moved.faces + boxes)
+            val before = MeasureWork.pieces
+            val added = MassProperties.taken(made, stock, part.bounds)
+            val pieces = MeasureWork.pieces - before
+            assertTrue(pieces > 0)
+            assertNear(checkedProperties(moved).volume - part.properties.volume, added)
+            pieces
+        }
+        assertEquals(counts.first(), counts.last())
+    }
 
     @Test
     fun aCurvedWallPushedAcrossTheGapJoinsTheArmsAsTheArmMovedAloneJoinedWithThem() {

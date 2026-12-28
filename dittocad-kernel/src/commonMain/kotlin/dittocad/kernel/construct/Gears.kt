@@ -69,6 +69,9 @@ sealed interface GearForm {
     data class Rack(val back: Double) : GearForm
 }
 
+/** [teeth] that mesh with a gear of [mateTeeth] teeth on a shaft at [shaftAngle] to theirs. */
+data class BevelPair(val teeth: GearTeeth, val mateTeeth: Int, val shaftAngle: Double)
+
 /**
  * Involute gear profiles, drawn in a plane about its origin: an external gear's flanks are involutes of its base
  * circle above the root round the rack's rounded tips generate, which is also where a gear of few teeth is undercut; an
@@ -148,6 +151,19 @@ object Gears {
         val cut = Solids.box(length, "$name.length", Frame.WORLD.copy(origin = Vec3(0.0, -below, -m)), tolerance).orFail()
         return Booleans.intersect(long, cut, tolerance)
     }
+
+    /** Straight teeth about +Z from the pitch apex. The module is at the large end, the width along the pitch cone. */
+    fun bevel(pair: BevelPair, width: Double, bore: Double, name: String, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
+        outcomeOf {
+            val (teeth, mateTeeth, shaftAngle) = pair
+            check(teeth, GearForm.External(), tolerance)
+            if (mateTeeth < LEAST_TEETH) invalid("the mating gear has too few teeth", "use $LEAST_TEETH teeth at least")
+            if (!shaftAngle.isFinite() || shaftAngle <= tolerance.angular || shaftAngle >= PI - tolerance.angular) {
+                invalid("the shafts do not form a gear angle", "use an angle between 0 and 180 degrees")
+            }
+            if (teeth.shift != 0.0) invalid("a shifted bevel tooth needs its mate's shift", "use an unshifted pair")
+            BevelGear(teeth, mateTeeth, shaftAngle, width, bore, tolerance).solid(name)
+        }
 
     private fun checkSpan(span: GearSpan, tolerance: Tolerance) {
         if (!span.width.isFinite() || !span.helix.isFinite()) invalid("a gear's width or helix is not a finite number", "check its sizes")

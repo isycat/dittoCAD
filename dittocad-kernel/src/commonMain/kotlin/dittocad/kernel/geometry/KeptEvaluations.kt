@@ -43,16 +43,16 @@ private class KeptEvaluation(val owner: Any) {
 /** The vector whose x, y and z stand from [at]. */
 internal fun DoubleArray.vectorAt(at: Int): Vec3 = Vec3(this[at], this[at + 1], this[at + 2])
 
-/**
- * The unit normal of the derivatives [Framed] numbers hold, crossed, as [Vec3.cross] and [Vec3.normalized] give it, with
- * no vector made on the way; or none where they cross to no longer than [floor].
- */
-internal fun DoubleArray.unitCross(floor: Double): Vec3? {
+internal inline fun <T> DoubleArray.withCross(read: (Double, Double, Double) -> T): T {
     val u = Framed.ALONG_U
     val v = Framed.ALONG_V
     val x = this[u + 1] * this[v + 2] - this[u + 2] * this[v + 1]
     val y = this[u + 2] * this[v] - this[u] * this[v + 2]
     val z = this[u] * this[v + 1] - this[u + 1] * this[v]
+    return read(x, y, z)
+}
+
+internal fun DoubleArray.unitCross(floor: Double): Vec3? = withCross { x, y, z ->
     val length = sqrt(x * x + y * y + z * z)
-    return if (length > floor) Vec3(x / length, y / length, z / length) else null
+    if (length > floor) Vec3(x / length, y / length, z / length) else null
 }

@@ -7,7 +7,7 @@ import dittocad.exchange.step.StepSolid
 import dittocad.kernel.blend.BlendCorner
 import dittocad.kernel.blend.UprightRim
 import dittocad.kernel.check.BodyCheck
-import dittocad.kernel.construct.ChamferMoves
+import dittocad.kernel.construct.Chamfers
 import dittocad.kernel.construct.FullRounds
 import dittocad.kernel.construct.Heals
 import dittocad.kernel.construct.Rounds
@@ -61,6 +61,14 @@ internal class HeldBlend(
 ) {
     /** Whether it lies between [a] and [b], one on each side: a corner's round beside both, between two others, does not. */
     fun lies(a: FaceName, b: FaceName): Boolean = (a in sides.first && b in sides.second) || (b in sides.first && a in sides.second)
+
+    /** A cut read from its other side has the same distances in reverse order. */
+    fun difference(first: Double, other: Double, along: FaceReference?): Double =
+        if (along != null && sides.second.any { baseOf(it) == along }) {
+            maxOf(abs(size - other), abs(second - first))
+        } else {
+            maxOf(abs(size - first), abs(second - other))
+        }
 
     /** Each of its faces on [body] with a face of each side beside it, the two it blends there. */
     fun besides(body: Body): List<Pair<FaceName, Pair<FaceName, FaceName>>> = faces.mapNotNull { name ->
@@ -167,6 +175,7 @@ internal fun heldBlendsOf(
     // ([withBlendsAsFeatures]): what was read of its faces then is what is asked now, and is not read again.
     val fine = tolerance.over(body)
     definition.heldRim(body, fine)?.let { return listOf(it) }
+    val heldAt = blendReader(definition.shape, body, fine)
     return definition.edgesNamed.flatMap { edge ->
         val (a, b) = FaceName(edge.first.value) to FaceName(edge.second.value)
         val (first, second) = body.facesCalled(a) to body.facesCalled(b)
@@ -177,7 +186,7 @@ internal fun heldBlendsOf(
         val (nearFirst, nearSecond) = first.flatMapTo(LinkedHashSet(), beside) to second.flatMapTo(LinkedHashSet(), beside)
         val (byFirst, bySecond) = nearFirst.mapTo(LinkedHashSet()) { it.name } to nearSecond.mapTo(LinkedHashSet()) { it.name }
         val blends = (nearFirst + nearSecond).mapNotNull { face ->
-            heldAt(definition.shape, body, face, fine)?.takeIf { held ->
+            heldAt(face)?.takeIf { held ->
                 held.lies(a, b) && held.faces.any(byFirst::contains) && held.faces.any(bySecond::contains)
             }
         }.distinctBy { it.faces }
@@ -307,13 +316,27 @@ private fun shared(blends: List<HeldBlend>, rows: List<SizedRow>, near: Double):
     return given
 }
 
-/** The blend of the row's [shape] whose face is [face], with the size the file made it; null where it is no such blend. */
-private fun heldAt(shape: BlendShape, body: Body, face: Face, tolerance: Tolerance): HeldBlend? = when (shape) {
-    BlendShape.FILLET -> Rounds.roundOf(body, face.name, tolerance)?.let { round ->
-        HeldBlend(round.chain + round.face, round.radius, round.radius, round.sides)
+/** Reading one row's edges measures each chamfer chain once, whichever of its stretches lies beside each edge. */
+private fun blendReader(shape: BlendShape, body: Body, tolerance: Tolerance): (Face) -> HeldBlend? {
+    if (shape == BlendShape.FILLET) {
+        return { face ->
+            Rounds.roundOf(body, face.name, tolerance)?.let { round ->
+                HeldBlend(round.chain + round.face, round.radius, round.radius, round.sides)
+            }
+        }
     }
-    BlendShape.CHAMFER -> ChamferMoves.chamferOf(body, face.name, tolerance)?.let { cut ->
-        HeldBlend(cut.faces, cut.distances.first, cut.distances.second, cut.first to cut.second)
+    val cuts = LinkedHashMap<FaceName, HeldBlend?>()
+    return { face ->
+        if (face.name !in cuts) {
+            val held = Chamfers.at(body, face.name, tolerance)?.let { chain ->
+                val (first, second) = chain.first().distances
+                val supports = chain.flatMapTo(LinkedHashSet()) { it.first } to chain.flatMapTo(LinkedHashSet()) { it.second }
+                HeldBlend(chain.flatMapTo(LinkedHashSet()) { it.faces }, first, second, supports)
+            }
+            cuts[face.name] = held
+            held?.faces?.forEach { cuts[it] = held }
+        }
+        cuts[face.name]
     }
 }
 
@@ -467,7 +490,7 @@ internal class HeldBlends(
         val near by lazy { maxOf(TOUCHING, body.fit, files().maxOfOrNull { it.solid.body.fit } ?: 0.0) }
         val differing = of(body).filter { blend ->
             if (blend.corner != null && blend.corner != definition.corner) return@filter true
-            val off = maxOf(abs(blend.size - size), abs(blend.second - second))
+            val off = blend.difference(size, second, definition.along)
             off > maxOf(TOUCHING, body.fit) && off > near
         }
         val isFull = { blend: HeldBlend ->

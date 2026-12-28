@@ -73,16 +73,19 @@ class WallsPastSeamsTest {
         )
         val tool = cylinder(radius, depth, Frame(-Vec3.Z * depth, Vec3.X, Vec3.Y), "wall")
         val expected = checkedProperties(WallsPastSeams(body, wall, fit, emptySet()).clear(tool, body.faces)).volume
-        fun work(count: Int): Long {
+        fun work(count: Int): Pair<Long, Long> {
             val away = (1..count).flatMap { i ->
                 val frame = Frame(Vec3.X * (far.x + i * rise), Vec3.X, Vec3.Y)
                 Solids.extrude(outline, frame, rise, "far$i").orThrow().faces
             }
             val seams = WallsPastSeams(Body(body.faces + away), wall, fit, emptySet())
+            val before = Booleans.runs
             val after = seams.clear(tool, body.faces)
+            val cuts = Booleans.runs - before
             assertEquals(expected, checkedProperties(after).volume)
             assertTrue(seams.cornersRead > 0)
-            return seams.cornersRead
+            assertTrue(cuts <= seams.cornersRead)
+            return seams.cornersRead to cuts
         }
         assertEquals(work(10), work(1000))
     }

@@ -1595,4 +1595,18 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemTheArcHasNoPair() },
     "the end of the cut meets a curved rail" to
         { s, a -> s.problemTheEndOfTheCutMeets() },
+    "use a positive whole number of {} for '{}'" to
+        { s, a -> s.problemUseAPositiveWholeNumber(a[0], a[1]) },
+    "the bevel gear's width must lie between zero and the pitch cone distance" to
+        { s, a -> s.problemTheBevelGearSWidth() },
+    "the tooth reaches the axis or runs off the base cone" to
+        { s, a -> s.problemTheToothReachesTheAxis() },
+    "the bevel gear needs a positive bore radius or zero for a solid hub" to
+        { s, a -> s.problemTheBevelGearNeedsA() },
+    "the bore reaches the tooth roots at the small end" to
+        { s, a -> s.problemTheBoreReachesTheTooth() },
+    "the bevel teeth close up at the tips or overlap at the roots" to
+        { s, a -> s.problemTheBevelTeethCloseUp() },
+    "the curve has no finite span from its touching point" to
+        { s, a -> s.problemTheCurveHasNoFinite() },
 )

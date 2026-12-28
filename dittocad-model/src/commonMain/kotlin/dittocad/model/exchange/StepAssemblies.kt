@@ -36,7 +36,9 @@ fun assemblyOf(uses: List<SolidUse>, file: String): Document? {
         nested(document, ids, use.within)
     }
     val names = LinkedHashSet<String>()
-    val products = own.groupBy { it.occurrence }.values.groupBy { occurrence -> occurrence.map { it.solid }.sorted() }.values
+    val products = own.groupBy { it.occurrence }.values.groupBy { occurrence ->
+        occurrence.map { it.solid }.sorted() to occurrence.first().material
+    }.values
     val made = products.fold(withAssemblies) { document, product ->
         product(document, product, file, names) { occurrence -> holderOf(occurrence, assemblies) }
     }
@@ -159,7 +161,7 @@ private fun imported(
     val place = occurrence.first().placing.takeUnless { it.reflects } ?: Transform.IDENTITY
     val within = place.inverse()
     val made = added.updatingPart(id) { part ->
-        occurrence.fold(part) { into, use ->
+        occurrence.fold(part.withMaterialOf(occurrence)) { into, use ->
             val own = if (place == Transform.IDENTITY) use.placing else within after use.placing
             into.adding(use.name, ImportedFeature(file, use.packed, own.numbers())).first
         }

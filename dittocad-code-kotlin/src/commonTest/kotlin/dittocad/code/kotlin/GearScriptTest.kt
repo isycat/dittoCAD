@@ -1,15 +1,21 @@
 package dittocad.code.kotlin
 
 import dittocad.code.Solid
+import dittocad.code.readNames
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
+import dittocad.kernel.construct.BevelPair
 import dittocad.kernel.construct.GearForm
 import dittocad.kernel.construct.GearTeeth
 import dittocad.kernel.construct.Gears
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.construct.WormTeeth
+import dittocad.kernel.construct.Worms
 import dittocad.kernel.math.Frame
 import dittocad.model.document.CodeFeature
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Part
+import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import kotlin.math.PI
@@ -48,6 +54,15 @@ class GearScriptTest {
             volumeOf("val wheel by volume(gear(2.mm, 16, 10.mm))"),
             "spur",
         )
+    }
+
+    @Test
+    fun aStraightBevelGearUsesTheMatesTeethAndTheAngleBetweenShafts() {
+        val teeth = GearTeeth(2.0, 24, twenty, backlash = 0.05)
+        val expected = Gears.bevel(BevelPair(teeth, 36, 80.0 * PI / 180), 6.0, 3.0, "pinion").orThrow()
+        val source = "val shaft by param(80.deg)\n" +
+            "val wheel by volume(bevelGear(2.mm, 24, 6.mm, 36, shaftAngle = shaft, bore = 3.mm, backlash = 0.05.mm))"
+        assertNear(MassProperties.of(expected).volume, volumeOf(source), "straight bevel")
     }
 
     @Test
@@ -92,6 +107,39 @@ class GearScriptTest {
     }
 
     @Test
+    fun aThreadAndItsWheelReadTheSameLeadAndPitchRadius() {
+        val teeth = WormTeeth(1, 3.14, 5.0, twenty, backlash = 0.05)
+        val worm = Worms.worm(teeth, 8.0, "shaft").orThrow()
+        val wheel = Worms.wheel(teeth, 40, 3.0, "wheel").orThrow()
+        val sizes = "val advance by param(3.14.mm)\nval radius by param(5.mm)\n"
+        val thread = "worm(1, advance, radius, 8.mm, backlash = 0.05.mm)"
+        val driven = "wormWheel(1, advance, radius, 40, 3.mm, backlash = 0.05.mm)"
+        listOf(thread to worm, driven to wheel).forEach { (call, expected) ->
+            val source = sizes + "val part by volume($call)"
+            val solid = accepted(scripts.run(source, emptyMap())).declarations.bodies.single().solid
+            assertEquals(setOf("advance", "radius"), solid.readNames())
+            assertEquals(call, kotlinOf(solid))
+            assertNear(MassProperties.of(expected).volume, volumeOf(source), call)
+        }
+    }
+
+    @Test
+    fun changingLeadRebuildsTheThreadAlone() {
+        for (count in listOf(10, 1000)) {
+            val stock = (1..count).fold(Part()) { part, i ->
+                val origin = listOf("${i * 10} mm", "0 mm", "0 mm")
+                part.adding("block $i", ExtrudeFeature(ProfileDefinition.Rectangle("2 mm", "2 mm"), "2 mm", origin = origin)).first
+            }
+            fun withLead(lead: String) = stock.adding("drive", CodeFeature("val shaft by volume(worm(1, $lead.mm, 5.mm, 8.mm))")).first
+            val evaluator = Evaluator(scripts = scripts)
+            assertEquals(emptyList(), evaluator.evaluate(withLead("3")).problems)
+            val built = evaluator.instructionsBuilt
+            assertEquals(emptyList(), evaluator.evaluate(withLead("3.2")).problems)
+            assertEquals(1, evaluator.instructionsBuilt - built)
+        }
+    }
+
+    @Test
     fun aGearSizedByParametersFollowsThem() {
         val source = "val m by param(1.mm)\nval w by param(4.mm)\nval wheel by volume(gear(m, 14, w * 2))"
         assertNear(expected(GearTeeth(1.0, 14, twenty), GearForm.External(), 8.0), volumeOf(source), "from parameters")
@@ -109,6 +157,8 @@ class GearScriptTest {
     fun aGearIsWrittenBackAsItWasMade() {
         listOf(
             "gear(2.mm, 16, 10.mm)",
+            "bevelGear(2.mm, 24, 6.mm, 36)",
+            "bevelGear(2.mm, 24, 6.mm, 36, shaftAngle = 80.deg, bore = 3.mm, pressureAngle = 25.deg, backlash = 0.05.mm)",
             "gear(1.5.mm, 12, 8.mm, bore = 3.mm, pressureAngle = 25.deg, helix = 15.deg, shift = 0.2, backlash = 0.05.mm)",
             "herringboneGear(1.5.mm, 12, 8.mm, 25.deg)",
             "internalGear(1.mm, 36, 5.mm, rim = 23.mm)",
@@ -117,6 +167,10 @@ class GearScriptTest {
             "herringboneInternalGear(1.mm, 36, 6.mm, 20.deg, rim = 23.mm)",
             "rack(2.mm, 6, 6.mm, back = 4.mm, helix = 20.deg)",
             "herringboneRack(2.mm, 6, 6.mm, 20.deg, back = 4.mm)",
+            "worm(1, 3.14.mm, 5.mm, 8.mm)",
+            "worm(2, -6.28.mm, 5.mm, 8.mm, pressureAngle = 25.deg, backlash = 0.05.mm)",
+            "wormWheel(1, 3.14.mm, 5.mm, 40, 3.mm)",
+            "wormWheel(2, -6.28.mm, 5.mm, 40, 3.mm, pressureAngle = 25.deg, backlash = 0.05.mm)",
         ).forEach { call ->
             val solid = accepted(scripts.run("val g by volume($call)", emptyMap())).declarations.bodies.single().solid
             assertTrue(solid is Solid.Gear, call)

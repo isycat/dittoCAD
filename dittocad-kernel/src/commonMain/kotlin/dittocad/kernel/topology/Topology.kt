@@ -623,6 +623,9 @@ class Face internal constructor(
     private var edgesKept: List<Edge>? = null
 
     @Volatile
+    internal var rimIndex: RimIndex? = null
+
+    @Volatile
     private var edgeTreeKept: BoxTree? = null
 
     @Volatile
@@ -640,7 +643,8 @@ class Face internal constructor(
     @Volatile
     private var aloneKept: BodyCheck.Alone? = null
 
-    val edges: List<Edge> get() = edgesKept ?: loops.flatMap { loop -> loop.coedges.map(Coedge::edge) }.distinct().also { edgesKept = it }
+    val edges: List<Edge> get() = edgesKept ?: rimIndex?.edges
+        ?: loops.flatMap { loop -> loop.coedges.map(Coedge::edge) }.distinct().also { edgesKept = it }
 
     /**
      * How far from any point of its box anything it is measured by may lie: its points, and a round face's axis or
@@ -777,7 +781,7 @@ class Face internal constructor(
     internal val interior: List<Vec3> get() = work.interior
 
     /** How far each edge strays from the surface ([straysOf]). */
-    internal val strays: Map<Edge, Double> get() = work.strays
+    internal val strays: Map<Edge, Double> get() = rimIndex?.strays ?: work.strays
 
     /**
      * The face as a fillet along a curved edge as read among the faces beside it, kept with those faces
@@ -801,7 +805,7 @@ class Face internal constructor(
      * How far past its edges' box the face may reach: as far as a file's edge strays off the surface beyond the model
      * resolution, the face's own boundary on its surface lying that far from the edge.
      */
-    internal val reach: Double get() = reachKept
+    internal val reach: Double get() = reachKept ?: rimIndex?.let { 0.0 }
         ?: (strays.values.filter { it > Tolerance.DEFAULT.linear }.maxOrNull() ?: 0.0).also { reachKept = it }
 
     /** What the face adds to its solid's volume, area and moments ([measureOf]), integrated once whichever faces share its work. */
@@ -916,8 +920,8 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
      * A weak hold would keep them all on the web while one task runs: the browser keeps whatever is held weakly alive
      * till its task ends, and the kernel's wasm suite, one task, ran out of memory so.
      */
-    internal class Descent(val from: Answers, val gone: Set<Face>, val added: Set<Face>? = null) {
-        constructor(from: Body, gone: Set<Face>, added: Set<Face>? = null) : this(from.answers, gone, added)
+    internal class Descent(val from: Answers, val gone: Set<Face>, val added: Set<Face>? = null, val rims: RimChanges? = null) {
+        constructor(from: Body, gone: Set<Face>, added: Set<Face>? = null, rims: RimChanges? = null) : this(from.answers, gone, added, rims)
     }
 
     // Let go at the first rest after the move ([AtRest]), the body in use or not: it pins the answers of the body it was

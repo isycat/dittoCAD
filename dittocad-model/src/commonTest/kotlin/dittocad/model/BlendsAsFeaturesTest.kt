@@ -48,6 +48,10 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.locatingFace
 import dittocad.model.document.locationHolderOf
 import dittocad.model.evaluation.Evaluator
+import dittocad.model.evaluation.HeldBlends
+import dittocad.model.evaluation.SizedRow
+import dittocad.model.evaluation.SizedRows
+import dittocad.model.evaluation.SizedRowsWork
 import dittocad.model.evaluation.heldBlendsOf
 import dittocad.model.evaluation.levelFor
 import dittocad.model.evaluation.removing
@@ -549,6 +553,61 @@ class BlendsAsFeaturesTest {
         assertEquals(4, chamfer.edges.size)
         assertSameVolume(bodyOf(chamfered).properties.volume, bodyOf(read).properties.volume)
         assertSameVolume(sharpVolume, bodyOf(read.deleting(read.rows().toSet())).properties.volume)
+    }
+
+    @Test
+    fun aFileChamferKeepsBothDistancesRoundACorner() {
+        val box = Solids.box(Vec3(40.0, 30.0, 20.0), "b").orThrow()
+        val corner = Blends.edgesBetween(box, FaceName("b.side0"), FaceName("b.side1"))
+        val rounded = Blends.fillet(box, corner, 4.0, "round").orThrow()
+        val cap = FaceName("b.top")
+        val edges = Blends.edgesBetween(rounded, cap, FaceName("b.side0"))
+        fun cut(back: Double, down: Double) =
+            Blends.chamfer(rounded, edges, back, "cut", chain = true, second = down, along = setOf(cap)).orThrow()
+        val source = cut(1.0, 2.0)
+        val read = opened(source)
+        val row = read.features.single { (it.definition as? BlendFeature)?.shape == BlendShape.CHAMFER }
+        val chamfer = row.definition as BlendFeature
+        assertEquals("1 mm", chamfer.size)
+        assertEquals("2 mm", chamfer.second)
+        assertEquals(3, chamfer.edges.size)
+        assertTrue(chamfer.edges.all { it.first == chamfer.along })
+        assertSameVolume(source.properties.volume, bodyOf(read).properties.volume)
+        val edited = read.updating(row.id) { it.copy(definition = chamfer.copy(size = "2 mm", second = "1 mm")) }
+        val turned = cut(2.0, 1.0).properties.volume
+        assertTrue(abs(turned - source.properties.volume) > Tolerance.DEFAULT.linear * source.properties.area)
+        assertSameVolume(turned, bodyOf(edited).properties.volume)
+        assertSameVolume(rounded.properties.volume, bodyOf(read.deleting(setOf(row.id))).properties.volume)
+    }
+
+    @Test
+    fun reversingBothSidesAndDistancesKeepsTheFileCut() {
+        val edge = topEdges.first()
+        val bevel = BlendFeature(listOf(edge), "2 mm", BlendShape.CHAMFER, second = "1 mm", along = top)
+        val box = Solids.box(Vec3(40.0, 30.0, 20.0), "F1").orThrow()
+        val cap = FaceName(top.value)
+        val edges = Blends.edgesBetween(box, FaceName(edge.first.value), cap)
+        val solid = Blends.chamfer(box, edges, 2.0, "cut", second = 1.0, along = setOf(cap)).orThrow()
+        val reversed = bevel.copy(
+            edges = listOf(EdgeReference(edge.second, edge.first)),
+            size = "1 mm",
+            second = "2 mm",
+            along = edge.first,
+        )
+        val found = listOf(10, 1000).map { count ->
+            val others = (1..count).map { at ->
+                val far = EdgeReference(FaceReference("wall$at"), FaceReference("floor$at"))
+                SizedRow(reversed.copy(edges = listOf(far)), 1.0)
+            }
+            val rows = SizedRows(others + SizedRow(reversed, 1.0))
+            val before = SizedRowsWork.found
+            val held = HeldBlends(reversed, Tolerance.DEFAULT, rows)
+            assertEquals(1, held.of(solid).size)
+            assertTrue(held.offWhereResized(solid, 1.0, 2.0).orThrow() === solid)
+            SizedRowsWork.found - before
+        }
+        assertTrue(found.first() > 0)
+        assertEquals(found.first(), found.last())
     }
 
     /**

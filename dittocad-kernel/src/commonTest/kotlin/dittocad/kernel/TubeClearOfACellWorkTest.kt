@@ -12,6 +12,7 @@ import dittocad.kernel.geometry.TracingWork
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
 import kotlin.test.Test
@@ -33,6 +34,36 @@ class TubeClearOfACellWorkTest {
 
     private val whole = Pipe(loop, TUBE, upright, 0.0)
     private val open = Pipe(loop.between(0.0, loop.trace.lengths.last() / 3), TUBE, upright, 0.0)
+
+    @Test
+    fun aCellNearTheTubeReusesItsNearestChordForTheFoot() {
+        for (tube in listOf(whole, open)) {
+            val path = tube.spine as IntersectionCurve
+            val start = TraceWork.footSteps
+            for (i in 1 until GRID) {
+                val point = tube.point(Vec2(path.knots.last() * i / GRID, STEP * i))
+                assertTrue(!tube.clearOf(point, TUBE))
+                val before = TraceWork.chordsRead
+                val uv = tube.parameters(point)
+                assertEquals(0L, TraceWork.chordsRead - before)
+                assertTrue(tube.point(uv).distanceTo(point) <= Tolerance.DEFAULT.linear)
+            }
+            assertTrue(TraceWork.footSteps > start)
+        }
+    }
+
+    @Test
+    fun trimmingPastTheSeamKeepsTheOriginalKnotsAndBends() {
+        val trace = loop.trace
+        val period = requireNotNull(loop.period)
+        val start = trace.knots.last()
+        val end = period + trace.knots[1]
+        val part = loop.between(start, end).trace
+        assertEquals(3, part.points.size)
+        assertEquals(trace.points.first(), part.points[1])
+        assertEquals(trace.numbers.curvatureOf(trace.pieces.lastIndex), part.numbers.curvatureOf(0))
+        assertEquals(trace.numbers.curvatureOf(0), part.numbers.curvatureOf(1))
+    }
 
     @Test
     fun aBallToldClearHoldsNoPointOfTheTube() {

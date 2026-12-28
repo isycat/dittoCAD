@@ -1,10 +1,15 @@
 package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
+import dittocad.kernel.blend.seamPasses
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Pipe
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.SurfaceIntersection
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.intersect
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.FaceMesh
@@ -141,11 +146,44 @@ class UnequalCornersTest {
         assertBulgesOneWay(block, along, "by direction")
     }
 
-    /** The smallest ball reaches the larger fillets here in the other order than its edge does. */
     @Test
-    fun threeRadiiAtALeaningCornerWhereNoEdgeLeadsTheBallAreRefused() {
-        val three = corner(slanted, "box.bottom", "box.side0", "cut.side3").zip(listOf(4.0, 2.0, 3.0)).toMap()
-        assertEquals(DIFFERENT, assertIs<Outcome.Failed>(Blends.filletEach(slanted, three, "f")).failure.message)
+    fun theSmallestBallCrossesTheTwoSeamsInReverseOrder() {
+        val three = corner(slanted, "box.bottom", "box.side0", "cut.side3").zip(listOf(4.0, 2.0, 3.0))
+        assertBulgesOneWay(slanted, three.toMap(), "leaning corner")
+        val made = Blends.filletEach(slanted, three.reversed().toMap(), "f").orThrow()
+        val pipes = made.faces.filter { it.surface is Pipe }
+        assertEquals(listOf(3, 4), pipes.map { it.edges.size }.sorted())
+        assertTrue(pipes.all { (it.surface as Pipe).radius == SMALLEST })
+        assertEquals(1, pipes.first().edges.intersect(pipes.last().edges.toSet()).size)
+        pipes.forEach { pipe ->
+            pipe.edges.forEach { edge ->
+                val other = made.facesOn(edge).single { it !== pipe }
+                val at = edge.midpoint
+                assertNear(1.0, pipe.normalAt(at) dot other.normalAt(at))
+            }
+        }
+        val bridge = pipes.single { it.edges.size == 4 }
+        val floor = made.faces.single { it.name == FaceName("box.bottom") }
+        val touch = bridge.edges.single { it in floor.edges }.midpoint
+        val met = intersect(bridge.surface, floor.surface as Plane, Tolerance.DEFAULT, bridge.bounds)
+        val curve = assertIs<SurfaceIntersection.Curves>(met).touching.single()
+        assertTrue(curve.point(curve.parameter(touch)).distanceTo(touch) <= Tolerance.DEFAULT.linear)
+        assertNear(checkedProperties(filleted(slanted, three.toMap()).first).volume, checkedProperties(made).volume)
+    }
+
+    @Test
+    fun onlyTheSeamsAtTheCornerAreRead() {
+        val counts = listOf(10, 1000).map { count ->
+            val others = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (50.0 + it * 2.0), "box$it").faces }
+            val stock = Body(slanted.faces + others)
+            val three = corner(stock, "box.bottom", "box.side0", "cut.side3").zip(listOf(4.0, 2.0, 3.0))
+            val before = seamPasses.count
+            val made = Blends.filletEach(stock, three.toMap(), "f").orThrow()
+            assertEquals(others.size + 11, made.faces.size)
+            seamPasses.count - before
+        }
+        assertTrue(counts.first() > 0)
+        assertEquals(counts.first(), counts.last())
     }
 
     @Test

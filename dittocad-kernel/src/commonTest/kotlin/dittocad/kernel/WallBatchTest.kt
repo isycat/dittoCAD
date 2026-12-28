@@ -1,12 +1,17 @@
 package dittocad.kernel
 
+import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.BooleanWork
 import dittocad.kernel.construct.BatchFits
+import dittocad.kernel.construct.DeMorganShell
+import dittocad.kernel.construct.DeMorganShell.cutApart
 import dittocad.kernel.construct.DeMorganShell.cutWallBatch
 import dittocad.kernel.construct.cutCavity
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Edge
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -43,6 +48,44 @@ class WallBatchTest {
         assertNear(1.0, left.volume)
         assertNear(blocks.last().properties.centroid, left.centroid)
         return arranged
+    }
+
+    @Test
+    fun aContactDoesNotMakeTheOtherWallsCutTwice() {
+        val sharp = box(1.0, 1.0, 1.0, name = "end")
+        val upright = sharp.edges.single { it.midpoint == Vec3(0.0, 0.0, 0.5) }
+        val end = Blends.fillet(sharp, listOf(upright), 0.25, "round").orThrow()
+        val round = end.faces.single { it.surface is Cylinder }
+        val blocks = listOf(4.0, 8.0).map { x -> box(1.0, 1.0, 1.0, Vec3(x, 0.0, 0.0), "block$x") }
+        val stock = Body(blocks.flatMap { it.faces } + end.faces)
+        val walls = (blocks + end).map { block ->
+            val corner = block.bounds.min - Vec3(1.0, 1.0, 1.0)
+            block.faces.filter { it !== round } to box(3.0, 3.0, 3.0, corner, "wall${corner.x}")
+        }
+        val counts = listOf(10, 1000).map { distant ->
+            val source = Body(stock.faces + distantFaces(distant))
+            var visits = 0
+            val lookup = { edge: Edge ->
+                visits++
+                source.facesOn(edge)
+            }
+            val runs = BooleanWork.runs
+            val result = cutApart(stock, walls, DeMorganShell.HandledWalls(setOf(round), fit, lookup)) { core, group ->
+                cutWallBatch(core, group, BatchFits(fit), joined = { it }) { left, item ->
+                    assertEquals(walls.last(), item)
+                    val cut = assertNotNull(cutCavity(left, item.second, fit))
+                    assertTrue(cut.isEmpty)
+                    left
+                }
+            }
+            assertEquals(2L, BooleanWork.runs - runs)
+            val made = checkedProperties(result)
+            assertNear(end.properties.volume, made.volume)
+            assertNear(end.properties.centroid, made.centroid)
+            visits
+        }
+        assertTrue(counts.first() > 0)
+        assertEquals(counts.first(), counts.last())
     }
 
     @Test

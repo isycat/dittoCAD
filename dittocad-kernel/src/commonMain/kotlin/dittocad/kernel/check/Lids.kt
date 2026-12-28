@@ -1,6 +1,8 @@
 package dittocad.kernel.check
 
 import dittocad.kernel.construct.SMOOTH_NORMALS
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -42,6 +44,22 @@ internal object Lids {
      */
     private fun liesOn(face: Face, other: Face): Boolean {
         val points = face.interiorPoints()
-        return points.isNotEmpty() && points.all { abs(other.surface.signedDistance(it)) <= Tolerance.DEFAULT.linear }
+        val near = points.isNotEmpty() && points.none { abs(other.surface.signedDistance(it)) > Tolerance.DEFAULT.linear }
+        return near && rimsLieOn(face, other)
+    }
+
+    private fun rimsLieOn(face: Face, other: Face): Boolean {
+        val wall = face.surface as? Cylinder ?: return true
+        val bore = other.surface as? Cylinder ?: return true
+        val axis = wall.frame.z
+        val between = (axis cross (bore.frame.origin - wall.frame.origin)) cross axis
+        if (between.length == 0.0 || (axis cross bore.frame.z).length > Tolerance.DEFAULT.angular) return true
+        // On parallel cylinders the gap reaches its extremes along the line of centres, even across a split rim.
+        return face.edges.none { edge ->
+            val rim = edge.curve as? Circle ?: return@none false
+            (edge.extremes(between.normalized()) + edge.start).any {
+                abs(bore.signedDistance(rim.point(it))) > Tolerance.DEFAULT.linear
+            }
+        }
     }
 }

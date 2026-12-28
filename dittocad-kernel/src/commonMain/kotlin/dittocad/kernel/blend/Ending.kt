@@ -97,7 +97,8 @@ internal fun Corners.cutEnd(vertex: Vertex, ending: Ending, turns: List<Turn>, f
         // drafted boss's rim round does over a facet cut a degree lower than its top, on to the face beyond.
         when (val made = outcomeOf { thirdFaceEnd(vertex, ending, turns, faces) }) {
             is Outcome.Done -> made.value
-            is Outcome.Failed -> overShortEdge(vertex, ending, turns, faces)
+            is Outcome.Failed -> splitChamferEnd(vertex, ending, turns, faces)
+                ?: overShortEdge(vertex, ending, turns, faces)
                 ?: made.failure.takeIf { it.kind == FailureKind.UNSUPPORTED_GEOMETRY }?.let { seamStop(vertex, ending, turns, faces) }
                 ?: throw FailureException(made.failure)
         }

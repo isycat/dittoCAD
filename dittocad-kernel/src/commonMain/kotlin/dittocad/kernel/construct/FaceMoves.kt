@@ -24,6 +24,7 @@ import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.FIT_MARGIN
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Vertex
@@ -41,11 +42,46 @@ internal object FaceMoves {
      * far a face goes is told it does not go there, and is not stopped.
      */
     fun moved(body: Body, face: FaceName, distance: Double, tolerance: Tolerance, ready: Ready = Ready(), going: () -> Boolean): Body {
+        whileWanted(going)
+        val wall = body.facesCalled(face).singleOrNull()
+        if (wall?.surface is Cylinder && distance != 0.0) {
+            val direct = outcomeOf { moveRims(body, wall, distance, tolerance, going) }.orNull()
+            if (direct != null) return direct.closedUp(body)
+        }
+        val local = splitFit(body, face, abs(distance), tolerance)
+        if (local != null) {
+            val refined = outcomeOf { moveAt(Move(body, face, distance, local, going), Ready()) }.orNull()
+            if (refined != null && refined.faceCalled(face) != null && BodyCheck.soundSince(refined, listOf(body), tolerance)) {
+                return refined
+            }
+        }
+        return moveAt(Move(body, face, distance, tolerance, going), ready)
+    }
+
+    var splitCorners = 0L
+        private set
+
+    // A move resolved by both incident edges must split the corner even if a looser edge elsewhere could hide it.
+    private fun splitFit(body: Body, name: FaceName, span: Double, tolerance: Tolerance): Tolerance? {
+        // Once the nearby edges have been refitted, their new gaps no longer measure the input's accuracy.
+        if (tolerance.beside?.isFinite() == true || span <= tolerance.linear || span > tolerance.over(body).linear) return null
+        val face = body.faceCalled(name) ?: return null
+        val beside = face.loops.asSequence().flatMap { it.coedges }.mapNotNull { use ->
+            val vertex = use.startVertex
+            if (body.facesAt.getValue(vertex).size != CornerSplits.SPLIT) return@mapNotNull null
+            splitCorners++
+            val gaps = body.edgesEnding(vertex).filter { face in body.facesOn(it) }.map { body.strayBy[it] ?: 0.0 }
+            gaps.takeIf { it.size == 2 && it.max() * FIT_MARGIN < span }?.min()
+        }.minOrNull() ?: return null
+        return tolerance.copy(beside = beside)
+    }
+
+    private fun moveAt(move: Move, ready: Ready): Body = with(move) {
         val made = chamfersRiding(body, face, distance, tolerance, ready, going)
         val ridden = RoundedChamfers.ridden(body, face, tolerance, made) { sharp ->
             chamfersRiding(sharp, face, distance, tolerance, going = going)
         }
-        return (ridden ?: made).closedUp(body)
+        (ridden ?: made).closedUp(body)
     }
 
     private fun chamfersRiding(
@@ -379,7 +415,7 @@ internal object FaceMoves {
      */
     private fun vanished(move: Move): Body? = with(move) {
         FaceVanishing.moved(body, face, distance, tolerance) { picked ->
-            Rounds.roundOf(body, picked.name, tolerance.over(body)) == null && ChamferMoves.chamferOf(body, picked.name, tolerance) == null
+            Rounds.roundOf(body, picked.name, tolerance.over(body)) == null && ChamferMoves.isolatedOf(body, picked.name, tolerance) == null
         }
     }
 
@@ -434,7 +470,7 @@ internal object FaceMoves {
         }.orNull()
     }
 
-    private fun alongWalls(move: Move, ready: Ready): Body = ChamferMoves.chamferOf(move.body, move.face, move.tolerance).let { chamfer ->
+    private fun alongWalls(move: Move, ready: Ready): Body = ChamferMoves.isolatedOf(move.body, move.face, move.tolerance).let { chamfer ->
         alongWalls(move.upTo(chamfer?.closesAt), ready, chamfer)
     }
 

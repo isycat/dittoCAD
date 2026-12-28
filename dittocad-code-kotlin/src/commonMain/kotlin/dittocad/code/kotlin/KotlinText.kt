@@ -134,13 +134,14 @@ private fun polygonArguments(polygon: Profile.Polygon, height: Expression? = nul
 /** A gear as a script writes it, `gear(2.mm, 20, 10.mm, helix = 20.deg)`: each size it is not made with as nothing named. */
 private fun gearOf(solid: Solid.Gear): String {
     val (function, size) = when (solid.kind) {
-        Solid.Gear.GearKind.EXTERNAL -> "gear" to "bore"
+        Solid.Gear.GearKind.EXTERNAL -> (if (solid.bevel == null) "gear" else "bevelGear") to "bore"
         Solid.Gear.GearKind.INTERNAL -> "internalGear" to "rim"
         Solid.Gear.GearKind.RACK -> "rack" to "back"
     }.let { (function, size) -> (if (solid.herringbone) "herringbone${function.replaceFirstChar(Char::uppercase)}" else function) to size }
     val given = listOf(kotlinOf(solid.module), kotlinOf(solid.teeth), kotlinOf(solid.width)) +
-        listOfNotNull(kotlinOf(solid.helix).takeIf { solid.herringbone })
+        listOfNotNull(solid.bevel?.mateTeeth?.let(::kotlinOf), kotlinOf(solid.helix).takeIf { solid.herringbone })
     val named = listOf(
+        "shaftAngle" to solid.bevel?.shaftAngle,
         size to solid.size,
         "pressureAngle" to solid.pressureAngle,
         "helix" to solid.helix.takeUnless { solid.herringbone },
@@ -154,13 +155,29 @@ private fun gearOf(solid: Solid.Gear): String {
 private val GEAR_DEFAULTS = mapOf(
     "bore" to setOf("0.mm", "0"),
     "pressureAngle" to setOf("20.deg"),
+    "shaftAngle" to setOf("90.deg"),
     "helix" to setOf("0.deg", "0"),
     "shift" to setOf("0", "0.0"),
     "backlash" to setOf("0.mm", "0"),
 )
 
+private fun wormOf(solid: Solid.Gear, worm: Solid.Gear.Worm): String {
+    val function = if (worm.mateStarts == null) "worm" else "wormWheel"
+    val arguments = listOfNotNull(
+        worm.mateStarts ?: solid.teeth,
+        worm.lead,
+        worm.pitchRadius,
+        solid.teeth.takeIf { worm.mateStarts != null },
+        solid.width,
+    ).map(::kotlinOf)
+    val options = listOf("pressureAngle" to solid.pressureAngle, "backlash" to solid.backlash).mapNotNull { (name, value) ->
+        kotlinOf(value).takeUnless { it in GEAR_DEFAULTS.getValue(name) }?.let { "$name = $it" }
+    }
+    return "$function(${(arguments + options).joinToString()})"
+}
+
 internal fun kotlinOf(solid: Solid): String = when (solid) {
-    is Solid.Gear -> gearOf(solid)
+    is Solid.Gear -> solid.worm?.let { wormOf(solid, it) } ?: gearOf(solid)
     is Solid.Revolution -> revolutionOf(solid)
     is Solid.Extrusion -> extrusionOf(solid)
     is Solid.Sphere -> "sphere(${kotlinOf(solid.radius)})".let { ball ->

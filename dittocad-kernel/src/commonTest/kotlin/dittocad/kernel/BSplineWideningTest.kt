@@ -2,6 +2,9 @@ package dittocad.kernel
 
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Border
+import dittocad.kernel.geometry.OffsetSurface
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.ranOnTo
 import dittocad.kernel.geometry.widened
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -38,6 +41,39 @@ class BSplineWideningTest {
     }
 
     private fun turnOf(point: Vec3): Double = atan2(point.z, point.x)
+
+    @Test
+    fun aBallRunsStraightAlongTheRoundedRibEvenJustPastItsEnds() {
+        val fit = Tolerance.DEFAULT.linear
+        val rib = fitted()
+        val by = fit * 1.5
+        val at = 0.37
+        val first = rib.point(Vec2(0.0, at)) - Vec3.Y * by
+        val last = rib.point(Vec2(1.0, at)) + Vec3.Y * by
+        val longer = assertNotNull(rib.ranOnTo(listOf(first, last), fit))
+        val centres = OffsetSurface(longer, 1.0)
+        listOf(-by / LENGTH to first, 1.0 + by / LENGTH to last).forEach { (u, point) ->
+            val uv = Vec2(u, at)
+            assertTrue(longer.point(uv).distanceTo(point) <= fit)
+            assertTrue(centres.derivatives(uv).first.distanceTo(Vec3.Y * LENGTH) <= fit)
+        }
+    }
+
+    @Test
+    fun carryingOneRibPastItsEndOnlyReadsThatRib() {
+        val counts = listOf(10, 1000).map { count ->
+            val ribs = List(count) { fitted() }
+            val rib = ribs.last()
+            val fit = Tolerance.DEFAULT.linear
+            val end = rib.point(Vec2(1.0, 0.5)) + Vec3.Y * (fit * 1.5)
+            val longer = assertNotNull(rib.ranOnTo(listOf(end), fit))
+            val centres = OffsetSurface(longer, 1.0)
+            centres.derivatives(Vec2(longer.spanU.endInclusive, 0.5))
+            ribs.sumOf { it.evaluations } + longer.evaluations
+        }
+        assertTrue(counts.first() > 0)
+        assertEquals(counts.first(), counts.last())
+    }
 
     @Test
     fun pastItsRailItGoesOnRoundTheBallAndOverItsSpanIsUnchanged() {

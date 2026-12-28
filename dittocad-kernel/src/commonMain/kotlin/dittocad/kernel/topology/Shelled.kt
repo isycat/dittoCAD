@@ -37,6 +37,22 @@ internal class Shelled(
 
     fun shellOf(face: Face): Int = checkNotNull(ids[face]) { "every face of a body is in a shell" }
 
+    // A one-for-one rim change preserves incidence and Euler counts. A kept neighbour witnesses the shell's orientation.
+    fun withRims(before: Body, rims: RimChanges): Shelled? {
+        val gone = rims.before.values.toSet()
+        val byShell = rims.before.keys.groupBy { shellOf(rims.before.getValue(it)) }
+        val kept = byShell.mapValues { (_, faces) ->
+            faces.firstNotNullOfOrNull { face ->
+                val old = rims.before.getValue(face)
+                val indices = rims.changed.getValue(face)
+                val at = old.loops.indices.firstOrNull { it !in indices }
+                at?.let { before.facesOn(old.loops[it].coedges.first().edge).firstOrNull { other -> other !in gone } }
+            } ?: return null
+        }
+        val now = rims.before.entries.fold(ids) { into, (face, old) -> into.remove(old).put(face, shellOf(old)) }
+        return Shelled(now, count, characteristics, troubled, true, kept, next, Asked.NONE)
+    }
+
     /**
      * These shells in [after], made from [before] by taking out the faces [gone] and putting in those [added]; null where
      * the faces made do not join the rest as those gone did, the shells then found again whole. Each connected patch of

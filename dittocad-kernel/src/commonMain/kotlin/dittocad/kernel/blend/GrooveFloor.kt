@@ -87,10 +87,12 @@ internal fun Body.overrun(wedge: Wedge, tolerance: Tolerance, rounds: Boolean = 
     return listOf(wedge.first to wedge.onFirst, wedge.second to wedge.onSecond).flatMap { (face, on) ->
         stationsOf(wedge, on).filter { (_, contact) -> face.locate(contact, tolerance) == Containment.OUTSIDE }.flatMap { (from, contact) ->
             val left = leftAt(face, from, contact, tolerance)
-            faces.filter { beyond ->
-                beyond !== wedge.first && beyond !== wedge.second && off(beyond, contact) > tolerance.linear &&
-                    beyond.edges.any { it in face.edges && it.distanceTo(left) <= LEFT_AT + tolerance.linear }
-            }
+            val reach = LEFT_AT + tolerance.linear
+            face.edgeTree.holding(left, reach).map { face.edges[it] }
+                .filter { it.distanceTo(left) <= reach }
+                .flatMap(::facesOn)
+                .filter { it !== wedge.first && it !== wedge.second && off(it, contact) > tolerance.linear }
+                .sortedWith(inBodyOrder)
         }
     }.distinct()
 }

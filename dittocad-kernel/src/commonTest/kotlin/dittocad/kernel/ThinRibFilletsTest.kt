@@ -62,6 +62,13 @@ class ThinRibFilletsTest {
         assertRefused(inTurn(2.0, 4.5), "4 mm")
     }
 
+    @Test
+    fun aRefusedRebuildReportsTheLimitAcrossTheRib() {
+        val edges = listOf(top(rib, 0.0), top(rib, 6.0))
+        val made = Blends.filletEach(rib, edges.associateWith { 40.0 }, "f")
+        assertRefused(made, "3 mm")
+    }
+
     private fun rim(r: Double) = ProfileLoop.Path(
         Vec2(0.0, -r),
         listOf(

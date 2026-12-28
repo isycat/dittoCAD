@@ -310,6 +310,9 @@ internal class FadedEnd(
 
     val fits: Boolean get() = stretch != null
 
+    private fun blendBeyond(lone: Ending): Ending? =
+        onward.sweep?.ending ?: onward.rim?.takeIf { lone.flat && plane.surface is Cylinder }?.ending
+
     /**
      * The joint, where [lone]'s blend, on a curved edge, has the stretch's own section at the vertex: or, where its cuts
      * beside the plane come to the edge between its other face and the side before its edge comes to the vertex, as a
@@ -328,7 +331,7 @@ internal class FadedEnd(
             turns.count { (it.arriving.edge === edge || it.leaving.edge === edge) && (it.face === a || it.face === b) }
         }
         val between = { a: Face, b: Face -> edges.single { touching(it, a, b) == 2 } }
-        val beyond = onward.sweep?.ending
+        val beyond = blendBeyond(lone)
         val meets = onCut(plane, startOnPlane) && onCut(wall, startOnSide)
         val run = if (meets || beyond == null) {
             null

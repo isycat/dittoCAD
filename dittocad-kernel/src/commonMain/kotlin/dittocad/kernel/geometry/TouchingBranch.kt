@@ -560,8 +560,12 @@ private const val LONGEST_CAP = 0.125
  */
 internal fun capOf(meeting: Meeting, touch: Touch, direction: Vec3, region: Aabb): Cap {
     val size = region.size.length
+    val start = size * FIRST_CAP
+    if (start == 0.0 || !start.isFinite()) {
+        fail(FailureKind.INVALID_INPUT, "the curve has no finite span from its touching point", listOf(touch.point))
+    }
     val longest = maxOf(size * LONGEST_CAP, minOf(size, touch.reach))
-    val caps = generateSequence(size * FIRST_CAP) { it * 2 }.takeWhile { it <= longest }.map { Cap(touch, direction, it) }
+    val caps = generateSequence(start) { it * 2 }.takeWhile { it <= longest }.map { Cap(touch, direction, it) }
     return caps.firstOrNull { meeting.crossingSine(it.point(it.length)) >= HANDOVER }
         ?: caps.firstOrNull { it.length <= touch.reach && meeting.levelSine(it.point(it.length)) >= HANDOVER }
         ?: caps.lastOrNull { it.length <= touch.reach }?.takeIf { meeting.crossingSine(it.point(it.length)) >= LEAST_HANDOVER }

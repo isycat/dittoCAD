@@ -748,7 +748,8 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
      * 10 mm wide; `gear(2.mm, 20, 10.mm, helix = 20.deg, bore = 4.mm)`; `herringboneGear(2.mm, 20, 10.mm, 30.deg)`;
      * `internalGear(1.mm, 60, 8.mm, rim = 36.mm)`; `rack(2.mm, 12, 10.mm, back = 6.mm, helix = 20.deg)`; and
      * `herringboneInternalGear` and `herringboneRack` as `herringboneGear` is. The pressure angle is 20° unless given, the
-     * helix, shift and backlash nothing; a rack has no shift.
+     * helix, shift and backlash nothing. A straight bevel gear has its mate's tooth count and the angle between shafts,
+     * as in bevelGear(2.mm, 24, 6.mm, 36, shaftAngle = 90.deg).
      */
     private fun gears(): List<CustomFunctionDefinition> {
         val (l, a, s) = ScriptType.entries.map { it.written }
@@ -756,11 +757,13 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
         val pressure = "pressureAngle" to a
         val defaults = mapOf(
             "pressureAngle" to "20.deg",
+            "shaftAngle" to "90.deg",
             "helix" to "0.deg",
             "bore" to "0.mm",
             "shift" to "0.0",
             "backlash" to "0.mm",
         )
+        val bevel = listOf("mateTeeth" to "Int", "shaftAngle" to a, pressure, "bore" to l, "backlash" to l)
         val external = listOf(pressure, "helix" to a, "bore" to l, "shift" to "Double", "backlash" to l)
         val herringbone = listOf("helix" to a, pressure, "bore" to l, "shift" to "Double", "backlash" to l)
         val internal = listOf("rim" to l, pressure, "helix" to a, "shift" to "Double", "backlash" to l)
@@ -771,13 +774,23 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
             global(name, s, teeth + parameters, defaults = defaults) { i, args ->
                 gear(kind, twice, (teeth + parameters).map { it.first }.zip(args).toMap(), i)
             }
+        fun drive(name: String, span: List<Pair<String, String>>): CustomFunctionDefinition {
+            val thread = listOf("starts" to "Int", "lead" to l, "pitchRadius" to l)
+            val parameters = thread + span + listOf(pressure, "backlash" to l)
+            return global(name, s, parameters, defaults = defaults) { i, args ->
+                gear(Solid.Gear.GearKind.EXTERNAL, herringbone = false, parameters.map { it.first }.zip(args).toMap(), i)
+            }
+        }
         return listOf(
             made("gear", external, Solid.Gear.GearKind.EXTERNAL, twice = false),
+            made("bevelGear", bevel, Solid.Gear.GearKind.EXTERNAL, twice = false),
             made("herringboneGear", herringbone, Solid.Gear.GearKind.EXTERNAL, twice = true),
             made("internalGear", internal, Solid.Gear.GearKind.INTERNAL, twice = false),
             made("herringboneInternalGear", herringboneInternal, Solid.Gear.GearKind.INTERNAL, twice = true),
             made("rack", rack, Solid.Gear.GearKind.RACK, twice = false),
             made("herringboneRack", herringboneRack, Solid.Gear.GearKind.RACK, twice = true),
+            drive("worm", listOf("length" to l)),
+            drive("wormWheel", listOf("teeth" to "Int", "width" to l)),
         )
     }
 
@@ -794,30 +807,48 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
 
     /** A gear of [kind] from the call's [args] by name, each noting its role, `gear.<name>`; what a call does not take is nothing. */
     private fun gear(kind: Solid.Gear.GearKind, herringbone: Boolean, args: Map<String, RuntimeValue>, i: Interpreter): RuntimeValue {
-        fun length(name: String) =
-            args[name]?.let { measure(it).also { m -> run.role(m, "gear.$name") }.expression } ?: Expression.ZERO_LENGTH
-        fun angle(name: String) = measure(args.getValue(name)).also { run.role(it, "gear.$name") }.expression
-        fun number(name: String) = args[name]?.let { value ->
-            run.number(value, i).also { (exact, value) -> run.role(Measure(exact, Quantity.number(value)), "gear.$name") }.first
-        } ?: Expression.Literal(Decimal.of(0), null)
-        val size = listOf("bore", "rim", "back").firstOrNull { it in args }?.let(::length) ?: Expression.ZERO_LENGTH
-        val helix = if ("helix" in args) angle("helix") else Expression.Literal(Decimal.of(0), Unit.DEGREE)
+        val given = GearArguments(args, i)
         return solid(
             Solid.Gear(
                 "",
                 kind,
-                length("module"),
-                number("teeth"),
-                length("width"),
-                angle("pressureAngle"),
-                helix,
+                given.length("module"),
+                given.number(if ("teeth" in args) "teeth" else "starts"),
+                given.length(if ("length" in args) "length" else "width"),
+                given.angle("pressureAngle"),
+                given.helix(),
                 herringbone,
-                size,
-                number("shift"),
-                length("backlash"),
+                given.size(),
+                given.number("shift"),
+                given.length("backlash"),
+                if ("mateTeeth" in args) Solid.Gear.Bevel(given.number("mateTeeth"), given.angle("shaftAngle")) else null,
+                worm = given.worm(),
             ),
             i,
         )
+    }
+
+    private inner class GearArguments(private val args: Map<String, RuntimeValue>, private val i: Interpreter) {
+        fun length(name: String) =
+            args[name]?.let { measure(it).also { m -> run.role(m, "gear.$name") }.expression } ?: Expression.ZERO_LENGTH
+
+        fun angle(name: String) = measure(args.getValue(name)).also { run.role(it, "gear.$name") }.expression
+
+        fun number(name: String) = args[name]?.let { value ->
+            run.number(value, i).also { (exact, value) -> run.role(Measure(exact, Quantity.number(value)), "gear.$name") }.first
+        } ?: Expression.Literal(Decimal.of(0), null)
+
+        fun size() = listOf("bore", "rim", "back").firstOrNull { it in args }?.let(::length) ?: Expression.ZERO_LENGTH
+
+        fun helix() = if ("helix" in args) angle("helix") else Expression.Literal(Decimal.of(0), Unit.DEGREE)
+
+        fun worm(): Solid.Gear.Worm? = if ("lead" in
+            args
+        ) {
+            Solid.Gear.Worm(length("lead"), length("pitchRadius"), if ("teeth" in args) number("starts") else null)
+        } else {
+            null
+        }
     }
 
     /**

@@ -6,6 +6,7 @@ import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.sweepWay
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -95,19 +96,17 @@ internal class StrokePassed(private val body: Body, private val face: Face, priv
 
     private fun outline(): Outline? {
         val uses = face.takeIf { it.surface is BSplineSurface }?.loops?.singleOrNull()?.coedges.orEmpty()
-        val (rims, others) = uses.map { it.edge }.partition { it.curve is BSplineCurve }
-        val ends = others.filter { it.curve is Line }
-        val sizes = listOf(rims.size, ends.size, others.size)
-        return if (sizes.all { it == 2 }) between(rims, ends) else null
+        val (ends, rims) = uses.map { it.edge }.partition { it.curve is Line }
+        return if (ends.size == 2 && rims.size == 2) between(rims, ends) else null
     }
 
     /** The outline between [rims], where the strip stands square on two flat faces, its two [ends] straight up from one to the other. */
     private fun between(rims: List<Edge>, ends: List<Edge>): Outline? {
-        val rim = rims.first()
+        val rim = rims.firstOrNull { it.curve is BSplineCurve } ?: return null
         val curve = rim.curve as BSplineCurve
         val rise = ends.map { rising(it, rim) }
         val up = rise.first().normalized()
-        val square = rims.all { flatAcross(it, up) } && rise.all { along(it.normalized(), up) }
+        val square = sweptAlong(rims, up) && rims.all { flatAcross(it, up) } && rise.all { along(it.normalized(), up) }
         if (!square || rim.start != curve.from || rim.end != curve.to) return null
         val frame = Frame.fromZ(rim.startVertex.position, up)
         val look = { p: Vec3 -> frame.flat(face.normalAt(p)).let { it * (1.0 / it.length) } }
@@ -117,6 +116,10 @@ internal class StrokePassed(private val body: Body, private val face: Face, priv
         val flat = BSplineCurve(curve.degree, curve.knots, points, curve.weights)
         return Outline(frame, rise.first().length, flat, look(curve.point(rim.start)) to look(curve.point(rim.end)), along)
     }
+
+    // A file can write one rim as a conic and the other as a spline of the same sweep.
+    private fun sweptAlong(rims: List<Edge>, up: Vec3): Boolean =
+        rims.all { it.curve is BSplineCurve } || (face.surface as BSplineSurface).sweepWay(fit)?.let { along(it, up) } == true
 
     /** Whether a flat face square to [up] meets the strip along [rim]. */
     private fun flatAcross(rim: Edge, up: Vec3): Boolean =

@@ -5,9 +5,11 @@ import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
@@ -266,9 +268,14 @@ internal class Simplifier(
         val replaced = LinkedHashSet<Edge>()
         val joins = LinkedHashMap<Vertex, Edge>()
         edgesAt.forEach { (vertex, edges) ->
-            if (at(vertex) && edges.none { it in replaced } && joinable(edges, uses, vertex)) {
+            if (edges.size == 2 && at(vertex) && edges.none { it in replaced }) {
                 val (first, second) = arriving.getValue(vertex)
-                joinedEdge(first, second)?.let {
+                val joined = if (joinable(edges, uses, vertex)) {
+                    joinedEdge(first, second)
+                } else {
+                    acrossSeam(edges, uses, vertex)
+                }
+                joined?.let {
                     joins[vertex] = it
                     replaced += edges
                 }
@@ -289,6 +296,41 @@ internal class Simplifier(
             }
         }
         return rebuilt to joins.size
+    }
+
+    // A cut may leave a piece of the old rim up to its seam when the two surfaces meet short of it.
+    private fun acrossSeam(edges: Set<Edge>, uses: Map<Edge, List<Pair<Face, Coedge>>>, vertex: Vertex): Edge? {
+        val arc = edges.firstOrNull { it.curve is Circle } ?: return null
+        val curve = edges.first { it !== arc }.curve as? IntersectionCurve ?: return null
+        val traced = edges.first { it !== arc }
+        val open = !arc.isClosed && !traced.isClosed && arc.end - arc.start < TWO_PI / 2
+        val faces = uses.getValue(traced).map { it.first }.toSet()
+        val alike = faces.size == 2 && uses.getValue(arc).map { it.first }.toSet() == faces &&
+            faces.map { it.surface }.toSet() == setOf(curve.first, curve.second)
+        if (!open || !alike) return null
+        val point = arc.curve.point(if (vertex === arc.startVertex) arc.start else arc.end)
+        val off = faces.maxOf { abs(it.surface.signedDistance(point)) }
+        val end = if (vertex === arc.startVertex) arc.endVertex else arc.startVertex
+        return if (off > Tolerance.DEFAULT.linear && off <= tolerance.linear) continued(traced, curve, vertex, end) else null
+    }
+
+    private fun continued(edge: Edge, curve: IntersectionCurve, seam: Vertex, end: Vertex): Edge? {
+        val from = edge.startVertex === seam
+        val stop = if (from) edge.start else edge.end
+        val t = curve.parameter(end.position)
+        val beyond = if (from) t < stop else t > stop
+        val held = t in curve.knots.first()..curve.knots.last() && curve.point(stop).distanceTo(seam.position) <= tolerance.linear &&
+            curve.point(t).distanceTo(end.position) <= Tolerance.DEFAULT.linear
+        if (!beyond || !held) return null
+        val chord = end.position - seam.position
+        // A minor circular arc is at most a semicircle on the same chord. Keep only a local continuation.
+        val semicircle = (TWO_PI / 2) * (chord.length / 2)
+        if (abs(t - stop) > semicircle || curve.derivative(stop) * (t - stop) dot chord <= 0.0) return null
+        return if (from) {
+            Edge(curve, t, edge.end, end, edge.endVertex)
+        } else {
+            Edge(curve, edge.start, t, edge.startVertex, end)
+        }
     }
 
     private fun joinable(edges: Set<Edge>, uses: Map<Edge, List<Pair<Face, Coedge>>>, vertex: Vertex): Boolean {

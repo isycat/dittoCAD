@@ -6,6 +6,7 @@ import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.curveSurfaceContact
+import dittocad.kernel.geometry.locate
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Edge
 

@@ -828,9 +828,9 @@ private fun buildSkin(
 ): BuiltSkin? {
     if (rings.any { it is OrientedRing.Apex }) return buildApexSkin(rings, spec, loopIndex)
     val loops = rings.map { (it as OrientedRing.Loop).loop }
-    val linearInV = spec.ruled || (loops.size == 2 && spec.startEnd is LoftEnd.Free && spec.finishEnd is LoftEnd.Free)
-    val analytic = if (linearInV && loops.all { it.raw is ProfileLoop.Round }) {
-        tryAnalyticCoaxialRounds(loops, spec, loopIndex)
+    val freeEnds = spec.startEnd is LoftEnd.Free && spec.finishEnd is LoftEnd.Free
+    val analytic = if ((spec.ruled || freeEnds) && loops.all { it.raw is ProfileLoop.Round }) {
+        tryCoaxialRounds(loops, spec, loopIndex)
     } else {
         null
     }
@@ -881,28 +881,42 @@ private fun g1JoinsAligned(aligned: List<List<LoopPiece>>, tolerance: Tolerance)
     return true
 }
 
-/** Exact Cylinder / Cone fast path for coaxial circles (2 sections free, or multi-section ruled). */
-private fun tryAnalyticCoaxialRounds(loops: List<OrientedLoop>, spec: LoftSpec, loopIndex: Int): BuiltSkin? {
+private fun centreOf(loop: OrientedLoop): Vec3 = (loop.raw as ProfileLoop.Round).centre.let { loop.frame.toWorld(Vec3(it.x, it.y, 0.0)) }
+
+private fun standCoaxially(loops: List<OrientedLoop>, tol: Tolerance): Boolean {
+    val axis = loops.first().frame.z
+    val climbing = loops.map(::centreOf).zipWithNext().all { (from, to) ->
+        val step = to - from
+        val height = step dot axis
+        height > tol.linear && (step - axis * height).length <= tol.linear
+    }
+    return climbing && loops.all { (it.frame.z cross axis).length <= tol.angular }
+}
+
+/** Coaxial circles share a seam, so only their radial profile changes along the axis. */
+private fun tryCoaxialRounds(loops: List<OrientedLoop>, spec: LoftSpec, loopIndex: Int): BuiltSkin? {
+    if (!standCoaxially(loops, spec.tolerance)) return null
     val tol = spec.tolerance
     val rounds = loops.map { it.raw as ProfileLoop.Round }
-    val centers = loops.mapIndexed { k, loop -> loop.frame.toWorld(Vec3(rounds[k].centre.x, rounds[k].centre.y, 0.0)) }
+    val centers = loops.map(::centreOf)
     val axis = loops.first().frame.z
-    for (k in 0 until loops.lastIndex) {
-        val step = centers[k + 1] - centers[k]
-        val height = step dot axis
-        val alignedAxes = (loops[k].frame.z cross axis).length <= tol.angular &&
-            (loops[k + 1].frame.z cross axis).length <= tol.angular
-        val coaxial = height > tol.linear && (step - axis * height).length <= tol.linear
-        if (!alignedAxes || !coaxial) return null
-    }
     val along = rounds.first().counterclockwise
     val refX = loops.first().frame.x
     val refY = loops.first().frame.y
-    val ringEdges = loops.indices.map { k ->
+    fun ring(k: Int): Edge {
         val circle = Circle(Frame(centers[k], refX, refY), rounds[k].radius)
         val v = Vertex(circle.point(0.0))
-        Edge(circle, 0.0, TWO_PI, v, v)
+        return Edge(circle, 0.0, TWO_PI, v, v)
     }
+    if (!spec.ruled && loops.size > 2) {
+        val frame = Frame(centers.first(), refX, refY)
+        val surface = roundWall(frame, centers, rounds, tol) ?: return null
+        val start = Loop(listOf(Coedge(ring(0), along)))
+        val end = Loop(listOf(Coedge(ring(loops.lastIndex), along)))
+        val name = FaceName("${spec.name}.${LoftRoles.side(loopIndex, 0)}")
+        return BuiltSkin(start, end, listOf(Face(surface, along, listOf(start, end.reversed()), name)))
+    }
+    val ringEdges = loops.indices.map(::ring)
     val sides = (0 until loops.lastIndex).map { k ->
         val h = (centers[k + 1] - centers[k]) dot axis
         val r0 = rounds[k].radius
@@ -913,6 +927,34 @@ private fun tryAnalyticCoaxialRounds(loops: List<OrientedLoop>, spec: LoftSpec, 
         Face(surface, forward = along, sideLoops, FaceName("${spec.name}.${LoftRoles.side(loopIndex, 0, k)}"))
     }
     return BuiltSkin(Loop(listOf(Coedge(ringEdges.first(), along))), Loop(listOf(Coedge(ringEdges.last(), along))), sides)
+}
+
+// A double knot shares the tangent between spans, leaving just the two cubic handles per interval.
+private fun roundWall(frame: Frame, centers: List<Vec3>, rounds: List<ProfileLoop.Round>, tolerance: Tolerance): BSplineSurface? {
+    if (centers.any { frame.offAxis(it) > tolerance.linear }) return null
+    val radii = DoubleArray(rounds.size) { rounds[it].radius }
+    val steps = 0 until radii.lastIndex
+    if (steps.any { radii[it] < radii[it + 1] } && steps.any { radii[it] > radii[it + 1] }) return null
+    val heights = centers.map { (it - frame.origin) dot frame.z }
+    val cubic = 3
+    val circle = normalizeKnotsToUnit(conicArc(Vec3.ZERO, frame.x, frame.y, 0.0, TWO_PI))
+    val slope = fritschCarlsonSlopes(heights, radii, null, null)
+    val profile = buildList {
+        add(Vec2(radii.first(), heights.first()))
+        for (i in 0 until heights.lastIndex) {
+            val third = (heights[i + 1] - heights[i]) / cubic
+            add(Vec2(radii[i] + slope[i] * third, heights[i] + third))
+            add(Vec2(radii[i + 1] - slope[i + 1] * third, heights[i + 1] - third))
+        }
+        add(Vec2(radii.last(), heights.last()))
+    }
+    val params = heights.map { it / heights.last() }
+    val knots = (listOf(params.first()) + params + params.last()).flatMap { listOf(it, it) }
+    val net = circle.points.map { radial ->
+        profile.map { frame.origin + frame.z * it.y + radial * it.x }
+    }
+    val weights = circle.weights?.map { weight -> List(profile.size) { weight } }
+    return BSplineSurface(circle.degree, cubic, circle.knots, knots, net, weights)
 }
 
 /** Single closed periodic BSplineSurface skin when every section is G1-smooth closed (circles, ellipses, slots). */

@@ -84,6 +84,7 @@ sealed interface Solid {
      * [helix] at the pitch circle, right-handed for a positive angle, and turn back halfway up where it is a
      * [herringbone]. [size] is an external gear's bore radius, 0 for none, an internal gear's rim radius or a rack's
      * depth below its roots; [shift] is the profile shift in modules, [backlash] the thickness taken off each tooth.
+     * For a straight [bevel] gear the width runs along the pitch cone and the module is measured at its large end.
      * Its faces are named after [name].
      */
     data class Gear(
@@ -98,7 +99,14 @@ sealed interface Solid {
         val size: Expression,
         val shift: Expression,
         val backlash: Expression,
+        val bevel: Bevel? = null,
+        val worm: Worm? = null,
     ) : Solid {
+        data class Bevel(val mateTeeth: Expression, val shaftAngle: Expression)
+
+        /** A worm counts its starts as teeth. A wheel has its own teeth and reads the starts on its mate. */
+        data class Worm(val lead: Expression, val pitchRadius: Expression, val mateStarts: Expression?)
+
         /** What a gear's teeth are cut into, and what its [size] is. */
         enum class GearKind { EXTERNAL, INTERNAL, RACK }
     }
@@ -212,7 +220,11 @@ val Solid.expressions: List<Expression>
         is Solid.Extrusion -> listOf(distance) + origin.coordinates + profile.sizes
         is Solid.Revolution -> listOf(x, y, angle) + profile.sizes
         is Solid.Sphere -> listOf(radius) + centre.coordinates
-        is Solid.Gear -> listOf(module, teeth, width, pressureAngle, helix, size, shift, backlash)
+        is Solid.Gear -> worm?.let { listOfNotNull(teeth, width, pressureAngle, backlash, it.lead, it.pitchRadius, it.mateStarts) }
+            ?: (
+                listOf(module, teeth, width, pressureAngle, helix, size, shift, backlash) +
+                    listOfNotNull(bevel?.mateTeeth, bevel?.shaftAngle)
+                )
         is Solid.Moved -> offset.coordinates
         is Solid.Rotated -> listOf(angle)
         is Solid.Pattern -> listOf(count) + when (step) {

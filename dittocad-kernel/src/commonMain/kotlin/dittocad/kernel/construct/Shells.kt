@@ -101,6 +101,7 @@ object Shells {
             ?: DraftValley(body, tolerance).drafted(selected, angle, neutral)
             ?: DraftCrest(body, tolerance).drafted(selected, angle, neutral)
             ?: DraftSector(body, tolerance).drafted(selected, angle, neutral)
+            ?: body.draftedBetweenDiscs(selected, angle, neutral, tolerance)
     }
 
     private fun resurfaceOrFallbackDraft(body: Body, faces: Set<FaceName>, angle: Double, neutral: Frame, tolerance: Tolerance): Body {
@@ -190,9 +191,8 @@ object Shells {
 
     /**
      * [body] with its flat face [face] turned by [angle] radians, right-handed about [hinge], one of its straight edges
-     * or any line not square to it: the faces round it stretch or shrink to meet it where it now lies, no face is
-     * added and none is cut, and every face keeps its name. A turn that would close a face up or change how the faces
-     * meet is refused, saying so.
+     * or any line not square to it. Its neighbours meet its new plane. A recessed floor turning through the
+     * opposite wall opens that wall where the floor passes it.
      */
     fun turnFace(body: Body, face: FaceName, hinge: Line, angle: Double, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
         body.editedOn(body.facesCalled(face), tolerance) { near ->
@@ -201,7 +201,10 @@ object Shells {
                 if (abs(angle) >= PI / 2) {
                     fail(FailureKind.INVALID_INPUT, "a face turns by less than a right angle", remedy = "turn it by fewer degrees")
                 }
-                Resurfacing(near.body, TurnMove(face, hinge, angle, near.tolerance), near.tolerance).result()
+                val direct = outcomeOf { Resurfacing(near.body, TurnMove(face, hinge, angle, near.tolerance), near.tolerance).result() }
+                direct.orNull() ?: near.body.facesCalled(face).singleOrNull()?.let { floor ->
+                    outcomeOf { TurnedFloor(near.body, floor, near.tolerance).through(hinge, angle) }.orNull()
+                } ?: direct.orFail()
             }.closedUp(near.body)
         }
 
@@ -222,11 +225,11 @@ object Shells {
      * of the holes in it, each as it is, and the faces those run into stretch ([carriedWith]). Where the move brings an
      * edge of a face round it to nothing, the faces round that edge meet as they then do ([EdgeFlips], [EdgeMerges]),
      * one such change after another ([FaceWalk]): the face goes on until it or a face round it closes up, or it runs
-     * into another, which is not built yet; [moveRange] says how far that is.
+     * into another, as [moveRange] measures.
      */
     fun moveFace(body: Body, face: FaceName, distance: Double, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
         body.editedOn(body.facesCalled(face), tolerance) { near ->
-            outcomeOf { FaceMoves.moved(near.body, face, distance, near.tolerance) { true } }
+            outcomeOf { PastBore.extended(near.body, face, distance, near.tolerance) { true } }
         }
 
     /**
@@ -242,14 +245,14 @@ object Shells {
     ): Outcome<Body>? = unlessDropped {
         wanting(going) {
             body.editedOn(body.facesCalled(face), tolerance) { near ->
-                outcomeOf { FaceMoves.moved(near.body, face, distance, near.tolerance, going = going) }
+                outcomeOf { PastBore.extended(near.body, face, distance, near.tolerance, going = going) }
             }
         }
     }
 
     /**
      * How far [face] of [body] moves along its outward normal, in and out, as [moveFace] moves it: the stretch round
-     * nothing over which every move succeeds, a move counting only where the moved body passes its checks, which
+     * nothing over which every move keeps its walls, a move counting only where the moved body passes its checks, which
      * [moveFace] already asks ([MoveRange]). A way the face goes without end has no end: the body's size is no limit
      * (report 311).
      */
@@ -855,7 +858,7 @@ private fun stepFirst(body: Body, face: Face, by: Vec3, tolerance: Tolerance): B
     if (face.surface !is Plane) return null
     val name = face.name
     val chamfered = body.facesBeside(face).any { beside ->
-        ChamferMoves.chamferOf(body, beside.name, tolerance)?.let { name in it.first || name in it.second } == true
+        ChamferMoves.isolatedOf(body, beside.name, tolerance)?.let { name in it.first || name in it.second } == true
     }
     if (chamfered || Rounds.withSwept(body, tolerance).any { name in it.sides.first || name in it.sides.second }) return null
     return SteppedPlane(body, face, tolerance).moved(by)

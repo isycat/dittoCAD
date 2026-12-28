@@ -1,6 +1,7 @@
 package dittocad.kernel.topology
 
 import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.diagnostics.stillWanted
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
@@ -45,6 +46,35 @@ fun Body.withEdgesOnTheirFaces(tolerance: Tolerance): Body {
     facesOf.keys.filter { it.curve is BSplineCurve }.forEach { edge -> strayOf(edge)?.let { if (it > LOOSEST_FIT) strays[edge] = it } }
     return withEdges(laidOf(strays, tolerance))
 }
+
+// A loose trim can move a crossing onto the wrong branch of two touching cones.
+internal fun Body.refitConeTrims(other: Body, tolerance: Tolerance): Body {
+    if (fit <= tolerance.linear) return this
+    val candidates = faceTree.overlapping(other.bounds, fit).map(faces::get).filter { it.surface is Cone }.flatMap { face ->
+        face.edgeTree.overlapping(other.bounds, fit).map(face.edges::get)
+    }.distinct()
+    val changed = candidates.mapNotNull { edge ->
+        stillWanted()
+        if (edge.curve !is BSplineCurve) return@mapNotNull null
+        val stray = looseness[edge]?.takeIf { it > tolerance.linear } ?: return@mapNotNull null
+        val walls = facesOn(edge).map(Face::surface)
+        if (walls.size != 2 || walls.none { it.splineBase != null }) return@mapNotNull null
+        val gap = FIT_MARGIN * stray + tolerance.linear
+        val region = edge.bounds.grown(gap)
+        if (other.faceTree.overlapping(region, tolerance.linear).isEmpty()) return@mapNotNull null
+        val laid = outcomeOf {
+            val path = branchNear(walls[0], walls[1], edge.midpoint, region, past = gap) ?: return@outcomeOf null
+            stretch(edge, path, edge.gauges(), gap)
+        }.orNull() ?: return@mapNotNull null
+        if (laid.first.endGap > minOf(LOOSEST_FIT, stray)) return@mapNotNull null
+        edge to laid
+    }.toMap()
+    if (changed.isEmpty()) return this
+    val revised = changed.keys.flatMapTo(LinkedHashSet(), ::facesOn).associateWith { listOf(it.withEdges(changed)) }
+    return carriedBody(this, revised, emptyList())
+}
+
+private fun Edge.gauges(): List<Vec3> = (0..GAUGES).map { curve.point(start + (end - start) * it / GAUGES) }
 
 /** This solid with each of its edges in [changed] become the edge there, told whether that runs against the one it was. */
 private fun Body.withEdges(changed: Map<Edge, Pair<Edge, Boolean>>): Body {
@@ -100,7 +130,7 @@ private fun strayOf(edge: Edge, surface: Surface): Double {
  */
 private fun laidOn(edge: Edge, on: Pair<Surface, Surface>, stray: Double, tolerance: Tolerance, met: Met): Pair<Edge, Boolean>? {
     val (a, b) = on
-    val gauges = (0..GAUGES).map { edge.curve.point(edge.start + (edge.end - edge.start) * it / GAUGES) }
+    val gauges = edge.gauges()
     val box = edge.bounds
     val within = 2 * stray + tolerance.linear
     // An edge within the loosest fit is sought no further past its own box than it may move: its branch is followed

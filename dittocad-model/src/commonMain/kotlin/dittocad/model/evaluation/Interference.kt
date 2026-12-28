@@ -5,6 +5,7 @@ import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.boolean.FacesNear
 import dittocad.kernel.boolean.lessTouching
 import dittocad.kernel.boolean.likelyWork
+import dittocad.kernel.boolean.touchAtBore
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.Outcome
@@ -96,12 +97,7 @@ object Interference {
     ): Candidates {
         val boxes = PartBoxes.of(document, madeOf, bodiesOf, placements, before, made)
         // Only the parts of a pair are ever asked of: a part moved costs no body moved until a pair of it is asked.
-        val paired = LinkedHashSet<PartId>()
-        boxes.pairs.forEach { (a, b) ->
-            paired += a
-            paired += b
-        }
-        return Candidates(paired.associateWith { bodiesOf(it).toList() }, placements, boxes, meshOf, threshold, meshTolerance)
+        return Candidates(boxes.paired.associateWith(boxes::volumesOf), placements, boxes, meshOf, threshold, meshTolerance)
     }
 
     /** [box] carried by [at]: the box round its eight corners moved, as large as the box it was or larger. */
@@ -116,7 +112,7 @@ object Interference {
     /**
      * Parts' bodies, each part's [own] placed as [placements] says when first asked, and the [pairs] of parts whose boxes
      * meet. Two bodies whose meshes, by [meshOf], come nowhere near each other are never intersected exactly
-     * ([MeshOverlap]); a body with no mesh is.
+     * ([MeshOverlap]). A pin seated in a matching bore is shown clear without intersecting either.
      */
     class Candidates internal constructor(
         private val volumes: Map<PartId, List<Volume>>,
@@ -348,9 +344,14 @@ object Interference {
         /** Whether [one] of part [a] and [other] of part [b], as each part has them, may take up the same space. */
         @OptIn(ExperimentalAtomicApi::class)
         private fun mayMeet(a: PartId, one: Body, b: PartId, other: Body, room: MeshOverlap.Room): Boolean {
-            val first = meshes.getValue(a).getValue(one).get() ?: return true
-            val second = meshes.getValue(b).getValue(other).get() ?: return true
-            return MeshOverlap.mayOverlap(first, second, near, room).also { if (!it) apartSoFar.incrementAndFetch() }
+            val first = meshes.getValue(a).getValue(one).get()
+            val second = meshes.getValue(b).getValue(other).get()
+            // The meshes are looked at first: most pairs are far apart, and looking makes next to no garbage.
+            if (first != null && second != null && !MeshOverlap.mayOverlap(first, second, near, room)) {
+                apartSoFar.incrementAndFetch()
+                return false
+            }
+            return !touchAtBore(one, placements[a] ?: Transform.IDENTITY, other, placements[b] ?: Transform.IDENTITY)
         }
 
         /**

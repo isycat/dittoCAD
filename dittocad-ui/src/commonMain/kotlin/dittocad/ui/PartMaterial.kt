@@ -8,6 +8,7 @@ import dittocad.model.document.Document
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Material
 import dittocad.model.document.PartId
+import dittocad.model.exchange.fileMaterial
 
 /**
  * A part's material (report 574): the material of every volume it makes, set
@@ -59,17 +60,26 @@ internal fun Session.withPartMaterial(document: Document, part: PartId, material
 /** The part inspector's material row: the material its volumes share, or the part's own colour, and where it comes from. */
 @Composable
 internal fun PartMaterialRow(session: Session, part: PartId) {
-    val colour = session.resultOf(session.materialOwner(part)).painting.partColour
+    val owner = session.materialOwner(part)
+    val colour = session.resultOf(owner).painting.partColour
+    val chosen = session.partMaterial(part)
+    val mixed = session.partMaterialsMixed(part)
     MaterialRow(
         MATERIAL,
-        session.partMaterial(part),
+        chosen,
         inheritedMaterial(colour),
-        if (session.partMaterialsMixed(part)) Language.spoken.itsVolumesOwn() else Language.spoken.thePartSColour(),
+        if (mixed) Language.spoken.itsVolumesOwn() else Language.spoken.thePartSColour(),
         session::beginGesture,
         session::endGesture,
         opening = session.view.materialAsked,
         opened = { session.view.materialAsked = false },
     ) { picked -> session.setPartMaterial(part, picked) }
+    if (chosen == null && !mixed) {
+        session.document.partsById[owner]?.fileMaterial?.let { material ->
+            val density = material.densityKgPerM3?.let { " · ${Units.shown.number(it)} kg/m³" }
+            Caption(material.name + density.orEmpty())
+        }
+    }
 }
 
 /**

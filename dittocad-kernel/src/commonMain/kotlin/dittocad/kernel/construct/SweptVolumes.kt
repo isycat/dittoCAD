@@ -58,7 +58,7 @@ internal object SweptVolumes {
         val moved = checkNotNull(body.faceCalled(face))
         // A chamfer on the face goes with it at its width: taken off, the face swept, cut again; else laid on as a wall.
         val chamfered = body.facesBeside(moved).any { beside ->
-            ChamferMoves.chamferOf(body, beside.name, worked)?.let { face in it.first || face in it.second } == true
+            ChamferMoves.isolatedOf(body, beside.name, worked)?.let { face in it.first || face in it.second } == true
         }
         if (chamfered) ChamferedSlabs.moved(body, face, distance, tolerance)?.let { return it }
         val sweep = Sweep(body, moved, distance, worked, pieced(body, moved, worked))

@@ -39,7 +39,12 @@ object Heals {
         // The faces round the gap run on to close it, so they change too.
         val gone = body.facesCalledAll(faces)
         val changing = gone.flatMapTo(LinkedHashSet(gone), body::facesBeside)
-        return body.editedOn(changing, tolerance) { withoutFaces(it.body, faces, it.tolerance, alone) }
+        return body.editedOn(changing, tolerance) { edit ->
+            val stock = faces.singleOrNull()?.let(edit.body::faceCalled)?.let { band ->
+                BandRounds(edit.body, edit.tolerance).continued(band)
+            }
+            withoutFaces(stock ?: edit.body, faces, edit.tolerance, alone)
+        }
     }
 
     private fun withoutFaces(body: Body, faces: Set<FaceName>, tolerance: Tolerance, alone: Set<FaceName>): Outcome<Body> {

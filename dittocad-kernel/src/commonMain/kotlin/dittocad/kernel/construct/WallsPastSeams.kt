@@ -12,6 +12,8 @@ import dittocad.kernel.geometry.runOnPastBorders
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.math.least
+import dittocad.kernel.math.most
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
@@ -87,12 +89,40 @@ internal class WallsPastSeams(
         // A wall turned over its face's whole span juts out past the corner by up to its thickness.
         val box = corner.box.grown(wall)
         if (across == null || across.any { outside(tool, it) }) return null
-        val block = DeMorganShell.junctionBox(box, emptyList(), fit) ?: return null
-        val behind = across.fold(block as Body?) { left, side ->
-            outside(block, side, box)?.let { past -> left?.let { subtract(it, past) } }
+        return cutBack(tool, box, across)
+    }
+
+    private fun cutBack(tool: Body, box: Aabb, across: Set<Face>): Body? {
+        val (planes, curved) = across.partition { it.surface is Plane }
+        val offsets = planes.map { side ->
+            val plane = side.surface as Plane
+            val normal = if (side.forward) plane.frame.z else -plane.frame.z
+            (plane.frame.origin - normal * wall) to normal
         }
-        val sides = block.faces.map(Face::surface).toSet()
-        return behind?.let { subtract(tool, it) }?.takeIf { cut -> cut.facesMeeting(box, fit.linear).none { it.surface in sides } }
+        val block = DeMorganShell.junctionBox(box, offsets, fit) ?: return null
+        val sides = block.faces.filter { it.onBoundary(box) }.map(Face::surface).toSet()
+        val core = curved.fold(block) { left, side -> behind(left, side, box) ?: return null }
+        return subtract(tool, core)?.takeIf { cut -> cut.facesMeeting(box, fit.linear).none { it.surface in sides } }
+    }
+
+    private fun Face.onBoundary(box: Aabb): Boolean = (0..2).any { axis ->
+        bounds.most(axis) <= box.least(axis) + fit.linear || bounds.least(axis) >= box.most(axis) - fit.linear
+    }
+
+    // The part left is already inside the corner box, so each side needs just its own cut.
+    private fun behind(left: Body, face: Face, box: Aabb): Body? {
+        val shape = face.surface
+        val solid = when (shape) {
+            is Cylinder -> tube(shape, inward(face), box)
+            is Cone -> frustum(shape, inward(face), box)
+            is BSplineSurface -> past(face, box)
+            else -> null
+        } ?: return null
+        return if (!face.forward || shape is BSplineSurface) {
+            subtract(left, solid)
+        } else {
+            Booleans.intersect(left, solid, fit).orNull()?.takeUnless { it.isEmpty }
+        }
     }
 
     // A block behind every offset plane misses any wall wholly on the other side of even one.

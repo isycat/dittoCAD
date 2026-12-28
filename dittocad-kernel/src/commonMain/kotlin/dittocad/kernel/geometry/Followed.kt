@@ -166,8 +166,26 @@ private class Following(
         (side.seams + lines).all { (from, to) -> seededAlong(root, from, to) }
     } ?: noLoopsInPatches()
 
+    // On either side of the equator, torus height is single-valued in the wall angle. A loop crosses the equator or seam.
+    private fun wallLoops(side: FaceSide, against: FaceSide): Boolean? {
+        val wall = side.surface as? Cylinder ?: return null
+        val ring = against.surface as? Torus ?: return null
+        if (ring.major <= ring.minor || (wall.frame.z cross ring.frame.z).length != 0.0) return null
+        val height = (ring.frame.origin - wall.frame.origin) dot wall.frame.z
+        val low = maxOf(side.low.y, height - ring.minor)
+        val high = minOf(side.high.y, height + ring.minor)
+        if (low >= high) return null
+        val root = Patch(side, against, side.low, side.high)
+        val reaches = height !in low..high || seededAlong(root, Vec2(side.low.x, height), Vec2(side.high.x, height))
+        return reaches && side.seams.all { (a, b) ->
+            a.x == b.x && seededAlong(root, Vec2(a.x, low), Vec2(a.x, high))
+        }
+    }
+
     /** Whether every loop inside both faces that passes no stop is ruled out, or found and followed, patch by patch. */
-    private fun noLoopsInPatches(): Boolean {
+    private fun noLoopsInPatches(): Boolean = wallLoops(first, second) ?: wallLoops(second, first) ?: noLoopsHalved()
+
+    private fun noLoopsHalved(): Boolean {
         // The surface whose distance is the cheaper to ask is the one met; the other is halved into patches.
         val (side, against) = if (cost(first.surface) >= cost(second.surface)) first to second else second to first
         val root = Patch(side, against, side.low, side.high)

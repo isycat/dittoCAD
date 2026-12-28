@@ -6,13 +6,21 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.model.document.Document
+import dittocad.model.document.Joint
+import dittocad.model.document.JointKind
 import dittocad.model.document.Part
+import dittocad.model.document.PartFace
 import dittocad.model.document.PartId
+import dittocad.model.evaluation.Interference
+import dittocad.model.evaluation.Joining
 import dittocad.model.evaluation.PartBoxes
 import dittocad.model.evaluation.Volume
+import dittocad.model.evaluation.edited
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertSame
 
 /**
  * Change isolation for the collision search: the pairs of parts whose boxes meet are found again only for the parts an edit
@@ -77,6 +85,101 @@ class PartBoxesTest {
     fun movingAPartMeetsAsManyKeptBoxesAmongFortyPartsAsAmongFourThousand() {
         val (few, many) = metMoving(FEW_SIDE) to metMoving(MANY_SIDE)
         assertEquals(few, many, "boxes met moving one part among ${FEW_SIDE * FEW_SIDE} and ${MANY_SIDE * MANY_SIDE} parts")
+    }
+
+    @Test
+    fun onlyPairsOfTheMovedPartAndItsJointPartnerChangeOrder() {
+        for (size in listOf(10, 1000)) {
+            val document = documentOf(size)
+            val (one, other) = document.parts.take(2).map { it.id }
+            val joint = Joint("Held", PartFace.origin(one), PartFace.origin(other), JointKind.FIXED)
+            val places = document.parts.mapIndexed { i, part -> part.id to Transform.translation(Vec3.X * (20.0 * (i / 2))) }.toMap()
+            val start = Joining.placing(document.copy(joints = listOf(joint)), places)
+            val bodies = { _: PartId -> listOf(Volume.of(cube)) }
+            val made = start.partsById
+            val joined = Joining.placed(start, bodies, emptyMap())
+            val before = PartBoxes.of(start, made::getValue, bodies, joined.placements, made = made)
+            val moved = Joining.placing(start, mapOf(one to Transform.translation(Vec3.X * 20.0)))
+            val again = assertNotNull(Joining.placedAgain(moved, bodies, emptyMap(), joined, setOf(one)))
+            assertEquals(20.0, again.placements.getValue(other).point(Vec3.ZERO).x, Joining.TOLERANCE)
+            val read = mutableListOf<PartId>()
+            val madeOf = { id: PartId -> made.getValue(id).also { read += id } }
+            val after = PartBoxes.of(moved, madeOf, bodies, again.placements, before, made)
+            val fresh = PartBoxes.of(moved, made::getValue, bodies, Joining.placed(moved, bodies, emptyMap()).placements)
+            assertEquals(fresh.pairs.toList(), after.pairs)
+            assertEquals(fresh.paired, after.paired)
+            assertEquals(size / 2, before.pairs.size)
+            assertEquals(size / 2 + 4, after.pairs.size)
+            assertEquals(listOf(one, other), read.sortedBy(document.partPlaces::getValue))
+            assertEquals(4, after.pairsEdited)
+            assertSame(before.pairs.last(), after.pairs.last())
+        }
+    }
+
+    @Test
+    fun anEditReadsBodiesOnlyForThePartThatMovedEvenWhenEveryPartHasAPartner() {
+        for (size in listOf(10, 1000)) {
+            val document = documentOf(size)
+            val made = document.partsById
+            val volume = Volume.of(cube)
+            val places = document.parts.mapIndexed { i, part -> part.id to Transform.translation(Vec3.X * (20.0 * (i / 2))) }.toMap()
+            val before = Interference.candidates(document, { listOf(volume) }, places, madeOf = made::getValue, made = made)
+            val one = document.parts.first().id
+            val moved = places.edited(mapOf(one to Transform.translation(Vec3.X * 21.0)))
+            val read = mutableListOf<PartId>()
+            val after = Interference.candidates(
+                document,
+                { id -> listOf(volume).also { read += id } },
+                moved,
+                madeOf = made::getValue,
+                before = before.boxes,
+                made = made,
+            )
+            val fresh = Interference.candidates(document, { listOf(volume) }, moved)
+            assertEquals(fresh.pairs.toList(), after.pairs)
+            val pair = one to document.parts[2].id
+            val reference = assertNotNull(fresh.collisionOf(pair))
+            assertEquals(reference.volume, assertNotNull(after.collisionOf(pair)).volume)
+            assertEquals(listOf(one), read)
+            assertEquals(1, after.boxes.partsHeld)
+        }
+    }
+
+    @Test
+    fun takingOutAPartAndPuttingAnotherLastKeepsTheSurvivingPairs() {
+        val document = documentOf(4)
+        val made = document.partsById
+        val bodies = { _: PartId -> listOf(Volume.of(cube)) }
+        val placements = emptyMap<PartId, Transform>()
+        val before = PartBoxes.of(document, made::getValue, bodies, placements, made = made)
+        val gone = document.parts[1].id
+        val fewer = document.removingPart(gone)
+        val kept = made.edited(mapOf(gone to null))
+        val after = PartBoxes.of(fewer, kept::getValue, bodies, placements, before, kept)
+        assertEquals(document.parts.map { it.id }.toSet() - gone, after.paired)
+        assertEquals(3, after.pairsEdited)
+        assertSame(before.pairs.last(), after.pairs.last())
+        val (more, id) = fewer.addingPart("Last")
+        val added = kept.edited(mapOf(id to more.parts.last()))
+        val updated = PartBoxes.of(more, added::getValue, bodies, placements, after, added)
+        val expected = more.parts.flatMapIndexed { i, a -> more.parts.drop(i + 1).map { b -> a.id to b.id } }
+        assertEquals(expected, updated.pairs.toList())
+        assertEquals(expected, updated.pairs.indices.map { updated.pairs[it] })
+        assertEquals(3, updated.pairsEdited)
+    }
+
+    @Test
+    fun reorderingUnmovedPartsStillOrdersPairsByTheNewDocument() {
+        val document = documentOf(4)
+        val made = document.partsById
+        val bodies = { _: PartId -> listOf(Volume.of(cube)) }
+        val placements = emptyMap<PartId, Transform>()
+        val before = PartBoxes.of(document, made::getValue, bodies, placements, made = made)
+        val reversed = document.copy(parts = document.parts.reversed())
+        val after = PartBoxes.of(reversed, made::getValue, bodies, placements, before, made)
+        val expected = reversed.parts.flatMapIndexed { i, a -> reversed.parts.drop(i + 1).map { b -> a.id to b.id } }
+        assertEquals(expected, after.pairs.toList())
+        assertEquals(0, after.partsHeld)
     }
 
     private companion object {

@@ -2,6 +2,8 @@ package dittocad.kernel
 
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.check.CheckWork
+import dittocad.kernel.check.MassProperties
 import dittocad.kernel.construct.FaceOffsets
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
@@ -12,13 +14,20 @@ import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.forgetLately
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.withLoops
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -28,21 +37,26 @@ import kotlin.test.assertTrue
 class StrokePassedTest {
     private val tolerance = Tolerance.DEFAULT
 
-    /** An L of a stroke 0.5 wide, 0.4 high, its bend between the parabola from (0, 1) to (1, 0) and one half its size. */
-    private fun letter(above: Double): Body {
+    private val minorRadius = 0.8
+    private val quarterRing = PI * minorRadius * (1.0 - 0.5 * 0.5) * 0.4 / 4
+
+    /** The bend of an L between two parabolas or two quarter ellipses, the inner half the size of the outer. */
+    private fun letter(above: Double, minor: Double? = null): Body {
+        val height = minor ?: 1.0
+        val weights = minor?.let { listOf(1.0, sqrt(0.5), 1.0) }
         fun bend(size: Double, shift: Double, back: Boolean): Segment {
-            val from = Vec3(shift, shift + size, 0.0)
-            val to = Vec3(shift + size, shift, 0.0)
-            val points = listOf(from, Vec3(shift, shift, 0.0), to).let { if (back) it.reversed() else it }
-            val curve = BSplineCurve(2, listOf(0.0, 0.0, 0.0, 1.0, 1.0, 1.0), points)
+            val from = Vec3(shift, (shift + size) * height, 0.0)
+            val to = Vec3(shift + size, shift * height, 0.0)
+            val points = listOf(from, Vec3(shift, shift * height, 0.0), to).let { if (back) it.reversed() else it }
+            val curve = BSplineCurve(2, listOf(0.0, 0.0, 0.0, 1.0, 1.0, 1.0), points, weights)
             return Segment.CurveTo(Vec2(points.last().x, points.last().y), curve)
         }
         val sides = listOf(
-            Segment.LineTo(Vec2(0.0, 1.0)),
+            Segment.LineTo(Vec2(0.0, height)),
             bend(1.0, 0.0, back = false),
             Segment.LineTo(Vec2(3.0, 0.0)),
-            Segment.LineTo(Vec2(3.0, 0.5)),
-            Segment.LineTo(Vec2(1.0, 0.5)),
+            Segment.LineTo(Vec2(3.0, 0.5 * height)),
+            Segment.LineTo(Vec2(1.0, 0.5 * height)),
             bend(0.5, 0.5, back = true),
             Segment.LineTo(Vec2(0.5, 3.0)),
             Segment.LineTo(Vec2(0.0, 3.0)),
@@ -70,6 +84,54 @@ class StrokePassedTest {
 
     // Between the two parabolas and the walls x = 1 and y = 1 lie 5/6 of a 1 mm square less 5/6 of a 0.5 mm one: 0.625 mm².
     private val bend = 0.625 * 0.4
+
+    private fun mixedRims(raised: Body, high: Boolean): Body {
+        val rims = raised.outer().edges.filter { it.curve is BSplineCurve }
+        val rim = if (high) rims.maxBy { it.midpoint.z } else rims.minBy { it.midpoint.z }
+        val center = Vec3(1.0, minorRadius, rim.midpoint.z)
+        val u = rim.startVertex.position - center
+        val v = rim.endVertex.position - center
+        val axes = Frame(center, u.normalized(), v.normalized())
+        val arc = Edge(Ellipse(axes, u.length, v.length), 0.0, PI / 2, rim.startVertex, rim.endVertex)
+        return Body(
+            raised.faces.map { face ->
+                face.withLoops(
+                    face.loops.map { loop ->
+                        Loop(loop.coedges.map { if (it.edge === rim) it.copy(edge = arc) else it })
+                    },
+                )
+            },
+        )
+    }
+
+    @Test
+    fun aBendWithOneEllipticRimAndOneSplineRimLosesTheSameQuarterRingEitherWay() {
+        val raised = Booleans.union(plate(), letter(above = 2.0, minor = minorRadius), tolerance).orFail()
+        listOf(true, false).forEach { high ->
+            val part = mixedRims(raised, high)
+            assertTrue(BodyCheck.findings(part).isEmpty())
+            assertEquals(-quarterRing, grownBy(part, -1.2), tolerance.linear)
+        }
+    }
+
+    @Test
+    fun movingAMixedRimChecksOnlyTheChangedFaces() {
+        val counts = listOf(10, 1000).map { count ->
+            val raised = Booleans.union(plate(), letter(above = 2.0, minor = minorRadius), tolerance).orFail()
+            val part = mixedRims(raised, high = true)
+            val boxes = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (30.0 + 2.0 * it), "far$it").faces }
+            val stock = Body(part.faces + boxes)
+            val name = part.outer().name
+            forgetLately()
+            val before = CheckWork.faces
+            val made = Shells.moveFace(stock, name, -1.2).orFail()
+            val checks = CheckWork.faces - before
+            assertTrue(checks > 0)
+            assertEquals(quarterRing, MassProperties.taken(stock, made, part.bounds), tolerance.linear)
+            checks
+        }
+        assertEquals(counts.first(), counts.last())
+    }
 
     @Test
     fun aRaisedStrokePassedLosesAllBetweenTheWallsAtItsEnds() {

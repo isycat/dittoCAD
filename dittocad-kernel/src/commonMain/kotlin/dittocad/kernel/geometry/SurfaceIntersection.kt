@@ -339,7 +339,8 @@ private fun worked(asked: Meet, going: () -> Boolean, wanted: Wanted?, onRestric
 /** Where [a] and [b] meet, found without tracing: in closed form, along a line they touch on, or along their sweep. */
 private fun untraced(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb?, going: () -> Boolean): SurfaceIntersection? =
     pipeTouching(a, b, tolerance, region) ?: byFormula(a, b, tolerance) ?: conesOfOneSlope(a, b, tolerance, region, going)
-        ?: alongATouchingLine(a, b, tolerance, region, going)
+        ?: throughAConeApex(a, b, tolerance, region, going)
+        ?: offsetCones(a, b, tolerance, region)
         ?: sweepsMeeting(a, b, tolerance)
         ?: coneSection(a, b, tolerance)
 
@@ -758,7 +759,8 @@ private fun withPlane(
         else -> coneEllipse(plane, other, tolerance) ?: region?.let { coneParabola(plane, other, tolerance, it) }
             ?: traced(plane, other, tolerance, region, going, past, wanted, onRestricted = onRestricted)
     }
-    is Pipe -> pipeClear(plane, other, tolerance) ?: pipeOnSurface(plane, other, tolerance, region)
+    is Pipe -> pipeClear(plane, other, tolerance) ?: other.normalSections(plane, tolerance, region)
+        ?: pipeOnSurface(plane, other, tolerance, region)
         ?: traced(plane, other, tolerance, region, going, past, wanted, onRestricted = onRestricted)
     is Ruled -> alongARail(plane, other, tolerance)
         ?: traced(plane, other, tolerance, region, going, past, wanted, onRestricted = onRestricted)
@@ -864,7 +866,7 @@ private fun pipeOnSurface(surface: Surface, pipe: Pipe, tolerance: Tolerance, re
 }
 
 /**
- * No curve, where every ball of [pipe] lies on one side of [plane], at most touching it, as a sphere off a plane meets
+ * One contact curve where all the balls of [pipe] touch [plane]. None where only a single ball touches, as a sphere off a plane meets
  * it at no curve ([planeSphere]); null where that is not known in closed form. Along a circle or an ellipse the spine's
  * height above the plane is a constant and a turning amplitude: a fillet carried round a rounded corner touches the
  * flat side the corner runs on into at one point, where its contact passes from the one onto the other, and a trace
@@ -878,7 +880,9 @@ private fun pipeClear(plane: Plane, pipe: Pipe, tolerance: Tolerance): SurfaceIn
         is Ellipse -> spine.frame.origin to hypot(spine.major * (spine.frame.x dot normal), spine.minor * (spine.frame.y dot normal))
         else -> return null
     }
-    return NO_CURVES.takeIf { abs(plane.signedDistance(centre)) - amplitude >= pipe.radius - tolerance.linear }
+    val gap = abs(plane.signedDistance(centre)) - pipe.radius
+    if (abs(gap) + amplitude <= tolerance.linear) return touchingAlong(ContactCurve(pipe.spine, plane))
+    return NO_CURVES.takeIf { gap - amplitude >= -tolerance.linear }
 }
 
 /** The balls of a pipe sampled to find whether it touches a plane all along. */
@@ -1299,21 +1303,21 @@ private fun fromOneApex(a: Surface, b: Surface, tolerance: Tolerance): SurfaceIn
  * them taken out, `β = c (1 - cos φ)` and `a = (1 - cos φ) h(φ)` from the line's angle, the rest of the curve is
  * `t = -2 c / h(φ)`. Its points X have `n·(X - apex) = -2 c` for the n with `n·d(θ) = h(φ)`: they are where that plane
  * meets the cone, worked as any plane's meeting with a cone is. The two touch along the line within the resolution,
- * not exactly, as a file's do: β and a are taken as the nearest harmonics with double zeros there. Null for any other
- * pair, where neither cone touches the other along a line through its apex within [region], and where no region is
- * given to tell it within.
+ * not exactly, as a file's do: β and a are taken as the nearest harmonics with double zeros there. At a transverse crossing
+ * through the tip, [ConeLines] instead keeps the full quotient as a rational spline within reach of [region].
  *
  * Constant work, where the curve was traced cell by cell along the line they touch on until refused.
  */
-private fun alongATouchingLine(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb?, going: () -> Boolean): SurfaceIntersection? {
+private fun throughAConeApex(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb?, going: () -> Boolean): SurfaceIntersection? {
     if (region == null) return null
     val other = { cone: Surface, with: Surface -> (cone as? Cone)?.takeIf { with is Cone || with is Cylinder } }
-    return other(a, b)?.let { touchingLineOf(it, b, tolerance, region, going) }
-        ?: other(b, a)?.let { touchingLineOf(it, a, tolerance, region, going) }
+    return other(a, b)?.let { fromConeTip(it, b, tolerance, region, going) }
+        ?: other(b, a)?.let { fromConeTip(it, a, tolerance, region, going) }
 }
 
-private fun touchingLineOf(cone: Cone, other: Surface, tolerance: Tolerance, region: Aabb, going: () -> Boolean): SurfaceIntersection? {
-    val touched = lineTouched(cone, other, tolerance, region) ?: return null
+private fun fromConeTip(cone: Cone, other: Surface, tolerance: Tolerance, region: Aabb, going: () -> Boolean): SurfaceIntersection? {
+    val lines = generators(cone, other, tolerance) ?: return null
+    val touched = lineTouched(lines, other, tolerance, region) ?: return lines.crossing(other, region, tolerance)
     val (apex, d, line) = Triple(touched.apex, touched.direction, touched.angle)
     val (c, h) = doubledAt(touched.beta.from(line), touched.along.from(line)) ?: return null
     // h from the line's angle, as θ measures it.
@@ -1342,8 +1346,8 @@ private fun touchingLineOf(cone: Cone, other: Surface, tolerance: Tolerance, reg
  */
 private class LineTouched(val apex: Vec3, val angle: Double, val direction: Vec3, val beta: Harmonic, val along: Harmonic)
 
-/** The line of [cone] that [other] touches all along within [region], if any. */
-private fun lineTouched(cone: Cone, other: Surface, tolerance: Tolerance, region: Aabb): LineTouched? {
+/** The equation of [other] on the lines of [cone], when its apex lies on [other]. */
+private fun generators(cone: Cone, other: Surface, tolerance: Tolerance): ConeLines? {
     val slope = cone.slope
     val (x, y, z) = Triple(cone.frame.x, cone.frame.y, cone.frame.z)
     val apex = cone.frame.origin - z * (cone.radius / slope)
@@ -1363,6 +1367,14 @@ private fun lineTouched(cone: Cone, other: Surface, tolerance: Tolerance, region
         square * ((x dot mx) - (y dot my)) / 2,
         square * (x dot my),
     )
+    return ConeLines(cone, apex, quadric, beta, along)
+}
+
+private fun lineTouched(lines: ConeLines, other: Surface, tolerance: Tolerance, region: Aabb): LineTouched? {
+    val (apex, beta, along) = Triple(lines.apex, lines.beta, lines.along)
+    val cone = lines.cone
+    val slope = cone.slope
+    val (x, y, z) = Triple(cone.frame.x, cone.frame.y, cone.frame.z)
     // The line they touch along is where β comes nearest zero: at its least or its greatest.
     val swing = hypot(beta.c1, beta.s1)
     val turn = atan2(beta.s1, beta.c1)
@@ -1429,13 +1441,6 @@ private fun doubledAt(beta: Harmonic, along: Harmonic): Pair<Double, Harmonic>? 
     val b2 = along.s2 - 2 * slope / (1 + 2 * 2)
     val h = Harmonic(a0 - a2, -2 * a2, -2 * b2)
     return if (c == 0.0 || h == Harmonic(0.0)) null else c to h
-}
-
-/** The harmonic as a function of the angle from [start]. */
-private fun Harmonic.from(start: Double): Harmonic {
-    val (c, s) = cos(start) to sin(start)
-    val (c2x, s2x) = cos(2 * start) to sin(2 * start)
-    return Harmonic(c0, c1 * c + s1 * s, -c1 * s + s1 * c, c2 * c2x + s2 * s2x, -c2 * s2x + s2 * c2x)
 }
 
 /** Whether two surfaces of revolution turn about one axis, either way along it. */

@@ -535,16 +535,19 @@ class IntersectionCurve internal constructor(
      * further from an end than a point settles is that end: a piece of no length has no way to run.
      */
     internal fun between(from: Double, to: Double): IntersectionCurve {
-        val knots = trace.knots.take(trace.points.size)
         val turns =
             trace.period?.let { period -> (floor(from / period).toInt()..floor(to / period).toInt()).map { it * period } } ?: listOf(0.0)
         val ends = listOf(point(from), point(to))
-        val inner = turns.flatMap { turn -> knots.indices.map { it to knots[it] + turn } }.filter { (index, at) ->
+        val inner = turns.flatMap { turn ->
+            val start = trace.numbers.firstKnot { it + turn > from }
+            val end = trace.numbers.firstKnot { it + turn >= to }
+            (start until minOf(end, trace.points.size)).map { it to trace.knots[it] + turn }
+        }.filter { (index, _) ->
             val knot = trace.points[index]
-            at > from && at < to && ends.all { it.distanceTo(knot) > SETTLED * (1.0 + knot.largestComponent) }
+            ends.all { it.distanceTo(knot) > SETTLED * (1.0 + knot.largestComponent) }
         }
         val ats = listOf(from) + inner.map { it.second } + to
-        val bends = ats.zipWithNext { a, b -> trace.numbers.curvatures[trace.numbers.pieceIndexAt(trace.within((a + b) / 2))] }
+        val bends = ats.zipWithNext { a, b -> trace.numbers.curvatureOf(trace.numbers.pieceIndexAt(trace.within((a + b) / 2))) }
         val piece = Trace(
             listOf(ends.first()) + inner.map { trace.points[it.first] } + ends.last(),
             listOf(derivative(from).normalized()) + inner.map { trace.tangents[it.first] } + derivative(to).normalized(),
@@ -1053,9 +1056,6 @@ internal class TraceNumbers(
 
     fun tangent(index: Int) = Vec3(heading[index * AXES], heading[index * AXES + 1], heading[index * AXES + 2])
 
-    /** Knot [index] with its tangent. */
-    fun knot(index: Int): Knot = Knot(point(index), tangent(index))
-
     /** Knot [index]'s parameters on the surface drawn over them, where known. */
     fun drawnAt(index: Int): Vec2? = sheet?.let { uv -> uv[index * 2].takeIf { !it.isNaN() }?.let { Vec2(it, uv[index * 2 + 1]) } }
 
@@ -1073,19 +1073,35 @@ internal class TraceNumbers(
     /** The curvature bound of piece [index]. */
     fun curvatureOf(index: Int): Double = bends[index]
 
+    fun chordTree() = BoxTree(List(pieceCount) { Aabb.of(listOf(point(it), point(next(it)))) }, bends)
+
+    inline fun firstKnot(atOrAfter: (Double) -> Boolean): Int {
+        var low = 0
+        var high = along.size
+        while (low < high) {
+            val middle = (low + high).ushr(1)
+            if (atOrAfter(along[middle])) high = middle else low = middle + 1
+        }
+        return low
+    }
+
     /** The most any piece bends. */
     val mostBent: Double = bends.max()
 
     /** The bends, a list made as it is asked. */
     val curvatures: List<Double> get() = bends.toList()
 
-    /** The piece holding [t], a parameter within the trace; outside an open trace, its end piece. */
-    fun pieceIndexAt(t: Double): Int = searched(along, t, pieceCount + 1).let { if (it >= 0) it else -it - 2 }.coerceIn(0, pieceCount - 1)
-
     companion object {
         const val AXES = 3
     }
 }
+
+/** Knot [index] with its tangent. */
+private fun TraceNumbers.knot(index: Int): Knot = Knot(point(index), tangent(index))
+
+/** The piece holding [t], a parameter within the trace; outside an open trace, its end piece. */
+private fun TraceNumbers.pieceIndexAt(t: Double): Int =
+    searched(along, t, pieceCount + 1).let { if (it >= 0) it else -it - 2 }.coerceIn(0, pieceCount - 1)
 
 /** As [List.binarySearch] over the first [size] of [sorted], in the same steps, reading numbers that are never boxed. */
 internal fun searched(sorted: DoubleArray, t: Double, size: Int): Int {
@@ -1209,26 +1225,22 @@ internal class Trace private constructor(internal val numbers: TraceNumbers) {
     val leastRadius: Double = 1.0 / max(numbers.mostBent, Double.MIN_VALUE)
 
     /** The most the pieces bend whose chords pass within [within] of [p] and as far again as the curve keeps to them: nothing where none. */
-    fun curvatureNear(p: Vec3, within: Double): Double =
-        chords.holding(p, within + errorBound).maxOfOrNull { numbers.curvatureOf(it) } ?: 0.0
+    fun curvatureNear(p: Vec3, within: Double): Double = chords.largest(p, within + errorBound) { curvatureRead(it) } ?: 0.0
+
+    private fun curvatureRead(index: Int): Double {
+        TraceWork.bendsRead++
+        return numbers.curvatureOf(index)
+    }
 
     /** The most the pieces bend that the parameters from [from] to [to] run over, wrapped on a closed trace; all of it where that wraps round. */
     fun curvatureOver(from: Double, to: Double): Double {
         val (low, high) = within(minOf(from, to)) to within(maxOf(from, to))
         val wraps = period != null && (high < low || maxOf(from, to) - minOf(from, to) >= checkNotNull(period))
         if (wraps) return numbers.mostBent
-        val along = numbers.along
-        var most: Double? = null
-        for (index in 0 until numbers.pieceCount) {
-            if (along[index + 1] >= low && along[index] <= high) {
-                most = most?.let { maxOf(it, numbers.curvatureOf(index)) } ?: numbers.curvatureOf(index)
-            }
-        }
-        return most ?: numbers.curvatureOf(numbers.pieceIndexAt(low))
+        val start = maxOf(0, numbers.firstKnot { it >= low } - 1)
+        val end = minOf(numbers.pieceCount, numbers.firstKnot { it > high })
+        return (start until end).maxOfOrNull(::curvatureRead) ?: curvatureRead(numbers.pieceIndexAt(low))
     }
-
-    /** The piece holding parameter [t], wrapped on a closed trace, with [t] itself; outside an open trace, its end piece. */
-    fun locate(t: Double): Pair<Double, TracePiece> = within(t).let { it to pieceAt(it) }
 
     /** [t] itself, wrapped on a closed trace. */
     fun within(t: Double): Double = period?.let { wrapped(t, 0.0, it) } ?: t
@@ -1237,12 +1249,21 @@ internal class Trace private constructor(internal val numbers: TraceNumbers) {
     fun pieceAt(at: Double): TracePiece = numbers.pieceIndexAt(at).let { TracePiece(numbers, it, numbers.next(it)) }
 
     /** The chords' boxes, so the pieces near a point are found without reading every one. */
-    internal val chords: BoxTree by lazy {
-        BoxTree(List(numbers.pieceCount) { Aabb.of(listOf(numbers.point(it), numbers.point(numbers.next(it)))) })
+    internal val chords: BoxTree by lazy { numbers.chordTree() }
+
+    // A surviving cell asks for its foot at the same point the clearance check measured.
+    private class Chord(val point: Vec3, val index: Int)
+
+    private var measured: Chord? = null
+
+    internal fun closest(p: Vec3): Int {
+        measured?.takeIf { it.point == p }?.let { return it.index }
+        val index = chords.nearest(p) { pieces[it].chordDistance(p) } ?: 0
+        measured = Chord(p, index)
+        return index
     }
 
-    /** The parameter of the point on the polyline nearest [p]. */
-    fun nearest(p: Vec3): Double = pieces[chords.nearest(p) { pieces[it].chordDistance(p) } ?: 0].chordParameter(p)
+    fun nearest(p: Vec3): Double = pieces[closest(p)].chordParameter(p)
 
     /** Whether a chord passes within [within] of [p]. */
     fun passes(p: Vec3, within: Double): Boolean = chords.holding(p, within).any { pieces[it].chordDistance(p) <= within }
@@ -1288,6 +1309,8 @@ internal object TraceWork {
     /** How many times a point has been measured against a chord. */
     var chordsRead: Long = 0L
 
+    var bendsRead: Long = 0L
+
     /** How many steps were taken towards the feet of points on traced curves ([IntersectionCurve.parameter]). */
     var footSteps: Long = 0L
 
@@ -1302,8 +1325,9 @@ internal object TraceWork {
 }
 
 /** The distance from [p] to the nearest chord: the trace's own points lie no further than its error bound off their chords. */
-internal fun Trace.chordsDistance(p: Vec3): Double =
-    chords.nearest(p) { pieces[it].chordDistance(p) }?.let { pieces[it].chordDistance(p) } ?: Double.POSITIVE_INFINITY
+internal fun Trace.locate(t: Double): Pair<Double, TracePiece> = within(t).let { it to pieceAt(it) }
+
+internal fun Trace.chordsDistance(p: Vec3): Double = pieces[closest(p)].chordDistance(p)
 
 /** The sagitta of an arc of [curvature] over a chord of [length]. */
 internal fun sagitta(curvature: Double, length: Double): Double {

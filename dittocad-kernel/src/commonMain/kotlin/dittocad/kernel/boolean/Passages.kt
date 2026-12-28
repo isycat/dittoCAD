@@ -5,17 +5,20 @@ import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Ellipse
+import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.beyond
+import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.geometry.isSearched
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.AXES
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.apartAlong
 import dittocad.kernel.topology.closelyBoxed
 import kotlin.math.abs
@@ -33,10 +36,52 @@ internal class Passages(
     /** Each face with the faces of the other solid its edges are split at, and those edges. */
     private val splitAt = LinkedHashMap<Pair<Face, Face>, LinkedHashSet<Edge>>()
 
+    private val pending = LinkedHashMap<Pair<Edge, Face>, MutableSet<Vertex>>()
+    private val chords = LinkedHashMap<Pair<Face, Face>, MutableSet<Set<Vertex>>>()
+
+    // A plane just inside a cylinder cuts two generators even where a file's fit spans the depth between them.
+    fun chord(edge: Edge, face: Face): List<Double>? {
+        if (own.linear >= tolerance.linear) return null
+        val line = edge.curve as? Line ?: return null
+        val cylinder = face.surface as? Cylinder ?: return null
+        val sides = edgeFaces[edge].orEmpty()
+        if (sides.none { across(it, cylinder) }) return null
+        val roots = curveSurfaceContact(line, edge.start, edge.end, cylinder, own).parameters
+        if (roots.size != 2 || line.point(roots.first()).distanceTo(line.point(roots.last())) <= 2 * tolerance.linear) return null
+        pending[edge to face] = linkedSetOf()
+        return roots
+    }
+
+    private fun across(side: Face, cylinder: Cylinder): Boolean {
+        val plane = side.surface as? Plane ?: return false
+        if (abs(plane.frame.z dot cylinder.frame.z) > tolerance.angular) return false
+        val distance = abs(plane.signedDistance(cylinder.frame.origin))
+        val span = cylinder.radius * cylinder.radius - distance * distance
+        return cylinder.radius - distance > own.linear && span > tolerance.linear * tolerance.linear
+    }
+
+    fun between(face: Face, other: Face, start: Vertex, end: Vertex): Boolean {
+        if (chords.isEmpty()) return false
+        val spans = chords[face to other] ?: chords[other to face] ?: return false
+        return setOf(start, end) in spans
+    }
+
+    private fun record(edge: Edge, face: Face, vertex: Vertex) {
+        if (pending.isEmpty()) return
+        val ends = pending[edge to face] ?: return
+        if (abs(face.surface.signedDistance(vertex.position)) > own.linear) return
+        ends += vertex
+        if (ends.size == 2) {
+            edgeFaces[edge].orEmpty().forEach { chords.getOrPut(it to face) { linkedSetOf() } += ends }
+            pending.remove(edge to face)
+        }
+    }
+
     /** Whether [edge] is among the edges [split] where it meets [face]: noted if so. */
-    fun noted(split: List<Edge>, edge: Edge, face: Face): Boolean {
+    fun noted(split: List<Edge>, edge: Edge, face: Face, vertex: Vertex): Boolean {
         val there = split.any { it === edge }
         if (there && own.linear < tolerance.linear) {
+            record(edge, face, vertex)
             edgeFaces[edge].orEmpty().forEach { splitAt.getOrPut(it to face) { LinkedHashSet() } += edge }
         }
         return there
@@ -53,9 +98,10 @@ internal class Passages(
      */
     fun barely(face: Face, other: Face): Boolean = passes(face, other) && reachApart(face, other, tolerance, fit)
 
-    /** Whether an edge of either face, split at the other, ends on both sides of it: one that only touches it ends on one. */
-    private fun passes(face: Face, other: Face): Boolean =
-        listOf(face to other, other to face).any { pair -> splitAt[pair].orEmpty().any { endsEitherSide(it, pair.second) } }
+    /** A crossing either runs through once or bounds a chord with two distinct ends. */
+    private fun passes(face: Face, other: Face): Boolean = listOf(face to other, other to face).any { pair ->
+        pair in chords || splitAt[pair].orEmpty().any { endsEitherSide(it, pair.second) }
+    }
 
     private fun endsEitherSide(edge: Edge, face: Face): Boolean =
         face.surface.signedDistance(edge.startVertex.position) * face.surface.signedDistance(edge.endVertex.position) < 0.0

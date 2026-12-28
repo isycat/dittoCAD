@@ -26,10 +26,22 @@ internal class BetweenBalls(
 
     fun remove(picked: FaceName): Body? {
         val strip = trace(picked) ?: return removeChain(picked)
-        if (strip.spline != null) return FilletRun(body, tolerance, incident).removed(strip.rolls)
+        val run = FilletRun(body, tolerance, incident)
+        return when {
+            strip.spline != null -> run.removed(strip.rolls)
+            // The ring can cross the crest twice. Keep the arc up to the first contact.
+            endsOnRing(strip) -> run.removed(strip.rolls) ?: collapsed(strip)
+            else -> collapsed(strip) ?: run.removed(strip.rolls)
+        }
+    }
+
+    private fun endsOnRing(strip: Strip): Boolean = strip.balls.any { ball ->
+        ball.edges.any { edge -> incident(edge).any { it.surface is Torus && it.name !in strip.faces } }
+    }
+
+    private fun collapsed(strip: Strip): Body? {
         val made = outcomeOf { Resurfacing(body, Unrounding(strip.faces, strip.rails), tolerance).result() }.orNull()
         return made?.takeIf { strip.faces.none { name -> it.faceNamed(name) != null } && BodyCheck.soundSince(it, listOf(body), fit) }
-            ?: FilletRun(body, tolerance, incident).removed(strip.rolls)
     }
 
     private fun removeChain(picked: FaceName): Body? {
@@ -39,7 +51,7 @@ internal class BetweenBalls(
         return FilletRun(body, tolerance, incident).removed(chain)
     }
 
-    class Strip(val faces: Set<FaceName>, val rolls: List<Round>, val spline: Face?) {
+    class Strip(val faces: Set<FaceName>, val rolls: List<Round>, val spline: Face?, val balls: Set<Face>) {
         val rails = rolls.flatMap { it.rails }.toSet()
     }
 
@@ -53,7 +65,7 @@ internal class BetweenBalls(
         val rolls = mutableListOf<Round>()
         val splines = linkedSetOf<Face>()
         val faces = linkedSetOf<FaceName>()
-        val balls = linkedSetOf<FaceName>()
+        val balls = linkedSetOf<Face>()
         val pending = ArrayDeque<Face>()
         pending.add(start)
         while (pending.isNotEmpty()) {
@@ -66,14 +78,14 @@ internal class BetweenBalls(
             val ball = face.surface as? Sphere
             if (ball != null) {
                 if (!cap(face, ball, seed)) return null
-                balls.add(face.name)
+                balls.add(face)
             } else {
                 val piece = piece(face, seed) ?: return null
                 rolls.add(piece.roll)
                 pending.addAll(piece.ends)
             }
         }
-        return Strip(faces, rolls, splines.singleOrNull()).takeIf {
+        return Strip(faces, rolls, splines.singleOrNull(), balls).takeIf {
             balls.isNotEmpty() && balls.size + splines.size == 2 && rolls.size > 1
         }
     }

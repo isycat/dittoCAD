@@ -37,9 +37,11 @@ private fun Meeting.along(from: OnSheets, to: OnSheets, chord: Double): Double? 
     val ends = listOf(from, to).map { across(it).let { across -> across / across.length } }
     if (ends.any { !it.x.isFinite() || !it.y.isFinite() || !it.z.isFinite() }) return null
     val arc = chord * ARC_PER_CHORD
-    return turnAlong(ends, OnSheets((from.point + to.point) / 2.0), chord, arc, minOf(crossingSine(from), crossingSine(to)))?.let {
-        it / arc
-    }
+    val start = crossingSine(from)
+    val end = crossingSine(to)
+    val at = if (start <= end) from else to
+    // The full arc bounds the turn from either end. The chord midpoint need not lie on either surface.
+    return turnAlong(ends, at, chord, arc, minOf(start, end), (from.point + to.point) / 2.0)?.div(arc)
 }
 
 /**
@@ -55,23 +57,29 @@ private fun Meeting.along(from: OnSheets, to: OnSheets, chord: Double): Double? 
  * end's tangent, a and b lie within each surface's bounds that far off ([bendAlong]), and the sine no less than
  * [sine] less the arc times both normals' turning: the turn over the arc is at most arc |κ|, an f(m) that grows
  * with m. Where f(m) is less than m the tangent never comes m off, its turn growing from nought, so the turn is no
- * more than f(m). The surfaces' gradients at [middle] are those it keeps once taken ([OnSheets]): a walk's step asks
- * this about the point it stands on for each length it tries.
+ * more than f(m). The normals at [at] give the starting angle. The ball about [centre] bounds both curvatures.
  *
  * The turn for each m is worked in numbers, by a function and not a lambda, its four bounds named: a list of them
  * boxed each, and the lambda, were made for every m of every length a step tried.
  */
-internal fun Meeting.turnAlong(ends: List<Vec3>, middle: OnSheets, reach: Double, arc: Double, sine: Double): Double? {
+internal fun Meeting.turnAlong(
+    ends: List<Vec3>,
+    at: OnSheets,
+    reach: Double,
+    arc: Double,
+    sine: Double,
+    centre: Vec3 = at.point,
+): Double? {
     // Each surface read finely enough for half the bend the turn allows over the sine.
     val wanted = PIECE_BEND * sine / arc / 2
-    across(middle)
-    val normalA = checkNotNull(middle.firstGradient)
-    val normalB = checkNotNull(middle.secondGradient)
+    across(at)
+    val normalA = checkNotNull(at.firstGradient)
+    val normalB = checkNotNull(at.secondGradient)
     val facing = normalA dot normalB
     val lengths = normalA.length * normalB.length
-    val apartAtMiddle = acos(min(1.0, abs(facing) / lengths)).takeIf { facing.isFinite() && lengths > 0.0 } ?: return null
-    val a = first.bendAlong(ends, middle.point, reach, wanted)
-    val b = second.bendAlong(ends, middle.point, reach, wanted).let { if (facing < 0.0) it.flipped() else it }
+    val apartAtStart = acos(min(1.0, abs(facing) / lengths)).takeIf { facing.isFinite() && lengths > 0.0 } ?: return null
+    val a = first.bendAlong(ends, centre, reach, wanted)
+    val b = second.bendAlong(ends, centre, reach, wanted).let { if (facing < 0.0) it.flipped() else it }
 
     fun turn(m: Double): Double {
         val turning = arc * (a.turning(m) + b.turning(m))
@@ -81,7 +89,7 @@ internal fun Meeting.turnAlong(ends: List<Vec3>, middle: OnSheets, reach: Double
         val highA = a.high(m)
         val lowB = b.low(m)
         val highB = b.high(m)
-        val bend = if (apartAtMiddle + turning <= PI / 2) {
+        val bend = if (apartAtStart + turning <= PI / 2) {
             maxOf(highA - lowB, highB - lowA, 0.0) / least + sqrt(2.0 * maxOf(0.0, highA * highB, lowA * lowB))
         } else {
             (maxOf(abs(lowA), abs(highA)) + maxOf(abs(lowB), abs(highB))) / least

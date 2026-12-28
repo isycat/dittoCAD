@@ -156,12 +156,16 @@ class NormalFoot internal constructor(
      * the edge's turn; null over a whole turn.
      */
     internal val open: ClosedFloatingPointRange<Double>? by lazy {
+        if (onSplineArc) return@lazy within
         stretch.takeIf { edge.period == null || within != null }?.let {
             val quarter = (it.endInclusive - it.start) * OPEN_REACH
             val past = { end: Double -> maxOf(quarter, distance / edge.derivative(end).length) }
             it.start - past(it.start)..it.endInclusive + past(it.endInclusive)
         }
     }
+
+    // A circular edge continues past the spline patch that supports its contact.
+    internal val onSplineArc: Boolean get() = within != null && edge is Circle && surface is BSplineSurface
 
     /** [u] held where the foot runs, brought first round the turn of a closed edge to the side of it nearer that stretch. */
     internal fun held(u: Double): Double = open?.let { nearStretch(u).coerceIn(it) } ?: u
@@ -348,9 +352,9 @@ data class Ruled(val first: Curve, val second: Curve, val within: ClosedFloating
      * on, so that a curve followed over that end would go on along it in ever shorter steps.
      */
     private fun pastCuts(p: Vec3): Double {
-        val foot = first as? NormalFoot ?: return 0.0
+        val cut = foot ?: return 0.0
         val uv = parameters(p)
-        val along = foot.open?.let { uv.x > it.start && uv.x < it.endInclusive } ?: true
+        val along = cut.open?.let { uv.x > it.start && uv.x < it.endInclusive } ?: true
         if (along && uv.y > -ACROSS_REACH && uv.y < 1.0 + ACROSS_REACH) return 0.0
         val (offset, normal) = (p - point(uv)) to normal(uv)
         return (offset - normal * (offset dot normal)).length
@@ -451,16 +455,22 @@ data class Ruled(val first: Curve, val second: Curve, val within: ClosedFloating
     /** [v] held within a segment's length of the segment: further out the rulings may cross, where the surface has no normal. */
     private fun across(v: Double): Double = v.coerceIn(-ACROSS_REACH, 1.0 + ACROSS_REACH)
 
-    /**
-     * [u] held where the face on it runs: within [within], given where the curves run on far past the face, and a
-     * quarter of it on past either end, brought first round a closed curve's turn to the side nearer it; else where the
-     * first curve runs, where it is a chamfer's cut along an edge that does not close. Curves that run on round a loop
-     * may come back by the face, and the surface there is another face's.
-     */
-    private fun held(u: Double): Double = within?.let { range ->
+    private fun Curve.arcFoot(): NormalFoot? = (this as? NormalFoot)?.takeIf { it.onSplineArc }
+
+    private fun Curve.onArc(): Boolean =
+        if (this is ChordSide) contact.arcFoot() != null || other.arcFoot() != null else arcFoot() != null
+
+    private val foot = second.arcFoot() ?: (first as? NormalFoot)
+
+    // The cutter side needs both contacts, even where only one touches the spline.
+    private val searchSpan = within?.let { range ->
+        if (first.onArc() || second.onArc()) return@let range
         val reach = (range.endInclusive - range.start) * WITHIN_REACH
-        wrappedNear(u).coerceIn(range.start - reach, range.endInclusive + reach)
-    } ?: (first as? NormalFoot)?.held(u) ?: listOf(first, second).filterIsInstance<ContactCurve>().fold(u) { at, c -> c.held(at) }
+        range.start - reach..range.endInclusive + reach
+    }
+
+    private fun held(u: Double): Double = searchSpan?.let { wrappedNear(u).coerceIn(it) }
+        ?: foot?.held(u) ?: listOf(first, second).filterIsInstance<ContactCurve>().fold(u) { at, c -> c.held(at) }
 
     private fun along(u: Double, p: Vec3): Double {
         val (a, b) = segmentAt(u).let { it.first to it.second }
@@ -494,8 +504,7 @@ data class Ruled(val first: Curve, val second: Curve, val within: ClosedFloating
      * whole part, and a line tens of millimetres off was searched along at every knot.
      */
     private val searchedBoxes: List<Aabb>? by lazy {
-        val range = within?.let { r -> ((r.endInclusive - r.start) * WITHIN_REACH).let { r.start - it..r.endInclusive + it } }
-            ?: (first as? NormalFoot)?.open ?: first.period?.let { 0.0..it } ?: return@lazy null
+        val range = searchSpan ?: foot?.open ?: first.period?.let { 0.0..it } ?: return@lazy null
         val piece = (range.endInclusive - range.start) / CLEARANCE_PIECES
         val ends = List(CLEARANCE_PIECES + 1) { if (it == CLEARANCE_PIECES) range.endInclusive else range.start + piece * it }
         ends.zipWithNext { from, to ->
@@ -604,14 +613,7 @@ data class Ruled(val first: Curve, val second: Curve, val within: ClosedFloating
     private fun curvatureAt(rails: Rails, v: Double): Double =
         outcomeOf { curvature(curved(rails, v)) }.orNull() ?: Double.POSITIVE_INFINITY
 
-    /**
-     * Where the face runs by the curves' parameter, as far as a search holds it: where it was given, a quarter on past
-     * either end; else where a chamfer's first cut runs; else a whole turn of curves that close. Null where none is known.
-     */
-    private val tabledStretch: ClosedFloatingPointRange<Double>? get() = within?.let { range ->
-        val reach = (range.endInclusive - range.start) * WITHIN_REACH
-        range.start - reach..range.endInclusive + reach
-    } ?: (first as? NormalFoot)?.open ?: periodU?.let { 0.0..it }
+    private val tabledStretch: ClosedFloatingPointRange<Double>? get() = searchSpan ?: foot?.open ?: periodU?.let { 0.0..it }
 
     /**
      * The principal curvatures at a grid over [stretch] of the curves' parameter and the rulings from one ruling's

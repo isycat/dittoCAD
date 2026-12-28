@@ -3,6 +3,7 @@ package dittocad.kernel.blend
 import dittocad.kernel.diagnostics.tried
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.NormalFoot
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Ruled
@@ -106,6 +107,7 @@ internal class SmoothRun(
     private fun straightAcross(): Joint? {
         val onS = Vertex(crossingNear(a.contactOn(s), across, at, a.size, tolerance))
         val onSide = Vertex(crossingNear(a.contactOn(x), across, at, a.size, tolerance))
+        if (s.surface is Cylinder && b.edge.curve is Circle && missed(g.curve, onSide) > tolerance.linear) return null
         if (!reaches(b.contactOn(s), onS.position) || !reaches(b.contactOn(y), onSide.position)) return null
         return ended(onS, onSide, segment(onS, onSide))
     }

@@ -80,6 +80,35 @@ import kotlin.math.sqrt
  * skips faces already clear of the shrinking cavity, and finally subtracts the cavity from the body.
  */
 internal object DeMorganShell {
+    /** The walls already cut, [handled], and which faces run smoothly into one of them. */
+    internal class HandledWalls(private val handled: Set<Face>, private val fit: Tolerance, private val onEdge: (Edge) -> List<Face>) {
+        val none: Boolean get() = handled.isEmpty()
+
+        fun touches(face: Face): Boolean {
+            val flat = face.surface is Plane
+            if (!flat && face.surface !is Cylinder) return false
+            return face.edges.any { edge ->
+                onEdge(edge).any { other ->
+                    other !== face && other in handled &&
+                        (if (flat) other.surface is Cylinder else other.surface is Plane) &&
+                        smoothAlong(edge, face, other, fit)
+                }
+            }
+        }
+    }
+
+    // A tangent seam can force every unrelated wall in a compound to be cut again.
+    internal fun cutApart(
+        start: Body,
+        items: List<Pair<List<Face>, Body>>,
+        handled: HandledWalls,
+        cut: (Body, List<Pair<List<Face>, Body>>) -> Body,
+    ): Body {
+        if (items.size < 2 || handled.none) return cut(start, items)
+        val (joined, free) = items.partition { (faces, _) -> faces.any(handled::touches) }
+        return if (joined.isEmpty() || free.isEmpty()) cut(start, items) else cut(cut(start, free), joined)
+    }
+
     internal fun cutWallBatch(
         start: Body,
         items: List<Pair<List<Face>, Body>>,
@@ -306,16 +335,16 @@ internal object DeMorganShell {
             sealedTooth(target, thickness, pick, name, fit)
         }
         val hollow = joined ?: Session(target, thickness, open, name, fit).build(asked = asked)
-        val made = hollow?.let {
-            val opened = if (fit.linear > asked.linear && open.isNotEmpty()) OpeningSections(target, it, fit, asked).trimmed(open) else it
-            lipTrimmed(opened, pick, thickness, fit)
-        }
+        val made = hollow?.let { lipTrimmed(sectioned(target, it, open, fit, asked), pick, thickness, fit) }
         return if (untouched.isEmpty() || made == null) {
             made
         } else {
             Body(made.faces + untouched).takeIf { BodyCheck.wholeSince(it, listOf(fullBody), fit) }
         }
     }
+
+    private fun sectioned(target: Body, hollow: Body, open: Set<FaceName>, fit: Tolerance, asked: Tolerance): Body? =
+        if (fit.linear > asked.linear && open.isNotEmpty()) OpeningSections(target, hollow, fit, asked).trimmed(open) else hollow
 
     private fun lipTrimmed(opened: Body?, pick: Face?, thickness: Double, fit: Tolerance): Body? =
         if (opened == null || pick == null) opened else RecessLip(opened, thickness, fit).trimmed(pick) ?: opened
@@ -753,7 +782,7 @@ private class Session(
     private fun handleBatchCandidate(hollow: Body, f: Face, state: TrimState, acc: BatchAccum): Boolean = when {
         f in state.handled || f in acc.reserved -> true
         isClearFast(hollow, f, acc.hollowBounds, thickness, fit) -> true.also { state.handled += f }
-        fitsInBatch(f, acc.usedBoxes, acc.batchBox, acc.maxSpan) -> {
+        acc.takes(f.bounds.grown(thickness + fit.linear)) -> {
             val packed = buildBatchItem(f, acc.hollowBounds, acc.usedBoxes, state)
             if (packed != null) {
                 acc.batch += packed.first
@@ -766,12 +795,6 @@ private class Session(
             }
         }
         else -> false
-    }
-
-    private fun fitsInBatch(f: Face, usedBoxes: List<Aabb>, batchBox: Aabb?, maxSpan: Double): Boolean {
-        val fb = f.bounds.grown(thickness + fit.linear)
-        if (usedBoxes.any { it.overlaps(fb) }) return false
-        return batchBox == null || unionAabb(batchBox, fb).size.length <= maxSpan
     }
 
     private fun buildBatchItem(f: Face, hollowBounds: Aabb, usedBoxes: List<Aabb>, state: TrimState): Pair<Pair<List<Face>, Body>, Aabb>? {
@@ -789,7 +812,12 @@ private class Session(
         }
     }
 
-    private fun applyWallBatch(start: Body, items: List<Pair<List<Face>, Body>>, state: TrimState): Body = DeMorganShell.cutWallBatch(
+    private fun applyWallBatch(start: Body, items: List<Pair<List<Face>, Body>>, state: TrimState): Body =
+        DeMorganShell.cutApart(start, items, DeMorganShell.HandledWalls(state.handled, fit, body::facesOn)) { core, walls ->
+            cutTogether(core, walls, state)
+        }
+
+    private fun cutTogether(start: Body, items: List<Pair<List<Face>, Body>>, state: TrimState): Body = DeMorganShell.cutWallBatch(
         start,
         items,
         batchFits,
@@ -2687,6 +2715,10 @@ private class BatchAccum(val hollowBounds: Aabb, val maxSpan: Double) {
     val usedBoxes = mutableListOf<Aabb>()
     val reserved = LinkedHashSet<Face>()
     var batchBox: Aabb? = null
+
+    /** Whether a wall of [box] is clear of the batch's others and leaves it no wider than it may be. */
+    fun takes(box: Aabb): Boolean = usedBoxes.none { it.overlaps(box) } &&
+        (batchBox?.let { unionAabb(it, box).size.length <= maxSpan } ?: true)
 }
 
 private class RetryContext(val index: CoaxialIndex, val handled: MutableSet<Face>, val triedHeavy: MutableSet<Face>)

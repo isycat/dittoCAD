@@ -30,10 +30,12 @@ import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.asSpline
 import dittocad.kernel.geometry.runBack
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
@@ -127,11 +129,18 @@ object Blends {
     }
 
     /** [chamfer] of every one of [edges], for a construction that needs them all: one with no corner to cut is refused. */
-    internal fun chamferAll(body: Body, edges: List<Edge>, distance: Double, name: String, tolerance: Tolerance): Outcome<Body> =
-        outcomeOf {
-            smoothOf(body, edges, tolerance).firstOrNull()?.let { (edge, faces) -> smoothRefused(edge, faces, "chamfer") }
-            chamfer(body, edges, distance, name, tolerance).orFail()
-        }
+    internal fun chamferAll(
+        body: Body,
+        edges: List<Edge>,
+        distance: Double,
+        name: String,
+        tolerance: Tolerance,
+        second: Double = distance,
+        along: Set<FaceName> = emptySet(),
+    ): Outcome<Body> = outcomeOf {
+        smoothOf(body, edges, tolerance).firstOrNull()?.let { (edge, faces) -> smoothRefused(edge, faces, "chamfer") }
+        chamfer(body, edges, distance, name, tolerance, second = second, along = along).orFail()
+    }
 
     private fun directChamfer(
         body: Body,
@@ -227,7 +236,11 @@ object Blends {
         acrossSteps(body, picked.associateWith { radius }, name, tolerance)?.let { met ->
             return@outcomeOf onwards(met) { on, left -> filleted(on, left, radius, name, tolerance).orFail() }
         }
-        filleted(body, picked, radius, name, tolerance).orFail()
+        val made = filleted(body, picked, radius, name, tolerance)
+        if ((made as? Outcome.Failed)?.failure?.kind == FailureKind.INVALID_INPUT) {
+            ThinRib(body, picked, radius, tolerance.over(body)).requireRoom()
+        }
+        made.orFail()
     }
 
     /**
@@ -569,18 +582,6 @@ object Blends {
                 edge in it.rails && abs(it.radius - radius) > tolerance.linear && !FullRounds.isFull(body, it.face, tolerance)
             }
         }
-    }
-
-    /** Why a blend of [edge], between [faces] that run smoothly into each other along it, is refused: there is nothing to [blend]. */
-    private fun smoothRefused(edge: Edge, faces: List<Face>, blend: String): Nothing {
-        val between = faces.joinToString(" and ") { it.name.value }
-        fail(
-            FailureKind.INVALID_INPUT,
-            "the edge between $between is smooth: its faces run into each other with no corner to $blend",
-            listOf(edge.midpoint),
-            faces.map { it.name },
-            remedy = "pick an edge where two faces meet at an angle",
-        )
     }
 
     /**
@@ -1051,18 +1052,39 @@ private class BlendBuild(
     private fun turnsAt(vertex: Vertex): List<Turn> = turns.getOrPut(vertex) {
         body.turnsAt(vertex).also { BlendWork.turned(it.size) }
     }
+
+    /** Both uses of a wall's seam end at the same vertex of its new rim. */
+    private fun seamJoint(band: ChamferBand): Pair<Vertex, Joint>? {
+        val rim = band.edge
+        val vertex = rim.startVertex
+        val at = turnsAt(vertex)
+        val ends = at.mapNotNull { turn ->
+            val seam = turn.arriving
+            if (turn.leaving.edge !== rim || seam.edge.isClosed) return@mapNotNull null
+            val returns = at.any {
+                it.face === turn.face && it.arriving.edge === rim && it.leaving.edge === seam.edge && it.leaving.forward != seam.forward
+            }
+            if (!returns) return@mapNotNull null
+            val contact = band.contactUse(turn.face) ?: return@mapNotNull null
+            seam.edge to contact.startVertex
+        }.toMap()
+        if (ends.isEmpty()) return null
+        return vertex to Joint(ends = ends, contacts = emptyMap(), blendEnds = emptyMap())
+    }
+
     private val ended = sweeps.keys + arcs.keys + openBalls.keys + varying.keys + openBands.keys + varyingRims.keys + overRolls.keys
     private val joints: Map<Vertex, Joint> = ended.flatMap { listOf(it.startVertex, it.endVertex) }.distinct().let { vertices ->
         val alone = openBalls.mapValues { it.value.ending } + varying.mapValues { it.value.ending } +
             openBands.mapValues { it.value.ending } + varyingRims.mapValues { it.value.ending }
         val (fit, held) = tolerance.over(body) to tolerance.heldOn(body)
         val corners = Corners(sweeps, arcs, alone, name, tolerance, fit, held, ::turnsAt) { looselyLaid(body, it) }
-        (vertices + heldJoints.keys + stop?.joints.orEmpty().keys).distinct().associateWith { vertex ->
+        val atEnds = (vertices + heldJoints.keys + stop?.joints.orEmpty().keys).distinct().associateWith { vertex ->
             heldJoints[vertex] ?: steps.firstNotNullOfOrNull { it.jointAt(vertex) } ?: overs?.jointAt(vertex)
                 ?: passedOver.values.firstNotNullOfOrNull { it.jointAt(body, vertex, balls.getValue(it.edge), tolerance) }
                 ?: stop?.joints?.get(vertex)
                 ?: corners.joint(vertex, turnsAt(vertex))
         }
+        atEnds + bands.values.filter { it.edge.isClosed && it.edge.startVertex !in atEnds }.mapNotNull(::seamJoint)
     }
     private val contacts: Map<Pair<Edge, Face>, Stretch> = sweeps.values.flatMap { sweep ->
         listOf(sweep.forward, sweep.backward).map { face -> (sweep.edge to face) to contactStretch(sweep, face) }
@@ -1297,21 +1319,6 @@ private class BlendBuild(
         }
         return Rim(edge, users, sections.getValue(edge), name, tolerance)
     }
-
-    private fun curvedNotBuilt(edge: Edge, users: List<Pair<Face, Coedge>>): Nothing = fail(
-        FailureKind.UNSUPPORTED_GEOMETRY,
-        when {
-            users.none { it.first.surface is Plane } ->
-                "blends on edges between two curved faces are not built yet: they sweep a pipe along the curve"
-            edge.curve is Ellipse ->
-                "blends on edges where a plane meets a cylinder at a slant are not built yet: they sweep a pipe round an ellipse"
-            edge.curve is Circle ->
-                "blends on circular edges that end at corners are not built yet: their ends meet the next faces on a torus"
-            else -> "blends on straight edges beside a curved face are not built yet: their corners meet that face on a cylinder"
-        },
-        listOf(edge.midpoint),
-        users.map { it.first.name },
-    )
 
     /** Whether a contact edge runs from where the blend starts to where it ends, the way the blended edge runs. */
     private fun runsAlongEdge(contact: Edge?, edge: Edge, face: Face): Boolean =
@@ -1549,9 +1556,10 @@ private class BlendBuild(
         val boundary = listOf(one, other).filterNot { touchesAtApex(edge, it) }.map { contactEdges.getValue(edge to it) } +
             joints.getValue(edge.startVertex).blendEnds.getValue(edge) +
             joints.getValue(edge.endVertex).blendEnds.getValue(edge)
-        val loop = closedLoop(boundary, surface, forward)
+        val patch = (surface as? Pipe)?.onContactArc(boundary, tolerance) ?: surface
+        val loop = closedLoop(boundary, patch, forward)
         val faces = listOf(one.name.value, other.name.value).sorted()
-        return Face(surface, forward, listOf(loop), FaceName(faces.joinToString("|", "$name[", "]")))
+        return Face(patch, forward, listOf(loop), FaceName(faces.joinToString("|", "$name[", "]")))
     }
 
     /** Swept faces that would share a name, as the pieces of a split edge, get an index ordered by position. */
@@ -1565,6 +1573,25 @@ private class BlendBuild(
     }
 }
 
+// Past the ellipse's tightest bend the nearest ball on the full ellipse can lie outside the swept arc.
+private fun Pipe.onContactArc(boundary: List<Edge>, tolerance: Tolerance): Pipe? {
+    val path = spine as? Ellipse ?: return null
+    if (varies) return null
+    val end = boundary.drop(2).singleOrNull()?.curve as? Circle ?: return null
+    val (a, b) = boundary
+    val short = minOf(abs(path.major), abs(path.minor))
+    val long = maxOf(abs(path.major), abs(path.minor))
+    val sweeps = radius * long >= short * short && sweptTogether(a, b, tolerance)
+    val ends = sweeps && listOf(a.start, a.end).any { path.point(it).distanceTo(end.frame.origin) <= tolerance.linear }
+    return if (ends) copy(spine = path.asSpline(a.start, a.end, tolerance.linear)) else null
+}
+
+/** Whether [a] and [b] are arcs of two ellipses run through over the same angles, less than a whole turn. */
+private fun sweptTogether(a: Edge, b: Edge, tolerance: Tolerance): Boolean {
+    val arcs = a.curve is Ellipse && b.curve is Ellipse && a.start < a.end
+    return arcs && a.end - a.start < TWO_PI && abs(a.start - b.start) <= tolerance.angular && abs(a.end - b.end) <= tolerance.angular
+}
+
 /** [limit], the size at which the blend stops fitting, to the nearest micrometre as a length; null when that is nothing. */
 internal fun fitting(limit: Double): Message.Size? {
     val micrometres = round(limit * MICROMETRES_PER_MILLIMETRE).toLong()
@@ -1575,6 +1602,14 @@ private const val MICROMETRES_PER_MILLIMETRE = 1000.0
 
 /** The pairs of a blended face's boundary segments whose boxes met and were asked whether they cross: work, counted and never timed. */
 internal object BlendWork {
+    @Volatile
+    var coneStops = 0L
+        private set
+
+    fun coneStop() {
+        coneStops++
+    }
+
     @Volatile
     var pairs = 0L
         private set
@@ -1609,4 +1644,31 @@ internal object BlendWork {
     fun closedOff() {
         hollows++
     }
+}
+
+private fun curvedNotBuilt(edge: Edge, users: List<Pair<Face, Coedge>>): Nothing = fail(
+    FailureKind.UNSUPPORTED_GEOMETRY,
+    when {
+        users.none { it.first.surface is Plane } ->
+            "blends on edges between two curved faces are not built yet: they sweep a pipe along the curve"
+        edge.curve is Ellipse ->
+            "blends on edges where a plane meets a cylinder at a slant are not built yet: they sweep a pipe round an ellipse"
+        edge.curve is Circle ->
+            "blends on circular edges that end at corners are not built yet: their ends meet the next faces on a torus"
+        else -> "blends on straight edges beside a curved face are not built yet: their corners meet that face on a cylinder"
+    },
+    listOf(edge.midpoint),
+    users.map { it.first.name },
+)
+
+/** Why a blend of [edge], between [faces] that run smoothly into each other along it, is refused: there is nothing to [blend]. */
+private fun smoothRefused(edge: Edge, faces: List<Face>, blend: String): Nothing {
+    val between = faces.joinToString(" and ") { it.name.value }
+    fail(
+        FailureKind.INVALID_INPUT,
+        "the edge between $between is smooth: its faces run into each other with no corner to $blend",
+        listOf(edge.midpoint),
+        faces.map { it.name },
+        remedy = "pick an edge where two faces meet at an angle",
+    )
 }

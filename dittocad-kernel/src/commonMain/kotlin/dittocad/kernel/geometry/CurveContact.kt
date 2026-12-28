@@ -537,6 +537,14 @@ private fun lineTorusRoots(line: Line, torus: Torus, tolerance: Tolerance): List
 /** How many times as far as a torus reaches from its middle a line is looked along for it: clear of it at both ends. */
 private const val BALL = 2.0
 
+/** The crossings are ordered along the line. A tangent has no interval inside the surface. */
+internal fun throughRound(line: Line, surface: Surface, fit: Tolerance): List<Double> = when (surface) {
+    is Cylinder -> lineCylinderRoots(line, surface, fit)
+    is Sphere -> lineSphereRoots(line, surface, fit)
+    is Cone -> lineConeRoots(line, surface, fit).sorted()
+    else -> emptyList()
+}
+
 /** Where a line meets a sphere, in closed form; a line touching it gives one root. */
 private fun lineSphereRoots(line: Line, sphere: Sphere, tolerance: Tolerance): List<Double> {
     val offset = line.origin - sphere.frame.origin
@@ -742,17 +750,19 @@ private fun passes(before: Double, at: Double, after: Double, tolerance: Toleran
 /** At how many places between two roots the curve is asked whether it lies on the surface all the way. */
 private const val STRETCH_SAMPLES = 4
 
-/**
- * The signed distance from [surface] of point after point along a curve: on a spline surface, a point near it is found
- * from the last one's nearest ([BSplineSurface.parametersNear]) where that comes within [NEAR_SURFACE] tolerances of it,
- * as the roots and touches of the distance are sought, step after step beside the last; else from the whole spread.
- * A search of the whole spread for each step was most of the work of a curve's meeting with a spline face.
- */
+// An offset may fold, so only a foot on the wall within linear precision can seed the next point.
 private class AlongSurface(private val surface: Surface, tolerance: Tolerance) {
     private val reach = tolerance.linear * NEAR_SURFACE
-
-    // The last point's nearest, where that point lay within reach of the surface: none else, and the next is searched for whole.
+    private val offsetFit = min(tolerance.linear, Tolerance.DEFAULT.linear)
     private var last: Vec2? = null
+
+    private inline fun <T> OffsetSurface.atFoot(p: Vec3, result: (Vec3, Vec3) -> T): T {
+        val uv = last?.let { parametersNear(p, it, offsetFit) } ?: parameters(p)
+        val normal = normal(uv)
+        val foot = point(uv)
+        last = uv.takeIf { foot.distanceTo(p) <= offsetFit }
+        return result(foot, normal)
+    }
 
     fun pointOnSurface(p: Vec3, within: Double): Boolean = when (surface) {
         is BSplineSurface -> {
@@ -762,12 +772,13 @@ private class AlongSurface(private val surface: Surface, tolerance: Tolerance) {
         }
         is OffsetSurface -> {
             if (!surface.base.pieceTree.hasHolding(p, within + abs(surface.distance))) return false
-            p.distanceTo(surface.point(surface.parameters(p))) <= within
+            surface.atFoot(p) { foot, _ -> p.distanceTo(foot) <= within }
         }
         else -> p.distanceTo(surface.point(surface.parameters(p))) <= within
     }
 
     fun signedDistance(p: Vec3): Double {
+        if (surface is OffsetSurface) return surface.atFoot(p) { foot, normal -> (p - foot) dot normal }
         val spline = surface as? BSplineSurface ?: return surface.signedDistance(p)
         if (!p.isFinite) return Double.NaN
         val uv = last?.let { spline.parametersNear(p, it, reach) } ?: spline.parameters(p)
@@ -777,6 +788,10 @@ private class AlongSurface(private val surface: Surface, tolerance: Tolerance) {
     }
 
     fun gradient(p: Vec3): Vec3 {
+        if (surface is OffsetSurface) {
+            TracingWork.gradients++
+            return surface.atFoot(p) { _, normal -> normal }
+        }
         val spline = surface as? BSplineSurface ?: return surface.gradient(p)
         if (!p.isFinite) return Vec3.ZERO
         val uv = last?.let { spline.parametersNear(p, it, reach) } ?: spline.parameters(p)

@@ -20,13 +20,14 @@ import kotlin.math.abs
 
 /**
  * A chamfer that turns round corners, moved by one of its faces: each stretch runs smoothly on into the next, flat
- * along a straight edge and a cone round a rounded corner, all cut the one distance back from the edge. A face of it
+ * along a straight edge and a cone round a rounded corner, each side set back by its own distance. A face of it
  * moved is the whole chamfer cut that much smaller or larger: it is taken off, its sharp edge back ([Heals]), and cut
  * again at its new size ([Blends.chamferAll]), each stretch under the name it had.
  */
 internal object ChamferChains {
-    /** A chamfer round corners read off [body]: its [stretches], the body [sharp] without it, and its [size]. */
-    private class Chain(val body: Body, val stretches: List<Chamfer>, val sharp: Body, val size: Double) {
+    /** A chamfer round corners read off [body]: its [stretches], the body [sharp] without it, and its two setbacks. */
+    private class Chain(val body: Body, val stretches: List<Chamfer>, val sharp: Body) {
+        val sizes = stretches.first().distances
         val names: Set<FaceName> = stretches.flatMapTo(LinkedHashSet()) { it.faces }
     }
 
@@ -36,16 +37,17 @@ internal object ChamferChains {
 
     /**
      * [body] with the chamfer [face] is a stretch of moved [distance] along the face's outward normal; null where the
-     * face is no stretch of a chamfer that turns round corners at one distance all along, or that does not come off.
+     * face is no stretch of a chamfer that turns round corners at constant setbacks, or that does not come off.
      */
     fun moved(body: Body, face: FaceName, distance: Double, tolerance: Tolerance): Outcome<Body>? {
         val chain = chainOf(body, face, tolerance) ?: return null
         val fine = tolerance.over(body)
         val own = chain.stretches.first { face in it.faces }
-        val size = chain.size * (1.0 - distance / own.closesAt)
+        val scale = 1.0 - distance / own.closesAt
         return outcomeOf {
             // Pulled out to where it closes or past, the chamfer is gone and its edges sharp, carrying on so (KB-30).
-            if (size <= fine.linear) chain.sharp else cut(chain, size, distance, fine, tolerance)
+            val width = maxOf(chain.sizes.first, chain.sizes.second) * scale
+            if (width <= fine.linear) chain.sharp else cut(chain, scale, distance, fine, tolerance)
         }
     }
 
@@ -59,12 +61,12 @@ internal object ChamferChains {
     private fun read(body: Body, face: FaceName, tolerance: Tolerance): Chain? {
         val stretches = stretchesOf(body, face, tolerance) ?: return null
         val sharp = Heals.deleteFaces(body, stretches.flatMapTo(LinkedHashSet()) { it.faces }, tolerance).orNull()
-        return sharp?.let { Chain(body, stretches, it, stretches.first().distances.first) }
+        return sharp?.let { Chain(body, stretches, it) }
     }
 
     /**
-     * The stretches of the chamfer that turns round corners [face] is one of, cut the one distance back from the edge all
-     * along; null where it is none.
+     * The stretches of the chamfer that turns round corners [face] is one of, cut the same distances back from the edge
+     * throughout. Null where it is none.
      */
     fun stretchesOf(
         body: Body,
@@ -79,15 +81,35 @@ internal object ChamferChains {
         val stretchOf = { piece: Face -> read.getOrPut(piece.name) { ChamferMoves.stretchOf(body, piece.name, tolerance, work) } }
         // The first face of the strip that is no stretch ends the reading: the rest are not read.
         val stretches = strip?.map { stretchOf(it) ?: return null } ?: return null
-        val size = stretches.first().distances.first
-        return stretches.takeIf { all -> all.all { stretch -> stretch.distances.toList().all { abs(it - size) <= fine.linear * EVEN } } }
+        return aligned(stretches, fine.linear * EVEN)
     }
 
-    /** [chain]'s sharp body chamfered [size] along the edges the chain was cut from, each new face named for the stretch it is, moved [distance]. */
-    private fun cut(chain: Chain, size: Double, distance: Double, fine: Tolerance, tolerance: Tolerance): Body {
+    private fun aligned(stretches: List<Chamfer>, near: Double): List<Chamfer>? {
+        val (a, b) = stretches.first().distances
+        val short = minOf(a, b)
+        val long = maxOf(a, b)
+        val alike = stretches.all { stretch ->
+            val (x, y) = stretch.distances
+            abs(minOf(x, y) - short) <= near && abs(maxOf(x, y) - long) <= near
+        }
+        if (!alike || long - short <= near) return stretches.takeIf { alike }
+        // The rails of a cone may be read in the opposite order from the rails of the adjoining plane.
+        val ordered = stretches.map { stretch -> stretch.distances.let { (x, y) -> if (x > y) stretch.swapped() else stretch } }
+        val firsts = ordered.flatMapTo(LinkedHashSet()) { it.first }
+        if (ordered.any { stretch -> stretch.second.any { it in firsts } }) return null
+        // A row can name one side along which to measure its first distance.
+        val common = ordered.first().second.firstOrNull { name -> ordered.all { name in it.second } }
+        return if (common == null) ordered else ordered.map { it.swapped() }
+    }
+
+    /** The sharp edges cut at [scale], each new face named for the stretch moved [distance]. */
+    private fun cut(chain: Chain, scale: Double, distance: Double, fine: Tolerance, tolerance: Tolerance): Body {
         val sides = chain.stretches.flatMap { stretch -> stretch.first.flatMap { a -> stretch.second.map { b -> a to b } } }.distinct()
         val edges = sides.flatMap { (a, b) -> Blends.edgesBetween(chain.sharp, a, b) }.distinct()
-        val made = Blends.chamferAll(chain.sharp, edges, size, CUT, tolerance).orFail()
+        val (a, b) = chain.sizes
+        val even = abs(a - b) <= fine.linear * EVEN
+        val along = if (even) emptySet() else sides.mapTo(LinkedHashSet()) { it.first }
+        val made = Blends.chamferAll(chain.sharp, edges, a * scale, CUT, tolerance, (if (even) a else b) * scale, along).orFail()
         val stretches = chain.body.facesCalledAny(chain.names)
         val named = made.faces.map { new ->
             if (!new.name.value.startsWith(CUT)) return@map new

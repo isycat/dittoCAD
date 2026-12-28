@@ -1,6 +1,8 @@
 package dittocad.kernel.geometry
 
 import dittocad.kernel.math.Vec3
+import kotlin.math.sqrt
+import kotlin.math.ulp
 
 /*
  * A B-spline surface run on past its sides as its slope carried on: past a side the kernel takes a spline's surface to
@@ -11,7 +13,7 @@ import dittocad.kernel.math.Vec3
  */
 
 /**
- * This surface run on past each side that one of [points] lies more than [within] past, as far as that point lies past
+ * This surface run on past each side that one of [points] lies more than [within] past, at least as far as that point lies past
  * it; null where none does, or a side asked cannot be run on so: one not clamped, one a surface closes round, or a
  * rational one whose weights change across the side.
  */
@@ -65,15 +67,17 @@ private fun BSplineSurface.clampedAtEndU() = knotsU.takeLast(degreeU + 1).distin
 private fun BSplineSurface.weighedAlike(a: Int, b: Int): Boolean = weights?.let { w -> w[a] == w[b] } ?: true
 
 /**
- * This surface run on [length] of its u past the end of its span: a piece whose rows of points lie along each column's
+ * This surface run on at least [asked] of its u past the end of its span: a piece whose rows of points lie along each column's
  * slope at the end, evenly, so the piece is straight across and leaves the end with the slope the surface had there.
  */
-private fun BSplineSurface.ranOnAtEndU(length: Double): BSplineSurface? {
+private fun BSplineSurface.ranOnAtEndU(asked: Double): BSplineSurface? {
     val n = net.size - 1
     val p = degreeU
     if (n < 1 || !clampedAtEndU() || !weighedAlike(n, n - 1)) return null
     val end = knotsU.last()
-    val rate = p / (end - knotsU[n])
+    val span = end - knotsU[n]
+    val length = runLength(asked, span, n, n - 1)
+    val rate = p / span
     val slopes = net[n].indices.map { j -> (net[n][j] - net[n - 1][j]) * rate }
     val rows = (1..p).map { k -> net[n].indices.map { j -> net[n][j] + slopes[j] * (length * k / p) } }
     return BSplineSurface(
@@ -86,12 +90,14 @@ private fun BSplineSurface.ranOnAtEndU(length: Double): BSplineSurface? {
     )
 }
 
-/** This surface run on [length] of its u before the start of its span, as [ranOnAtEndU] runs it on past its end. */
-private fun BSplineSurface.ranOnAtStartU(length: Double): BSplineSurface? {
+/** This surface run on at least [asked] of its u before the start of its span, as [ranOnAtEndU] runs it on past its end. */
+private fun BSplineSurface.ranOnAtStartU(asked: Double): BSplineSurface? {
     val p = degreeU
     if (net.size < 2 || !clampedAtStartU() || !weighedAlike(0, 1)) return null
     val start = knotsU.first()
-    val rate = p / (knotsU[p + 1] - start)
+    val span = knotsU[p + 1] - start
+    val length = runLength(asked, span, 0, 1)
+    val rate = p / span
     val slopes = net[0].indices.map { j -> (net[1][j] - net[0][j]) * rate }
     val rows = (p downTo 1).map { k -> net[0].indices.map { j -> net[0][j] - slopes[j] * (length * k / p) } }
     return BSplineSurface(
@@ -102,4 +108,12 @@ private fun BSplineSurface.ranOnAtStartU(length: Double): BSplineSurface? {
         rows + net,
         weights?.let { w -> List(p) { w[0] } + w },
     )
+}
+
+// A second difference of rounded controls can err by two ulps, magnified by p(p-1) / h² on a strip of relative width h.
+private fun BSplineSurface.runLength(asked: Double, span: Double, end: Int, beside: Int): Double {
+    if (degreeU == 1 || asked >= span) return asked
+    val scale = net[end].indices.maxOf { j -> net[end][j].length + degreeU * net[end][j].distanceTo(net[beside][j]) }
+    val share = sqrt(2 * scale.ulp * degreeU * (degreeU - 1) / Tolerance.DEFAULT.linear)
+    return maxOf(asked, minOf(1.0, share) * span)
 }

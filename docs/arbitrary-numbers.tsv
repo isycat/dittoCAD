@@ -288,7 +288,7 @@ iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/Surfa
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/TouchingCorners.kt	CROSSING_STEPS	12
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/TouchingCorners.kt	HALVINGS	60
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/TouchingCorners.kt	STEPS	12
-iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/BSpline.kt	MAX_HOPS	8
+iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/PieceSearch.kt	MAX_HOPS	8
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/BSpline.kt	MODEL_STEPS	6
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/BSpline.kt	NEAREST_STEPS	24
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/BSpline.kt	SURFACE_STEPS	24
@@ -454,6 +454,7 @@ structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/boolean/RegionTr
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/check/BodyCheck.kt	HALF	0.5
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/check/MassProperties.kt	COORDINATES	3
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/BallAnew.kt	HALF	0.5
+structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/BandRounds.kt	CORNERS	4
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/ChamferMoves.kt	HALF	0.5
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/CornerSplits.kt	HALF	0.5
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/Decompositions.kt	HALF	0.5
@@ -464,6 +465,7 @@ structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/PrismS
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/ProfilePiece.kt	HALF	0.5
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/RecessLip.kt	CORNERS	4
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/Resurfacing.kt	HALF	0.5
+structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/Ridge.kt	CORNERS	4
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/TurnedSections.kt	HALF	0.5
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/WedgeCrossings.kt	HALF	0.5
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/BSpline.kt	AXES	3
@@ -824,6 +826,7 @@ thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/boolean/Manifol
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/boolean/RegionTracer.kt	LOOSE_REACH	8.0
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/boolean/RegionTracer.kt	MIN_REACH_IN_TOLERANCES	100.0
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/boolean/RegionTracer.kt	REACH	0.01
+thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/boolean/RegionTracer.kt	ROUNDED	1e-12
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/boolean/Registries.kt	QUARTER	0.25
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/boolean/Registries.kt	ROUNDING	4.5e-16
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/boolean/Registries.kt	SLACK	1.0 / 64.0
@@ -1383,7 +1386,7 @@ thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/WholeF
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/AssemblyHolding.kt	KEPT	4
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	DECIMALS	4
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	PLANE_PLACES	3
-thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	VERSION	153
+thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	VERSION	154
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/DocumentFormat.kt	ADDS	26
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/DocumentFormat.kt	AFTER_COMPOSITES	128
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/DocumentFormat.kt	COMBINE_CHILDREN	71

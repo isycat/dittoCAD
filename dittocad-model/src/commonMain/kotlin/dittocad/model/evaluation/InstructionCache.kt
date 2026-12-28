@@ -17,6 +17,7 @@ import dittocad.code.units.Quantity
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.construct.Axis2
+import dittocad.kernel.construct.BevelPair
 import dittocad.kernel.construct.GearForm
 import dittocad.kernel.construct.GearSpan
 import dittocad.kernel.construct.GearTeeth
@@ -26,6 +27,8 @@ import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.construct.SweepPath
+import dittocad.kernel.construct.WormTeeth
+import dittocad.kernel.construct.Worms
 import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.TWO_PI
@@ -186,6 +189,31 @@ internal class InstructionCache(private val tolerance: Tolerance) {
         return kernel(null, Solids.revolve(half, frame, Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0)), TWO_PI, scope + solid.name, tolerance))
     }
 
+    private fun worm(
+        name: String,
+        solid: Solid.Gear,
+        thread: Solid.Gear.Worm,
+        length: (Expression, String) -> Double,
+        measure: (Expression, Dimension, String) -> Double,
+    ): Body {
+        fun count(expression: Expression, what: String): Int = measure(expression, Dimension.NONE, what)
+            .takeIf { it == kotlin.math.floor(it) && it in 1.0..Int.MAX_VALUE.toDouble() }
+            ?.toInt() ?: throw InstructionFailure("use a positive whole number of $what for '${expression.toMaths()}'")
+        val teeth = WormTeeth(
+            count(thread.mateStarts ?: solid.teeth, "starts"),
+            length(thread.lead, "lead"),
+            length(thread.pitchRadius, "pitch radius"),
+            measure(solid.pressureAngle, Dimension.ANGLE, "pressure angle"),
+            length(solid.backlash, "backlash"),
+        )
+        val body = if (thread.mateStarts == null) {
+            Worms.worm(teeth, length(solid.width, "length"), name, tolerance)
+        } else {
+            Worms.wheel(teeth, count(solid.teeth, "teeth"), length(solid.width, "width"), name, tolerance)
+        }
+        return kernel(null, body)
+    }
+
     /**
      * An involute gear or rack as [solid] says, on the XY plane and up its width along Z, its teeth leaning at its helix
      * ([Gears.solid]).
@@ -196,26 +224,33 @@ internal class InstructionCache(private val tolerance: Tolerance) {
         length: (Expression, String) -> Double,
         measure: (Expression, Dimension, String) -> Double,
     ): Body {
+        solid.worm?.let { return worm(scope + solid.name, solid, it, length, measure) }
         val teeth = GearTeeth(
             length(solid.module, "module"),
-            wholeTeeth(solid, measure(solid.teeth, Dimension.NONE, "teeth")),
+            wholeTeeth(solid.teeth, measure(solid.teeth, Dimension.NONE, "teeth")),
             measure(solid.pressureAngle, Dimension.ANGLE, "pressure angle"),
             measure(solid.shift, Dimension.NONE, "shift"),
             length(solid.backlash, "backlash"),
         )
         val size = length(solid.size, "size")
+        val width = length(solid.width, "width")
+        solid.bevel?.let { bevel ->
+            val mate = wholeTeeth(bevel.mateTeeth, measure(bevel.mateTeeth, Dimension.NONE, "mate teeth"))
+            val angle = measure(bevel.shaftAngle, Dimension.ANGLE, "shaft angle")
+            return kernel(null, Gears.bevel(BevelPair(teeth, mate, angle), width, size, scope + solid.name, tolerance))
+        }
         val form = when (solid.kind) {
             Solid.Gear.GearKind.EXTERNAL -> GearForm.External(size)
             Solid.Gear.GearKind.INTERNAL -> GearForm.Internal(size)
             Solid.Gear.GearKind.RACK -> GearForm.Rack(size)
         }
-        val span = GearSpan(length(solid.width, "width"), measure(solid.helix, Dimension.ANGLE, "helix"), solid.herringbone)
+        val span = GearSpan(width, measure(solid.helix, Dimension.ANGLE, "helix"), solid.herringbone)
         return kernel(null, Gears.solid(teeth, form, span, scope + solid.name, tolerance))
     }
 
-    private fun wholeTeeth(solid: Solid.Gear, count: Double): Int =
+    private fun wholeTeeth(teeth: Expression, count: Double): Int =
         count.takeIf { it == kotlin.math.floor(it) && it <= Int.MAX_VALUE }?.toInt()
-            ?: throw InstructionFailure("a gear has a whole number of teeth, not '${solid.teeth.toMaths()}'")
+            ?: throw InstructionFailure("a gear has a whole number of teeth, not '${teeth.toMaths()}'")
 
     /**
      * The regions of [sketch] that [profile] picks, or all, swept [solid]'s distance along the sketch's normal, one solid

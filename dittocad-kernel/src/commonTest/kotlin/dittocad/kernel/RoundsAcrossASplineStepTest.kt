@@ -16,6 +16,7 @@ import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import kotlin.math.abs
+import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -38,6 +39,42 @@ private const val OVAL = 20.0
 private const val BULGE = 8.0
 private const val INNER = 0.85
 
+/** A block whose far side follows a cubic that sways [sway] either way, 0 for a straight one, [deep] from its near side. */
+private fun block(deep: Double, sway: Double, from: Double, name: String): Body {
+    val side = BSplineCurve(
+        3,
+        listOf(0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0),
+        listOf(Vec3(LONG, deep, 0.0), Vec3(LONG * 0.7, deep + sway, 0.0), Vec3(LONG * 0.3, deep - sway, 0.0), Vec3(0.0, deep, 0.0)),
+    )
+    val outline = ProfileLoop.Path(
+        Vec2(0.0, 0.0),
+        listOf(
+            Segment.LineTo(Vec2(LONG, 0.0)),
+            Segment.LineTo(Vec2(LONG, deep)),
+            Segment.CurveTo(Vec2(0.0, deep), side),
+            Segment.LineTo(Vec2(0.0, 0.0)),
+        ),
+    )
+    return Solids.extrude(Profile(outline), Frame(Vec3(0.0, 0.0, from), Vec3.X, Vec3.Y), HIGH, name).orThrow()
+}
+
+/** The step's convex edge, then its concave one: the two long edges at its height. */
+internal fun shoulderEdges(body: Body): List<Edge> = body.edges
+    .filter { edge -> listOf(edge.startVertex.position, edge.endVertex.position, edge.midpoint).all { abs(it.z - HIGH) < AT_STEP } }
+    .filter { abs(it.startVertex.position.x - it.endVertex.position.x) > LONG / 2 }
+    .sortedByDescending { it.midpoint.y }
+
+internal fun varyingShoulder(outer: Boolean): Body {
+    val sway = SWAY / 2
+    val base = if (outer) block(DEEP, sway, 0.0, "base") else box(LONG, DEEP, HIGH, name = "base")
+    val upper = if (outer) {
+        box(LONG, DEEP - SHOULDER, HIGH, Vec3.Z * HIGH, "upper")
+    } else {
+        block(DEEP - SHOULDER, sway, HIGH, "upper")
+    }
+    return Booleans.union(base, upper).orThrow()
+}
+
 /**
  * Fillets on both edges of a step that runs along spline edges from one flat side of the part to the other, too large
  * to lie side by side on it. The rounds run into each other as along a straight step, the outer round's ball laid on
@@ -46,25 +83,6 @@ private const val INNER = 0.85
  * such step was refused as too short for its rounds, a straight one drawn as a spline too.
  */
 class RoundsAcrossASplineStepTest {
-    /** A block whose far side follows a cubic that sways [sway] either way, 0 for a straight one, [deep] from its near side. */
-    private fun block(deep: Double, sway: Double, from: Double, name: String): Body {
-        val side = BSplineCurve(
-            3,
-            listOf(0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0),
-            listOf(Vec3(LONG, deep, 0.0), Vec3(LONG * 0.7, deep + sway, 0.0), Vec3(LONG * 0.3, deep - sway, 0.0), Vec3(0.0, deep, 0.0)),
-        )
-        val outline = ProfileLoop.Path(
-            Vec2(0.0, 0.0),
-            listOf(
-                Segment.LineTo(Vec2(LONG, 0.0)),
-                Segment.LineTo(Vec2(LONG, deep)),
-                Segment.CurveTo(Vec2(0.0, deep), side),
-                Segment.LineTo(Vec2(0.0, 0.0)),
-            ),
-        )
-        return Solids.extrude(Profile(outline), Frame(Vec3(0.0, 0.0, from), Vec3.X, Vec3.Y), HIGH, name).orThrow()
-    }
-
     private fun stepped(sway: Double): Body =
         Booleans.union(block(DEEP, sway, 0.0, "base"), block(DEEP - SHOULDER, sway, HIGH, "upper")).orThrow()
 
@@ -75,11 +93,46 @@ class RoundsAcrossASplineStepTest {
         box(LONG, DEEP - SHOULDER, HIGH, Vec3(0.0, 0.0, HIGH), "upper"),
     ).orThrow()
 
-    /** The step's convex edge, then its concave one: the two long edges at its height. */
-    private fun onStep(body: Body): List<Edge> = body.edges
-        .filter { edge -> listOf(edge.startVertex.position, edge.endVertex.position, edge.midpoint).all { abs(it.z - HIGH) < AT_STEP } }
-        .filter { abs(it.startVertex.position.x - it.endVertex.position.x) > LONG / 2 }
-        .sortedByDescending { it.midpoint.y }
+    @Test
+    fun aStepNarrowBetweenItsEndAndMiddleJoinsTheRoundsOnlyThere() {
+        for (outer in listOf(false, true)) {
+            val part = varyingShoulder(outer)
+            val edges = shoulderEdges(part)
+            val spline = edges.single { it.curve is BSplineCurve }.curve
+            val radius = 0.5
+            // The cubic rises and falls as t(1 - t)(1 - 2t).
+            val t = (3.0 + (if (outer) 1 else -1) * sqrt(3.0)) / 6.0
+            val x = spline.point(t).x
+            assertEquals(emptyList(), Blends.passingAcross(part, edges.associateWith { 0.3 }))
+            val made = Blends.filletMade(part, edges, radius, "fillet").orThrow()
+            assertEquals(emptyList(), BodyCheck.findings(made))
+            val flats = made.faces.filter { it.name.value == "base.top" }
+            assertEquals(2, flats.size)
+            assertTrue(flats.any { it.bounds.maxX < x } && flats.any { it.bounds.minX > x })
+            val seam = made.edges.single { edge ->
+                x in edge.bounds.minX..edge.bounds.maxX && made.facesOn(edge).all { it.name.value.startsWith("fillet") }
+            }
+            val (a, b) = made.facesOn(seam)
+            assertEquals(1.0, a.normalAt(seam.midpoint) dot b.normalAt(seam.midpoint), SMOOTH)
+        }
+    }
+
+    @Test
+    fun onlyTheSelectedStepIsMeasuredForTheRounds() {
+        fun work(count: Int): Long {
+            val part = varyingShoulder(false)
+            val edges = shoulderEdges(part)
+            val spline = edges.map { it.curve }.filterIsInstance<BSplineCurve>().single()
+            val others = List(count) { i -> box(1.0, 1.0, 1.0, Vec3.X * (-2.0 * (i + 1)), "other$i") }
+            val stock = Body(part.faces + others.flatMap { it.faces })
+            val before = spline.evaluations
+            assertEquals(listOf(edges.first() to edges.last()), Blends.passingAcross(stock, edges.associateWith { 0.5 }))
+            return spline.evaluations - before
+        }
+        val small = work(10)
+        assertTrue(small > 0)
+        assertEquals(small, work(1000))
+    }
 
     private fun meshVolume(body: Body): Double = Tessellator().mesh(body).orThrow().faces.sumOf { face ->
         (face.triangles.indices step 3).sumOf { t ->
@@ -127,13 +180,13 @@ class RoundsAcrossASplineStepTest {
     fun roundsOfOneSizeRunIntoEachOtherAlongASwayingStep() {
         // Of 2 and more the inner round rests on the outer edge all along.
         listOf(0.8, 1.4, 2.0, 3.0, 4.0).forEach { radius ->
-            assertRunTogether(Blends.filletMade(swaying, onStep(swaying), radius, "fillet").orThrow(), radius, radius)
+            assertRunTogether(Blends.filletMade(swaying, shoulderEdges(swaying), radius, "fillet").orThrow(), radius, radius)
         }
     }
 
     @Test
     fun roundsOfTwoSizesRunIntoEachOtherAlongASwayingStep() {
-        val (outer, inner) = onStep(swaying)
+        val (outer, inner) = shoulderEdges(swaying)
         listOf(2.0 to 0.6, 0.6 to 2.0, 3.0 to 0.2).forEach { (round, fill) ->
             assertRunTogether(Blends.filletEach(swaying, mapOf(outer to round, inner to fill), "fillet").orThrow(), round, fill)
         }
@@ -217,7 +270,9 @@ class RoundsAcrossASplineStepTest {
     @Test
     fun aStraightStepDrawnAsSplinesIsRoundedAsOneDrawnAsLines() {
         listOf(0.8, 1.4, 2.0, 4.0).forEach { radius ->
-            val (asSplines, asLines) = listOf(straight, drawnAsLines).map { Blends.filletMade(it, onStep(it), radius, "fillet").orThrow() }
+            val (asSplines, asLines) = listOf(straight, drawnAsLines).map {
+                Blends.filletMade(it, shoulderEdges(it), radius, "fillet").orThrow()
+            }
             assertEquals(emptyList(), BodyCheck.findings(asSplines), "$radius: a sound solid")
             assertEquals(asLines.properties.volume, asSplines.properties.volume, SAME, "$radius: the same solid either way")
         }

@@ -170,10 +170,12 @@ internal fun settled(
     val asked = loosened.keys + looser
     if (asked.isEmpty()) return faces to loosened
     val ends = edges
-        .flatMap { listOf(it.startVertex to it.curve.point(it.start), it.endVertex to it.curve.point(it.end)) }
+        .flatMap { listOf(it.startVertex to (it to it.start), it.endVertex to (it to it.end)) }
         .filter { it.first in asked }
         .groupBy({ it.first }, { it.second })
-    val moved = ends.mapNotNull { (vertex, points) ->
+    val stops = ends.mapNotNull { (v, at) -> circleStop(at)?.let { (rim, t) -> (rim to v) to t } }.toMap()
+    val moved = ends.mapNotNull { (vertex, at) ->
+        val points = at.map { (edge, t) -> edge.curve.point(stops[edge to vertex] ?: t) }
         val amid = amid(points)
         val (was, now) = points.maxOf(vertex.position::distanceTo) to points.maxOf(amid::distanceTo)
         (vertex to (Vertex(amid) to now)).takeIf { now < was }
@@ -182,7 +184,7 @@ internal fun settled(
     val stillLoose = moved.filterKeys { it in loosened }.values
     val renamed = moved.mapValues { it.value.first }
     corners?.renamed(renamed)
-    return rebuilt(faces, renamed) to (loosened - moved.keys + stillLoose)
+    return rebuilt(faces, renamed, stops) to (loosened - moved.keys + stillLoose)
 }
 
 /** The middle of the smallest ball that holds [points], as nearly as [BALL_STEPS] steps towards the farthest of them bring it. */
@@ -207,11 +209,14 @@ private fun fans(corners: List<Pair<Coedge, Coedge>>): List<List<EdgeEnd>> {
     return parent.keys.groupBy(::root).values.toList()
 }
 
-private fun rebuilt(shell: List<Face>, renamed: Map<Vertex, Vertex>): List<Face> {
+private fun rebuilt(shell: List<Face>, renamed: Map<Vertex, Vertex>, stops: Map<Pair<Edge, Vertex>, Double> = emptyMap()): List<Face> {
     val moved = shell.flatMap(Face::edges).distinct().associateWith { edge ->
         val start = renamed[edge.startVertex] ?: edge.startVertex
         val end = renamed[edge.endVertex] ?: edge.endVertex
-        if (start === edge.startVertex && end === edge.endVertex) edge else Edge(edge.curve, edge.start, edge.end, start, end)
+        if (start === edge.startVertex && end === edge.endVertex) return@associateWith edge
+        val from = stops[edge to edge.startVertex]?.takeIf { start !== edge.startVertex } ?: edge.start
+        val to = stops[edge to edge.endVertex]?.takeIf { end !== edge.endVertex } ?: edge.end
+        Edge(edge.curve, from, to, start, end)
     }
     return shell.map { face ->
         if (face.edges.none { moved.getValue(it) !== it }) return@map face

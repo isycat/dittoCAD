@@ -15,9 +15,17 @@ import kotlin.concurrent.Volatile
  * thread's work.
  */
 object MoveWork {
+    internal var surfacesRead = 0L
+    internal var cornersRead = 0L
+    internal var edgesRead = 0L
+
     var begun: Long = 0L
         internal set
     var built: Long = 0L
+        internal set
+
+    /** Edges measured along a pin to place its cut. */
+    var pinEdges: Long = 0L
         internal set
 
     /** How many times the faces round some taken off have been run on to close over them, each way they may close along. */
@@ -61,6 +69,12 @@ object MoveWork {
 
     /** How many times where three faces of a corner that splits meet has been searched for. */
     var splitMeetings: Long = 0L
+        internal set
+
+    var arcChecks: Long = 0L
+        internal set
+
+    var railNeighbours: Long = 0L
         internal set
 
     /** How many times a moved edge has been sought along another for where it passes through a moved surface. */

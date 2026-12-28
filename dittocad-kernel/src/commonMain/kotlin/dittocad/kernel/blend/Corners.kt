@@ -183,7 +183,10 @@ internal class Corners(
         val tangent = { e: Edge -> e.curve.derivative(e.parameterOf(vertex.position)).normalized() }
         val onward = edges.singleOrNull { it !== edge && (tangent(it) cross tangent(edge)).length <= SMOOTH }
         val uses = turns.flatMap { turn -> listOf(turn.arriving, turn.leaving).filter { it.edge === onward }.map { turn.face to it } }
-        val plane = sides.singleOrNull { face -> face.surface is Plane && uses.any { it.first === face } }
+        val plane = sides.singleOrNull { face ->
+            val bore = section is Section.Flat && face.surface is Cylinder && onward?.curve is Circle
+            (face.surface is Plane || bore) && uses.any { it.first === face }
+        }
         val side = uses.map { it.first }.singleOrNull { it !== plane }
         val smooth = plane != null && side != null &&
             (side.normalAt(vertex.position) - sides.single { it !== plane }.normalAt(vertex.position)).length <= SMOOTH

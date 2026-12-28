@@ -1007,6 +1007,8 @@ data class Part(
     val place: Int = 0,
     // Where locked, all it holds and where it stands are kept until it is unlocked (owner, 2026-11-20). Format 133.
     val locked: Boolean = false,
+    val fileMaterialName: String? = null,
+    val fileDensityKgPerM3: Double? = null,
 ) {
     // Features by id, found once a part however many are looked up: a part of a thousand features is asked per volume
     // and per face.
@@ -1621,7 +1623,8 @@ data class Document(
         // Version 152 a draft's neutral plane a plane reference (`plane`), as a mirror's and a cut's is: a principal
         // plane through a point, a construction plane or a flat face, followed through a link; no `origin`, no `neutral`.
         // Version 153 a pattern along a path naming the path as a sweep does (`path`): curves of a sketch or edges of a solid.
-        const val VERSION = 153
+        // Version 154 keeps the material name and density of an imported part.
+        const val VERSION = 154
 
         /** The overlap warning threshold a document has until it is set: every overlap is warned of. */
         const val NO_THRESHOLD = "0 mm"

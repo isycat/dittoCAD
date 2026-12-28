@@ -23,6 +23,12 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
 
         fun anyOverlapping(box: Aabb, margin: Double): Boolean
 
+        // The caller already holds the leaf boxes or their points and can test them without making boxes again.
+        fun anyInLeaves(near: (Aabb) -> Boolean, hit: IndexTest): Boolean = near(box) && when (this) {
+            is Split -> low.anyInLeaves(near, hit) || high.anyInLeaves(near, hit)
+            is Leaf -> indices.any { hit.of(it) }
+        }
+
         fun anyWhere(near: (Aabb) -> Boolean, hit: IndexTest): Boolean = near(box) && when (this) {
             is Split -> low.anyWhere(near, hit) || high.anyWhere(near, hit)
             is Leaf -> indices.indices.any { near(boxAt(corners, it)) && hit.of(indices[it]) }

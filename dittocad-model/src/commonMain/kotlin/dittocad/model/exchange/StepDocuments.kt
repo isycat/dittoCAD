@@ -6,6 +6,7 @@ import dittocad.exchange.step.SolidUse
 import dittocad.exchange.step.StepException
 import dittocad.exchange.step.StepExport
 import dittocad.exchange.step.StepFile
+import dittocad.exchange.step.StepMaterial
 import dittocad.exchange.step.StepProduct
 import dittocad.exchange.step.StepSolid
 import dittocad.exchange.step.StepSplit
@@ -67,13 +68,12 @@ object StepDocuments {
      */
     fun written(document: Document, title: String, evaluator: Evaluator, timestamp: String, embed: Boolean): WrittenStep {
         val losses = ArrayList<String>()
-        val solids = document.parts.associate { part ->
+        val products = document.parts.associate { part ->
             val evaluation = evaluator.evaluate(document, part.id)
             evaluation.problems.mapNotNullTo(losses) { problem ->
                 problem.feature?.let { part.featureOrNull(it) }?.let { "${it.name} failed, so the solids lack it: ${problem.message}" }
             }
-            part.id to evaluation.bodies.entries.sortedBy { it.key }.map { (id, body) ->
-                // A STEP file holds colours alone: a material is written as the one colour that says most of it.
+            val solids = evaluation.bodies.entries.sortedBy { it.key }.map { (id, body) ->
                 val materials = evaluation.materials[id]
                 StepSolid(
                     nameOf(part, id),
@@ -86,30 +86,32 @@ object StepDocuments {
                     },
                 )
             }
+            val material = part.fileMaterial?.takeIf { evaluation.bodies.keys.none { part.featureOrNull(it.creator)?.material != null } }
+            part.id to StepProduct(part.name, solids, material = material)
         }
-        if (solids.values.all { it.isEmpty() }) throw StepException("$title has no volume to write")
+        if (products.values.all { it.solids.isEmpty() }) throw StepException("$title has no volume to write")
         val embedded = if (embed) DocumentFormat.encode(document) else null
         // A document of several parts is an assembly of them, each a product of its own, as other systems hold parts, its
         // assemblies nested as the document nests them.
         val text = if (document.parts.size > 1 || document.assemblies.isNotEmpty()) {
-            StepExport.writeTree(StepProduct(title, uses = StepTree(document, solids).usesIn(null)), timestamp, document = embedded)
+            StepExport.writeTree(StepProduct(title, uses = StepTree(document, products).usesIn(null)), timestamp, document = embedded)
         } else {
-            StepExport.write(title, solids.values.single(), timestamp, document = embedded)
+            val part = products.values.single()
+            StepExport.write(title, part.solids, timestamp, document = embedded, material = part.material)
         }
         if (!embed) losses += plainLoss(document)
         return WrittenStep(text, losses.distinct())
     }
 
     /**
-     * The products of [document]'s parts and assemblies, each written once: a part with its [solids], in its own
+     * The products of [document]'s parts and assemblies, each written once: a part with its solids, in its own
      * coordinates; an assembly with what it holds. A linked instance is a use of its source's product where the instance
      * stands, as another system holds a part or a sub-assembly used again; a mirrored one, which no placement can stand,
      * a product of its own.
      */
-    private class StepTree(private val document: Document, private val solids: Map<PartId, List<StepSolid>>) {
+    private class StepTree(private val document: Document, private val products: Map<PartId, StepProduct>) {
         private val parts = document.parts.associateBy { it.id }
         private val assemblies = document.assemblies.associateBy { it.id }
-        private val partProducts = LinkedHashMap<PartId, StepProduct?>()
         private val assemblyProducts = LinkedHashMap<AssemblyId, StepProduct?>()
 
         /** The uses of what [holder] holds, in the order the document lists them; null for the document's own level. */
@@ -122,7 +124,7 @@ object StepDocuments {
         private fun useOf(part: Part): StepUse? {
             // An instance of an instance stands for the first source, whose product it uses.
             val source = generateSequence(part) { it.link?.takeUnless { link -> link.mirrored }?.let { link -> parts[link.source] } }.last()
-            val product = productOf(source) ?: return null
+            val product = products[source.id]?.takeIf { it.solids.isNotEmpty() } ?: return null
             return StepUse(product, part.name, frameOf(Joining.placementOf(document, part.id)))
         }
 
@@ -130,10 +132,6 @@ object StepDocuments {
             val link = assembly.link?.takeIf { !it.mirrored && it.source in assemblies }
                 ?: return productOf(assembly.id)?.let { StepUse(it, assembly.name) }
             return productOf(link.source)?.let { StepUse(it, assembly.name, frameOf(linkPlacement(link))) }
-        }
-
-        private fun productOf(part: Part): StepProduct? = partProducts.remembered(part.id) {
-            solids[part.id].orEmpty().takeIf { it.isNotEmpty() }?.let { StepProduct(part.name, it) }
         }
 
         private fun productOf(assembly: AssemblyId): StepProduct? = assemblyProducts.remembered(assembly) {
@@ -212,7 +210,7 @@ object StepDocuments {
         // A file's solids are separate volumes, as every CAD system reads them, never joined into one.
         val (holding, element) = if (uses.size > 1) Part(name = name).addingElement(name, joined = false) else Part(name = name) to null
         val assemblies = LinkedHashMap<String, ElementId>()
-        return uses.fold(holding) { start, use ->
+        return uses.fold(holding.withMaterialOf(uses)) { start, use ->
             val (grouped, inside) = use.within.fold(start to element) { (part, parent), assembly ->
                 assemblies[assembly.key]?.let { return@fold part to it }
                 part.addingElement(assembly.name, parent, joined = false).also { (_, id) -> assemblies[assembly.key] = id }
@@ -224,6 +222,15 @@ object StepDocuments {
     /** A volume's name: the name its code or file gives it, or else the name of the feature that made it. */
     internal fun nameOf(part: Part, body: BodyId): String =
         body.value.substringAfter('/', "").ifEmpty { part.featureOrNull(body.creator)?.name ?: body.value }
+}
+
+/** A product's material stays underneath a choice made on its volumes. */
+val Part.fileMaterial: StepMaterial? get() = fileMaterialName?.let { StepMaterial(it, fileDensityKgPerM3) }
+
+internal fun Part.withMaterialOf(uses: List<SolidUse>): Part {
+    val material = uses.firstOrNull()?.material ?: return this
+    if (uses.any { it.material != material }) return this
+    return copy(fileMaterialName = material.name, fileDensityKgPerM3 = material.densityKgPerM3)
 }
 
 /** The most solids' notes one notice carries, and the most names; a file of many solids would otherwise cover the viewport with it. */

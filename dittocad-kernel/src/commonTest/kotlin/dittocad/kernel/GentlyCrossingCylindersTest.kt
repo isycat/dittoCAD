@@ -5,15 +5,18 @@ import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Meeting
 import dittocad.kernel.geometry.Touch
+import dittocad.kernel.geometry.TracingWork
 import dittocad.kernel.geometry.branchToward
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -51,6 +54,25 @@ class GentlyCrossingCylindersTest {
         val region = Aabb(Vec3(-NEAR, -NEAR, -NEAR), Vec3(NEAR, NEAR, NEAR))
         touch.directions.forEach { way ->
             assertIs<Outcome.Failed>(outcomeOf { branchToward(Meeting(one, other), touch, way, region) })
+        }
+    }
+
+    @Test
+    fun aCollapsedSeamTakesNoStepsFromTheTouch() {
+        val (one, other) = cylinders()
+        val solids = listOf(one, other).mapIndexed { index, side -> cylinder(side.radius, REACH, side.frame, "wall$index") }
+        val walls = solids.map { solid -> solid.faces.single { it.surface is Cylinder } }
+        for (count in listOf(10, 1000)) {
+            val boxes = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.Z * (4 * REACH * it), "box$it").faces }
+            val body = Body(solids.flatMap { it.faces } + boxes)
+            val (a, b) = walls.map { requireNotNull(body.faceOfName(it.name)).surface }
+            val touch = Touch(a, b, Vec3.ZERO)
+            assertTrue(touch.directions.isNotEmpty())
+            val before = TracingWork.capPoints
+            val result = outcomeOf { branchToward(Meeting(a, b), touch, Vec3.ZERO, Aabb(touch.point, touch.point)) }
+            assertIs<Outcome.Failed>(result)
+            assertEquals(listOf(touch.point), result.failure.at)
+            assertEquals(0L, TracingWork.capPoints - before)
         }
     }
 

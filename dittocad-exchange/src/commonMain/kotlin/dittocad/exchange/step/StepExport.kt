@@ -61,14 +61,24 @@ class StepSolid(
  * A part to exchange in an assembly: its [solids] under its [name], in its own placement, used once at each of
  * [placements]; once, where it stands, by default.
  */
-class StepPart(val name: String, val solids: List<StepSolid>, val placements: List<Frame> = listOf(Frame.WORLD))
+class StepPart(
+    val name: String,
+    val solids: List<StepSolid>,
+    val placements: List<Frame> = listOf(Frame.WORLD),
+    val material: StepMaterial? = null,
+)
 
 /**
  * A product to exchange in an assembly tree: a part of [solids] in its own coordinates, or an assembly of [uses], each
  * the use of a product under its own name where the use's placement puts it in this product's coordinates. A product
  * used more than once, as the source of linked instances is, is written once and used each time.
  */
-class StepProduct(val name: String, val solids: List<StepSolid> = emptyList(), val uses: List<StepUse> = emptyList())
+class StepProduct(
+    val name: String,
+    val solids: List<StepSolid> = emptyList(),
+    val uses: List<StepUse> = emptyList(),
+    val material: StepMaterial? = null,
+)
 
 /** One use of [product] in an assembly, under [name], standing where [placement] puts it. */
 class StepUse(val product: StepProduct, val name: String, val placement: Frame = Frame.WORLD)
@@ -99,11 +109,12 @@ object StepExport {
         timestamp: String,
         tolerance: Tolerance = Tolerance.DEFAULT,
         document: String? = null,
+        material: StepMaterial? = null,
     ): String {
         val writer = StepWriter()
         val writing = Writing(writer, tolerance)
         val items = solids.flatMap { writing.solids(it) } + writing.placement(Frame.WORLD)
-        return finished(writer, writing, name, items, timestamp, document)
+        return finished(writer, writing, name, items, timestamp, document, material)
     }
 
     /** The file [writer] wrote the [items] of the product [name] to. */
@@ -114,12 +125,14 @@ object StepExport {
         items: List<String>,
         timestamp: String = "",
         document: String? = null,
+        material: StepMaterial? = null,
     ): String {
         // The context says how accurate the geometry is: the model's tolerance, or the stated error of any surface approximated.
         val context = writing.context()
         val representation = writer.add("ADVANCED_BREP_SHAPE_REPRESENTATION", text(name), list(items), context)
         StepStyles.write(writer, writing.styled, context)
         val definition = writing.product(name, representation)
+        material?.let { StepMaterials.write(writer, definition, context, it) }
         return finished(writer, name, timestamp, definition, document)
     }
 
@@ -146,7 +159,7 @@ object StepExport {
         document: String? = null,
     ): String {
         val uses = parts.flatMap { part ->
-            val product = StepProduct(part.name, part.solids)
+            val product = StepProduct(part.name, part.solids, material = part.material)
             part.placements.mapIndexed { index, at -> StepUse(product, if (index == 0) part.name else "${part.name} ${index + 1}", at) }
         }
         return writeTree(StepProduct(name, uses = uses), timestamp, tolerance, document)
@@ -180,7 +193,9 @@ object StepExport {
             val type = if (product.solids.isEmpty()) "SHAPE_REPRESENTATION" else "ADVANCED_BREP_SHAPE_REPRESENTATION"
             val shape = writer.add(type, text(product.name), list(held), context)
             val category = if (product.uses.isEmpty()) "part" else "assembly"
-            Triple(writing.product(product.name, shape, category), shape, origin)
+            val definition = writing.product(product.name, shape, category)
+            product.material?.let { StepMaterials.write(writer, definition, context, it) }
+            Triple(definition, shape, origin)
         }
         products.forEach { product ->
             val (definition, shape, origin) = definitions.getValue(product)

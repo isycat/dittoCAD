@@ -52,20 +52,35 @@ class Chamfer internal constructor(
     val distances: Pair<Double, Double>,
     val closesAt: Double,
     internal val shape: ChamferShape,
-)
+    internal val turn: FaceName? = null,
+) {
+    internal fun swapped() = Chamfer(faces, second, first, distances.second to distances.first, closesAt, shape.swapped(), turn)
+
+    internal fun inChain(face: FaceName) = Chamfer(faces, first, second, distances, closesAt, shape, face)
+}
 
 /**
- * The faces of a body each read as a chamfer alone ([ChamferMoves.chamferOf]), with what each read as: a face asked about
+ * The faces of a body read as chamfers or stretches of a chamfer ([ChamferMoves.chamferOf]): a face asked about
  * again is not read again. Read by any thread: two asking at once may both read one.
  */
 internal class ChamfersRead {
     @Volatile
     private var each: Map<Face, Chamfer?> = emptyMap()
 
+    // A wedge check can rule out a single chamfer before anyone needs the rest of its strip.
+    @Volatile
+    private var stretches: Map<Face, Chamfer> = emptyMap()
+
+    fun pending(face: Face): Chamfer? = stretches[face]
+
+    fun keepStretch(face: Face, stretch: Chamfer) {
+        if (face !in stretches) stretches = stretches + (face to stretch)
+    }
+
     /** Whether [face] was read. */
     fun holds(face: Face): Boolean = face in each
 
-    /** [face] as a chamfer alone, or null where it is none. */
+    /** [face] as a chamfer or a stretch of one, or null where it is neither. */
     fun at(face: Face): Chamfer? = each[face]
 
     /** Keeps what [face] read as. */
@@ -89,10 +104,9 @@ private class Renaming(private val source: Body, private val renamed: Body) {
 
     private fun named(was: Set<FaceName>): Set<FaceName> = was.mapTo(LinkedHashSet(), ::name)
 
-    /** [face] of the renamed body as a chamfer alone: the source's face as one, read there, renamed. */
-    fun chamferOf(face: Face, tolerance: Tolerance): Chamfer? {
+    fun chamferOf(face: Face, find: (Body, FaceName) -> Chamfer?): Chamfer? {
         val at = renamed.faces.indexOfFirst { it === face }
-        val read = ChamferMoves.chamferOf(source, source.faces[at].name, tolerance) ?: return null
+        val read = find(source, source.faces[at].name) ?: return null
         val shape = read.shape
         return Chamfer(
             named(read.faces),
@@ -101,6 +115,7 @@ private class Renaming(private val source: Body, private val renamed: Body) {
             read.distances,
             read.closesAt,
             shape.on(shape.pieces.map(::face), shape.firsts.map(::face) to shape.seconds.map(::face)),
+            read.turn?.let(::name),
         )
     }
 }
@@ -289,6 +304,14 @@ internal class ChamferShape(
 
     /** The same section on other [pieces] and [sides]. */
     fun on(pieces: List<Face>, sides: Pair<List<Face>, List<Face>>) = ChamferShape(pieces, sides, sweep, section, past)
+
+    fun swapped() = ChamferShape(
+        pieces,
+        seconds to firsts,
+        sweep,
+        ChamferSection(corner, toSecond to toFirst, normal),
+        lazy { past.value.second to past.value.first },
+    )
 }
 
 /**
@@ -303,29 +326,51 @@ internal class ChamferShape(
  * closes to the sharp edge it was cut from, and that far is its limit.
  */
 object ChamferMoves {
-    /**
-     * [face] of [body] as a chamfer, with the other faces of the same chamfer, or null where it is not one: a face
-     * that is not flat or a cone, that runs smoothly into a neighbour, whose two sides would not meet in one line or
-     * circle that its rails keep their distance from, as a cone between two cylinders about one axis, whose sides
-     * would meet further from it than the solid is across, or that fills an inside corner.
-     */
-    fun chamferOf(body: Body, face: FaceName, tolerance: Tolerance = Tolerance.DEFAULT, work: WedgeWork? = null): Chamfer? {
-        val picked = body.faceCalled(face)
-        if (work != null || picked == null) return aloneOf(body, face, tolerance, work)
-        // A body renamed, as each part that holds a file's solid renames it into the part, asks the solid: read once there.
-        body.renamedFrom?.let { source -> return Renaming(source, body).chamferOf(picked, tolerance) }
-        val read = body.chamfersRead.of(tolerance) { ChamfersRead() }
-        return if (read.holds(picked)) read.at(picked) else aloneOf(body, face, tolerance, null).also { read.remember(picked, it) }
+    /** A face is a stretch of a turning chamfer only where the complete strip has the same section. */
+    fun chamferOf(body: Body, face: FaceName, tolerance: Tolerance = Tolerance.DEFAULT, work: WedgeWork? = null): Chamfer? =
+        pickedChamfer(body, face, tolerance, work, turns = true)
+
+    // The wedge solver moves only a single section. ChamferChains moves a complete strip.
+    internal fun isolatedOf(body: Body, face: FaceName, tolerance: Tolerance): Chamfer? =
+        pickedChamfer(body, face, tolerance, null, turns = false)
+
+    private fun pickedChamfer(body: Body, face: FaceName, tolerance: Tolerance, work: WedgeWork?, turns: Boolean): Chamfer? {
+        val picked = body.faceCalled(face) ?: return null
+        val source = if (work == null) body.renamedFrom else null
+        if (source != null) {
+            return Renaming(source, body).chamferOf(picked) { original, name -> pickedChamfer(original, name, tolerance, null, turns) }
+        }
+        val cache = if (work == null) body.chamfersRead.of(tolerance) { ChamfersRead() } else null
+        return if (cache != null && cache.holds(picked)) {
+            cache.at(picked)?.takeIf { turns || it.turn == null }
+        } else {
+            val pending = cache?.pending(picked)
+            val (alone, stretch) = pending?.let { null to it } ?: chamferAndStretchOf(body, face, tolerance, work)
+            when {
+                alone != null || stretch == null -> alone.also { cache?.remember(picked, it) }
+                turns -> turningChamfer(body, picked, stretch, tolerance, work).let { read ->
+                    cache?.remember(read)
+                    read[picked]
+                }
+                else -> {
+                    cache?.keepStretch(picked, stretch)
+                    null
+                }
+            }
+        }
     }
 
-    private fun aloneOf(body: Body, face: FaceName, tolerance: Tolerance, work: WedgeWork?): Chamfer? =
-        read(body, face, tolerance, work)?.let { (chamfer, around) -> chamfer.takeUnless { smooth(around) } }
+    private fun turningChamfer(body: Body, picked: Face, stretch: Chamfer, tolerance: Tolerance, work: WedgeWork?): Map<Face, Chamfer?> {
+        val known = linkedMapOf<FaceName, Chamfer?>(picked.name to stretch)
+        val strip = ChamferChains.stretchesOf(body, picked.name, tolerance, known, work)
+        return strip?.let { turningFaces(body, it) } ?: mapOf(picked to null)
+    }
 
     /** [face] of [body] as a chamfer though it runs smoothly into a neighbour: one stretch of a chamfer that turns round corners ([ChamferChains]). */
     internal fun stretchOf(body: Body, face: FaceName, tolerance: Tolerance, work: WedgeWork? = null): Chamfer? =
         read(body, face, tolerance, work)?.first
 
-    /** [face] of [body] read once as both: a chamfer alone ([chamferOf]), and a stretch of one ([stretchOf]). */
+    /** [face] of [body] read once as both: a chamfer alone ([isolatedOf]), and a stretch of one ([stretchOf]). */
     internal fun chamferAndStretchOf(body: Body, face: FaceName, tolerance: Tolerance, work: WedgeWork? = null): Pair<Chamfer?, Chamfer?> =
         read(body, face, tolerance, work)?.let { (chamfer, around) -> chamfer.takeUnless { smooth(around) } to chamfer } ?: (null to null)
 
@@ -339,7 +384,7 @@ object ChamferMoves {
         ChamferReads.count()
         val fine = tolerance.over(body)
         val neighbours = facesOfEdges(body)
-        // Only the faces the picked one's plane passes through may lie on it: they are found by their boxes, not each read.
+        // Signed distance to a cone changes by at most the distance travelled from the box centre.
         val candidates = (picked.surface as? Plane)?.frame?.takeIf { body.bounded }?.let { frame ->
             val normal = frame.z.normalized()
             val offset = normal dot frame.origin
@@ -347,6 +392,10 @@ object ChamferMoves {
                 val span = box.max - box.min
                 val reach = (abs(normal.x) * span.x + abs(normal.y) * span.y + abs(normal.z) * span.z) / 2.0
                 abs((box.center dot normal) - offset) <= reach + fine.linear
+            }.map { body.faces[it] }
+        } ?: (picked.surface as? Cone)?.takeIf { body.bounded }?.let { cone ->
+            body.faceTree.where { box ->
+                abs(cone.signedDistance(box.center)) <= box.size.length / 2 + fine.linear
             }.map { body.faces[it] }
         } ?: body.faces
         val pieces = candidates.filter { it === picked || sameSurface(picked, it, fine) }.let { found ->
@@ -570,6 +619,7 @@ object ChamferMoves {
         val shape = chamfer.shape
         when {
             abs(distance) <= fine.linear -> body
+            chamfer.turn != null -> Shells.moveFace(body, chamfer.turn, distance, tolerance).orFail()
             // Past where it closes, the chamfer is gone and the edge sharp, as where it closes (KB-30).
             distance > shape.closesAt + fine.linear -> moved(body, chamfer, shape.closesAt, tolerance, work).orFail()
             else -> {
@@ -619,7 +669,7 @@ object ChamferMoves {
         val sides = shape.firsts + shape.seconds
         return shape.pieces.firstNotNullOfOrNull { piece ->
             acrossOf(piece, neighbours).map { it.second }.distinct().filter { it !in shape.pieces && it !in sides }.firstOrNull { beside ->
-                chamferOf(body, beside.name, tolerance)?.let { piece.name in it.first || piece.name in it.second } ?: false
+                isolatedOf(body, beside.name, tolerance)?.let { piece.name in it.first || piece.name in it.second } ?: false
             }?.let { it to piece }
         }
     }

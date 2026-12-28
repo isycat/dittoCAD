@@ -4,10 +4,11 @@ import dittocad.kernel.math.Vec3
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
+import kotlin.math.asin
+import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.sin
-import kotlin.math.sqrt
 import kotlin.math.ulp
 
 /**
@@ -22,19 +23,29 @@ internal fun Surface.bendAlong(directions: List<Vec3>, p: Vec3, reach: Double, w
     is Cylinder -> BendAlong.Lined(directions.maxOf { lineAngle(it, frame.z) }, 1.0 / radius)
     is Cone -> coneAlong(directions, p, reach) ?: BendAlong.Any(curvatureBound(p, reach))
     is Sphere -> BendAlong.Round(1.0 / radius)
+    is Torus -> torusAlong(directions, p, reach) ?: BendAlong.Any(curvatureBound(p, reach))
     is BSplineSurface -> bends.along(directions, p, reach, wanted) ?: BendAlong.Any(curvatureBound(p, reach))
     is OffsetSurface -> bends.along(directions, p, reach, wanted) ?: BendAlong.Any(curvatureBound(p, reach))
     else -> BendAlong.Any(curvatureBound(p, reach))
 }
 
+private fun Torus.torusAlong(directions: List<Vec3>, p: Vec3, reach: Double): BendAlong? {
+    val tangent = frame.z cross (p - frame.origin)
+    val distance = tangent.length
+    if (major <= minor || distance <= reach) return null
+    val near = maxOf(major - minor, distance - reach)
+    val far = minOf(major + minor, distance + reach)
+    if (near > far) return null
+    val angle = directions.maxOf { atan2((it cross tangent).length, abs(it dot tangent)) } + asin(reach / distance)
+    // The azimuthal curvature (R/ρ - 1)/r decreases with distance ρ from the axis.
+    val around = maxOf(abs(major - near) / near, abs(major - far) / far) / minor
+    return BendAlong.Ring(angle, around, 1.0 / minor)
+}
+
 /** The angle between [direction] and the line along [line], either way along it. */
 private fun lineAngle(direction: Vec3, line: Vec3): Double = acos(min(1.0, abs(direction dot line) / (direction.length * line.length)))
 
-/**
- * A cone's bend along a direction: as a cylinder's, about the line through the nearest of its points within [reach] of
- * [p] to [p], over its least distance from the axis there. Its lines there turn about the axis by no more than the
- * angle that reach subtends, π reach / (2 ρ) at a distance ρ from it; none where the reach comes to its apex.
- */
+// The chord between unit generators is the chord between their radial directions scaled by the radial share.
 private fun Cone.coneAlong(directions: List<Vec3>, p: Vec3, reach: Double): BendAlong? {
     val offset = p - frame.origin
     val x = offset dot frame.x
@@ -44,8 +55,10 @@ private fun Cone.coneAlong(directions: List<Vec3>, p: Vec3, reach: Double): Bend
     if (!(nearest > 0.0)) return null
     val around = (frame.x * x + frame.y * y) / out
     val line = around * slope + frame.z
-    val turned = PI * reach / (2.0 * nearest)
-    return BendAlong.Lined(directions.maxOf { lineAngle(it, line) } + turned, 1.0 / (nearest * sqrt(1.0 + slope * slope)))
+    val length = hypot(1.0, slope)
+    val turned = 2 * asin(abs(slope) / length * sin(asin(reach / out) / 2))
+    val offLine = directions.maxOf { atan2((it cross line).length, abs(it dot line)) }
+    return BendAlong.Lined(offLine + turned, 1.0 / (nearest * length))
 }
 
 /**
@@ -66,6 +79,17 @@ internal sealed class BendAlong {
         override fun high(m: Double) = 0.0
 
         override fun turning(m: Double) = 0.0
+    }
+
+    // Resolve the tangent along the two principal directions, with at most sin(angle + m) across the ring.
+    class Ring(private val angle: Double, private val around: Double, private val across: Double) : BendAlong() {
+        private fun sine(m: Double) = sin(min(PI / 2, angle + m))
+
+        override fun low(m: Double) = -high(m)
+
+        override fun high(m: Double) = (around + maxOf(0.0, across - around) * sine(m).let { it * it }) * ROUNDED
+
+        override fun turning(m: Double) = hypot(around, across * sine(m)) * ROUNDED
     }
 
     /** A sphere's, its normal outward: inwards by [bend] every way. */

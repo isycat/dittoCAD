@@ -41,7 +41,7 @@ internal sealed class Runs {
                     part.strayMost
                 } else {
                     (part as Face).let { face ->
-                        maxOf(face.strays.values.maxOrNull() ?: 0.0, face.edges.maxOfOrNull { it.endGap } ?: 0.0)
+                        face.rimIndex?.most ?: maxOf(face.strays.values.maxOrNull() ?: 0.0, face.edges.maxOfOrNull { it.endGap } ?: 0.0)
                     }
                 }
             }
@@ -59,6 +59,7 @@ internal sealed class Runs {
                     part.heldStrayMost
                 } else {
                     val face = part as Face
+                    face.rimIndex?.let { return@maxOf it.most }
                     val faceMax = face.strays.values.filter { it <= LOOSEST_FIT }.maxOrNull() ?: 0.0
                     val edgeMax = face.edges.asSequence().map { it.endGap }.filter { it <= LOOSEST_FIT }.maxOrNull() ?: 0.0
                     maxOf(faceMax, edgeMax)

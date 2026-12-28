@@ -3,6 +3,7 @@ package dittocad.kernel.blend
 import dittocad.kernel.construct.ruledAsSpline
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.tried
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
@@ -36,6 +37,7 @@ import dittocad.kernel.geometry.intersect
 import dittocad.kernel.geometry.leg
 import dittocad.kernel.geometry.offset
 import dittocad.kernel.geometry.ranOn
+import dittocad.kernel.geometry.sweepWay
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
@@ -427,8 +429,23 @@ internal class RollingBall(
         if (onward.isEmpty()) 0.0 else far.maxOrNull() ?: 0.0
     }
 
+    // Along a restored edge the ball can cross a spline border before reaching the part drawn in the file.
+    private fun overBorder(region: Aabb, ends: List<Vec3>, out: Double): IntersectionCurve? {
+        if (out <= 0.0 || turns || edge.isClosed) return null
+        val offsets = listOf(firstOffset, secondOffset)
+        if (offsets.none { it is OffsetSurface } || offsets.none { it is Cylinder }) return null
+        val meeting = Meeting(firstOffset, secondOffset)
+        val over = meeting.beyond(nearCentre)
+        if (over <= 0.0 || over > out || !onBoth(nearCentre)) return null
+        val trace = tried { branchNear(firstOffset, secondOffset, nearCentre, region, ends, out + size, halvesWithin = over) }
+        return trace?.takeIf { path ->
+            path.point(path.parameter(nearCentre)).distanceTo(nearCentre) <= tolerance.linear &&
+                path.trace.points.any { meeting.beyond(it) == 0.0 }
+        }
+    }
+
     /** The ball's centre path: the branch of the offsets' meeting nearest the edge, ending where the fillet narrows to nothing. */
-    val path: Curve = pastAxis?.path ?: run {
+    val path: Curve = pastAxis?.path ?: alongSweeps() ?: run {
         val corners = cornerReach + size
         val reach = maxOf(size * REGION_IN_RADII, corners, size + rollsPast(), pastEnds)
         // The meeting is sought about every edge the two faces share, the ends where they touch on any of them, so that the
@@ -454,7 +471,7 @@ internal class RollingBall(
         // all along the path (60,824 for two B-spline faces crossing at 0.13°, the create's most work).
         val followed = drawnPath?.let { path ->
             listOf((path as? IntersectionCurve)?.let { ranOn(it, firstOffset, secondOffset, region, ends) } ?: path)
-        } ?: onFaces?.let { seed ->
+        } ?: overBorder(region, ends, out)?.let(::listOf) ?: onFaces?.let { seed ->
             val key = FollowedFrom(seed.point)
             kept(intersect(asked.copy(within = key), Wanted(key, { false }, from = Seed(seed, ends, past))) { true })
         }.orEmpty()
@@ -482,6 +499,16 @@ internal class RollingBall(
                 listOf(first.name, second.name),
                 remedy = "use a smaller radius",
             )
+    }
+
+    // A translated profile keeps its normal along each ruling, so its offset carries the same section straight along it.
+    private fun alongSweeps(): Line? {
+        if (turns || drawnPath != null || edge.isClosed) return null
+        val a = (first.surface as? BSplineSurface)?.sweepWay(Tolerance.DEFAULT) ?: return null
+        val b = (second.surface as? BSplineSurface)?.sweepWay(Tolerance.DEFAULT) ?: return null
+        if ((a cross b).length > Tolerance.DEFAULT.angular || (a cross travel).length > Tolerance.DEFAULT.angular) return null
+        if (!onBoth(nearCentre)) return null
+        return Line(nearCentre, if ((a dot travel) > 0.0) a else -a)
     }
 
     /** Where the ball touches [face]: the centre path moved back onto it ([footOf]). */
@@ -728,6 +755,9 @@ internal fun footOf(path: Curve, surface: Surface, tolerance: Tolerance): Curve 
         surface is Cylinder && path is Circle && (surface.frame.z cross path.frame.z).length <= tolerance.angular ->
             path.copy(radius = surface.radius)
         surface is Cylinder && path is Ellipse -> aboutAxis(path, surface, tolerance) ?: ContactCurve(path, surface)
+        path is Line && surface is BSplineSurface &&
+            surface.sweepWay(Tolerance.DEFAULT)?.let { (it cross path.direction).length <= Tolerance.DEFAULT.angular } == true ->
+            Line(path.origin + shift(path.origin), path.direction)
         path is Line &&
             (surface is Plane || (surface is Cylinder && (surface.frame.z cross path.direction).length <= tolerance.angular)) ->
             Line(path.origin + shift(path.origin), path.direction)
