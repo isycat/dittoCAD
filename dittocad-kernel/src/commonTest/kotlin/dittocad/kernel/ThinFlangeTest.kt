@@ -69,21 +69,34 @@ class ThinFlangeTest {
         val body = wheel()
         val known = body.faces.toSet()
 
-        fun reads(count: Int): Int {
+        fun reads(count: Int, thickness: Double, expected: Double): Int {
             val others = List(count) { box(1.0, 1.0, 1.0, Vec3(2 * radius, 2.0 * it, 0.0), "box$it") }
             val group = Body(body.faces + others.flatMap { it.faces })
             var hits = 0
-            val made = hollowUnderFlange(body, FaceName("hub.side2"), wall, "hollow", fit) { face ->
+            val made = hollowUnderFlange(body, FaceName("hub.side2"), thickness, "hollow", fit) { face ->
                 check(face in known)
                 hits++
                 group.facesBeside(face)
             }
             val volume = checkedProperties(assertNotNull(made)).volume
-            assertEquals(39.731509982448, body.properties.volume - volume, fit.linear * radius * radius)
+            assertEquals(expected, body.properties.volume - volume, fit.linear * radius * radius)
             check(hits > 0)
             return hits
         }
-        assertEquals(reads(10), reads(1000))
+        for ((thickness, expected) in listOf(wall to 39.731509982448, 0.51 to 38.395940946793)) {
+            assertEquals(reads(10, thickness, expected), reads(1000, thickness, expected))
+        }
+    }
+
+    @Test
+    fun aThickerWallMeetsTheShoulderBeforeTheRim() {
+        val body = wheel()
+        val before = checkedProperties(body).volume
+        val inside = hollowUnderFlange(body, FaceName("hub.side2"), 0.51, "hollow", fit)
+        val result = assertNotNull(inside)
+        assertEquals(2, result.shells.size)
+        assertEquals(38.395940946793, before - checkedProperties(result).volume, fit.linear * radius * radius)
+        assertNull(hollowUnderFlange(body, FaceName("hub.side2"), 0.49, "hollow", fit))
     }
 
     @Test

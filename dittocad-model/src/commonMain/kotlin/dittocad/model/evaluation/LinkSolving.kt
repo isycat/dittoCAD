@@ -11,6 +11,7 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.Anchor
 import dittocad.model.document.BodyId
+import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Document
 import dittocad.model.document.Element
 import dittocad.model.document.ElementId
@@ -81,13 +82,20 @@ class Solving(
 
     /**
      * Whether these solve what [other] does, but for what each places or makes anew, which stands in the part each is
-     * placed in ([placedIn]): the same links and parameters, written alike.
+     * placed in ([placedIn]): the same links and parameters, written alike; those holding [measuring] may stand otherwise
+     * off the same places.
      */
-    fun solvesAs(other: Solving): Boolean = sameAs(other) ||
+    fun solvesAs(other: Solving, measuring: Set<FeatureId> = emptySet()): Boolean = sameAs(other) ||
         (
-            links == other.links && elements == other.elements && settable == other.settable && writes == other.writes &&
+            (links == other.links || linksBut(measuring) == other.linksBut(measuring)) && elements == other.elements &&
+                settable == other.settable &&
+                writes == other.writes &&
                 sketched == other.sketched
             )
+
+    // The links, those holding [measuring] standing on their places.
+    private fun linksBut(measuring: Set<FeatureId>): Map<FeatureId, List<SnapLink>> =
+        links + measuring.filter(links::containsKey).associateWith { id -> links.getValue(id).map { it.copy(offset = "") } }
 
     /** These but those holding [features] and [elements], which stand as they are written. */
     fun without(features: Set<FeatureId>, elements: Set<ElementId> = emptySet()): Solving = Solving(
@@ -420,8 +428,10 @@ internal class LinkSolver(
         val changed = solved + solving.anew.filterKeys { it in met }
         // A number solved that its feature cannot be made with, as a face moved past the faces round it, is left to the window.
         val apart = met.filter { (id, meeting) ->
+            // A cutting plane may cut away the very place it stands on: it stands where that was as it cut.
+            val cuts = (meeting.feature.definition as? ConstructionFeature)?.cutting != null
             (id in changed && outcomes[id] is FeatureOutcome.Failed) ||
-                meeting.movedAmong(reachedAmong(bodies, meeting.feature.element, applied = true))
+                (!cuts && meeting.movedAmong(reachedAmong(bodies, meeting.feature.element, applied = true)))
         }.keys
         val elementsApart = placedMet.filter { (_, placing) ->
             val (element, links) = placing
@@ -744,8 +754,20 @@ internal fun SnapLink.reached(
     points: SketchPoints = SketchPoints.NONE,
 ): Pair<Vec3, Double>? {
     if (to.faces.any { it.body !in bodies }) return null
-    val off = if (offset.isBlank()) 0.0 else evaluateExpression(offset, parameters).length()
-    return to.point(bodies, datums, points)?.let { point -> off?.let { point to it } }
+    if (offset.isBlank()) return to.point(bodies, datums, points)?.let { it to 0.0 }
+    val amount = evaluateExpression(offset, parameters).valueOrNull() ?: return null
+    if (!along) {
+        return amount.takeIf { it.dimension == Dimension.LENGTH }?.let { length ->
+            to.point(bodies, datums, points)?.let { it to length.value }
+        }
+    }
+    if (amount.dimension != Dimension.NONE) return null
+    val at = when (to) {
+        is Anchor.OnEdge -> to.copy(along = amount.value)
+        is Anchor.Between -> to.copy(share = amount.value)
+        else -> return null
+    }
+    return at.point(bodies, datums, points)?.let { it to 0.0 }
 }
 
 /**

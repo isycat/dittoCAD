@@ -222,7 +222,7 @@ class Mcp(private val preferences: Preferences, private val host: McpHost?, priv
             val definition = checkNotNull(session.part.featureOrNull(id)).definition
             val input =
                 (
-                    definition.values(session, id)?.plus(listOfNotNull(session.leadingLinkInput(id)))
+                    definition.values(session, id)
                         ?: command.values(session).map { it.input }
                     )
                     .firstOrNull { it.name == declared.input.name }

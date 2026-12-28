@@ -490,6 +490,12 @@ internal class ParameterRim(
     val reach: Pair<Vec2, Vec2> = Vec2(low, pieces.minOfOrNull { minOf(it.start.y, it.end.y) } ?: 0.0) to
         Vec2(high, pieces.maxOfOrNull { maxOf(it.start.y, it.end.y) } ?: 0.0)
 
+    /** The widest parameter step of any single piece of the boundary along u and along v. */
+    val spanStep: Vec2 = Vec2(
+        pieces.maxOfOrNull { abs(it.end.x - it.start.x) } ?: 0.0,
+        pieces.maxOfOrNull { abs(it.end.y - it.start.y) } ?: 0.0,
+    )
+
     /** Each loop on a surface that repeats: the v it closes at, where it began, and the whole turns it closes on. */
     val closes: List<Pair<Double, Int>> get() = pieces.mapNotNull { piece -> piece.closing?.let { piece.end.y to it.turns } }
 

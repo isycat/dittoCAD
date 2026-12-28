@@ -81,7 +81,7 @@ private fun outerLand(body: Body, plane: Face, neighbours: (Face) -> Set<Face>):
     return neighbours(round).firstOrNull { it.forward && it.surface is Cylinder }
 }
 
-// A flange exactly two walls thick has no hollow between its parallel faces. Only the turned hub can contribute.
+// A flange no thicker than two walls leaves room for a hollow only in the hub.
 internal fun hollowUnderFlange(
     body: Body,
     opening: FaceName?,
@@ -147,7 +147,8 @@ private class ThinFlange(
         val up = -base.plane.normalAt(origin)
         val above = shoulder.outer.frame.origin
         if ((shoulder.plane.normalAt(above) - up).length > fit.angular) return null
-        return Frame(origin, x, up cross x).takeIf { (origin + up * (2 * wall) - above).length <= error }
+        val gap = (above - origin) dot up
+        return Frame(origin, x, up cross x).takeIf { gap > error && gap <= 2 * wall + error && it.offAxis(above) <= error }
     }
 
     private fun onAxis(frame: Frame, axis: Frame) = (frame.z cross axis.z).length <= fit.angular && axis.offAxis(frame.origin) <= error
@@ -207,6 +208,8 @@ private class ThinFlange(
         val rim = rim(base, shoulder, axis) ?: return null
         val profile = section(base, shoulder) ?: return null
         if (profile.size + rim.size != body.faces.size) return null
+        val depth = (shoulder.outer.frame.origin - axis.origin) dot axis.z
+        if (depth < 2 * wall - error && opened !in rim) return null
         val bevel = opened.takeUnless { it in rim || it === shoulder.plane }
         if (bevel != null && (bevel.forward || bevel.surface !is Cone)) return null
         return HubSection(axis, wall, fit).closed(profile, shoulder.inner.radius, bevel, name)
@@ -259,6 +262,8 @@ private class GroovedWheel(
         val sides = walk(start) ?: return null
         if (opened !in used && opened.surface !is Cone) return null
         val border = polygon(sides) ?: return null
+        val outer = border.maxOf { it.length }
+        if (caps.keys.any { !behindRound(it, outer) }) return null
         val endings = caps.values.toSet().takeIf { it.size == 2 } ?: return null
         val ordered = endings.sortedBy { it.normalAt(it.edges.first().midpoint) dot axis.z }
         val support = Ends(ordered.first(), ordered.last())
@@ -369,9 +374,20 @@ private class GroovedWheel(
         return roundedCap(round)
     }
 
+    // The entire offset arc lies within one residual radius of its major circle.
+    private fun behindRound(round: Face, outer: Double): Boolean {
+        val torus = round.surface as? Torus ?: return true
+        val residual = abs(torus.minor - wall)
+        if (residual <= error) return true
+        val cap = caps.getValue(round)
+        val centre = torus.frame.origin + torus.frame.x * torus.major
+        val distance = cap.surface.signedDistance(centre) * if (cap.forward) 1.0 else -1.0
+        return abs(distance + torus.minor) <= error && outer + residual + error < torus.major
+    }
+
     private fun roundedCap(round: Face): Face? {
         val torus = round.surface as? Torus ?: return null
-        if (!round.forward || !aligned(torus.frame) || abs(torus.minor - wall) > error) return null
+        if (!round.forward || !aligned(torus.frame)) return null
         if (abs(torus.major + torus.minor - rim.radius) > error) return null
         val cap = neighbours(round).singleOrNull { it.surface is Cone } ?: return null
         val cone = cap.surface as Cone
@@ -469,6 +485,16 @@ private class Meridian(val line: SideLine?, val centre: Vec2? = null, val radius
         else -> null
     }
 
+    fun under(flat: SideLine, end: Vec2): Vec2? {
+        val c = centre ?: return null
+        if (radius <= 0.0 || flat.n.y != -1.0 || flat.n.x != 0.0) return null
+        val y = flat.height(c.x)
+        if (y !in minOf(c.y, end.y)..maxOf(c.y, end.y)) return null
+        val height = abs(c.y - y)
+        if (height >= radius) return null
+        return Vec2(c.x - sqrt((radius - height) * (radius + height)), y)
+    }
+
     private fun touch(other: SideLine, error: Double): Vec2? {
         val c = centre ?: return null
         val h = other.h - (c dot other.n)
@@ -508,12 +534,25 @@ private class HubSection(private val axis: Frame, private val wall: Double, priv
         }
     }
 
-    private fun joints(run: List<Meridian>, edge: Double): List<Vec2>? {
+    private fun joints(run: List<Meridian>, edge: Double, trimmed: Map<Meridian, Meridian>): List<Vec2>? {
         val low = run.first().line?.height(edge) ?: return null
         val high = run.last().line?.height(edge) ?: return null
-        val joins = run.zipWithNext().map { (a, b) -> a.join(b, fit) ?: return null }
+        val joins = (0 until run.lastIndex).map { i ->
+            run[i].join(run[i + 1], fit) ?: acrossShoulder(run, i, trimmed) ?: return null
+        }
         if (high - low <= fit.linear || joins.any { it.x < -fit.linear || it.x >= edge - fit.linear }) return null
         return listOf(Vec2(edge, low)) + joins + Vec2(edge, high)
+    }
+
+    // When the neck vanishes its end plane trims the inside of the shoulder round.
+    private fun acrossShoulder(run: List<Meridian>, index: Int, trimmed: Map<Meridian, Meridian>): Vec2? {
+        val round = run[index]
+        val shoulder = run.getOrNull(index - 1) ?: return null
+        val flat = run[index + 1].line ?: return null
+        return when {
+            trimmed[round] !== run[index + 1] || shoulder.line?.n != flat.n -> null
+            else -> round.join(shoulder, fit)?.let { round.under(flat, it) }
+        }
     }
 
     private fun vanished(section: List<Meridian>, points: List<Vec2>) = section.indices.filter { i ->
@@ -523,13 +562,21 @@ private class HubSection(private val axis: Frame, private val wall: Double, priv
         (step dot tangent) < -fit.linear
     }
 
-    private fun path(meridians: List<Meridian>, buried: Meridian?, jointsOf: (List<Meridian>) -> List<Vec2>?): ProfileLoop.Path? {
+    private fun path(
+        meridians: List<Meridian>,
+        buried: Meridian?,
+        jointsOf: (List<Meridian>, Map<Meridian, Meridian>) -> List<Vec2>?,
+    ): ProfileLoop.Path? {
         val run = meridians.toMutableList()
+        val trimmed = mutableMapOf<Meridian, Meridian>()
         while (true) {
-            val points = jointsOf(run) ?: return null
+            val points = jointsOf(run, trimmed) ?: return null
             val gone = vanished(run, points)
             if (gone.isEmpty()) return if (buried != null && buried in run) null else draw(run, points)
             if (gone.any { it == 0 || it == run.lastIndex }) return null
+            gone.forEach { i ->
+                if (run[i].line?.n == Vec2(1.0, 0.0) && run[i - 1].centre != null) trimmed[run[i - 1]] = run[i + 1]
+            }
             gone.asReversed().forEach { run.removeAt(it) }
         }
     }
@@ -540,8 +587,8 @@ private class HubSection(private val axis: Frame, private val wall: Double, priv
         if (!turnedIn(section[section.lastIndex - 1])) return null
         val run = section.map { piece(it) ?: return null }
         val picked = opened?.let { run.getOrNull(section.indexOf(it)) }
-        val profile = path(run.dropLast(1), picked) { seamPoints(it, run.last()) } ?: return null
-        if (abs(profile.start.x - limit) > fit.linear || profile.segments.any { it.end.x > limit + fit.linear }) return null
+        val profile = path(run.dropLast(1), picked) { active, _ -> seamPoints(active, run.last(), limit) } ?: return null
+        if (profile.start.x > limit + fit.linear || profile.segments.any { it.end.x > limit + fit.linear }) return null
         return revolved(profile, name)
     }
 
@@ -551,9 +598,26 @@ private class HubSection(private val axis: Frame, private val wall: Double, priv
         return Solids.revolve(Profile(profile), plane, centre, TWO_PI, name, fit).orFail()
     }
 
-    private fun seamPoints(run: List<Meridian>, last: Meridian): List<Vec2>? {
+    private fun seamPoints(run: List<Meridian>, last: Meridian, limit: Double): List<Vec2>? {
         val joins = (run + last).zipWithNext().map { (a, b) -> a.join(b, fit) ?: return null }
-        return listOf(joins.last()) + joins
+        val base = run.first().line ?: return null
+        val end = joins.last()
+        return when {
+            abs(end.x - limit) > fit.linear -> null
+            abs(base.height(end.x) - end.y) <= fit.linear -> listOf(end) + joins
+            else -> clippedSeam(run.last(), base, joins)
+        }
+    }
+
+    private fun clippedSeam(round: Meridian, base: SideLine, joins: List<Vec2>): List<Vec2>? {
+        val c = round.centre ?: return null
+        val prior = joins.getOrNull(joins.lastIndex - 1) ?: return null
+        val end = joins.last()
+        return when {
+            end.y >= c.y || abs(end.x - c.x) > fit.linear -> null
+            prior.distanceTo(Vec2(c.x - round.radius, c.y)) > fit.linear -> null
+            else -> round.under(base, end)?.let { listOf(it) + joins.dropLast(1) + it }
+        }
     }
 
     private fun draw(run: List<Meridian>, points: List<Vec2>): ProfileLoop.Path {
@@ -574,7 +638,7 @@ private class HubSection(private val axis: Frame, private val wall: Double, priv
         val meridians = hub.section.map { piece(it) ?: return null }.toMutableList()
         val buried = hidden?.let { meridians.getOrNull(hub.section.indexOf(it)) ?: return null }
         if (hub.solidCentre) meridians.add(meridians.size / 2, Meridian(SideLine(Vec2(-1.0, 0.0), 0.0)))
-        val profile = path(meridians, buried) { joints(it, limit) } ?: return null
+        val profile = path(meridians, buried) { run, trimmed -> joints(run, limit, trimmed) } ?: return null
         val stock = revolved(profile, name)
         if (hub.holes.isEmpty()) return stock
         val low = profile.segments.minOf { it.end.y } - wall

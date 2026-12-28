@@ -5,8 +5,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.ConstructionPick
 import dittocad.model.document.Cutting
-import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
@@ -109,9 +109,10 @@ fun Session.cutWith(cutter: Cutter) {
                 current.copy(definition = definition.copy(cutting = definition.cutting.cutting(tool.targets)))
             }
         }
-        is Cutter.OnFace -> add(
+        is Cutter.OnFace -> addConstruction(
             CUTTING_PLANE,
-            ConstructionFeature(Datum.OnFace(linkTo(BodyId(cutter.face.body), cutter.face.name)), Cutting(targets = listed)),
+            ConstructionPick.OnFace(linkTo(BodyId(cutter.face.body), cutter.face.name)),
+            cutting = Cutting(targets = listed),
         )
         is Cutter.OnProfile -> {
             val onFace = (part.featureOrNull(cutter.sketch)?.definition as? SketchFeature)?.sketch?.face != null

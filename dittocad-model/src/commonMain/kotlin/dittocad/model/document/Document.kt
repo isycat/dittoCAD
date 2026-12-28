@@ -406,32 +406,25 @@ enum class Axis { X, Y, Z }
 
 /** Construction geometry without bounds, for sketches to be drawn on and features to run up to. */
 @Serializable
-sealed interface Datum {
-    /** A point it passes through, as expressions for x, y and z. */
-    val origin: List<String>
+sealed interface Datum : ConstructionPick {
+    val isPlane: Boolean get() = this is Plane
 
-    /** Whether this is a plane of any kind, not a line or a point. */
-    val isPlane: Boolean get() =
-        this !is Line && this !is Point && this !is OnAxis && this !is FixedLine && this !is Between && this !is Centroid &&
-            !(this is Through && !planar) && !(this is AtAngle && line)
-
-    /** Whether it stays where it was placed, in the part's own numbers, wherever the element it is in stands. */
-    val fixed: Boolean get() = this is Fixed || this is FixedLine || this is AtAngle
-
-    /** The face it lies on or along, found by its link, so it is placed among the features once the face is there. */
-    val lyingOn: FaceLink? get() = null
-
-    /** Every face it is found by: where it lies on one, that one. */
-    val linksRead: List<FaceLink> get() = listOfNotNull(lyingOn)
-
-    /** The plane [plane] moved to pass through [origin], without bounds. */
+    /**
+     * The plane [plane] moved to pass through [origin], without bounds. Its [angle] and [distance] are measured from what
+     * its links name: turned about a line from a face or a plane, and out from a face or a plane.
+     */
     @Serializable
     @SerialName("plane")
-    data class Plane(val plane: SketchPlane = SketchPlane.XY, override val origin: List<String> = listOf("0 mm", "0 mm", "0 mm")) : Datum
+    data class Plane(
+        val plane: SketchPlane = SketchPlane.XY,
+        override val origin: List<String> = listOf("0 mm", "0 mm", "0 mm"),
+        val angle: String = "",
+        val distance: String = "",
+    ) : Datum
 
     /**
      * The line along [axis] through [origin]: without bounds where it [runs] both ways, a ray from [origin] where it runs
-     * along the axis or against it.
+     * along the axis or against it. Its [angle] is measured about the line its link names.
      */
     @Serializable
     @SerialName("line")
@@ -439,71 +432,34 @@ sealed interface Datum {
         val axis: Axis = Axis.Z,
         override val origin: List<String> = listOf("0 mm", "0 mm", "0 mm"),
         val runs: Direction = Direction.BOTH,
+        val angle: String = "",
     ) : Datum
 
-    /** The point at [origin]: for planes, lines and sizes to be placed through and brought to. */
-    @Serializable
-    @SerialName("point")
-    data class Point(override val origin: List<String> = listOf("0 mm", "0 mm", "0 mm")) : Datum
-
     /**
-     * The plane through three points, each as expressions for x, y and z, without bounds: the first is its [origin], the
-     * second sets its x axis, and its normal is the one the three turn counterclockwise about.
+     * The point at [origin]: for planes, lines and sizes to be placed through and brought to; [share] of the way along the
+     * edge, or between the places, its link names.
      */
     @Serializable
-    @SerialName("points")
-    data class ThroughPoints(val points: List<List<String>>) : Datum {
+    @SerialName("point")
+    data class Point(override val origin: List<String> = listOf("0 mm", "0 mm", "0 mm"), val share: String = "") : Datum
+}
+
+/** Inputs to a construction tool, resolved before a feature is added. Only [Datum] is stored. */
+sealed interface ConstructionPick {
+    val origin: List<String> get() = AT_ORIGIN
+
+    data class ThroughPoints(val points: List<List<String>>) : ConstructionPick {
         override val origin: List<String> get() = points.first()
     }
 
-    /**
-     * The plane of the flat face [link] finds, moved to [origin] read in the face's axes: across it, and along its
-     * outward normal by the last, so (0, 0, d) is the face's plane moved d out from the body. It follows the face as edits
-     * move it, placed among the features after those that made and changed the face, and waits while it is not there.
-     */
-    @Serializable
-    @SerialName("on-face")
-    data class OnFace(val link: FaceLink, override val origin: List<String> = listOf("0 mm", "0 mm", "0 mm")) : Datum {
-        override val lyingOn: FaceLink get() = link
-    }
+    data class OnFace(val link: FaceLink, override val origin: List<String> = AT_ORIGIN) : ConstructionPick
 
-    /**
-     * The axis of the round face [link] finds, a cylinder's or a cone's (a hole's, a boss's), as a line: without bounds
-     * where it [runs] both ways, a ray from the axis's origin where it runs along the face's axis or against it. It follows
-     * the face as edits move it, placed among the features after those that made and changed the face, as [OnFace] is.
-     */
-    @Serializable
-    @SerialName("on-axis")
-    data class OnAxis(val link: FaceLink, val runs: Direction = Direction.BOTH) : Datum {
-        override val origin: List<String> get() = listOf("0 mm", "0 mm", "0 mm")
-        override val lyingOn: FaceLink get() = link
-    }
+    data class OnAxis(val link: FaceLink, val runs: Direction = Direction.BOTH) : ConstructionPick
 
-    /**
-     * A line fixed where a round face's axis it was linked to lay: through [point] along the unit [direction], in
-     * millimetres in its element's coordinates, running as [runs] says; [from] is the face it was linked to, to link again.
-     */
-    @Serializable
-    @SerialName("fixed-line")
-    data class FixedLine(
-        val point: List<Double>,
-        val direction: List<Double>,
-        val runs: Direction = Direction.BOTH,
-        val from: FaceLink? = null,
-    ) : Datum {
+    data class FixedLine(val point: List<Double>, val direction: List<Double>, val runs: Direction = Direction.BOTH) : ConstructionPick {
         override val origin: List<String> get() = point.map(::lengthWritten)
     }
 
-    /**
-     * The plane through a line fixed where it lay, through [point] along the unit [direction] in millimetres in its
-     * element's coordinates, turned by
-     * [angle] about it from the plane through it along the unit [from], square to [direction]: at 0 it holds [from], and
-     * a positive angle turns it towards [direction] crossed with [from]. [reference] names the plane [from] lies in. As a
-     * [line], the line through [point] square to [direction], along [from] at 0 and turned so about it: a line normal to
-     * a line at a point (owner, 2026-11-18).
-     */
-    @Serializable
-    @SerialName("at-angle")
     data class AtAngle(
         val point: List<Double>,
         val direction: List<Double>,
@@ -511,60 +467,19 @@ sealed interface Datum {
         val angle: String,
         val reference: String = "",
         val line: Boolean = false,
-    ) : Datum {
+    ) : ConstructionPick {
         override val origin: List<String> get() = point.map(::lengthWritten)
     }
 
-    /**
-     * The point midway between [ends], places on the model named by the faces they lie on (regression case 532): two
-     * corners, or the middle of an edge; or, [along] given, that portion of the way from the first end to the second, a
-     * point part way along a straight edge (regression case 615). It follows them as edits move them, placed among the
-     * features after those that made and changed their faces, as [OnFace] is, and waits while one is not there.
-     */
-    @Serializable
-    @SerialName("between")
-    data class Between(val ends: List<Anchor>, val along: String? = null) : Datum {
-        override val origin: List<String> get() = listOf("0 mm", "0 mm", "0 mm")
-        override val lyingOn: FaceLink? get() = linksRead.firstOrNull()
-        override val linksRead: List<FaceLink> get() = ends.flatMap { it.faces }.distinct()
-    }
+    data class Between(val ends: List<Anchor>, val along: String? = null) : ConstructionPick
 
-    /**
-     * The point at the centroid of [faces] taken together, by area, each found by its link in all the pieces later
-     * features split it into: it follows them as edits move and reshape them, placed among the features after those that
-     * made and changed them, as [Between] is, and waits while one is not there.
-     */
-    @Serializable
-    @SerialName("centroid")
-    data class Centroid(val faces: List<FaceLink>) : Datum {
-        override val origin: List<String> get() = listOf("0 mm", "0 mm", "0 mm")
-        override val lyingOn: FaceLink? get() = faces.firstOrNull()
-        override val linksRead: List<FaceLink> get() = faces.distinct()
-    }
+    data class Centroid(val faces: List<FaceLink>) : ConstructionPick
 
-    /**
-     * The line through two [places] on the model, or the plane through three, each named by the faces it lies on, as a
-     * snap names it: a line along an edge runs through its two ends, both ways where it [runs] both ways, else a ray from
-     * the first along the way to the second or against it; a plane through three corners has the first for its origin,
-     * the second setting its x axis and its normal the one the three turn counterclockwise about. It follows them as
-     * edits move them, placed among the features after those that made and changed their faces, as [Between] is, and
-     * waits while one is not there.
-     */
-    @Serializable
-    @SerialName("through")
-    data class Through(val places: List<Anchor>, val runs: Direction = Direction.BOTH) : Datum {
-        override val origin: List<String> get() = listOf("0 mm", "0 mm", "0 mm")
-        override val lyingOn: FaceLink? get() = linksRead.firstOrNull()
-        override val linksRead: List<FaceLink> get() = places.flatMap { it.faces }.distinct()
-
-        /** Whether it is a plane, through three places, rather than a line through two. */
+    data class Through(val places: List<Anchor>, val runs: Direction = Direction.BOTH) : ConstructionPick {
         val planar: Boolean get() = places.size == PLANE_PLACES
     }
 
-    /** A plane fixed where a face it was linked to lay, moved to [origin] read in its axes as [OnFace]'s is. */
-    @Serializable
-    @SerialName("fixed-plane")
-    data class Fixed(val plane: FixedPlane, override val origin: List<String> = listOf("0 mm", "0 mm", "0 mm")) : Datum
+    data class Fixed(val plane: FixedPlane, override val origin: List<String> = AT_ORIGIN) : ConstructionPick
 }
 
 /** Which way an extrusion without end runs from its profile: along its plane's normal, against it, or both ways. */
@@ -1624,7 +1539,8 @@ data class Document(
         // plane through a point, a construction plane or a flat face, followed through a link; no `origin`, no `neutral`.
         // Version 153 a pattern along a path naming the path as a sweep does (`path`): curves of a sketch or edges of a solid.
         // Version 154 keeps the material name and density of an imported part.
-        const val VERSION = 154
+        // Version 156 holds a plane halfway between two others by one link place.
+        const val VERSION = 156
 
         /** The overlap warning threshold a document has until it is set: every overlap is warned of. */
         const val NO_THRESHOLD = "0 mm"

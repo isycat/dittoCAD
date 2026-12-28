@@ -49,6 +49,7 @@ import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Summing
 import dittocad.kernel.topology.box
+import dittocad.kernel.topology.facesSince
 import dittocad.kernel.topology.holds
 import kotlin.math.PI
 import kotlin.math.abs
@@ -94,10 +95,8 @@ data class MassProperties(val volume: Double, val area: Double, val centroid: Ve
          */
         fun taken(from: Body, left: Body, near: Aabb): Double {
             val middle = (near.min + near.max) / 2.0
-            val had = from.faces.toCollection(LinkedHashSet())
-            val kept = left.faces.toCollection(LinkedHashSet())
             fun about(face: Face) = face.measure.let { it.volume - (middle dot it.facing) / SPACE_DIMENSIONS }
-            return left.faces.filterNot(had::contains).sumOf(::about) - from.faces.filterNot(kept::contains).sumOf(::about)
+            return left.facesSince(from).sumOf(::about) - from.facesSince(left).sumOf(::about)
         }
     }
 }

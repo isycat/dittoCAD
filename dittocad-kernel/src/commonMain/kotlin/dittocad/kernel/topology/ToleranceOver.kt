@@ -23,6 +23,7 @@ internal const val FIT_MARGIN = 2.0
 fun Tolerance.over(vararg bodies: Body): Tolerance {
     val fit = bodies.maxOf { it.fit }
     if (fit > LOOSEST_FIT) return this
+    noteBesideHeld(this, fit)
     val held = minOf(fit, beside ?: fit)
     return if (held > linear) copy(linear = held * FIT_MARGIN) else this
 }
@@ -38,6 +39,7 @@ fun Tolerance.over(vararg bodies: Body): Tolerance {
 fun Tolerance.meeting(vararg bodies: Body): Tolerance {
     val fit = bodies.maxOf { body ->
         val held = if (body.fit > LOOSEST_FIT) body.heldFit else body.fit
+        noteBesideHeld(this, held)
         minOf(held, beside ?: held)
     }
     val worked = fit * FIT_MARGIN

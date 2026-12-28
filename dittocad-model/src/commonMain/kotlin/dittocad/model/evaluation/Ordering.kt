@@ -6,7 +6,6 @@ import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Cutting
-import dittocad.model.document.Datum
 import dittocad.model.document.DraftFeature
 import dittocad.model.document.ElementId
 import dittocad.model.document.Extent
@@ -87,11 +86,7 @@ internal val Feature.cutting: Cutting? get() = (definition as? ConstructionFeatu
 internal val Feature.takesAPlace: Boolean
     get() = definition !is SketchFeature
 
-/** The face a construction plane lies on or a construction line lies along the axis of, where it is linked to one. */
-internal val Feature.planeOn: FaceLink? get() = (definition as? ConstructionFeature)?.datum?.lyingOn
-
-/** The face a feature reads as the features made before it leave it: a linked extrusion's, a plane on a face's. */
-internal val Feature.faceRead: FaceLink? get() = extrudedFace ?: planeOn
+internal val Feature.faceRead: FaceLink? get() = extrudedFace
 
 /** The face an extrusion's profile is linked to, if it is. */
 internal val Feature.extrudedFace: FaceLink? get() = ((definition as? ExtrudeFeature)?.profile as? ProfileDefinition.Face)?.link
@@ -125,7 +120,7 @@ internal fun Feature.builds(): List<Pair<Builds, Collection<FeatureId>>> = built
 /** What [builds] says, worked out anew. */
 internal fun Feature.buildsWorkedOut(): List<Pair<Builds, Collection<FeatureId>>> = listOfNotNull(
     scope?.include?.takeIf { it.isNotEmpty() }?.let { listed -> Builds.ACTS_ON to listed.map { it.creator } },
-    faceRead?.let { (if (planeOn != null) Builds.LIES_ON else Builds.EXTRUDES) to featuresIn(FaceReference(it.made)) + it.body.creator },
+    faceRead?.let { Builds.EXTRUDES to featuresIn(FaceReference(it.made)) + it.body.creator },
     definition.faceLinksRead.takeIf { it.isNotEmpty() }?.let { links ->
         Builds.READS_FACE to links.flatMap { featuresIn(FaceReference(it.made)) + it.body.creator }
     },
@@ -290,7 +285,6 @@ class ScopeOrder internal constructor(
 /** The faces a feature reads by link: the face it extrudes, the face it runs up to, the face it reflects in. */
 val Feature.faceLinks: List<FaceLink>
     get() = listOfNotNull(
-        planeOn,
         extrudedFace,
         ((definition as? ExtrudeFeature)?.extent as? Extent.UpToFace)?.link,
         (planeRead as? PlaneReference.Face)?.link,

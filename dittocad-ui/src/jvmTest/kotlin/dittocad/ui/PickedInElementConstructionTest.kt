@@ -6,6 +6,7 @@ import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.DatumGeometry
 import kotlin.test.Test
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -31,7 +32,7 @@ class PickedInElementConstructionTest {
     fun aPointPickedOnACornerLiesOnThatCorner() {
         val session = session()
         val corner = session.corners().first()
-        val point = session.add("point", session.constructionMade(ConstructionPicks.pointAt(corner)), select = false)
+        val point = assertNotNull(session.addConstruction("point", ConstructionPicks.pointAt(corner)))
         val at = (session.evaluation.datums.getValue(point) as DatumGeometry.Point).at
         assertTrue(at.distanceTo(corner) <= 1e-3, "on the corner $corner, got $at")
     }
@@ -41,7 +42,7 @@ class PickedInElementConstructionTest {
         val session = session()
         val (a, b, c) = session.corners()
         val datum = checkNotNull(ConstructionPicks.planeThrough(listOf(a, b, c)))
-        val plane = session.add("plane", session.constructionMade(datum), select = false)
+        val plane = assertNotNull(session.addConstruction("plane", datum))
         val frame = (session.evaluation.datums.getValue(plane) as DatumGeometry.Plane).frame
         listOf(a, b, c).forEach { corner ->
             assertTrue(frame.origin.distanceTo(a) <= 1e-3 && kotlin.math.abs((corner - frame.origin) dot frame.z) <= 1e-3, "holds $corner")

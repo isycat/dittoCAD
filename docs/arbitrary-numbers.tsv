@@ -1386,7 +1386,7 @@ thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/WholeF
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/AssemblyHolding.kt	KEPT	4
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	DECIMALS	4
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	PLANE_PLACES	3
-thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	VERSION	154
+thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	VERSION	156
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/DocumentFormat.kt	ADDS	26
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/DocumentFormat.kt	AFTER_COMPOSITES	128
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/DocumentFormat.kt	COMBINE_CHILDREN	71
@@ -1446,7 +1446,6 @@ thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/Facing
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/Fronts.kt	POINT_CHARS	32
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/Fronts.kt	RADIX	36
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/Fronts.kt	SPARE	16
-thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/FrozenNumbers.kt	SAME_WAY	1e-9
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/HalfSpace.kt	PAST	1.0
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/Hinging.kt	ALONG	0.99
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/Joining.kt	TOLERANCE	1e-9

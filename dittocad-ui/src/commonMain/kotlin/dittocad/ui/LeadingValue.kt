@@ -5,7 +5,6 @@ import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.CodeFeature
 import dittocad.model.document.ConstructionFeature
-import dittocad.model.document.Datum
 import dittocad.model.document.Document
 import dittocad.model.document.DraftFeature
 import dittocad.model.document.Extent
@@ -74,7 +73,7 @@ internal fun Session.made(id: FeatureId, from: Selection = view.selection) {
     making = JustMade(listOf(id), from, document)
     // Evaluated already, it may have failed as made.
     if (!evaluating && refusedMaking()) return
-    val field = leadingSizeOf(id) ?: return
+    val field = leadingSize(part.feature(id).definition) ?: return
     view.opening = Opening(id, field)
     made = document
 }
@@ -124,10 +123,6 @@ internal class JustMade(
 
 /** Whether [next] is the document with only the value [feature] is made around changed: that value typed, nothing else. */
 internal fun Session.valuesOnly(feature: FeatureId, next: Document): Boolean {
-    document.leadingLink(active, feature)?.let { link ->
-        val typed = next.snapLinks.firstOrNull { it.handle == link.handle && it.to == link.to } ?: return false
-        return document.withOffset(link, typed.offset) == next
-    }
     val changed = next.partsById[active]?.featureOrNull(feature) ?: return false
     val value = leadingValue(changed.definition) ?: return false
     return document.updatingPart(active) { part ->
@@ -176,25 +171,3 @@ internal val LocalOpening = compositionLocalOf<InspectorOpening?> { null }
  * it as it is open: one Escape takes back the tool it opened with, as on the model.
  */
 internal class InspectorOpening(val label: String, val close: () -> Unit, val escaped: () -> Unit = {})
-
-/**
- * The number construction geometry is made around, open to type as it is made (owner reports 614, 615): a plane's angle
- * about a line, its offset out from a face or a plane, a point's portion of the way along an edge.
- */
-internal fun Datum.leading(): Pair<SizeField, String>? = when (this) {
-    is Datum.AtAngle -> SizeField.ANGLE to angle
-    is Datum.OnFace -> SizeField.DISTANCE to origin[2]
-    is Datum.Fixed -> SizeField.DISTANCE to origin[2]
-    is Datum.Between -> along?.let { SizeField.PORTION to it }
-    else -> null
-}
-
-/** This construction geometry with the number it is made around, where that is [field], written [value]. */
-internal fun Datum.withLeading(field: SizeField, value: String): Datum = when {
-    leading()?.first != field -> this
-    this is Datum.AtAngle -> copy(angle = value)
-    this is Datum.OnFace -> copy(origin = origin.take(2) + value)
-    this is Datum.Fixed -> copy(origin = origin.take(2) + value)
-    this is Datum.Between -> copy(along = value)
-    else -> this
-}

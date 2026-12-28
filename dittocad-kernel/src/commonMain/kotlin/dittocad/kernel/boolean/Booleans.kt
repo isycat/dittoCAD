@@ -11,6 +11,7 @@ import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.ambientGoing
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.diagnostics.refusingFaults
 import dittocad.kernel.diagnostics.stillWanted
@@ -248,6 +249,14 @@ internal fun unionLocally(target: Body, tool: Body, tolerance: Tolerance = Toler
     BooleanOperation(BooleanKind.UNION, target, tool, tolerance.meeting(target, tool), tolerance, localTolerance = true).run()
 }
 
+// A concave fillet needs the union and each connected piece added by its wedge.
+internal fun unionSeeingAdded(target: Body, tool: Body, tolerance: Tolerance): Outcome<Pair<Body, List<Body>>> = outcomeOf {
+    val join = BooleanOperation(BooleanKind.UNION, target, tool, tolerance.meeting(target, tool), tolerance, collectAdded = true)
+    val made = join.run()
+    val added = join.added ?: Booleans.subtract(tool, target, tolerance).orFail()
+    made to added.shells.map(::Body)
+}
+
 internal fun subtractSeeingTakenLocally(
     target: Body,
     tool: Body,
@@ -403,8 +412,12 @@ private class BooleanOperation(
     /** Whether pieces of one surface join however loosely a file drew their edges, where the work is finer than those ([Simplifier]). */
     private val joiningBySurface: Boolean = false,
     private val fittedCones: Boolean = false,
+    private val collectAdded: Boolean = false,
 ) {
     private val near = near?.takeIf { it.within >= farReach(tolerance, target, tool) }
+
+    var added: Body? = null
+        private set
 
     // Only requested cuts keep lumps, each closed by the tool's faces inside the target.
     var taken: List<Body> = emptyList()
@@ -515,19 +528,33 @@ private class BooleanOperation(
         val toolSides = sides(toolFaces, wholeTool, wholeTarget, arrangement, crossings)
         if (collectTaken) taken = takenBodies(targetFaces, targetSides, toolFaces, toolSides)
         val thin = slivers(targetFaces) + slivers(toolFaces)
-        val keptNear = targetPieces.filter { (piece, _) -> piece !in thin && keepsTargetFace(targetSides.getValue(piece)) }
-        val fromTarget = carried(nearTarget, target, keptNear, far, keepsTargetFace(Side.OUTSIDE))
-        val keptTool = toolPieces.mapNotNull { (piece, parent) ->
-            toolFace(piece, toolSides.getValue(piece))?.takeIf { piece !in thin }?.let { it to parent }
+        val left = Pieces(nearTarget, targetPieces, targetSides)
+        val right = Pieces(nearTool, toolPieces, toolSides)
+        val made = assembled(left, right, thin, far, arrangement)
+        if (collectAdded) {
+            // The same split separates the part of the tool outside the target. Check it as a subtraction.
+            val adding = BooleanOperation(BooleanKind.SUBTRACTION, tool, target, tolerance, asked)
+            added = outcomeOf { adding.assembled(right, left, thin, far, arrangement) }.orNull()
         }
-        val fromTool = carried(nearTool, tool, keptTool, far, kind == BooleanKind.UNION)
+        return made
+    }
+
+    private class Pieces(val near: Body, val faces: List<Pair<Face, FaceName>>, val sides: Map<Face, Side>)
+
+    private fun assembled(left: Pieces, right: Pieces, thin: Set<Face>, far: Set<Face>, arrangement: Arrangement): Body {
+        val keptNear = left.faces.filter { (piece, _) -> piece !in thin && keepsTargetFace(left.sides.getValue(piece)) }
+        val fromTarget = carried(left.near, target, keptNear, far, keepsTargetFace(Side.OUTSIDE))
+        val keptTool = right.faces.mapNotNull { (piece, parent) ->
+            toolFace(piece, right.sides.getValue(piece))?.takeIf { piece !in thin }?.let { it to parent }
+        }
+        val fromTool = carried(right.near, tool, keptTool, far, kind == BooleanKind.UNION)
         // Every piece of the target kept and none of the tool's: the target as it stands, not its like made anew.
-        val whole = keptNear.size == targetPieces.size && (nearTarget === target || keepsTargetFace(Side.OUTSIDE))
+        val whole = keptNear.size == left.faces.size && (left.near === target || keepsTargetFace(Side.OUTSIDE))
         val kept = withParentNames(fromTarget + fromTool)
         return when {
             whole && fromTool.isEmpty() -> target
             kept.isEmpty() -> Body.EMPTY
-            else -> settledResult(kept, arrangement, far, listOf(nearTarget, nearTool))
+            else -> settledResult(kept, arrangement, far, listOf(left.near, right.near))
         }
     }
 

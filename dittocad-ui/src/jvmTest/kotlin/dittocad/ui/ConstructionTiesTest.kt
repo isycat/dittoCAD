@@ -1,6 +1,7 @@
 package dittocad.ui
 
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Axis
 import dittocad.model.document.ConstructionFeature
@@ -32,6 +33,7 @@ class ConstructionTiesTest {
     private val pointB = add("b", Datum.Point(listOf("30 mm", "10 mm", "40 mm")))
     private val high = add("high", Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "50 mm")))
     private val higher = add("higher", Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "60 mm")))
+    private val wall = add("wall", Datum.Plane(SketchPlane.YZ, listOf("20 mm", "0 mm", "0 mm")))
     private val upright = add("upright", Datum.Line(Axis.Z, listOf("10 mm", "10 mm", "0 mm")))
     private val beside = add("beside", Datum.Line(Axis.Z, listOf("30 mm", "10 mm", "0 mm")))
     private val pointC = add("c", Datum.Point(listOf("10 mm", "30 mm", "40 mm")))
@@ -89,6 +91,56 @@ class ConstructionTiesTest {
     }
 
     @Test
+    fun aPlaneHalfwayBetweenPlanesThatCrossFollowsBothAndStaysHalfwayWhereTheyComeToLieSideBySide() {
+        val plane = made(HoldTools.PLANE_MIDWAY, high, wall)
+        assertHalfway(plane, high, wall)
+        moving(wall, Datum.Plane(SketchPlane.XZ, listOf("0 mm", "-15 mm", "0 mm")))
+        assertHalfway(plane, high, wall)
+        moving(high, Datum.Plane(SketchPlane.YZ, listOf("7 mm", "0 mm", "0 mm")))
+        assertHalfway(plane, high, wall)
+        moving(wall, Datum.Plane(SketchPlane.YZ, listOf("27 mm", "0 mm", "0 mm")))
+        assertHalfway(plane, high, wall)
+        assertEquals(17.0, (geometry(plane) as DatumGeometry.Plane).frame.origin.x, NEAR, "side by side now, between them")
+        assertEquals(2, tiedTo(plane).size, "its location and its facing, each on the one place between the two")
+    }
+
+    @Test
+    fun aPlaneHalfwayBetweenTwoFacesOfACornerHalvesTheCorner() {
+        val sides = session.scene.faces.filter { it.body == "F1" && it.face.surface is Plane }
+        val (top, front) = listOf(Vec3(35.0, 20.0, 20.0) to Vec3.Z, Vec3(35.0, 0.0, 10.0) to Vec3.Y).map { (at, way) ->
+            sides.first { key ->
+                val frame = (key.face.surface as Plane).frame
+                abs(abs(frame.z.normalized() dot way) - 1) <= NEAR && abs((at - frame.origin) dot way) <= NEAR
+            }
+        }
+        session.view.select(picked(faces = listOf(top, front)))
+        workspace.runCommand(HoldTools.PLANE_MIDWAY)
+        val plane = session.part.features.last().id
+        assertEquals(
+            1,
+            assertNotNull(session.heldRotationOf(plane)).split(", ").count {
+                "45" in it || "135" in it
+            },
+            "its rotation is shown",
+        )
+        val frame = (geometry(plane) as DatumGeometry.Plane).frame
+        listOf(Vec3(0.0, 0.0, 20.0), Vec3(70.0, 0.0, 20.0), Vec3(35.0, 10.0, 10.0)).forEach {
+            assertEquals(0.0, (it - frame.origin) dot frame.z.normalized(), NEAR, "$it, inside the corner, on the plane")
+        }
+    }
+
+    /** Every point of [plane] is as far from [one] as from [other]. */
+    private fun assertHalfway(plane: FeatureId, one: FeatureId, other: FeatureId) {
+        assertEquals(emptyList(), session.evaluation.problems)
+        val frame = (geometry(plane) as DatumGeometry.Plane).frame
+        val sides = listOf(one, other).map { (geometry(it) as DatumGeometry.Plane).frame }
+        listOf(frame.origin, frame.origin + frame.x * 30.0, frame.origin + frame.y * 30.0).forEach { at ->
+            val (a, b) = sides.map { abs((at - it.origin) dot it.z.normalized()) }
+            assertEquals(a, b, NEAR, "$at is as far from each")
+        }
+    }
+
+    @Test
     fun aLineParallelToAConstructionLineThroughAPointTurnsWithTheLineAndFollowsThePoint() {
         val line = made(HoldTools.LINE_PARALLEL, upright, pointB)
         assertEquals(2, tiedTo(line).size, "tied at the point and along the line")
@@ -104,8 +156,8 @@ class ConstructionTiesTest {
         val plane = made(HoldTools.PLANE_OFFSET, high)
         val made = session.part.feature(plane).definition as ConstructionFeature
         assertTrue(made.datum is Datum.Plane, "a plain plane: ${made.datum}")
-        val out = assertNotNull(session.document.leadingLink(session.active, plane), "its offset on the link")
-        session.changeDocument(session.document.withOffset(out, "15 mm"))
+        assertNotNull(session.document.leadingLink(session.active, plane), "out from the plane its link names")
+        session.setDefinition(plane, withLeadingValue(made, "15 mm"))
         moving(high, Datum.Plane(SketchPlane.XZ, listOf("0 mm", "20 mm", "0 mm")))
         val frame = (geometry(plane) as DatumGeometry.Plane).frame
         assertTrue(abs(abs(frame.z.normalized() dot Vec3.Y) - 1) <= NEAR, "facing as the turned plane: ${frame.z}")

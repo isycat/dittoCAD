@@ -11,8 +11,6 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.Anchor
 import dittocad.model.document.BodyId
-import dittocad.model.document.ConstructionFeature
-import dittocad.model.document.Datum
 import dittocad.model.document.Document
 import dittocad.model.document.FaceLink
 import dittocad.model.document.FaceReference
@@ -41,6 +39,7 @@ val Anchor.shapesRead: List<FaceLink> get() = when (this) {
     is Anchor.Between -> ends.flatMap { it.shapesRead }
     is Anchor.Meeting -> places.flatMap { it.shapesRead }
     is Anchor.Square -> places.flatMap { it.shapesRead }
+    is Anchor.Halfway -> places.flatMap { it.shapesRead }
     is Anchor.Turned -> from.shapesRead + about.shapesRead
     else -> emptyList()
 }
@@ -60,28 +59,12 @@ fun Anchor.whole(): Anchor = when (this) {
     is Anchor.Between -> copy(ends = ends.map { it.whole() })
     is Anchor.Meeting -> copy(places = places.map { it.whole() })
     is Anchor.Square -> copy(places = places.map { it.whole() })
+    is Anchor.Halfway -> copy(places = places.map { it.whole() })
     is Anchor.Turned -> copy(from = from.whole(), about = about.whole())
 }
 
-/** The document with each place a link made by snapping, or construction geometry, reaches named as [whole] names it. */
-fun Document.placesWhole(): Document = copy(
-    snapLinks = snapLinks.map { it.copy(to = it.to.whole()) },
-    parts = parts.map { part ->
-        part.copy(
-            features = part.features.map { feature ->
-                (feature.definition as? ConstructionFeature)?.let { construction ->
-                    construction.datum.placesWhole()?.let { feature.copy(definition = construction.copy(datum = it)) }
-                } ?: feature
-            },
-        )
-    },
-)
-
-private fun Datum.placesWhole(): Datum? = when (this) {
-    is Datum.Between -> copy(ends = ends.map { it.whole() })
-    is Datum.Through -> copy(places = places.map { it.whole() })
-    else -> null
-}
+/** The document with each snap named by whole faces. */
+fun Document.placesWhole(): Document = copy(snapLinks = snapLinks.map { it.copy(to = it.to.whole()) })
 
 /** [this] place named by whole faces, as [whole] names it, where it is found at the same point among [bodies]. */
 private inline fun <reified A : Anchor> A.wholeWhereSame(bodies: Map<BodyId, Body>): A {
@@ -142,10 +125,12 @@ private fun Anchor.pointAmong(bodies: Map<BodyId, Body>, datums: Map<FeatureId, 
         it.distanceTo(near.vec())
     }?.let { it.curve.point(it.start + (it.end - it.start) * along) }
     is Anchor.Centre -> edgesOf(faces, bodies).mapNotNull { (it.curve as? Circle)?.frame?.origin }.minByOrNull { (it - near.vec()).length }
-    is Anchor.OnFace -> face.faces(bodies).firstOrNull()?.surface?.point(Vec2(at[0], at[1]))
+    is Anchor.OnFace -> face.faces(bodies).firstOrNull()?.let {
+        if (axis) axisOf(it)?.origin else it.surface.point(Vec2(at[0], at[1]))
+    }
     is Anchor.OnPlane -> at.vec()
     is Anchor.Construction, is Anchor.Between, is Anchor.Centroid, is Anchor.Meeting, is Anchor.Square, is Anchor.Sketched,
-    is Anchor.Turned,
+    is Anchor.Turned, is Anchor.Halfway,
     ->
         carrier(bodies, datums, points)?.at
 }

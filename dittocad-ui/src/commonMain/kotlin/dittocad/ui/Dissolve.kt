@@ -11,13 +11,12 @@ import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.over
 import dittocad.model.document.Anchor
 import dittocad.model.document.BodyId
-import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.ConstructionPick
 import dittocad.model.document.Cutting
-import dittocad.model.document.Datum
+import dittocad.model.document.Document
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Keep
-import dittocad.model.document.Part
 import dittocad.model.document.TargetMode
 import dittocad.model.document.TargetScope
 import dittocad.model.evaluation.Problem
@@ -92,7 +91,7 @@ internal fun Session.dissolve() = oneStep.of {
 
 private fun Session.dissolveCorners(corners: List<CornersGone>) {
     val picked = view.selection
-    val (next, made) = corners.fold(part to emptyList<FeatureId>()) { (next, made), corner ->
+    val (next, made) = corners.fold(document to emptyList<FeatureId>()) { (next, made), corner ->
         val volume = evaluation.bodies[corner.body]
         val left = volume?.let { joined(it, corner) } ?: Rejoined.Refused(NOT_A_CORNER)
         val by = volume?.solid?.let { solid -> corner.edges(solid).firstNotNullOfOrNull { solid.facesOn(it).firstOrNull() } }
@@ -103,23 +102,29 @@ private fun Session.dissolveCorners(corners: List<CornersGone>) {
                 view.refused = Problem((left as? Rejoined.Refused)?.why ?: NOT_A_CORNER, at = at, remedy = REMEDY)
                 return
             }
-            left is Rejoined.Closed -> next.deletingFaces(left.faces, corner.body, by).let { (added, id) -> added to made + id }
-            else -> next.cutAlong(left as Rejoined.Sloped, corner.body, by).let { (added, id) -> added to made + id }
+            left is Rejoined.Closed -> next.part(active).deletingFaces(left.faces, corner.body, by).let { (added, id) ->
+                next.updatingPart(active) { added } to made + id
+            }
+            else -> {
+                val (sloped, id) = sloping(next, corner, left as Rejoined.Sloped, by) ?: return
+                sloped to made + id
+            }
         }
     }
-    change(next)
+    changeDocument(next)
     if (made.isNotEmpty()) madeWhole(made, picked)
 }
 
-/**
- * The part with a cutting plane through [slope]'s corners beside what [made] them, cutting solid [body] alone and
- * keeping what lies behind it.
- */
-private fun Part.cutAlong(slope: Rejoined.Sloped, body: BodyId, made: Feature): Pair<Part, FeatureId> = adding(
-    Language.spoken.cuttingPlane(),
-    ConstructionFeature(Datum.Through(slope.through), Cutting(Keep.BEHIND, targets = TargetScope(TargetMode.LISTED, listOf(body)))),
-    element = made.element,
-)
+/** [next] with a plane cutting [corner] off as [left], tied to the corners it goes through; null, saying why, where none can. */
+private fun Session.sloping(next: Document, corner: CornersGone, left: Rejoined.Sloped, by: Feature): Pair<Document, FeatureId>? {
+    val cut = Cutting(Keep.BEHIND, targets = TargetScope(TargetMode.LISTED, listOf(corner.body)))
+    val (plane, place) = tiedMade(ConstructionPick.Through(left.through), cutting = cut, level = by.element) ?: run {
+        view.refused = Problem(NOT_A_CORNER, remedy = REMEDY)
+        return null
+    }
+    val (added, id) = next.part(active).adding(Language.spoken.cuttingPlane(), plane, element = by.element)
+    return next.updatingPart(active) { added }.tying(active, id, place(id)) to id
+}
 
 /** How the faces left are joined where corners go. */
 private sealed interface Rejoined {

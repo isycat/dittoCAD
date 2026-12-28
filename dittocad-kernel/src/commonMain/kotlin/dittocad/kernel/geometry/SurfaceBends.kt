@@ -3,6 +3,7 @@ package dittocad.kernel.geometry
 import dittocad.kernel.diagnostics.stillWanted
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.BoxTree
+import dittocad.kernel.math.IndexTest
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.ValueTest
 import dittocad.kernel.math.Vec3
@@ -55,16 +56,23 @@ internal class SurfaceBends private constructor(
     fun bound(p: Vec3, reach: Double, towardBase: Boolean): Double {
         stillWanted()
         TracingWork.bendSearches++
-        val at = read(p)
+        val walk = Bound(reading, pieces, towardBase, read(p), reach)
+        pieces.lookup.any(walk.at, walk.near, walk)
+        return if (walk.best > 0.0) walk.best else 0.0
+    }
+
+    private class Bound(reading: Offset, pieces: SpanPieces, towardBase: Boolean, val at: Vec3, val reach: Double) :
+        BendWalk(reading, pieces, towardBase),
+        IndexTest {
         val near = reach + reading.reach
-        val walk = BendWalk(reading, pieces, towardBase)
         var best = Double.NEGATIVE_INFINITY
-        pieces.lookup.any(at, near) { index ->
+            private set
+
+        override fun of(index: Int): Boolean {
             val box = pieces.hulls[index]
-            if (box.contains(at, near) && nearestSq(box, at) <= near * near) best = walk.most(walk.root(index), at, reach, best)
-            best == Double.POSITIVE_INFINITY
+            if (box.contains(at, near) && nearestSq(box, at) <= near * near) best = most(root(index), at, reach, best)
+            return best == Double.POSITIVE_INFINITY
         }
-        return if (best > 0.0) best else 0.0
     }
 
     /**
@@ -299,7 +307,8 @@ private fun BendWalk.alongIn(piece: Piece, p: Vec3, reach: Double, found: AlongF
  */
 private fun Offset.clear(piece: Piece, p: Vec3, reach: Double): Boolean {
     val outer = reach + this.reach
-    if (nearestSq(piece.box, p) > outer * outer) return true
+    val outside = nearestSq(piece.box, p) > outer * outer
+    if (outside || distance == 0.0) return outside
     val facing = piece.curvatures
     val normal = facing?.normal ?: return false
     val turned = reach + this.reach * facing.turn

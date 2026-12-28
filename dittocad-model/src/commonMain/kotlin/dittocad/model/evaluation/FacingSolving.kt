@@ -5,6 +5,7 @@ import dittocad.code.units.Quantity
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Anchor
+import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.HandleNames
 import dittocad.model.document.HandleOwner
@@ -62,6 +63,9 @@ private fun Anchor.direction(reached: RunSoFar): Vec3? = carrier(reached.bodies,
 /** Where this stands, in the model, its scope standing where [reached] places it. */
 private fun Feature.whole(reached: RunSoFar): Transform = reached.place after Locating.transformOf(this, reached.parameters)
 
+/** How far, in radians, this may miss what it is turned to and stay: construction is written as finely as a place on the model. */
+private val Feature.aimed: Double get() = if (definition is ConstructionFeature) SAME else AIMED
+
 /** The least turn, in the model, that takes this feature's own Z to run along [way], either way along it. */
 private fun Feature.facing(way: Vec3, reached: RunSoFar): Transform {
     val own = whole(reached).direction(Vec3.Z).normalized()
@@ -69,7 +73,7 @@ private fun Feature.facing(way: Vec3, reached: RunSoFar): Transform {
     val across = own cross wanted
     // Facing already, as near as its angles written allow, it stays, as an aim does: turned again it would chase their
     // rounding, and never settle where its angles are near a quarter turn about Y, A and C there one turn.
-    return if (across.length <= AIMED) Transform.IDENTITY else Transform.rotation(across, atan2(across.length, own dot wanted))
+    return if (across.length <= aimed) Transform.IDENTITY else Transform.rotation(across, atan2(across.length, own dot wanted))
 }
 
 /** The turn about this feature's own Z, in the model, that points its own X at [place], seen along its Z. */
@@ -82,7 +86,7 @@ private fun Feature.aiming(place: Vec3, reached: RunSoFar): Transform? {
     if (towards.length <= PARALLEL) return null
     val angle = atan2((x cross towards) dot z, x dot towards)
     // Aimed already, as near as its written origin and angles allow, it stays: turned again it would chase their rounding.
-    return if (abs(angle) <= AIMED) Transform.IDENTITY else Transform.rotation(z, angle)
+    return if (abs(angle) <= aimed) Transform.IDENTITY else Transform.rotation(z, angle)
 }
 
 /**
@@ -96,8 +100,9 @@ private fun Feature.rotatedBy(turn: Transform, reached: RunSoFar, writes: Notati
     val own = Locating.turnOf(Vec3(written[0], written[1], written[2]))
     val scope = reached.place.let { Transform(it.row0, it.row1, it.row2, Vec3.ZERO) }
     val angles = Locating.rotationNear(scope.inverse() after turn after scope after own, Vec3(written[0], written[1], written[2]))
+    val fine = Locating.anglesWritten(angles).takeIf { definition is ConstructionFeature }
     val turned = listOf(angles.x, angles.y, angles.z).mapIndexed { axis, angle ->
-        if (abs(angle - written[axis]) <= SAME) rotation[axis] else writes.angle(angle)
+        if (abs(angle - written[axis]) <= SAME) rotation[axis] else fine?.get(axis) ?: writes.angle(angle)
     }
     return if (turned == rotation) this else copy(rotation = turned)
 }

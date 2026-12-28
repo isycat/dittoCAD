@@ -6,6 +6,8 @@ import dittocad.kernel.blend.meetingOf
 import dittocad.kernel.blend.segment
 import dittocad.kernel.boolean.runOnReach
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.diagnostics.orFail
+import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.diagnostics.tried
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Cylinder
@@ -33,8 +35,15 @@ import kotlin.math.abs
  * [body] with each of its fillets [faces] made larger, to [radius], where it lies ([GrownRound]); null where one is not a
  * straight fillet in an inside corner, or is not made so.
  */
-fun Rounds.grownInPlace(body: Body, faces: Set<FaceName>, radius: Double, tolerance: Tolerance = Tolerance.DEFAULT): Body? =
-    faces.fold<FaceName, Body?>(body) { made, face -> made?.let { GrownRound.of(it, face, radius, tolerance) } }
+fun Rounds.grownInPlace(body: Body, faces: Set<FaceName>, radius: Double, tolerance: Tolerance = Tolerance.DEFAULT): Body? {
+    val compute = {
+        outcomeOf {
+            faces.fold<FaceName, Body?>(body) { made, face -> made?.let { GrownRound.of(it, face, radius, tolerance) } }
+        }
+    }
+    val tries = ambientRoundTries() ?: return compute().orFail()
+    return tries.optionalBody(RoundTries.GrownKey(body, faces, radius, tolerance), compute).orFail()
+}
 
 /**
  * A straight fillet in an inside corner made larger where it lies: its face drawn to the new radius, and every face it

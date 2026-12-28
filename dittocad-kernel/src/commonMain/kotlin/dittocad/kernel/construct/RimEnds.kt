@@ -4,6 +4,7 @@ import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
@@ -45,11 +46,19 @@ private fun Body.trimAt(edge: Edge, corner: Vertex): Trim? {
     val stop = if (edge.startVertex === corner) edge.start else edge.end
     val before = edge.curve.point(stop).distanceTo(corner.position)
     if (before <= Tolerance.DEFAULT.linear) return null
+    val together = sharedEnd(edge, corner) ?: return null
+    return trimTo(edge, corner, together, before)
+}
+
+private fun Body.sharedEnd(edge: Edge, corner: Vertex): Vec3? {
     val other = edgesEnding(corner).filterNot { it === edge }
     if (other.size != 2 || other.any { it.isClosed } || edge.isClosed) return null
     val (a, b) = other.map { it.curve.point(if (it.startVertex === corner) it.start else it.end) }
     if (a.distanceTo(b) > Tolerance.DEFAULT.linear) return null
-    val together = (a + b) / 2.0
+    return (a + b) / 2.0
+}
+
+private fun trimTo(edge: Edge, corner: Vertex, together: Vec3, before: Double): Trim? {
     val gap = together.distanceTo(corner.position)
     if (gap <= Tolerance.DEFAULT.linear) return null
     val t = edge.parameterOf(together)

@@ -26,11 +26,8 @@ import kotlin.test.assertNull
 @OptIn(ExperimentalTestApi::class)
 class LocalAxesTest {
     private fun boss(leaning: Boolean): Session {
-        val third = if (leaning) listOf("0 mm", "10 mm", "10 mm") else listOf("0 mm", "10 mm", "0 mm")
-        val (withPlane, plane) = Part().adding(
-            "lean",
-            ConstructionFeature(Datum.ThroughPoints(listOf(listOf("0 mm", "0 mm", "0 mm"), listOf("10 mm", "0 mm", "0 mm"), third))),
-        )
+        val (placed, plane) = Part().adding("lean", ConstructionFeature(Datum.Plane()))
+        val withPlane = placed.updating(plane) { it.copy(rotation = listOf(if (leaning) "45 deg" else "0 deg", "0 deg", "0 deg")) }
         val (withSketch, sketch) = withPlane.adding(
             "outline",
             SketchFeature(SketchDefinition(on = plane).withCircle(Placed.Free(Vec2(20.0, 20.0)), Vec2(25.0, 20.0))),

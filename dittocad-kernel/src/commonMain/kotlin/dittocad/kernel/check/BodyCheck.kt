@@ -33,6 +33,7 @@ import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.box
 import dittocad.kernel.topology.facesMeeting
 import dittocad.kernel.topology.facesOutwardAt
+import dittocad.kernel.topology.facesSince
 import dittocad.kernel.topology.hasRingAlone
 import dittocad.kernel.topology.holds
 import dittocad.kernel.topology.interiorPoints
@@ -177,7 +178,7 @@ object BodyCheck {
      * an edit that ask this then do: the check of each step of an operation does not ask it.
      */
     private fun movedVolume(result: Body, operands: List<Body>, tolerance: Tolerance): Finding? {
-        val (change, shift) = unclosed(result, tolerance) ?: return null
+        val (change, shift) = unclosed(result, tolerance, operands.singleOrNull()) ?: return null
         if (operands.any { unclosed(it, tolerance) != null }) return null
         return Finding(
             Message.say("the solid's volume changes by {} when it is moved {}", Message.Size.Volume(change), Message.Size.Length(shift)),
@@ -185,13 +186,24 @@ object BodyCheck {
         )
     }
 
+    // The change in volume under any unit translation is bounded by the change in oriented area divided by three.
+    private fun balanced(result: Body, before: Body): Boolean {
+        val added = result.facesSince(before)
+        if (added.size == result.faces.size) return false
+        val gone = before.facesSince(result)
+        if (added.size + gone.size >= result.faces.size) return false
+        fun facing(faces: List<Face>) = faces.fold(Vec3.ZERO) { sum, face -> sum + face.measure.facing }
+        val change = facing(added) - facing(gone)
+        return change.length / SPACE_DIMENSIONS <= MEASURED * abs(added.sumOf { it.measure.area })
+    }
+
     /**
      * How much [body]'s volume changes moved by its box's diagonal, and how far that is, where more than its gaps allow:
      * the faces' outward areas summed, as their volumes sum them, times the move over 3. Each shell's volume is summed
      * about its own middle ([MassProperties.of]), so measuring it moved would find nothing.
      */
-    private fun unclosed(body: Body, tolerance: Tolerance): Pair<Double, Double>? {
-        if (body.isEmpty) return null
+    private fun unclosed(body: Body, tolerance: Tolerance, before: Body? = null): Pair<Double, Double>? {
+        if (body.isEmpty || (before != null && balanced(body, before))) return null
         val d = body.bounds.let { it.max - it.min }
         val shift = d.length
         if (shift == 0.0) return null

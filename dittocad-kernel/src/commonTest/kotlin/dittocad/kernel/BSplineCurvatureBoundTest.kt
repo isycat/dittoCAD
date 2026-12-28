@@ -1,10 +1,13 @@
 package dittocad.kernel
 
 import dittocad.kernel.geometry.BSplineCurve
+import dittocad.kernel.geometry.SplineWork
 import dittocad.kernel.geometry.curvature
 import dittocad.kernel.math.Vec3
+import kotlin.math.cos
 import kotlin.math.nextDown
 import kotlin.math.nextUp
+import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -96,6 +99,33 @@ class BSplineCurvatureBoundTest {
             assertTrue(bound >= mostBent(curve, from, to), "bound $bound over $from to $to")
         }
         assertTrue(circle.curvatureOver(0.2, 0.3).isFinite() && ellipse.curvatureOver(0.6, 0.9).isFinite(), "short stretches are bounded")
+    }
+
+    @Test
+    fun aTrimAcrossOneKnotKeepsTheBendOfAWeightedCurve() {
+        val knots = List(4) { 0.0 } + (0..6).map(Int::toDouble) + List(4) { 6.0 }
+        val points = List(10) { i -> Vec3(i.toDouble(), sin(i * 0.7), cos(i * 0.5)) }
+        val curve = BSplineCurve(4, knots, points, List(points.size) { i -> 1.0 + 0.125 * sin(i.toDouble()) })
+        val at = 2.0
+        val bend = curve.curvature(at).length
+        val bound = curve.curvatureOver(at.nextDown(), at.nextUp())
+        assertTrue(bend > 0.0 && bound >= bend && bound.isFinite())
+        assertEquals(bound, curve.curvatureOver(at.nextUp(), at.nextDown()))
+    }
+
+    @Test
+    fun theOtherSpansAddNoControlsToTheBound() {
+        fun read(spans: Int): Pair<Double, Long> {
+            val knots = List(3) { 0.0 } + (0..spans).map(Int::toDouble) + List(3) { spans.toDouble() }
+            val curve = BSplineCurve(3, knots, List(spans + 3) { i -> Vec3(i.toDouble(), i.toDouble() * i, 0.0) })
+            val before = SplineWork.bendControls
+            val bound = curve.curvatureOver(3.125, 3.75)
+            val read = SplineWork.bendControls - before
+            assertTrue(bound.isFinite() && bound >= mostBent(curve, 3.125, 3.75))
+            assertEquals(4L, read)
+            return bound to read
+        }
+        assertEquals(read(10), read(1000))
     }
 
     private companion object {

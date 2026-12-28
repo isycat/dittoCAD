@@ -3,8 +3,12 @@ package dittocad.kernel
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.construct.BetweenBalls
+import dittocad.kernel.construct.Heals
+import dittocad.kernel.construct.Rounds
+import dittocad.kernel.construct.endToEndRun
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
@@ -14,6 +18,7 @@ import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class RoundCrestTest {
@@ -45,12 +50,29 @@ class RoundCrestTest {
         assertTrue(ends.first().x > x)
     }
 
+    private fun picked(body: Body) = body.faces.single {
+        it.surface is Cylinder && it.bounds.min.z > 0.0 && abs(it.bounds.min.y - y + radius) < file.linear
+    }.name
+
+    @Test
+    fun deletingTheNamedRunKeepsTheCrestAndTheOtherRounds() {
+        val stock = rounded()
+        val pick = picked(stock)
+        val run = Rounds.endToEndRun(stock, pick, file) + pick
+        val balls = stock.faces.filter { it.surface is Sphere }.map { it.name }
+        assertEquals(2, run.size)
+        assertEquals(2, balls.size)
+        val made = Heals.deleteFaces(stock, setOf(pick), file, alone = run).orThrow()
+        assertEquals(stock.faces.map { it.name }.toSet() - run - balls.toSet(), made.faces.map { it.name }.toSet())
+        checkCrest(made)
+        assertTrue(checkedProperties(made).volume > stock.properties.volume)
+    }
+
     @Test
     fun theCrestStopsAtTheFirstContactWithTheRing() {
         val stock = rounded()
-        val pick = stock.faces.single {
-            it.surface is Cylinder && it.bounds.min.z > 0.0 && abs(it.bounds.min.y - y + radius) < file.linear
-        }
+        val pick = picked(stock)
+        val run = Rounds.endToEndRun(stock, pick, file) + pick
         val counts = listOf(0, 10, 1000).map { count ->
             val others = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (100.0 * it), "far$it").faces }
             val body = Body(stock.faces + others)
@@ -59,7 +81,12 @@ class RoundCrestTest {
                 seen++
                 body.facesOn(it)
             }
-            val made = assertNotNull(removal.remove(pick.name))
+            assertNull(removal.removeNamedAtRing(setOf(pick)))
+            val ball = stock.faces.first { it.surface is Sphere }.name
+            assertNull(removal.removeNamedAtRing(setOf(pick, ball)))
+            assertNull(removal.removeNamedAtRing(run + ball))
+            checkCrest(assertNotNull(removal.removeNamedAtRing(run)))
+            val made = assertNotNull(removal.remove(pick))
             checkCrest(made)
             if (count == 0) assertTrue(checkedProperties(made).volume > stock.properties.volume)
             seen

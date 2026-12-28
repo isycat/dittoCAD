@@ -55,6 +55,11 @@ class LinkPartRowsTest {
     @Test
     fun unlinkingOnePartLeavesTheOther() {
         session.unlinkSnap(located)
-        assertEquals(listOf(facing), session.document.snapLinks, "the facing part stays")
+        assertEquals(listOf(facing.copy(offset = "")), session.document.snapLinks, "the facing part stays")
+        assertEquals(
+            ConstructionFeature(Datum.Plane(angle = "30 deg")),
+            session.part.feature(made.second).definition,
+            "and the plane's own angle",
+        )
     }
 }

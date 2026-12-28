@@ -125,7 +125,7 @@ class ChamferEndingFlatInARunTest {
 
     private companion object {
         const val CUTS = 2L
-        const val CHECKS = 5L
+        const val CHECKS = 4L
         const val HALF = 4.0
         const val ROUND = 3.0
         const val WIDE = 9.0

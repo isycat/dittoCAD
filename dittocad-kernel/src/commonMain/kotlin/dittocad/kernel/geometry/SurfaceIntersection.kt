@@ -129,13 +129,14 @@ private fun storeMeeting(asked: Meet, whole: Meet?, restricted: Boolean, result:
  * on: a curve of the surfaces that keeps off those faces is not found.
  */
 internal fun intersect(asked: Meet, wanted: Wanted?, going: () -> Boolean): SurfaceIntersection {
+    val key = if (asked.tolerance.beside == null) asked else asked.copy(tolerance = asked.tolerance.copy(beside = null))
     val unrestricted = wanted?.through == null && wanted?.from == null
-    val whole = if (unrestricted) wholeAsk(asked) else null
-    cachedMeeting(asked, whole, unrestricted)?.let { return it }
+    val whole = if (unrestricted) wholeAsk(key) else null
+    cachedMeeting(key, whole, unrestricted)?.let { return it }
     TracingWork.meetings += 1
     var restricted = !unrestricted
-    val result = worked(asked, going, wanted) { restricted = true }
-    if (going()) storeMeeting(asked, whole, restricted, result)
+    val result = worked(key, going, wanted) { restricted = true }
+    if (going()) storeMeeting(key, whole, restricted, result)
     return result
 }
 
@@ -170,17 +171,21 @@ internal fun SurfaceIntersection.onto(a: Surface, b: Surface, asA: Surface, asB:
 }
 
 /** What this thread kept of [intersect] asked so ([remember]), if it kept it: the answer asked here would give. */
-internal fun remembered(asked: Meet): SurfaceIntersection? = meetings.get().let { memory ->
-    memory[asked] ?: wholeAsk(asked)?.let(memory::get)
-        ?: (if (cachesCoveringRegion(asked)) coveringMeeting(asked) else null)
-        ?: turnedMeeting(asked)
+internal fun remembered(asked: Meet): SurfaceIntersection? {
+    val key = if (asked.tolerance.beside == null) asked else asked.copy(tolerance = asked.tolerance.copy(beside = null))
+    return meetings.get().let { memory ->
+        memory[key] ?: wholeAsk(key)?.let(memory::get)
+            ?: (if (cachesCoveringRegion(key)) coveringMeeting(key) else null)
+            ?: turnedMeeting(key)
+    }
 }
 
 /** Keeps [meeting] as this thread's answer to [intersect] asked so, where it was worked out on another thread's copies of [a] and [b]. */
 internal fun remember(asked: Meet, meeting: SurfaceIntersection) {
+    val key = if (asked.tolerance.beside == null) asked else asked.copy(tolerance = asked.tolerance.copy(beside = null))
     val shareable = meeting is SurfaceIntersection.Curves || meeting is SurfaceIntersection.Coincident
-    if (asked.within == null && shareable && cachesCoveringRegion(asked)) rememberCovering(asked, meeting)
-    meetings.get()[asked] = meeting
+    if (key.within == null && shareable && cachesCoveringRegion(key)) rememberCovering(key, meeting)
+    meetings.get()[key] = meeting
 }
 
 /**

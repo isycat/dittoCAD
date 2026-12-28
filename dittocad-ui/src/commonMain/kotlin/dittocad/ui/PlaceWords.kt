@@ -28,6 +28,7 @@ fun Session.describe(place: Anchor): String {
         is Anchor.Sketched -> part.featureOrNull(to.sketch)?.name?.let { Language.spoken.pointOf(to.point.value, it) }
             ?: Language.spoken.aSketchNotThereNow()
         is Anchor.Square -> "the way square to ${to.places.joinToString(" and ") { describe(it) }}"
+        is Anchor.Halfway -> Language.spoken.halfwayBetween(describe(to.places.first()), describe(to.places.last()))
         is Anchor.Turned -> Language.spoken.turnedAbout(describe(to.from), describe(to.about))
     }
 }

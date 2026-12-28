@@ -1,8 +1,10 @@
 package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
+import dittocad.kernel.blend.MORE_THAN_ONE_RIM
 import dittocad.kernel.blend.NOTCHES
 import dittocad.kernel.blend.RUNS_ON_UNBLENDED
+import dittocad.kernel.blend.UNEQUAL_CORNER
 import dittocad.kernel.blend.isOfLooseEdges
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
@@ -39,6 +41,7 @@ import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.editedOn
 import dittocad.kernel.topology.laidBeside
+import dittocad.kernel.topology.meeting
 import dittocad.kernel.topology.over
 import dittocad.kernel.topology.startOfMoving
 import dittocad.kernel.topology.withEdgesOnTheirFaces
@@ -201,7 +204,101 @@ class EdgesNearEditTest {
         assertEquals(1, triesAt(FailureKind.INVALID_INPUT, "too large"))
         assertEquals(1, triesAt(FailureKind.UNSUPPORTED_GEOMETRY, RUNS_ON_UNBLENDED))
         assertEquals(1, triesAt(FailureKind.UNSUPPORTED_GEOMETRY, "the radius of the edge $NOTCHES"))
+        assertEquals(1, triesAt(FailureKind.UNSUPPORTED_GEOMETRY, UNEQUAL_CORNER))
+        assertEquals(1, triesAt(FailureKind.UNSUPPORTED_GEOMETRY, MORE_THAN_ONE_RIM))
         assertEquals(2, triesAt(FailureKind.UNSUPPORTED_GEOMETRY, UNMET_CORNER))
+    }
+
+    /** A body with one edge beyond [LOOSEST_FIT] and a second loose within it, beside a clean remote face. */
+    private fun looseBodyWithHeldFitAndCleanFace(): Pair<Body, Face> {
+        val looseBox = Solids.box(Vec3(STEP, STEP, STEP), "loose", Frame.WORLD).orThrow()
+            .let { cornerOff(it, it.at(0.0), 2 * LOOSEST_FIT) }
+            .let { cornerOff(it, it.at(STEP), OFF) }
+        val clean = Solids.box(Vec3(STEP / 2, STEP / 2, STEP / 2), "clean", Frame.WORLD.copy(origin = Vec3(STEP * 3, 0.0, 0.0))).orThrow()
+        val body = Body(looseBox.faces + clean.faces)
+        return body to body.faceNamed(FaceName("clean.top"))!!
+    }
+
+    /**
+     * An edit on a loose body starts with the edges as written (meeting at [Body.heldFit]), so an edit that needs that
+     * meeting tolerance across faces beyond the immediate neighbours succeeds on the first try.
+     */
+    @Test
+    fun anEditThatNeedsAsWrittenMeetingToleranceSucceedsOnFirstTry() {
+        val (body, cleanTop) = looseBodyWithHeldFitAndCleanFace()
+        var tries = 0
+        val made = body.editedOn(listOf(cleanTop), Tolerance.DEFAULT) { near ->
+            tries++
+            if (near.tolerance.meeting(near.body).linear >= OFF) {
+                Outcome.Done(near.body)
+            } else {
+                outcomeOf { fail(FailureKind.UNSUPPORTED_GEOMETRY, "tighter meeting tolerance refused") }
+            }
+        }
+        assertIs<Outcome.Done<Body>>(made)
+        assertEquals(1, tries)
+    }
+
+    /**
+     * When the first try reads a meeting tolerance looser than the near edges' stray and is refused, the second try still
+     * runs at the tighter local meeting tolerance even when no edge near the edit was laid.
+     */
+    @Test
+    fun anEditRefusedAfterReadingLooserMeetingToleranceRetriesAtLocalFit() {
+        val (body, cleanTop) = looseBodyWithHeldFitAndCleanFace()
+        assertSame(body, body.laidBeside(listOf(cleanTop), Tolerance.DEFAULT).body, "no edge beside cleanTop is loose")
+        var tries = 0
+        val made = body.editedOn(listOf(cleanTop), Tolerance.DEFAULT) { near ->
+            tries++
+            if (near.tolerance.meeting(near.body).linear < OFF) {
+                Outcome.Done(near.body)
+            } else {
+                outcomeOf { fail(FailureKind.UNSUPPORTED_GEOMETRY, "as-written meeting tolerance refused") }
+            }
+        }
+        assertIs<Outcome.Done<Body>>(made)
+        assertEquals(2, tries)
+    }
+
+    /**
+     * On a body whose fit exceeds [LOOSEST_FIT] because of a distant edge while the edited face has no loose edge
+     * beside it, laying edges changes nothing and the edit is tried once, however many remote faces the body holds.
+     */
+    @Test
+    fun anEditOnAFineRegionOfALooseBodyWithNoNearEdgeToLayIsMadeOnce() {
+        val countTries = { remoteCount: Int ->
+            val looseBox = Solids.box(Vec3(STEP, STEP, STEP), "loose", Frame.WORLD).orThrow()
+                .let { cornerOff(it, it.at(0.0), 2 * LOOSEST_FIT) }
+            val remotes = (1..remoteCount).map { i ->
+                Solids.box(
+                    Vec3(STEP / 2, STEP / 2, STEP / 2),
+                    "remote$i",
+                    Frame.WORLD.copy(origin = Vec3(STEP * (i + 2), 0.0, 0.0)),
+                ).orThrow()
+            }
+            val body = Body(looseBox.faces + remotes.flatMap(Body::faces))
+            val untouched = body.faceNamed(FaceName("remote1.top"))!!
+            assertSame(body, body.laidBeside(listOf(untouched), Tolerance.DEFAULT).body, "no edge beside remote1 is loose")
+            var tries = 0
+            val refused = body.editedOn(listOf(untouched), Tolerance.DEFAULT) {
+                tries++
+                outcomeOf<Body> { fail(FailureKind.INVALID_INPUT, "refused") }
+            }
+            assertIs<Outcome.Failed>(refused)
+            tries
+        }
+        assertEquals(1, countTries(10))
+        assertEquals(1, countTries(1000))
+    }
+
+    @Test
+    fun surfaceIntersectionCacheIgnoresBesideTolerance() {
+        intersect(plane, cone, Tolerance.DEFAULT, region)
+        val (meetings, cells) = TracingWork.meetings to TracingWork.cells
+        val repeated = intersect(plane, cone, Tolerance.DEFAULT.copy(beside = OFF), region)
+        assertIs<SurfaceIntersection.Curves>(repeated)
+        assertEquals(meetings, TracingWork.meetings, "same surfaces and linear tolerance hit the intersection cache")
+        assertEquals(cells, TracingWork.cells, "no extra cells are traced when only beside differs")
     }
 
     @Test

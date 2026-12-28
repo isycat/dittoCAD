@@ -24,6 +24,7 @@ import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.edgesMeeting
 import dittocad.kernel.topology.facesMeeting
+import dittocad.kernel.topology.meeting
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -100,8 +101,14 @@ internal class WallsPastSeams(
             (plane.frame.origin - normal * wall) to normal
         }
         val block = DeMorganShell.junctionBox(box, offsets, fit) ?: return null
-        val sides = block.faces.filter { it.onBoundary(box) }.map(Face::surface).toSet()
-        val core = curved.fold(block) { left, side -> behind(left, side, box) ?: return null }
+        val limits = block.faces.filter { it.onBoundary(box) }
+        val sides = limits.map(Face::surface).toSet()
+        val core = curved.fold(block) { left, side ->
+            behind(left, side, box) { sweep ->
+                val boundary = SeamBoundary(tool, fit.meeting(tool, sweep))
+                curved.size == 1 && limits.any { boundary.remains(it, sweep) }
+            } ?: return null
+        }
         return subtract(tool, core)?.takeIf { cut -> cut.facesMeeting(box, fit.linear).none { it.surface in sides } }
     }
 
@@ -110,12 +117,12 @@ internal class WallsPastSeams(
     }
 
     // The part left is already inside the corner box, so each side needs just its own cut.
-    private fun behind(left: Body, face: Face, box: Aabb): Body? {
+    private fun behind(left: Body, face: Face, box: Aabb, blocked: (Body) -> Boolean): Body? {
         val shape = face.surface
         val solid = when (shape) {
             is Cylinder -> tube(shape, inward(face), box)
             is Cone -> frustum(shape, inward(face), box)
-            is BSplineSurface -> past(face, box)
+            is BSplineSurface -> past(face, box)?.takeUnless(blocked)
             else -> null
         } ?: return null
         return if (!face.forward || shape is BSplineSurface) {

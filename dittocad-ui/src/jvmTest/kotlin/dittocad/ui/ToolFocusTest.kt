@@ -11,16 +11,18 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
+import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.ConstructionPick
 import dittocad.model.document.Datum
 import dittocad.model.document.DraftFeature
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceLink
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
-import dittocad.model.document.FixedPlane
 import dittocad.model.document.Part
 import dittocad.model.document.PathReference
 import dittocad.model.document.PatternFeature
@@ -37,6 +39,7 @@ import dittocad.model.document.SweepFeature
 import dittocad.model.document.sphere
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -84,7 +87,7 @@ class ToolFocusTest {
             BlendFeature(listOf(edge), "2 mm", BlendShape.FILLET) to "3",
             BlendFeature(listOf(edge), "2 mm", BlendShape.CHAMFER) to "3",
             sphere("5 mm") to "6",
-            ConstructionFeature(Datum.Fixed(FixedPlane(listOf(0.0, 0.0, 0.0), listOf(1.0, 0.0, 0.0), listOf(0.0, 0.0, 1.0)))) to "4",
+            ConstructionFeature(Datum.Plane()) to "4",
             SweepFeature(ProfileDefinition.Sketched(section), PathReference.Curves(pathSketch, curves)) to "0.5",
         )
     }
@@ -110,10 +113,17 @@ class ToolFocusTest {
         waitForIdle()
         val made = kinds(pathSketch, ringSketch, section)
         made.forEach { (definition, typed) ->
-            val field = assertNotNullField(definition)
             val before = session.document
-            session.change(session.part.adding("made", definition).first)
+            fun make() {
+                if (definition is ConstructionFeature) {
+                    assertNotNull(session.addConstruction("made", ConstructionPick.OnFace(FaceLink(BodyId("F1"), "F1.top"))))
+                } else {
+                    session.change(session.part.adding("made", definition).first)
+                }
+            }
+            make()
             val id = session.part.features.last().id
+            val field = assertNotNull(leadingSize(session.part.feature(id).definition))
             open(id)
             waitForIdle()
             val focused = focusedField(field.label).fetchSemanticsNodes()
@@ -131,7 +141,7 @@ class ToolFocusTest {
             waitForIdle()
             assertEquals(before, session.document, "${definition::class.simpleName}: one undo takes it back")
             // Made again, Enter with nothing typed keeps it as made and closes its tool.
-            session.change(session.part.adding("made", definition).first)
+            make()
             val kept = session.part.features.last().id
             open(kept)
             waitForIdle()
@@ -148,7 +158,7 @@ class ToolFocusTest {
             waitForIdle()
             assertEquals(before, session.document, "${definition::class.simpleName}: kept as made, one undo takes it back")
             // Made again, one Escape in the value it opens takes the tool back, with nothing left to undo.
-            session.change(session.part.adding("made", definition).first)
+            make()
             open(session.part.features.last().id)
             waitForIdle()
             focusedField(field.label).onFirst().performKeyInput { pressKey(Key.Escape) }
@@ -157,7 +167,4 @@ class ToolFocusTest {
             assertEquals(before, session.document, "${definition::class.simpleName}: Escape takes it back")
         }
     }
-
-    private fun assertNotNullField(definition: FeatureDefinition): SizeField =
-        kotlin.test.assertNotNull(leadingSize(definition), "${definition::class.simpleName} is made around a value")
 }

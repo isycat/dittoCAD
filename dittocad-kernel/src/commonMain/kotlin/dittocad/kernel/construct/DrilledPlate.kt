@@ -322,7 +322,8 @@ private class PlateOpening(
         val length = gap.length + lip.minor - wall
         val paired = lip.minor < wall && hole.radius > wall && length > fit.linear
         if (!paired || !tangent(hole, lip, floor)) return null
-        return sector(arc, hole.radius - wall, hole.radius + wall + wall, gap.normalized() * length)
+        // Stop on the offset bore. Going farther can cut through the wall opposite the opening.
+        return sector(arc, hole.radius - wall, hole.radius + wall, gap.normalized() * length)
     }
 
     private fun tangent(hole: Cylinder, lip: Torus, floor: Torus): Boolean {

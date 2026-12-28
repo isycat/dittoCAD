@@ -660,7 +660,7 @@ private fun normalSlabShift(body: Body, face: Face, by: Vec3, tolerance: Toleran
 private fun wentItsWay(body: Body, face: Face, by: Vec3, tolerance: Tolerance, made: Body): Body {
     val worked = tolerance.over(body)
     val along = (face.edges.map { it.midpoint } + face.interiorPoints()).map { by dot face.normalAt(it) }
-    val change = made.properties.volume - body.properties.volume
+    val change = MassProperties.taken(made, body, face.bounds)
     val least = face.area() * worked.linear
     val inward = along.all { it < -worked.linear } && change > least
     val outward = along.all { it > worked.linear } && change < -least

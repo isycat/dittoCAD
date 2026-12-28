@@ -16,7 +16,6 @@ import dittocad.model.document.Direction
 import dittocad.model.document.DraftFeature
 import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
-import dittocad.model.document.FaceLink
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -43,7 +42,6 @@ import dittocad.model.document.SweepFeature
 import dittocad.model.document.TargetScope
 import dittocad.model.document.sphere
 import dittocad.model.evaluation.DatumGeometry
-import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.baseOf
 import dittocad.model.evaluation.cuts
 import dittocad.model.evaluation.length
@@ -503,25 +501,21 @@ private val NEUTRAL_PLANE = PlaneAsked("neutral_plane", { Language.spoken.neutra
  */
 private fun ConstructionFeature.constructionValues(session: Session?, feature: FeatureId?): List<ToolInput> {
     val set = { changed: Datum -> copy(datum = changed) }
-    // The number it is made around: an angle about a line, an offset out from a face or a plane, a portion along an edge.
-    val leading = datum.leading()?.let { (field, value) -> ToolInput.Size(field, value) }
-    // A plane through three points is placed by its points, a line on an axis by the axis, a plane on a face or fixed
-    // where one lay by its offset; the others by a point they pass through.
     val through = when (val made = datum) {
         is Datum.Plane -> ToolInput.Point("through", Language.spoken.through(), made.origin) { set(made.copy(origin = it)) }
         is Datum.Line -> ToolInput.Point("through", Language.spoken.through(), made.origin) { set(made.copy(origin = it)) }
         is Datum.Point -> ToolInput.Point("through", Language.spoken.through(), made.origin) { set(made.copy(origin = it)) }
-        else -> null
     }
     val placed = session != null && feature != null && (!session.constructionAsMade(feature) || session.constructionLinked(feature))
+    val measured = session == null || feature == null || session.document.leadingLink(session.active, feature) != null
+    val leading = datum.leading()?.takeIf { measured }?.let { (field, value) -> ToolInput.Size(field, value) }
     val places = listOfNotNull(leading, through.takeUnless { placed })
-    return datumValues(session) + places + if (datum.isPlane) cuttingValues() else emptyList()
+    return datumValues() + places + if (datum.isPlane) cuttingValues() else emptyList()
 }
 
 /** What a construction plane, line or point is, said, and the way it lies where that is set here. */
-private fun ConstructionFeature.datumValues(session: Session?): List<ToolInput> {
+private fun ConstructionFeature.datumValues(): List<ToolInput> {
     val set = { changed: Datum -> copy(datum = changed) }
-    val onLink = { link: FaceLink -> session?.let { Names.onLink(it.part, link) } ?: link.made }
     val runs = { runs: Direction -> choice(Language.spoken.runs(), Direction.entries, runs, ::runsWord) { set(datum.withRuns(it)) } }
     val heading = { text: String -> ToolInput.Reading(text, heading = true) }
     return when (val made = datum) {
@@ -544,75 +538,7 @@ private fun ConstructionFeature.datumValues(session: Session?): List<ToolInput> 
             runs(made.runs),
         )
         is Datum.Point -> listOf(heading(POINT))
-        is Datum.ThroughPoints -> listOf(heading(PLANE), ToolInput.Reading(Language.spoken.aPlaneWithoutBoundsThroughThree())) +
-            made.points.mapIndexed { index, point ->
-                ToolInput.Point("point_${index + 1}", "Point ${index + 1}", point) { moved ->
-                    set(made.copy(points = made.points.mapIndexed { at, old -> if (at == index) moved else old }))
-                }
-            }
-        is Datum.Through -> listOfNotNull(
-            heading(throughHeading(made)),
-            ToolInput.Reading(placedBy(made, onLink)),
-            runs(made.runs).takeUnless {
-                made.planar
-            },
-        )
-        is Datum.OnAxis -> listOf(
-            heading(
-                if (made.runs ==
-                    Direction.BOTH
-                ) {
-                    LINE_HEADING
-                } else {
-                    RAY
-                },
-            ),
-            ToolInput.Reading(placedBy(made, onLink)),
-            runs(made.runs),
-        )
-        is Datum.Between, is Datum.Centroid, is Datum.FixedLine, is Datum.OnFace, is Datum.Fixed, is Datum.AtAngle -> listOf(
-            heading(headingOf(made)),
-            ToolInput.Reading(placedBy(made, onLink)),
-        )
     }
-}
-
-/** What construction geometry placed by the model is called. */
-private fun headingOf(datum: Datum): String = when (datum) {
-    is Datum.Between, is Datum.Centroid, is Datum.Point -> POINT
-    is Datum.FixedLine -> if (datum.runs == Direction.BOTH) LINE_HEADING else RAY
-    is Datum.AtAngle -> if (datum.line) LINE_HEADING else PLANE
-    else -> PLANE
-}
-
-/** Where construction geometry placed by the model lies, said, each face it follows named by [onLink]. */
-private fun placedBy(datum: Datum, onLink: (FaceLink) -> String): String = when (datum) {
-    is Datum.Between -> datum.ends.map { onLink(it.faces.first()) }.let { ends ->
-        when {
-            ends.size == 1 && datum.along != null -> Language.spoken.partWayAlongTheEdgeOf(ends.single())
-            ends.size == 1 -> Language.spoken.atTheMiddleOfTheEdge(ends.single())
-            else -> "Midway between corners of ${ends.joinToString(" and ")}, following them"
-        }
-    }
-    is Datum.Centroid -> "At the centroid of faces of ${datum.faces.map(onLink).distinct().joinToString(" and ")}, following them"
-    is Datum.Through -> "Through ${if (datum.planar) "three" else "two"} places on " +
-        "${datum.places.map { onLink(it.faces.first()) }.distinct().joinToString(" and ")}, following them"
-    is Datum.OnAxis -> Language.spoken.alongTheAxisOfFollowingIt(onLink(datum.link))
-    is Datum.FixedLine -> if (datum.from !=
-        null
-    ) {
-        Language.spoken.fixedWhereTheAxisItWas()
-    } else {
-        Language.spoken.fixedAlongItsDirectionWhereIt()
-    }
-    is Datum.OnFace -> Language.spoken.onTheFaceOutFromIt(onLink(datum.link))
-    is Datum.Fixed -> Language.spoken.fixedWhereAFaceOrPlane()
-    is Datum.AtAngle -> if (datum.line) {
-        Language.spoken.squareToALineFixedWhere(datum.reference)
-    } else {
-        Language.spoken.atAnAngleAboutALine(datum.reference)
-    }
-    is Datum.Plane, is Datum.Line, is Datum.Point, is Datum.ThroughPoints -> error("${datum::class.simpleName} is placed by its own values")
 }
 
 /**
@@ -638,8 +564,6 @@ private fun ConstructionFeature.cuttingValues(): List<ToolInput> {
 /** [this] line or ray running as [runs] says, where it is one that runs. */
 private fun Datum.withRuns(runs: Direction): Datum = when (this) {
     is Datum.Line -> copy(runs = runs)
-    is Datum.Through -> copy(runs = runs)
-    is Datum.OnAxis -> copy(runs = runs)
     else -> this
 }
 
@@ -661,13 +585,6 @@ private fun planeNamed(session: Session?, planes: List<FeatureId>): (String) -> 
 
 /** What a feature, by id, is called in [session]. */
 private fun featureNamed(session: Session?): (String) -> String = { option -> session?.nameOf(FeatureId(option)) ?: option }
-
-/** What a line or plane through places on the model is called. */
-private fun throughHeading(datum: Datum.Through): String = when {
-    datum.planar -> PLANE
-    datum.runs == Direction.BOTH -> LINE_HEADING
-    else -> RAY
-}
 
 /** What a cutting plane keeping [keep] keeps, as its choice says it. */
 internal fun keepLabel(keep: Keep): String = when (keep) {
@@ -795,5 +712,4 @@ private const val FIXED = "fixed"
 private const val LINE = "line"
 private val PLANE: String get() = Language.spoken.constructionPlane()
 private val LINE_HEADING: String get() = Language.spoken.constructionLine()
-private val RAY: String get() = Language.spoken.constructionRay()
 private val POINT: String get() = Language.spoken.constructionPoint()

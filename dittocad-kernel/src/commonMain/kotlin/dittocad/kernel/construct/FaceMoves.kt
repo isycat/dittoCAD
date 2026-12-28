@@ -41,22 +41,23 @@ internal object FaceMoves {
      * on the way, as a far trial move may drive its geometry into, is a move refused and said as that: whoever asks how
      * far a face goes is told it does not go there, and is not stopped.
      */
-    fun moved(body: Body, face: FaceName, distance: Double, tolerance: Tolerance, ready: Ready = Ready(), going: () -> Boolean): Body {
-        whileWanted(going)
-        val wall = body.facesCalled(face).singleOrNull()
-        if (wall?.surface is Cylinder && distance != 0.0) {
-            val direct = outcomeOf { moveRims(body, wall, distance, tolerance, going) }.orNull()
-            if (direct != null) return direct.closedUp(body)
-        }
-        val local = splitFit(body, face, abs(distance), tolerance)
-        if (local != null) {
-            val refined = outcomeOf { moveAt(Move(body, face, distance, local, going), Ready()) }.orNull()
-            if (refined != null && refined.faceCalled(face) != null && BodyCheck.soundSince(refined, listOf(body), tolerance)) {
-                return refined
+    fun moved(body: Body, face: FaceName, distance: Double, tolerance: Tolerance, ready: Ready = Ready(), going: () -> Boolean): Body =
+        withRoundTries {
+            whileWanted(going)
+            val wall = body.facesCalled(face).singleOrNull()
+            if (wall?.surface is Cylinder && distance != 0.0) {
+                val direct = outcomeOf { moveRims(body, wall, distance, tolerance, going) }.orNull()
+                if (direct != null) return@withRoundTries direct.closedUp(body)
             }
+            val local = splitFit(body, face, abs(distance), tolerance)
+            if (local != null) {
+                val refined = outcomeOf { moveAt(Move(body, face, distance, local, going), Ready()) }.orNull()
+                if (refined != null && refined.faceCalled(face) != null && BodyCheck.soundSince(refined, listOf(body), tolerance)) {
+                    return@withRoundTries refined
+                }
+            }
+            moveAt(Move(body, face, distance, tolerance, going), ready)
         }
-        return moveAt(Move(body, face, distance, tolerance, going), ready)
-    }
 
     var splitCorners = 0L
         private set

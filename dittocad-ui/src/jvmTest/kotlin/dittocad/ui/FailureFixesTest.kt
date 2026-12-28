@@ -5,25 +5,33 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import dittocad.kernel.check.MassProperties
+import dittocad.model.document.Anchor
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
+import dittocad.model.document.Document
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceLink
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FaceRotation
+import dittocad.model.document.HandleNames
+import dittocad.model.document.HandleOwner
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RotationAxis
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchFeature
+import dittocad.model.document.SnapLink
+import dittocad.model.document.SnappedHandle
 import dittocad.model.document.alone
+import dittocad.model.document.linkingSnap
 import dittocad.model.document.relinked
 import dittocad.model.document.rotationsHeld
 import dittocad.model.evaluation.cornerAt
+import dittocad.model.evaluation.notHolding
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -203,17 +211,16 @@ class FailureFixesTest {
         val corners = listOf(bounds.min, bounds.max).map { assertNotNull(cornerAt(block.id, body, it, bodies)) }
         val top = corners.last().faces.single { it.made == "F1.top" }
         val gone = FaceLink(BodyId("F9"), "F9.top")
-        val between = Datum.Between(corners.map { it.relinked(top, gone) })
-        val session = Session(block.adding("point", ConstructionFeature(between)).first, "block")
-        val point = session.part.features.last().id
-        session.failureOf(
-            session.evaluation.problems.single {
-                it.feature == point
-            },
-        ).fixes.single { it.label.startsWith("Pick a face in place of") }.apply()
+        val between = Anchor.Between(block.id, corners.map { it.relinked(top, gone) })
+        val (part, point) = block.adding("point", ConstructionFeature(Datum.Point()))
+        val link = SnapLink(SnappedHandle(part.id, HandleOwner.Feature(point), HandleNames.LOCATION), between)
+        val session = Session(Document.of(part).linkingSnap(link), "block")
+        assertNotNull(link.notHolding(session.evaluation.solids))
+        session.replaceFaceFixes(part.feature(point)).single { it.label.startsWith("Pick a face in place of") }.apply()
         assertEquals(gone, session.view.replacingLink)
         session.facePicked(point, session.view.shown.faces.single { it.face.name.value == "F1.top" })
-        assertEquals(Datum.Between(corners), (session.part.feature(point).definition as ConstructionFeature).datum, "the corner found anew")
+        assertEquals(Anchor.Between(block.id, corners), session.document.snapLinks.single().to, "the corner found anew")
+        assertTrue(session.document.snapLinks.single() in session.evaluation.links.held)
         assertEquals(emptyList(), session.evaluation.problems, "midway between the corners again")
     }
 

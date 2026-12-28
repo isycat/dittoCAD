@@ -96,7 +96,8 @@ internal const val NOTCHES = "runs on past the edge's end into the solid there, 
  * each other there: not one of a size no solid has room for, nor one of the way the solid runs on past the edge's ends.
  */
 internal fun Failure.isOfLooseEdges(): Boolean =
-    kind != FailureKind.INVALID_INPUT && message != RUNS_ON_UNBLENDED && !message.endsWith(NOTCHES)
+    kind != FailureKind.INVALID_INPUT && message != RUNS_ON_UNBLENDED && message != UNEQUAL_CORNER &&
+        message != MORE_THAN_ONE_RIM && !message.endsWith(NOTCHES)
 
 /**
  * Why the blend of [edges] is too large, where one of them is convex with a face its blend's edge would lie past the

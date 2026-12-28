@@ -246,7 +246,7 @@ val Command.picks: ToolInput.Picks? get() = inputs.filterIsInstance<ToolInput.Pi
  * ([allValues]), else the sizes it declares.
  */
 fun Command.values(session: Session?): List<Declared> =
-    makes?.allValues(session) ?: inputs.filterIsInstance<ToolInput.Size>().map { Declared(it, null) }
+    inputs.filterIsInstance<ToolInput.Size>().map { Declared(it, null) } + makes?.allValues(session).orEmpty()
 
 /**
  * Every input of [this] command as a client calls it, read in [session]: what it declares, then the values of what it

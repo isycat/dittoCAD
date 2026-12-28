@@ -4,10 +4,13 @@ import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
-import dittocad.model.document.Datum
+import dittocad.model.document.ConstructionPick
 import dittocad.model.document.Direction
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.SketchPoints
+import dittocad.model.evaluation.facingWay
+import dittocad.model.evaluation.laidOutView
+import dittocad.model.evaluation.point
 import kotlin.math.abs
 
 /**
@@ -20,42 +23,57 @@ internal object ConstructionWays {
      * The line through the two points picked, vertices and construction points in any mix, both ways, pointing from the
      * first to the second; null where two points apart are not all that is picked.
      */
-    fun lineThrough2(session: Session): Datum? = session.constructionInputs().takeIf { it.only(points = 2) }?.points?.let { (a, b) ->
-        if (a.distanceTo(b) <= APART) null else lineAt(a, b - a, Direction.BOTH)
-    }
+    fun lineThrough2(session: Session): ConstructionPick? =
+        session.constructionInputs().takeIf { it.only(points = 2) }?.points?.let { (a, b) ->
+            if (a.distanceTo(b) <= APART) null else lineAt(a, b - a, Direction.BOTH)
+        }
 
     /** The plane through the straight line and the point picked, the point off the line; null otherwise. */
-    fun planeThroughLineAndPoint(session: Session): Datum? = session.constructionInputs().takeIf { it.only(points = 1, lines = 1) }?.let {
-        val line = it.lines.single()
-        ConstructionPicks.planeThrough(listOf(line.origin, line.origin + line.direction * STEP, it.points.single()))
-    }
+    fun planeThroughLineAndPoint(session: Session): ConstructionPick? =
+        session.constructionInputs().takeIf { it.only(points = 1, lines = 1) }?.let {
+            val line = it.lines.single()
+            ConstructionPicks.planeThrough(listOf(line.origin, line.origin + line.direction * STEP, it.points.single()))
+        }
 
     /** The plane through the two straight lines picked, where they lie in one plane and are not one line; null otherwise. */
-    fun planeThrough2Lines(session: Session): Datum? = session.constructionInputs().takeIf { it.only(lines = 2) }?.lines?.let { (a, b) ->
-        val across = a.direction cross b.direction
-        val between = b.origin - a.origin
-        val apart = if (across.length <= ON_ONE_LINE) 0.0 else abs(between dot across.normalized())
-        if (apart > APART) return null
-        val third = listOf(b.origin, b.origin + b.direction * STEP).maxBy { ((it - a.origin) cross a.direction).length }
-        ConstructionPicks.planeThrough(listOf(a.origin, a.origin + a.direction * STEP, third))
-    }
+    fun planeThrough2Lines(session: Session): ConstructionPick? =
+        session.constructionInputs().takeIf { it.only(lines = 2) }?.lines?.let { (a, b) ->
+            val across = a.direction cross b.direction
+            val between = b.origin - a.origin
+            val apart = if (across.length <= ON_ONE_LINE) 0.0 else abs(between dot across.normalized())
+            if (apart > APART) return null
+            val third = listOf(b.origin, b.origin + b.direction * STEP).maxBy { ((it - a.origin) cross a.direction).length }
+            ConstructionPicks.planeThrough(listOf(a.origin, a.origin + a.direction * STEP, third))
+        }
 
     /** The plane through the point picked, square to the straight line picked; null where those two are not all that is picked. */
-    fun planeNormalToLine(session: Session): Datum? = session.constructionInputs().takeIf { it.only(points = 1, lines = 1) }?.let {
-        planeWithNormal(it.points.single(), it.lines.single().direction)
-    }
+    fun planeNormalToLine(session: Session): ConstructionPick? =
+        session.constructionInputs().takeIf { it.only(points = 1, lines = 1) }?.let {
+            planeWithNormal(it.points.single(), it.lines.single().direction)
+        }
 
     /** The plane through the point picked, parallel to the flat face or plane picked; null otherwise. */
-    fun planeParallelThroughPoint(session: Session): Datum? = session.constructionInputs().takeIf { it.only(points = 1, planes = 1) }?.let {
-        planeWithNormal(it.points.single(), it.planes.single().z)
-    }
+    fun planeParallelThroughPoint(session: Session): ConstructionPick? =
+        session.constructionInputs().takeIf { it.only(points = 1, planes = 1) }?.let {
+            planeWithNormal(it.points.single(), it.planes.single().z)
+        }
 
-    /** The plane midway between the two parallel flat faces or planes picked, apart from each other; null otherwise. */
-    fun planeMidway(session: Session): Datum? = session.constructionInputs().takeIf { it.only(planes = 2) }?.planes?.let { (a, b) ->
-        val normal = a.z.normalized()
-        val apart = (b.origin - a.origin) dot normal
-        if ((normal cross b.z.normalized()).length > ON_ONE_LINE || abs(apart) <= APART) return null
-        planeWithNormal(a.origin + normal * (apart / 2), normal)
+    /**
+     * The plane midway between the two flat faces or planes picked: between parallel ones apart from each other, or
+     * halving the angle between two that cross; null otherwise.
+     */
+    fun planeMidway(session: Session): ConstructionPick? =
+        session.constructionInputs().takeIf { it.only(planes = 2) }?.planes?.let { (a, b) ->
+            val normal = a.z.normalized()
+            val apart = (b.origin - a.origin) dot normal
+            if ((normal cross b.z.normalized()).length > ON_ONE_LINE) return planeHalving(session)
+            if (abs(apart) <= APART) return null
+            planeWithNormal(a.origin + normal * (apart / 2), normal)
+        }
+
+    private fun planeHalving(session: Session): ConstructionPick? = ConstructionTies.halfway(session)?.let { place ->
+        val (bodies, datums) = session.evaluation.let { it.bodies.laidOutView() to it.datums }
+        planeWithNormal(place.point(bodies, datums) ?: return null, place.facingWay(bodies, datums) ?: return null)
     }
 
     /** The point where the straight line picked meets the flat face or plane picked; null where it runs along it. */

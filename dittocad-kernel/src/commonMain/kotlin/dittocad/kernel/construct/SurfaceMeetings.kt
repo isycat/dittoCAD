@@ -38,6 +38,9 @@ internal class SurfaceMeetings(
     private val tolerance: Tolerance,
     private val going: () -> Boolean,
 ) {
+    var linesSought = 0L
+        private set
+
     fun meetingOf(on: List<Surface>, near: Vec3): Vec3 {
         val meets = { at: Vec3 -> on.all { abs(it.signedDistance(at)) <= tolerance.linear } }
         // Two of them may touch along a line, as a flat face along a cone, which the third crosses at the cone's point:
@@ -114,6 +117,7 @@ internal class SurfaceMeetings(
      * it runs out on took nine tenths of a pull on a file's plate.
      */
     private fun touchingLine(first: Surface, second: Surface, near: Vec3): Curve? {
+        linesSought++
         edgeBetween(first, second, near)?.let { return it }
         // A pipe a fillet rolled along a curved edge is no more found by a search than a file's B-spline is: each point of
         // it is found from its spine, a traced curve, and a search over the body for where it touches another is long.

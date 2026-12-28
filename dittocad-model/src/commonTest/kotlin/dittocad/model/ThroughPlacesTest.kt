@@ -1,22 +1,22 @@
 package dittocad.model
 
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.Anchor
 import dittocad.model.document.BodyId
-import dittocad.model.document.ConstructionFeature
-import dittocad.model.document.Datum
+import dittocad.model.document.ConstructionPick
 import dittocad.model.document.Direction
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.ExtrudeFeature
-import dittocad.model.document.Link
+import dittocad.model.document.HandleNames
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.cornerAt
 import dittocad.model.evaluation.edgePointAt
+import dittocad.model.evaluation.notHolding
 import dittocad.model.evaluation.point
-import dittocad.model.evaluation.unlinking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -33,11 +33,14 @@ class ThroughPlacesTest {
     private fun block(height: String) = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), height)).first
 
     /** A 40 × 30 block [height] tall, with [datum] made as a 10 mm block has its places. */
-    private fun part(height: String, datum: (Part) -> Datum.Through): Part =
-        block(height).let { it.adding("through", ConstructionFeature(datum(block("10 mm")))).first }
+    private fun part(height: String, datum: (Part) -> ConstructionPick.Through): Document = block("10 mm").let { initial ->
+        initial.constructing(datum(initial)).updatingPart(initial.id) { part ->
+            part.updating(part.features.first().id) { it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = height)) }
+        }
+    }
 
-    private fun geometryOf(part: Part): DatumGeometry {
-        val evaluation = Evaluator().evaluate(part)
+    private fun geometryOf(part: Document): DatumGeometry {
+        val evaluation = part.evaluated()
         return assertNotNull(evaluation.datums.values.singleOrNull(), "placed: ${evaluation.outcomes} ${evaluation.problems}")
     }
 
@@ -47,14 +50,14 @@ class ThroughPlacesTest {
         val top = bodies.getValue(body).bounds.max
         val on = assertNotNull(edgePointAt(part.id, body, Vec3(top.x, top.y, top.z / 2), 1e-6, bodies))
         val ends = listOf(on.copy(along = 0.0), on.copy(along = 1.0)).sortedBy { assertNotNull(it.point(bodies)).z }
-        Datum.Through(ends, runs)
+        ConstructionPick.Through(ends, runs)
     }
 
     /** Three corners of the block's top. */
     private val top = { part: Part ->
         val bodies = Evaluator().evaluate(part).solids
         val high = bodies.getValue(body).bounds.max
-        Datum.Through(
+        ConstructionPick.Through(
             listOf(Vec3(0.0, 0.0, high.z), Vec3(high.x, 0.0, high.z), high).map {
                 assertNotNull(cornerAt(part.id, body, it, bodies), "corner at $it")
             },
@@ -80,13 +83,9 @@ class ThroughPlacesTest {
     @Test
     fun unlinkedItStaysWhereItLastLayAndTheFileKeepsIt() {
         for (linked in listOf(part("20 mm", upright(Direction.BOTH)), part("20 mm", top))) {
-            val through = linked.features.last()
-            assertEquals(linked, DocumentFormat.decode(DocumentFormat.encode(Document(parts = listOf(linked)))).parts.single())
-            val datum = (through.definition as ConstructionFeature).datum
-            val unlinked =
-                assertNotNull(linked.unlinking(through.id, Link.Face(assertNotNull(datum.lyingOn)), Evaluator().evaluate(linked)))
-            val fixed = (unlinked.feature(through.id).definition as ConstructionFeature).datum
-            assertTrue(fixed is Datum.FixedLine || fixed is Datum.ThroughPoints, "fixed where it lay: $fixed")
+            assertEquals(linked, DocumentFormat.decode(DocumentFormat.encode(linked)))
+            val unlinked = linked.detached()
+            assertTrue(unlinked.snapLinks.isEmpty())
             val (before, after) = geometryOf(linked) to geometryOf(unlinked)
             when (before) {
                 is DatumGeometry.Line -> assertIs<DatumGeometry.Line>(after).let {
@@ -108,12 +107,10 @@ class ThroughPlacesTest {
 
     @Test
     fun placesThatFixNoPlaneAreSaid() {
-        val part = part("10 mm", top)
-        val datum = (part.features.last().definition as ConstructionFeature).datum as Datum.Through
-        val inLine = part.updating(part.features.last().id) {
-            it.copy(definition = ConstructionFeature(datum.copy(places = listOf(datum.places[0], datum.places[1], datum.places[0]))))
-        }
-        val problems = Evaluator().evaluate(inLine).problems.joinToString { it.message }
-        assertTrue("two places it runs through are one" in problems || "one line" in problems, problems)
+        val document = part("10 mm", top)
+        val link = document.snapLinks.single { it.handle.names == listOf(HandleNames.FACING) }
+        val square = assertIs<Anchor.Square>(link.to)
+        val same = link.copy(to = square.copy(places = List(2) { square.places.first() }))
+        assertNotNull(same.notHolding(document.evaluated().solids))
     }
 }

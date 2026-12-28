@@ -4,10 +4,13 @@ import dittocad.code.units.Dimension
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.AT_ORIGIN
 import dittocad.model.document.Axis
+import dittocad.model.document.ConstructionPick
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.document.SketchPlane
+import dittocad.model.document.UNTURNED
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -15,6 +18,14 @@ import kotlin.math.sin
 
 /** A plain plane, line or point, [datum], standing at its own [location] turned by its own [rotation], as written. */
 class PlainStanding(val datum: Datum, val location: List<String>, val rotation: List<String>)
+
+/** Picks are in part coordinates. Expressions typed in an element are already in its coordinates. */
+fun ConstructionPick.standingIn(scope: Transform, geometry: DatumGeometry? = pickedGeometry(this)): PlainStanding? = when {
+    this is Datum && geometry == null -> PlainStanding(this, AT_ORIGIN, UNTURNED)
+    this is Datum.Point && scope == Transform.IDENTITY -> PlainStanding(Datum.Point(), origin, UNTURNED)
+    geometry != null -> plainStanding(geometry, scope)
+    else -> null
+}
 
 /**
  * Construction [geometry], placed in the model, written as a plain plane, line or point standing there by its own
@@ -44,10 +55,10 @@ fun plainStanding(geometry: DatumGeometry, scope: Transform): PlainStanding {
  * in: a point; a line along an axis or frozen along a way; a plane of the model's, through three points, or at an angle
  * a number gives about a line. Null for one placed otherwise, as by a length typed or a link.
  */
-fun pickedGeometry(datum: Datum): DatumGeometry? = when (datum) {
+fun pickedGeometry(datum: ConstructionPick): DatumGeometry? = when (datum) {
     is Datum.Point -> plainPoint(datum.origin)?.let(DatumGeometry::Point)
     is Datum.Plane -> plainPoint(datum.origin)?.let { DatumGeometry.Plane(frameOn(datum.plane, it)) }
-    is Datum.ThroughPoints -> datum.points.map { plainPoint(it) ?: return null }.let { (a, b, c) ->
+    is ConstructionPick.ThroughPoints -> datum.points.map { plainPoint(it) ?: return null }.let { (a, b, c) ->
         val x = (b - a).normalized()
         val normal = (b - a) cross (c - a)
         if (normal.length <= STRAIGHT) null else DatumGeometry.Plane(Frame(a, x, normal.normalized() cross x))
@@ -60,23 +71,24 @@ fun pickedGeometry(datum: Datum): DatumGeometry? = when (datum) {
         }
         lineOf(at, axis, datum.runs)
     }
-    is Datum.Fixed -> plainPoint(datum.origin)?.let { off ->
+    is ConstructionPick.Fixed -> plainPoint(datum.origin)?.let { off ->
         val (at, x, normal) = listOf(datum.plane.origin, datum.plane.x, datum.plane.normal).map { it.vec() }
         val frame = Frame(at, x.normalized(), (normal cross x).normalized())
         DatumGeometry.Plane(frame.copy(origin = frame.toWorld(off)))
     }
-    is Datum.FixedLine -> lineOf(datum.point.vec(), datum.direction.vec(), datum.runs)
-    is Datum.AtAngle -> evaluateExpression(datum.angle.trim(), emptyMap()).valueOrNull()?.takeIf { it.dimension == Dimension.ANGLE }
+    is ConstructionPick.FixedLine -> lineOf(datum.point.vec(), datum.direction.vec(), datum.runs)
+    is ConstructionPick.AtAngle -> evaluateExpression(datum.angle.trim(), emptyMap()).valueOrNull()
+        ?.takeIf { it.dimension == Dimension.ANGLE }
         ?.let { angle -> atAngleFrame(datum, angle.value) }
         ?.let { if (datum.line) DatumGeometry.Line(it.origin, it.y) else DatumGeometry.Plane(it) }
     else -> null
 }
 
 /**
- * The plane [datum] makes: through its line, turned by [angle] from the plane its [Datum.AtAngle.from] lies in; its y
+ * The plane [datum] makes: through its line, turned by [angle] from the plane its [ConstructionPick.AtAngle.from] lies in; its y
  * axis the way a line at that angle, square to the line, runs.
  */
-internal fun atAngleFrame(datum: Datum.AtAngle, angle: Double): Frame {
+internal fun atAngleFrame(datum: ConstructionPick.AtAngle, angle: Double): Frame {
     val (point, along, from) = listOf(datum.point, datum.direction, datum.from).map { it.vec() }
     val x = along.normalized()
     val zero = (from - x * (from dot x)).normalized()

@@ -20,8 +20,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.components.HoverTooltip
-import dittocad.code.units.Dimension
-import dittocad.model.document.Anchor
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.HandleNames
@@ -101,7 +99,7 @@ fun SnapLinkRows(session: Session, links: List<SnapLink>) = links.forEach { link
         UnlinkButton { session.unlinkSnap(link) }
     }
     // A part that cannot hold says so here, with why; it holds again once what it is tied to is back.
-    session.resultOf(link.to.part).evaluation.let {
+    session.resultOf(link.to.part).evaluation.takeIf { link !in session.resultOf(link.handle.part).evaluation.links.held }?.let {
         link.notHolding(it.bodies.laidOutView(), it.datums, SketchPoints.of(it.sketches))
     }?.let { problem ->
         Text(
@@ -113,10 +111,10 @@ fun SnapLinkRows(session: Session, links: List<SnapLink>) = links.forEach { link
     }
     // A link at a distance, as a face held off another, keeps that distance, typed here; a facing turned about a line, its angle.
     if (link.offset.isNotBlank()) {
-        val turned = link.to is Anchor.Turned
-        val check = expressionCheck(parametersInScope(session), if (turned) Dimension.ANGLE else Dimension.LENGTH)
+        val field = link.leadingField
+        val check = expressionCheck(parametersInScope(session), field.dimension)
         NumberField(
-            if (turned) Language.spoken.angle() else Language.spoken.distance(),
+            field.label,
             link.offset.trim().removePrefix(
                 "-",
             ).trim().removeSurrounding("(", ")"),

@@ -6,9 +6,9 @@ import dittocad.kernel.math.Vec3
 import dittocad.model.document.BodyId
 import dittocad.model.document.CodeFeature
 import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.ConstructionPick
 import dittocad.model.document.Datum
 import dittocad.model.document.ExtrudeFeature
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Link
 import dittocad.model.document.MirrorFeature
@@ -126,13 +126,13 @@ class SketchChainTest {
         val face = topFaces().first { it.body == "F1" }
         val datums = listOf(
             Datum.Plane(SketchPlane.XZ, listOf("0 mm", "-100 mm", "0 mm")),
-            Datum.ThroughPoints(
+            ConstructionPick.ThroughPoints(
                 listOf(listOf("0 mm", "0 mm", "-100 mm"), listOf("10 mm", "0 mm", "-100 mm"), listOf("0 mm", "10 mm", "-90 mm")),
             ),
             checkNotNull(ConstructionPicks.planeOn(face)),
         )
         datums.forEach { datum ->
-            session.add("plane", ConstructionFeature(datum))
+            assertNotNull(session.addConstruction("plane", datum))
             val plane = (session.view.selection as Selection.Feature).id
             val frame = assertIs<DatumGeometry.Plane>(session.evaluation.datums[plane]).frame
             listOf(SketchCommands.SKETCH_ON, SketchCommands.NEW_SKETCH).forEach { way ->

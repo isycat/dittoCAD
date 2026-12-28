@@ -457,8 +457,7 @@ data class Ruled(val first: Curve, val second: Curve, val within: ClosedFloating
 
     private fun Curve.arcFoot(): NormalFoot? = (this as? NormalFoot)?.takeIf { it.onSplineArc }
 
-    private fun Curve.onArc(): Boolean =
-        if (this is ChordSide) contact.arcFoot() != null || other.arcFoot() != null else arcFoot() != null
+    private fun Curve.onArc(): Boolean = if (this is ChordSide) contact.arcFoot() != null || other.arcFoot() != null else arcFoot() != null
 
     private val foot = second.arcFoot() ?: (first as? NormalFoot)
 

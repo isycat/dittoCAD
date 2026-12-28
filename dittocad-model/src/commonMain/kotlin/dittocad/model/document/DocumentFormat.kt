@@ -57,6 +57,11 @@ object DocumentFormat {
         }
         val format = tree[FORMAT_KEY]?.jsonPrimitive?.content ?: Document.FORMAT
         require(format == Document.FORMAT) { "not a dittoCAD document (format '$format')" }
+        val unread = if (written < Document.VERSION) unreadConstruction(tree) else emptyList()
+        require(unread.isEmpty()) {
+            "it was saved by format version $written, which stored ${unread.joinToString { "'$it'" }} in a way dittoCAD no longer reads. " +
+                "The file has not been changed; the version that saved it still opens it"
+        }
         val read = migrated(tree, written)
         // An instance was a feature of its own before version LINKED; it is an element linked to its source now.
         val instances = if (written < LINKED) OldInstances.taken(read) else null
@@ -119,6 +124,22 @@ object DocumentFormat {
         val paths = if (written < EDGE_PATHS) pathsOfCurves(rotated) as JsonObject else rotated
         // Move elements and spheres were kinds of their own before; each is folded into what it is now.
         return folded(paths, written)
+    }
+
+    /** The names of the construction elements in [element] stored as anything but a plain plane, line or point. */
+    private fun unreadConstruction(element: JsonElement): List<String> = when (element) {
+        is JsonObject -> {
+            val definition = element[DEFINITION] as? JsonObject
+            val datum = (definition?.get(DATUM) as? JsonObject)?.get(KIND_KEY)
+            val unread = definition?.get(KIND_KEY) == JsonPrimitive(CONSTRUCTION) && datum != null && datum !in PLAIN_CONSTRUCTION
+            if (unread) {
+                listOf((element["name"] ?: element["id"])?.jsonPrimitive?.content.orEmpty())
+            } else {
+                element.values.flatMap(::unreadConstruction)
+            }
+        }
+        is JsonArray -> element.flatMap(::unreadConstruction)
+        else -> emptyList()
     }
 
     /** [this] with the source of every code feature of every part made by [rewrite]. */
@@ -327,6 +348,8 @@ object DocumentFormat {
     private const val PLANE_CUT = "plane-cut"
     private const val PLANE = "plane"
     private const val CONSTRUCTION = "construction"
+    private const val DATUM = "datum"
+    private val PLAIN_CONSTRUCTION = listOf("plane", "line", "point").map(::JsonPrimitive)
     private const val FEATURE = "feature"
     private const val SWEEP = "sweep"
     private const val PATH = "path"

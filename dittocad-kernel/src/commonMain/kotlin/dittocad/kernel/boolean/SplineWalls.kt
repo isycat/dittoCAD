@@ -15,6 +15,7 @@ import dittocad.kernel.math.Vec2
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.carriedWith
 import dittocad.kernel.topology.over
 import kotlin.math.abs
 import kotlin.math.log2
@@ -173,25 +174,23 @@ fun Body.withWallsRunOnBeside(face: FaceName, tolerance: Tolerance, reach: Doubl
 
 private fun Body.wallsRunOnBeside(face: FaceName, tolerance: Tolerance, reach: Double): Body {
     val moved = faceCalled(face) ?: return this
-    val edges = moved.edges.toSet()
-    // A face that only meets it at a corner, across from it there, as the band below a twisted bar's moved band on its
-    // narrow side, takes the corner when it splits: it runs on too. A corner splits only at the end of an edge where
-    // the face meets one beside it sharply, and slides along there; where all meet it smoothly, it is carried whole.
-    val corners = edges.filter { edge ->
-        faces.any { other -> other !== moved && edge in other.edges && !smoothAlong(edge, moved, other, tolerance) }
-    }.flatMap { listOf(it.startVertex, it.endVertex) }.toSet()
+    val adjacent = moved.edges.associateWith(::facesOn)
+    // Only the ends of sharp edges can split and bring a face across the corner into the move.
+    val corners = adjacent.filter { (edge, users) ->
+        users.any { other -> other !== moved && !smoothAlong(edge, moved, other, tolerance) }
+    }.keys.flatMap { listOf(it.startVertex, it.endVertex) }.toSet()
+    val beside = corners.flatMapTo(linkedSetOf(moved)) { facesAt.getValue(it) }
+    val walls = (beside + adjacent.values.flatten()).filter { it.surface is BSplineSurface }
+    if (walls.isEmpty()) return this
     // A file's wall repeats as nearly as the file was written: its rows are held to the solid's own resolution.
     val fit = tolerance.over(this)
-    val run = faces.map { other ->
-        val surface = other.surface as? BSplineSurface
-        val beside = other.edges.any { it in edges || it.startVertex in corners || it.endVertex in corners }
-        val on = surface?.takeIf { other === moved || beside }?.let { wall ->
-            (wall.screwedOnPast(reach, fit) ?: wall.turnedOnPast(fit))?.takeIf { other.liesAlike(wall, it, fit) }
-                ?: wall.runOnPastBorders(reach, tolerance)
-        }
-        if (on == null || on === surface) other else Face(on, other.forward, other.loops, other.name, other.origins)
-    }
-    return if (run.indices.all { run[it] === faces[it] }) this else Body(run)
+    val run = walls.sortedWith(inBodyOrder).mapNotNull { other ->
+        val wall = other.surface as BSplineSurface
+        val on = (wall.screwedOnPast(reach, fit) ?: wall.turnedOnPast(fit))?.takeIf { other.liesAlike(wall, it, fit) }
+            ?: wall.runOnPastBorders(reach, tolerance)
+        if (on === wall) null else other to listOf(Face(on, other.forward, other.loops, other.name, other.origins))
+    }.toMap()
+    return if (run.isEmpty()) this else carriedWith(this, run, emptyList()).first
 }
 
 /**

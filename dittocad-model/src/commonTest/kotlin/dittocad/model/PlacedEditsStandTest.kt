@@ -10,7 +10,7 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
-import dittocad.model.document.Datum
+import dittocad.model.document.ConstructionPick
 import dittocad.model.document.Document
 import dittocad.model.document.DraftFeature
 import dittocad.model.document.EdgeReference
@@ -214,7 +214,7 @@ class PlacedEditsStandTest {
         val (x, y) = faceAlong(Vec3.X) to faceAlong(Vec3.Y)
         val edge = EdgeReference(x, y)
         val own = RotationAxis.OwnAxis(x, 0)
-        val centroid = Datum.Centroid(listOf(linkTo(id, FaceName(x.value)), linkTo(id, FaceName(y.value))))
+        val centroid = ConstructionPick.Centroid(listOf(linkTo(id, FaceName(x.value)), linkTo(id, FaceName(y.value))))
         val before = LaidOut.count
         val line = assertNotNull(lineOfEdge(edge, bodies), "the edge where two faces meet")
         val axis = assertNotNull(ownAxisOf(own, bodies), "a flat face's own axis")

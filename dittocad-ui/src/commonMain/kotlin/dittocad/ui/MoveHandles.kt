@@ -1,7 +1,6 @@
 package dittocad.ui
 
 import dittocad.code.units.Quantity
-import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BlendFeature
@@ -51,7 +50,7 @@ internal fun Session.locationHandlesOf(movers: List<Mover>): List<Handle> {
     val at = place.point(originOf(first))
     // Construction alone moves only the ways that move it, as by its own numbers: a plane along its normal.
     val construction = (movers.singleOrNull() as? Mover.Volume)?.let { part.featureOrNull(it.feature)?.definition as? ConstructionFeature }
-    val axes = construction?.takeIf { originOf(it) != null }?.let(::movingAxesOf) ?: (0 until AXIS_COUNT).toList()
+    val axes = construction?.let(::movingAxesOf) ?: (0 until AXIS_COUNT).toList()
     return axes.map { axis ->
         val own = AXIS_DIRECTIONS[axis]
         // A place squashed flat along an axis, as a part placed with no axis there, keeps the arrow along its own axis.
@@ -117,21 +116,6 @@ private fun normalAxisOf(plane: dittocad.model.document.SketchPlane): Int = when
 }
 
 /**
- * The move handle of a construction plane through three points, [feature], lying as [placed] says: one arrow along the
- * plane's own normal, whichever way it faces, standing at [at], moving all three points along it together; none where
- * a formula gives one of their coordinates.
- */
-fun normalHandleOf(feature: Feature, parameters: Map<String, Quantity>, placed: Frame, at: Vec3): List<Handle> {
-    val points = ((feature.definition as? ConstructionFeature)?.datum as? Datum.ThroughPoints)?.points ?: return emptyList()
-    val normal = placed.z
-    val terms = points.flatMapIndexed { index, point ->
-        point.mapIndexed { axis, written -> termOf(Target.Point(index, axis), written, parameters, normal.axis(axis)) }
-    }
-    val moves = if (terms.any { it == null }) Moves.Not(FORMULA) else Moves.Numbers(terms.filterNotNull())
-    return listOf(Handle(HandleName.ALONG_NORMAL, at, normal, at dot normal, moves, free = true, gizmoAxis = ALONG_ITS_NORMAL))
-}
-
-/**
  * The origin [definition] is placed by, its coordinates as written, where it has one of its own: an extrusion of a
  * rectangle or a circle, a sketch placed by its own origin, a construction plane or line, a script, its own zero. A
  * sketched extrusion starts on its sketch, an extrusion of a face on the face, a sketch on a face or a plane on that,
@@ -142,11 +126,7 @@ fun originOf(definition: FeatureDefinition): List<String>? = when (definition) {
         definition.profile is ProfileDefinition.Drawn
     }
     is SketchFeature -> definition.sketch.origin.takeIf { definition.sketch.face == null && definition.sketch.on == null }
-    // A plane through three points moves by all three, and one on a face by its point in the face's axes: neither has one
-    // origin in the world to move.
-    is ConstructionFeature -> definition.datum.takeIf {
-        it !is Datum.ThroughPoints && it.lyingOn == null && it !is Datum.Fixed && it !is Datum.FixedLine
-    }?.origin
+    is ConstructionFeature -> definition.datum.origin
     // A script's volumes stand at its origin, the script's own zero; an imported solid where its file puts it, moved by its origin.
     is CodeFeature -> definition.origin
     is ImportedFeature -> definition.origin

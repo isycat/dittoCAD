@@ -7,7 +7,6 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
-import dittocad.model.document.Axis
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
@@ -85,11 +84,6 @@ internal fun Session.dragged(document: Document, feature: FeatureId?, changes: L
             is Target.Grow -> centred(document, Mover.Volume(checkNotNull(feature))).updatingPart(active) { next ->
                 next.updating(feature) { it.copy(scale = step.expression) }
             }
-            // The offset of the link part a construction is made around is its value, as an angle or a distance.
-            is Target.Size -> feature?.takeIf { part.featureOrNull(it)?.definition?.let(::leadingSize) == null }
-                ?.let { document.leadingLink(active, it) }?.takeIf { target.field == it.leadingField }
-                ?.let { document.withOffset(it, step.expression) }
-                ?: document.updatingPart(active) { next -> withChange(next, feature, target, step.expression) }
             else -> document.updatingPart(active) { next -> withChange(next, feature, target, step.expression) }
         }
     }
@@ -213,50 +207,28 @@ private fun FeatureDefinition.withVolumeSize(field: SizeField, expression: Strin
  * [this] definition with [target], a volume's size or the coordinate of an origin, written as
  * [expression]; a definition without that number stays as it is.
  */
-internal fun FeatureDefinition.withNumber(target: Target, expression: String): FeatureDefinition {
-    fun List<String>.with(axis: Int) = mapIndexed { index, written -> if (index == axis) expression else written }
-
-    return when (target) {
-        is Target.Size -> withVolumeSize(target.field, expression)
-        is Target.Origin -> withOrigin(target.axis, expression)
-        is Target.Wall -> withWall(target.index, expression)
-        is Target.Point -> when (this) {
-            is ConstructionFeature -> (datum as? Datum.ThroughPoints)?.let { through ->
-                copy(
-                    datum = through.copy(
-                        points = through.points.mapIndexed { index, point ->
-                            if (index ==
-                                target.point
-                            ) {
-                                point.with(target.axis)
-                            } else {
-                                point
-                            }
-                        },
-                    ),
-                )
-            } ?: this
-            else -> this
-        }
-        is Target.SketchSize, is Target.SketchPoint, is Target.SketchRadius -> (this as? SketchFeature)?.let { sketch ->
-            copy(sketch = sketch.sketch.withNumber(target, expression))
-        } ?: this
-        // A half of a blend a cut divided has a size of its own once unlinked, kept on the blend (owner, 2026-11-19).
-        is Target.Half -> (this as? BlendFeature)?.let { blend ->
-            blend.copy(
-                forks = blend.forks.map {
-                    when {
-                        it.at != target.at -> it
-                        target.field == SizeField.SECOND_DISTANCE -> it.copy(second = expression)
-                        else -> it.copy(size = expression)
-                    }
-                },
-            )
-        } ?: this
-        is Target.Along, is Target.Spin, is Target.Location, is Target.Rotation, is Target.Grow, is Target.FaceSpin,
-        is Target.Parameter, is Target.Control, is Target.Of, is Target.FaceMove, is Target.Run,
-        -> this
-    }
+internal fun FeatureDefinition.withNumber(target: Target, expression: String): FeatureDefinition = when (target) {
+    is Target.Size -> withVolumeSize(target.field, expression)
+    is Target.Origin -> withOrigin(target.axis, expression)
+    is Target.Wall -> withWall(target.index, expression)
+    is Target.SketchSize, is Target.SketchPoint, is Target.SketchRadius -> (this as? SketchFeature)?.let { sketch ->
+        copy(sketch = sketch.sketch.withNumber(target, expression))
+    } ?: this
+    // A half of a blend a cut divided has a size of its own once unlinked, kept on the blend (owner, 2026-11-19).
+    is Target.Half -> (this as? BlendFeature)?.let { blend ->
+        blend.copy(
+            forks = blend.forks.map {
+                when {
+                    it.at != target.at -> it
+                    target.field == SizeField.SECOND_DISTANCE -> it.copy(second = expression)
+                    else -> it.copy(size = expression)
+                }
+            },
+        )
+    } ?: this
+    is Target.Along, is Target.Spin, is Target.Location, is Target.Rotation, is Target.Grow, is Target.FaceSpin,
+    is Target.Parameter, is Target.Control, is Target.Of, is Target.FaceMove, is Target.Run,
+    -> this
 }
 
 /** [this] sketch with its size, point coordinate or free radius [target] written as [expression], a coordinate or radius in millimetres. */
@@ -397,11 +369,6 @@ private fun FeatureDefinition.withOrigin(axis: Int, expression: String): Feature
                 is Datum.Plane -> datum.copy(origin = datum.origin.with(axis))
                 is Datum.Line -> datum.copy(origin = datum.origin.with(axis))
                 is Datum.Point -> datum.copy(origin = datum.origin.with(axis))
-                is Datum.ThroughPoints -> datum.copy(points = listOf(datum.origin.with(axis)) + datum.points.drop(1))
-                // Placed in its face's axes, a plane on a face has no world origin a handle moves.
-                is Datum.OnFace, is Datum.Fixed, is Datum.OnAxis, is Datum.FixedLine, is Datum.Between, is Datum.Centroid,
-                is Datum.Through, is Datum.AtAngle,
-                -> datum
             },
         )
         is CodeFeature -> copy(origin = origin.with(axis))

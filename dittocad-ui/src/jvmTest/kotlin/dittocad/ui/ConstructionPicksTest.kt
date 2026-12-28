@@ -12,11 +12,11 @@ import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
 import dittocad.model.document.CodeFeature
 import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.ConstructionPick
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.HandleOwner
 import dittocad.model.document.Part
@@ -79,8 +79,8 @@ class ConstructionPicksTest {
             val normal = (key.face.surface as? Plane)?.frame?.z ?: return@first false
             abs(normal.z) < 1e-9 && abs(abs(normal.x) - 1) > 1e-3
         }
-        val datum = assertIs<Datum.ThroughPoints>(ConstructionPicks.planeOn(side))
-        turned.add("plane", ConstructionFeature(datum))
+        val datum = assertIs<ConstructionPick.ThroughPoints>(ConstructionPicks.planeOn(side))
+        assertNotNull(turned.addConstruction("plane", datum))
         val placed = turned.evaluation.datums.values.single() as DatumGeometry.Plane
         val normal = (side.face.surface as Plane).frame.z
         assertEquals(1.0, abs(placed.frame.z dot normal), 1e-6, "lying in the face's plane")
@@ -262,9 +262,9 @@ class ConstructionPicksTest {
         assertEquals(-Vec3.X, ray.direction, "against its axis")
         assertTrue(originHandlesOf(sample.part.feature(id), emptyMap()).isNotEmpty(), "a ray moves by its point")
         val corner = listOf("0 mm", "0 mm", "0 mm")
-        val three = Datum.ThroughPoints(listOf(corner, listOf("1 mm", "0 mm", "0 mm"), listOf("0 mm", "1 mm", "0 mm")))
-        sample.add("plane", ConstructionFeature(three))
-        assertEquals(emptyList(), originHandlesOf(sample.part.features.last(), emptyMap()), "three points have no one origin")
+        val three = ConstructionPick.ThroughPoints(listOf(corner, listOf("1 mm", "0 mm", "0 mm"), listOf("0 mm", "1 mm", "0 mm")))
+        assertNotNull(sample.addConstruction("plane", three))
+        assertEquals(1, originHandlesOf(sample.part.features.last(), emptyMap()).size, "one arrow along the normal")
     }
 
     @Test

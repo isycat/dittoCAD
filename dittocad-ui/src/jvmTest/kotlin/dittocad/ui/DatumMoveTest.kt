@@ -9,9 +9,9 @@ import androidx.compose.ui.test.performMouseInput
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Axis
 import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.ConstructionPick
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.SketchPlane
 import dittocad.model.evaluation.DatumGeometry
@@ -62,9 +62,9 @@ class DatumMoveTest {
     }
 
     @Test
-    fun aSlantedPlaneMovesAlongItsOwnNormalItsThreePointsTogether() {
+    fun aSlantedPlaneMovesAlongItsOwnNormal() {
         val points = listOf(listOf("0 mm", "0 mm", "0 mm"), listOf("10 mm", "0 mm", "10 mm"), listOf("0 mm", "10 mm", "0 mm"))
-        val slanted = place(Datum.ThroughPoints(points))
+        val slanted = assertNotNull(sample.addConstruction("plane", ConstructionPick.ThroughPoints(points)))
         val before = assertIs<DatumGeometry.Plane>(sample.evaluation.datums[slanted]).frame
         val arrow = arrowsOf(slanted).single()
         assertTrue(abs(abs(arrow.direction dot before.z) - 1) < 1e-9, "one arrow, along the plane's own normal: ${arrow.direction}")

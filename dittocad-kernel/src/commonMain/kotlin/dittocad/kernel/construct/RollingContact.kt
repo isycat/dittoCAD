@@ -24,12 +24,7 @@ import kotlin.math.abs
 import kotlin.math.sqrt
 
 // Cut exactly until the flat strip disappears. Beyond it the two rounds share one moving contact.
-internal fun Body.rolledOn(
-    rounds: List<Round>,
-    radius: Double,
-    tolerance: Tolerance,
-    atLimit: (Double) -> Body,
-): Body? {
+internal fun Body.rolledOn(rounds: List<Round>, radius: Double, tolerance: Tolerance, atLimit: (Double) -> Body): Body? {
     if (rounds.isEmpty() || rounds.any { !it.arc.convex || it.radius >= radius }) return null
     val plans = rounds.map { round ->
         round.face to (contactFor(round, radius, tolerance) ?: return null)

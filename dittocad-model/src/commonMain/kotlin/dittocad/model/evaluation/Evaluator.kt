@@ -121,6 +121,7 @@ import dittocad.model.document.TargetMode
 import dittocad.model.document.TargetScope
 import dittocad.model.document.expressions
 import dittocad.model.document.instruction
+import dittocad.model.document.measured
 import dittocad.model.document.parametersAbove
 import dittocad.model.document.radiusOf
 import dittocad.model.document.sketchPoint
@@ -387,12 +388,15 @@ class Evaluator(
         if (document.parts !== partsLetGo) letGoOfGoneParts(document)
         val made = document.sourceOf(part)
         // Links to other parts read their places as [across] fixes them in this part, and are held as they are written.
-        val reading = if (across.isEmpty()) document else document.copy(snapLinks = document.snapLinks.map { across[it] ?: it })
+        // What construction measures from a link's place is its own, and read with the link.
+        val read = across + document.snapLinks.filter { it.handle.part == made }
+            .associateWith { document.measured(across[it] ?: it) }.filter { (written, measured) -> written != measured }
+        val reading = if (read.isEmpty()) document else document.copy(snapLinks = document.snapLinks.map { read[it] ?: it })
         val solving = Solving.of(reading, made, writes)
         return placedSolved(document.part(made), solving) { part, placing ->
             runs.incrementAndFetch()
             evaluate(part, document.parametersAbove(made), reading.linkReads(made), passing, placing, superseded)
-        }?.heldAsWritten(across.entries.associate { (written, fixed) -> fixed to written })
+        }?.heldAsWritten(read.entries.associate { (written, fixed) -> fixed to written })
     }
 
     /**
@@ -1074,8 +1078,6 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         placements: Placements,
     ): Map<FeatureId, Pair<DatumGeometry?, Problem?>> = part.features.filterNot { it.suppressed }.mapNotNull { feature ->
         val datum = (feature.definition as? ConstructionFeature)?.datum ?: return@mapNotNull null
-        // A plane on a face, or a line on a round face's axis, is placed among the features, once the face is there.
-        if (datum.lyingOn != null) return@mapNotNull null
         feature.id to runCatching<Pair<DatumGeometry?, Problem?>> {
             val (x, y, z) = datum.origin.zip(AXIS_NAMES) { expression, axis -> measuredLength(expression, "origin $axis", parameters) }
             val origin = Vec3(x, y, z)
@@ -1088,15 +1090,8 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                         Direction.AGAINST -> DatumGeometry.Line(origin, -axis, ray = true)
                     }
                 }
-                is Datum.ThroughPoints -> DatumGeometry.Plane(throughPoints(origin, datum.points.drop(1), parameters, tolerance.linear))
                 is Datum.Point -> DatumGeometry.Point(origin)
-                is Datum.Fixed -> DatumGeometry.Plane(datum.plane.frame().let { it.copy(origin = it.toWorld(origin)) })
-                is Datum.FixedLine -> fixedLine(datum)
-                is Datum.AtAngle -> atAngleGeometry(datum, parameters)
-                is Datum.OnFace, is Datum.OnAxis, is Datum.Between, is Datum.Centroid, is Datum.Through ->
-                    error("what lies on a face is placed among the features")
             }
-            // Placed by its numbers, frozen ones too, then its own place, where its scope stands: it goes where its element goes.
             geometry.movedBy(feature.constructionPlace(placements.of(part.standsIn(feature)), parameters)) to
                 null
         }.getOrElse { null to problemOf(it) }
@@ -1117,10 +1112,6 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             (feature.definition as? SketchFeature)?.sketch?.let { feature.id to it }
         }.toMap()
         val computed = LinkedHashMap<FeatureId, SketchComputed>()
-        // A plane on a face, or one links hold, is placed among the features: a sketch on one is placed once it is.
-        val placedLater = part.features.filter {
-            ((it.definition as? ConstructionFeature)?.datum) is Datum.OnFace
-        }.map { it.id }.toSet() + held
         fun compute(id: FeatureId, within: List<FeatureId>): SketchComputed = computed.getOrPut(id) {
             val sketch = drawn.getValue(id)
             // A parent missing, or one this sketch holds in turn, places it nowhere.
@@ -1130,9 +1121,9 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 sketch,
                 parent,
                 Lying(
-                    sketch.on?.takeIf { it !in placedLater }?.let { datums[it] },
+                    sketch.on?.takeIf { it !in held }?.let { datums[it] },
                     placements.of(part.feature(id).element),
-                    sketch.on in placedLater,
+                    sketch.on in held,
                 ),
                 parameters,
             )
@@ -1670,7 +1661,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             is MirrorFeature -> mirror(definition)
             is PlaneCutFeature -> planeCut(definition)
             is ConstructionFeature ->
-                construction(feature, placedOnLink(definition.datum, linkable, parameters, tolerance.linear), run, bodies)
+                construction(feature, run, bodies)
             is ImportedFeature -> if (definition.fromFile) imported(definition, feature.id, moved(definition)) else shaped(definition)
         }
 
@@ -2527,17 +2518,13 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         return modifiedVolumes(results.standingAs(drafting))
     }
 
-    /**
-     * Construction geometry in its place among the features: a plane on a face lies where the features before it leave
-     * the face, at [onLink]; one links hold where they put it, carried from where it is written, as [run] placed it; and
-     * a cutting plane splits the volumes where it lies.
-     */
-    private fun construction(feature: Feature, onLink: DatumGeometry?, run: Run, bodies: Map<BodyId, Body>): Computed {
+    /** A cutting plane splits the volumes where its links place it. */
+    private fun construction(feature: Feature, run: Run, bodies: Map<BodyId, Body>): Computed {
         val definition = feature.definition as ConstructionFeature
         val (part, at) = run.part to run.datums[feature.id]
-        val onFace = onLink ?: at?.carried(part.feature(feature.id), feature, run.placements.of(part.standsIn(feature)), run.parameters)
-        if (definition.cutting == null) return Computed(emptyMap(), emptyList(), FeatureOutcome.Done(), datum = onFace)
-        return cuttingPlane(feature, onFace ?: at, bodies, tolerance, part).placed(onFace)
+        val solved = at?.carried(part.feature(feature.id), feature, run.placements.of(part.standsIn(feature)), run.parameters)
+        if (definition.cutting == null) return Computed(emptyMap(), emptyList(), FeatureOutcome.Done(), datum = solved)
+        return cuttingPlane(feature, solved ?: at, bodies, tolerance, part).placed(solved)
     }
 
     /**
@@ -3492,21 +3479,27 @@ private class Whole(
 
     // The steps to take up for what [lead], [run]'s part less the features made since, changed ([editedIn]).
     private fun editedAmong(run: PartEvaluator.Run, lead: Part, begun: Begun, lent: Boolean): Edits? {
-        val ordering = solving.solvesAs(run.solving) && run.parameters == parameters && run.links == links
-        val moved = movedSince(part, run.part)?.takeIf { ordering } ?: return null
+        if (run.parameters != parameters || run.links != links) return null
+        val moved = movedSince(part, run.part) ?: return null
         val edited = edits.since(if (moved.isEmpty()) lead else lead.copy(elements = part.elements)) ?: return null
+        // A construction links hold is placed by its own step: what it measures from their places is an edit of it.
+        val held = edited.filterTo(LinkedHashSet()) { part.feature(it).placedFirst && it in run.solving.links }
+        if (!solving.solvesAs(run.solving, held)) return null
         // Sketches and constructions placed before any step within an element moved stand otherwise with it.
-        val firsts = edited.filter { part.feature(it).solvedFirstHere } + firstsWithin(run.part, moved)
-        // A sketch's content edited changes only the key its solve is kept under among what the scope begins with.
-        val beginning = begun == this.begun ||
-            (firsts.isNotEmpty() && begun.outcomes == this.begun.outcomes && begun.problems == this.begun.problems)
+        val firsts = edited.filter { part.feature(it).solvedFirstHere && it !in held } + firstsWithin(run.part, moved)
         val steps = (edited + firsts).distinct().map { feature -> if (feature in firsts) madeFrom(run, feature) else listOf(feature) } +
             moved.map { element -> takingIn(run.part, element) }
         // However many are edited, each step is taken up at most once: never more than going through every step.
-        return steps.takeIf { beginning && null !in it }?.flatMap { it.orEmpty() }?.map { stepOf(run.part, it) }?.distinct()
+        return steps.takeIf {
+            beginsAlike(begun, firsts.size + held.size) && null !in it
+        }?.flatMap { it.orEmpty() }?.map { stepOf(run.part, it) }?.distinct()
             ?.takeIf { taken -> taken.all { carries(run, it, lent) || takenInAlone(run, it, lent) } }
             ?.let { Edits(it, edited.takeIf { moved.size + firsts.size == 0 && lead === run.part }) }
     }
+
+    // A sketch's content edited changes only the key its solve is kept under among what the scope begins with.
+    private fun beginsAlike(begun: Begun, placedFirst: Int): Boolean = begun == this.begun ||
+        (placedFirst > 0 && begun.outcomes == this.begun.outcomes && begun.problems == this.begun.problems)
 
     private val edits = FeatureEdits(part)
 
@@ -3643,10 +3636,10 @@ private val Feature.solvedFirstHere: Boolean get() = definition is SketchFeature
 
 /** Whether this is a construction placed before any step: by its numbers, splitting nothing. */
 private val Feature.placedFirst: Boolean
-    get() = (definition as? ConstructionFeature)?.let { it.cutting == null && it.datum.lyingOn == null } == true
+    get() = (definition as? ConstructionFeature)?.let { it.cutting == null } == true
 
 /** Whether this, a construction, could not be placed in [run]: not on a face, and placed by its numbers nowhere. */
-private fun Feature.unplacedIn(run: PartEvaluator.Run) = definition is ConstructionFeature && planeOn == null && id !in run.datums
+private fun Feature.unplacedIn(run: PartEvaluator.Run) = definition is ConstructionFeature && id !in run.datums
 
 /** What a run placed, the construction [datums] and the elements it [made], and what the links holding its steps [solved]. */
 private class Placed(val datums: Map<FeatureId, DatumGeometry>, val made: Map<ElementId, Model>, val solved: SolvedSoFar)
@@ -3702,7 +3695,7 @@ private fun carries(run: PartEvaluator.Run, feature: FeatureId, lent: Boolean): 
     val definition = edited?.definition
     // A sketch, a construction placed before any step and a fillet row meeting others are read by steps before them in other ways.
     return !lent && edited != null && run.carriesLinks && edited.element == null && definition !is SketchFeature &&
-        !edited.placedFirst && (!joinable(edited) || feature !in run.meeting)
+        !(edited.placedFirst && feature !in run.solving.links) && (!joinable(edited) || feature !in run.meeting)
 }
 
 /**
@@ -4679,34 +4672,12 @@ private fun unnamedLevel(
 ): Pair<List<Any>, List<Any?>> = listOf(elements.map { it.copy(name = "") }, features.map { it.copy(name = "") }) to
     features.map { listOf(it.name) + namesOf(it) } + elements.map { it.name }
 
-/**
- * The plane through [origin] and the two [others], its x axis towards the first; a problem where the three lie on one
- * line, to within [linear].
- */
-private fun throughPoints(origin: Vec3, others: List<List<String>>, parameters: Map<String, Quantity>, linear: Double): Frame {
-    val (a, b) = others.mapIndexed { index, point ->
-        val (x, y, z) = point.zip(listOf("x", "y", "z")) { expression, axis ->
-            measuredLength(expression, "point ${index + 2} $axis", parameters)
-        }
-        Vec3(x, y, z)
-    }
-    val (along, across) = (a - origin) to (b - origin)
-    val normal = along cross across
-    if (normal.length <= linear * maxOf(along.length, across.length, 1.0)) {
-        throw FeatureFailure(
-            Problem("its three points lie on one line, so they fix no plane", remedy = "move one of them off the line"),
-        )
-    }
-    val x = along.normalized()
-    return Frame(origin, x, normal.normalized() cross x)
-}
-
 /** The length [expression] gives with [parameters]; a problem, as [FeatureFailure], where it gives none. */
 internal fun measuredLength(expression: String, what: String, parameters: Map<String, Quantity>): Double =
     measured(expression, what, Dimension.LENGTH, parameters)
 
 /** The [dimension] [expression] gives with [parameters], in the model's units; a problem where it gives none. */
-private fun measured(expression: String, what: String, dimension: Dimension, parameters: Map<String, Quantity>): Double {
+internal fun measured(expression: String, what: String, dimension: Dimension, parameters: Map<String, Quantity>): Double {
     val quantity = when (val value = evaluateExpression(expression, parameters)) {
         is Checked.Accepted -> value.value
         is Checked.Rejected -> throw FeatureFailure(Problem("$what '$expression': ${value.diagnostics.first().message}"))
@@ -4898,16 +4869,6 @@ private class Sweeps(private val tolerance: Tolerance) {
         last[name] = now.remove(name).orEmpty()
     }
 }
-
-/** The plane or, as a line, the line [datum] makes, at its angle. */
-private fun atAngleGeometry(datum: Datum.AtAngle, parameters: Map<String, Quantity>): DatumGeometry =
-    atAngleFrame(datum, measured(datum.angle, "angle", Dimension.ANGLE, parameters)).let {
-        if (datum.line) DatumGeometry.Line(it.origin, it.y) else DatumGeometry.Plane(it)
-    }
-
-/** The share of the way along [datum] stands, where it is typed; null where it stands midway. */
-internal fun alongOf(datum: Datum.Between, parameters: Map<String, Quantity>): Double? =
-    datum.along?.let { measured(it, "along", Dimension.NONE, parameters) }
 
 /** What was written since this began from another ledger, map by map ([Writes]). */
 private fun Ledger.writes(): Writes = Writes(

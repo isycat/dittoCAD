@@ -5,15 +5,11 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.vector.ImageVector
-import dittocad.model.document.Anchor
-import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.ConstructionPick
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
-import dittocad.model.document.FaceLink
-import dittocad.model.document.FixedPlane
 import dittocad.model.document.PLANE_PLACES
-import dittocad.model.document.PartId
 import dittocad.model.evaluation.Tie
 
 /**
@@ -29,7 +25,7 @@ class Way(
     internal val base: String,
     /** What it waits for while it is open as an operation with its inputs not all picked: "Pick 3 points". */
     val needs: String = "",
-    internal val datum: (Session) -> Datum?,
+    internal val datum: (Session) -> ConstructionPick?,
 ) {
     internal var offered: ((Session) -> Boolean)? = null
 
@@ -37,13 +33,9 @@ class Way(
     internal var ties: ((Session) -> List<Tie>?)? = null
 
     /** What the heads-up place says as it places a datum, where that is more than its [title]: what it was measured from. */
-    internal var says: (String, Datum) -> String = { title, _ -> title }
+    internal var says: (String, ConstructionPick) -> String = { title, _ -> title }
 
-    /**
-     * The kind of construction geometry it makes, as it starts, whatever is picked: its values ([values]) are the way's
-     * as a tool, so an MCP client sets them as the inspector does. Null for one whose kind depends on what is picked.
-     */
-    internal var makes: Datum? = null
+    internal var size: ToolInput.Size? = null
 
     /**
      * What it reads from the selection, at most, of each kind: what is picked is a start on it where it is a part of
@@ -137,7 +129,7 @@ object HoldTools {
                     Language.spoken.pickAFlatFace(),
                     SurfaceWays::planeOnFace,
                 )
-                    .also { it.makes = Samples.ON_FACE }
+                    .also { it.size = ToolInput.Size(SizeField.DISTANCE, SurfaceWays.ON_FACE) }
                     .taking(Takes(planes = 1)),
                 Way(
                     Commands.PLANE_THROUGH_POINTS,
@@ -185,7 +177,7 @@ object HoldTools {
                     PLANE_MIDWAY,
                     Language.spoken.planeMidwayBetween2Planes(),
                     PLANE_BASE,
-                    Language.spoken.pick2ParallelPlanesOrFlat(),
+                    Language.spoken.pick2PlanesOrFlatFaces(),
                     ConstructionWays::planeMidway,
                 ).also { it.ties = ConstructionTies::planeMidway }.taking(Takes(planes = 2)),
                 Way(
@@ -197,7 +189,7 @@ object HoldTools {
                 ).also {
                     it.ties = PlaneAtAngle::ties
                     it.says = PlaneAtAngle::says
-                    it.makes = Samples.atAngle(PlaneAtAngle.START, line = false)
+                    it.size = ToolInput.Size(SizeField.ANGLE, PlaneAtAngle.START)
                 }.taking(Takes(lines = 1)),
                 Way(
                     PLANE_OFFSET,
@@ -208,7 +200,7 @@ object HoldTools {
                 )
                     .also {
                         it.ties = SurfaceWays::planeOffsetTies
-                        it.makes = Samples.OFFSET
+                        it.size = ToolInput.Size(SizeField.DISTANCE, SurfaceWays.FROM_PLANE)
                     }
                     .taking(Takes(planes = 1)),
                 Way(
@@ -271,7 +263,7 @@ object HoldTools {
                     .also {
                         it.ties = PlaneAtAngle::lineNormalTies
                         it.says = PlaneAtAngle::says
-                        it.makes = Samples.atAngle(PlaneAtAngle.LINE_START, line = true)
+                        it.size = ToolInput.Size(SizeField.ANGLE, PlaneAtAngle.LINE_START)
                     }.taking(Takes(lines = 1, points = 1)),
                 Way(
                     LINE_PARALLEL,
@@ -343,7 +335,7 @@ object HoldTools {
                     }
                 }.also { it.ties = ConstructionTies::pointWhere3PlanesMeet }.taking(Takes(planes = THREE)),
                 Way(POINT_ALONG, Language.spoken.pointAlongEdge(), POINT_BASE, Language.spoken.pickAnEdge(), SurfaceWays::pointAlong)
-                    .also { it.makes = Samples.ALONG }
+                    .also { it.size = ToolInput.Size(SizeField.PORTION, SurfaceWays.PORTION) }
                     .taking(Takes(lines = 1), Takes(round = 1)),
             ),
             HoldKind.INFERRED,
@@ -396,7 +388,12 @@ object HoldTools {
                 forSelection = true,
                 available = { workspace -> workspace.places(way) || workspace.front?.opensAsOperation(way) == true },
                 offeredFor = { workspace -> workspace.places(way) },
-                makes = (way.makes ?: Samples.of(way.base))?.let(::ConstructionFeature),
+                inputs = listOfNotNull(way.size),
+                makes = when (way.base) {
+                    PLANE_BASE -> ConstructionFeature(Datum.Plane())
+                    LINE_BASE -> ConstructionFeature(Datum.Line())
+                    else -> null
+                },
             ) { it.runWay(way) }
         }
     }
@@ -530,12 +527,11 @@ fun Workspace.tapTool(tool: HoldTool) {
  * Runs [way]: where what is picked places something it is placed at once and selected, and that is returned; otherwise
  * the way opens as an operation that waits for its picks (regression case 607).
  */
-fun Workspace.runWay(way: Way): Datum? {
+fun Workspace.runWay(way: Way): ConstructionPick? {
     val session = front ?: return null
     val datum = if (places(way)) way.datum(session) else null
     if (datum != null) {
-        session.tiedMade(way, datum)?.let { (made, tied) -> session.add(way.base, made, tied = tied) }
-            ?: session.add(way.base, session.constructionMade(datum))
+        session.addConstruction(way.base, datum, way) ?: return null
     } else {
         HoldTools.toolOf(way)?.let { session.openConstruct(it, way) }
     }
@@ -602,28 +598,3 @@ private const val THREE = 3
 private const val UP = "Up"
 private const val DOWN = "Down"
 private const val ENTER = "Enter"
-
-/**
- * Construction geometry of each kind a way makes, standing for what it makes from any picks: what it places by is a
- * stand-in, its values (the number it is made around, how a line runs, how a plane cuts) are those it starts with.
- */
-private object Samples {
-    private val AT_ZERO = listOf(0.0, 0.0, 0.0)
-    private val UP = listOf(0.0, 0.0, 1.0)
-    private val ACROSS = listOf(1.0, 0.0, 0.0)
-    private val FACE = FaceLink(BodyId(""), "")
-    private val PLACE = Anchor.Corner(PartId(""), listOf(FACE), AT_ZERO)
-
-    val ON_FACE = Datum.OnFace(FACE, listOf("0 mm", "0 mm", SurfaceWays.ON_FACE))
-    val OFFSET = Datum.Fixed(FixedPlane(AT_ZERO, ACROSS, UP), listOf("0 mm", "0 mm", SurfaceWays.FROM_PLANE))
-    val ALONG = Datum.Between(listOf(PLACE), along = SurfaceWays.PORTION)
-
-    fun atAngle(angle: String, line: Boolean) = Datum.AtAngle(AT_ZERO, UP, ACROSS, angle, line = line)
-
-    /** What a way of [base] makes where its kind is not set: a plane, a line or a point through places picked. */
-    fun of(base: String): Datum? = when (base) {
-        PLANE_BASE -> Datum.Through(List(PLANE_PLACES) { PLACE })
-        LINE_BASE -> Datum.Through(List(2) { PLACE })
-        else -> null
-    }
-}

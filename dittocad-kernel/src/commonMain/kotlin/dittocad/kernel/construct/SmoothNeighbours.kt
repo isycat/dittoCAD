@@ -623,8 +623,8 @@ internal class CarriedFace private constructor(private val laid: Laid, private v
                     }
                     generateSequence(emptyList<Double>() to carrying.carried(moves, kinks = kinks)) { (knots, made) ->
                         val missed = made?.let(misses)?.takeIf { it.isNotEmpty() } ?: return@generateSequence null
-                        val more = missed.flatMap { made.piecesNear(side, asked, side.along(feet[it])) }
-                            .distinct().map { (a, b) -> (a + b) / 2 }
+                        val more = made.piecesNear(side, asked, missed.map { side.along(feet[it]) })
+                            .map { (a, b) -> (a + b) / 2 }
                         (knots + more).let { all -> all to carrying.carried(moves, knots = all, kinks = kinks) }
                     }.take(FINER + 1).last().second?.takeIf { misses(it).isEmpty() }
                 }

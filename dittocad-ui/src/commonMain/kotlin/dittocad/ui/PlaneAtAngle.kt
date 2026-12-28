@@ -10,10 +10,11 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Anchor
 import dittocad.model.document.BodyId
-import dittocad.model.document.Datum
+import dittocad.model.document.ConstructionPick
 import dittocad.model.document.FeatureId
 import dittocad.model.document.HandleNames
 import dittocad.model.document.SketchPlane
+import dittocad.model.document.measured
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.SketchPoints
@@ -36,7 +37,7 @@ import kotlin.math.abs
  */
 internal object PlaneAtAngle {
     /** The plane at [START] about the one straight line picked; null where one straight line is not all that is picked. */
-    fun of(session: Session): Datum? = session.aboutPicked()?.datum
+    fun of(session: Session): ConstructionPick? = session.aboutPicked()?.datum
 
     /**
      * The link parts the plane at an angle is tied with (CON-08; Model: links): located on its line, facing the plane it
@@ -57,7 +58,7 @@ internal object PlaneAtAngle {
      * line, towards the point, from the point at 0; on it, at 0 along the face the edge bounds or the model's plane
      * that holds the line, its angle about the line open to type, or dragged by a ring, either way.
      */
-    fun lineNormal(session: Session): Datum? = session.normalPicked()?.first
+    fun lineNormal(session: Session): ConstructionPick? = session.normalPicked()?.first
 
     /**
      * The link parts the line normal to a line is tied with: located at the point; off the line, facing the way from the
@@ -73,24 +74,17 @@ internal object PlaneAtAngle {
     }
 
     /** What the heads-up place says as [datum] is made by the way named [title]: what its angle is measured from. */
-    fun says(title: String, datum: Datum): String = (datum as? Datum.AtAngle)?.let { Language.spoken.from2(title, it.reference) } ?: title
+    fun says(title: String, datum: ConstructionPick): String =
+        (datum as? ConstructionPick.AtAngle)?.let { Language.spoken.from2(title, it.reference) } ?: title
 
     /**
-     * The ring that turns [datum] about its line, dragged round it to set its angle, as the move tool's rings turn; none
-     * where its angle does not evaluate or a formula sets it.
-     */
-    fun ringOf(datum: Datum.AtAngle, parameters: Map<String, Quantity>): Handle? {
-        val (point, direction) = listOf(datum.point, datum.direction).map { (x, y, z) -> Vec3(x, y, z) }
-        return ringAbout(point, direction, datum.angle, parameters)
-    }
-
-    /**
-     * The ring that turns [feature] about the line its facing is turned about, dragged round it to set that link's angle,
+     * The ring that turns [feature] about the line its facing is turned about, dragged round it to set its angle,
      * at its origin; none where it has no such link or its angle does not evaluate.
      */
     fun ringOf(session: Session, feature: FeatureId): Handle? {
         val link = session.document.leadingLink(session.active, feature) ?: return null
         val about = (link.to as? Anchor.Turned)?.about ?: return null
+        val angle = session.document.measured(link).offset
         val evaluation = session.evaluation
         val axis = about.facingWay(evaluation.bodies.laidOutView(), evaluation.datums, SketchPoints.of(evaluation.sketches)) ?: return null
         val at = when (val made = evaluation.datums[feature]) {
@@ -98,7 +92,7 @@ internal object PlaneAtAngle {
             is DatumGeometry.Line -> made.origin
             else -> return null
         }
-        return ringAbout(at, axis, link.offset, evaluation.parameters.inScope)
+        return ringAbout(at, axis, angle, evaluation.parameters.inScope)
     }
 
     private fun ringAbout(point: Vec3, direction: Vec3, angle: String, parameters: Map<String, Quantity>): Handle? {
@@ -126,7 +120,7 @@ internal object PlaneAtAngle {
     }
 
     /** The line normal to the line picked through the point picked, and what it is turned about. */
-    private fun Session.normalPicked(): Pair<Datum.AtAngle, About>? {
+    private fun Session.normalPicked(): Pair<ConstructionPick.AtAngle, About>? {
         val inputs = constructionInputs().takeIf { it.only(points = 1, lines = 1) } ?: return null
         val (line, point) = inputs.lines.single() to inputs.points.single()
         val along = line.direction.normalized()
@@ -197,7 +191,7 @@ internal object PlaneAtAngle {
         return About(datum(point, along, zero cross along, reference), line, from, null)
     }
 
-    private fun datum(point: Vec3, direction: Vec3, from: Vec3, reference: String, angle: String = START) = Datum.AtAngle(
+    private fun datum(point: Vec3, direction: Vec3, from: Vec3, reference: String, angle: String = START) = ConstructionPick.AtAngle(
         listOf(point.x, point.y, point.z),
         listOf(direction.x, direction.y, direction.z),
         listOf(from.x, from.y, from.z),
@@ -221,4 +215,4 @@ internal object PlaneAtAngle {
  * A plane or a line at an angle about a line picked: [datum], numbers read off the picks; the [line], the [reference]
  * whose way it is turned from and the place its x axis is [aim]ed at, each as a link names it, null where none does.
  */
-private class About(val datum: Datum.AtAngle, val line: Anchor?, val reference: Anchor?, val aim: Anchor?)
+private class About(val datum: ConstructionPick.AtAngle, val line: Anchor?, val reference: Anchor?, val aim: Anchor?)

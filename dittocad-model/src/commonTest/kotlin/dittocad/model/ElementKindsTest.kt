@@ -1,14 +1,17 @@
 package dittocad.model
 
-import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.Anchor
+import dittocad.model.document.ConstructionPick
 import dittocad.model.document.Datum
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.Part
+import dittocad.model.document.SketchPlane
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
@@ -16,6 +19,25 @@ import kotlin.test.assertTrue
  * closed. A kind added without being listed there, with the reason it is a thing a person would point at, fails here.
  */
 class ElementKindsTest {
+    @OptIn(ExperimentalSerializationApi::class)
+    @Test
+    fun onlyPlanesLinesAndPointsCanBeStoredAsConstruction() {
+        val subclasses = Datum.serializer().descriptor.getElementDescriptor(1)
+        assertEquals(setOf("plane", "line", "point"), (0 until subclasses.elementsCount).map(subclasses::getElementName).toSet())
+    }
+
+    @Test
+    fun aFileHoldingAnOlderConstructionTypeIsRefusedNamingItsElements() {
+        val document = Part().constructing(ConstructionPick.Between(ends))
+        val name = document.parts.single().features.single().name
+        val older = jsonOf(document).replace("\"version\": ${Document.VERSION}", "\"version\": ${Document.VERSION - 1}")
+        assertEquals(document.parts, DocumentFormat.decode(older).parts, "a plain one from the version before still opens")
+        val removed = older.replace("\"kind\": \"point\"", "\"kind\": \"between\"")
+        assertTrue(removed != older, older)
+        val refusal = assertFailsWith<IllegalArgumentException> { DocumentFormat.decode(removed) }.message.orEmpty()
+        assertTrue("'$name'" in refusal && "has not been changed" in refusal, refusal)
+    }
+
     @OptIn(ExperimentalSerializationApi::class)
     private val kinds: Set<String> = FeatureDefinition.serializer().descriptor.getElementDescriptor(1).let { subclasses ->
         (0 until subclasses.elementsCount).map(subclasses::getElementName).toSet()
@@ -42,8 +64,7 @@ class ElementKindsTest {
      */
     @Test
     fun aLinkedMidpointIsAConstructionPointNotANewKind() {
-        val point = ConstructionFeature(Datum.Between(emptyList()))
-        val document = Document(parts = listOf(Part().adding("point", point).first))
+        val document = Part().constructing(ConstructionPick.Between(ends))
         val written = jsonOf(document)
         assertTrue(written.contains("\"construction\""), "a linked midpoint is written as construction: $written")
         assertEquals(document.parts.single().features, DocumentFormat.decode(written).parts.single().features, "and read back")
@@ -53,13 +74,14 @@ class ElementKindsTest {
     /** A line or plane through places on the model (format 97) is construction too, a line or a plane as any is. */
     @Test
     fun aLineOrPlaneThroughPlacesIsConstructionNotANewKind() {
-        val line = ConstructionFeature(Datum.Through(emptyList()))
-        val document = Document(parts = listOf(Part().adding("line", line).first))
+        val document = Part().constructing(ConstructionPick.Through(ends))
         val written = jsonOf(document)
         assertTrue(written.contains("\"construction\""), "written as construction: $written")
         assertEquals(document.parts.single().features, DocumentFormat.decode(written).parts.single().features, "and read back")
         assertEquals(STUFF.keys, kinds, "the element kinds stay those the owner approved. $APPROVAL")
     }
+
+    private val ends = listOf(0.0, 1.0).map { Anchor.OnPlane(Part().id, SketchPlane.XY, listOf(it, 0.0, 0.0)) }
 
     private companion object {
         // The kinds of 2026-11-15, which the owner confirmed were all fine.

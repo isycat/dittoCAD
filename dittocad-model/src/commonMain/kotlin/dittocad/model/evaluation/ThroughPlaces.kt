@@ -1,10 +1,9 @@
 package dittocad.model.evaluation
 
 import dittocad.kernel.math.Frame
-import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.model.document.BodyId
-import dittocad.model.document.Datum
+import dittocad.model.document.ConstructionPick
 import dittocad.model.document.Direction
 
 /**
@@ -12,7 +11,7 @@ import dittocad.model.document.Direction
  * where edits took them; a failure where one is not there now, or where they fix no line or plane. [linear] is how near
  * two places, or three on one line, count as one.
  */
-internal fun throughPlaces(datum: Datum.Through, linkable: Map<BodyId, Body>, linear: Double): DatumGeometry {
+internal fun throughPlaces(datum: ConstructionPick.Through, linkable: Map<BodyId, Body>, linear: Double): DatumGeometry {
     val points = datum.places.map { place ->
         place.point(linkable) ?: refused(
             "a place it runs through is not there now",
@@ -39,20 +38,3 @@ internal fun throughPlaces(datum: Datum.Through, linkable: Map<BodyId, Body>, li
 
 // Fails placing a line or plane through places, saying [why] and what [remedy] would place it.
 private fun refused(why: String, remedy: String): Nothing = throw FeatureFailure(Problem(why, remedy = remedy))
-
-/** [geometry] where a line or plane through places last lay, fixed there: what it becomes unlinked. */
-internal fun fixedThrough(geometry: DatumGeometry): Datum? = when (geometry) {
-    // A ray keeps its start and the way it runs.
-    is DatumGeometry.Line -> Datum.FixedLine(
-        geometry.origin.listed(),
-        geometry.direction.listed(),
-        if (geometry.ray) Direction.ALONG else Direction.BOTH,
-    )
-    is DatumGeometry.Plane -> geometry.frame.let { frame ->
-        val points = listOf(frame.origin, frame.origin + frame.x, frame.origin + frame.y)
-        Datum.ThroughPoints(points.map { point -> point.listed().map(::lengthWritten) })
-    }
-    is DatumGeometry.Point -> null
-}
-
-private fun Vec3.listed() = listOf(x, y, z)

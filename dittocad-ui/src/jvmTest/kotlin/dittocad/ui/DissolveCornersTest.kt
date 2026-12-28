@@ -3,6 +3,7 @@ package dittocad.ui
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.FaceName
+import dittocad.model.document.Anchor
 import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
@@ -15,6 +16,7 @@ import dittocad.viewport.EdgeKey
 import dittocad.viewport.VertexKey
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -60,7 +62,9 @@ class DissolveCornersTest {
         assertEquals(2, left.size, "the block and one element more: $left")
         val plane = assertNotNull(left.last() as? ConstructionFeature)
         assertNotNull(plane.cutting, "a cutting plane")
-        assertTrue(plane.datum is Datum.Through, "held to the corners it runs through by links: ${plane.datum}")
+        assertIs<Datum.Plane>(plane.datum)
+        assertTrue(session.document.snapLinks.any { it.to is Anchor.Corner })
+        assertTrue(session.document.snapLinks.any { it.to is Anchor.Square })
         assertTrue(workspace.runCommand(Commands.UNDO))
         assertEquals(32000.0, session.volume(), 1e-6, "one undo, the block whole")
     }
@@ -74,6 +78,11 @@ class DissolveCornersTest {
             session.part.updating(session.part.features.first().id) {
                 it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = "30 mm"))
             },
+        )
+        assertEquals(
+            session.document.snapLinks.toSet(),
+            session.evaluation.links.held,
+            "its links hold, though the cut takes the corners off",
         )
         assertEquals(emptyList(), session.evaluation.problems.map { it.said.toString() })
         assertEquals(24000.0, session.volume(), 1e-6, "the block 30 deep, still cut corner to corner")

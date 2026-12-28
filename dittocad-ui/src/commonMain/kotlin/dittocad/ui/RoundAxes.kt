@@ -13,7 +13,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Face
 import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
-import dittocad.model.document.Datum
+import dittocad.model.document.ConstructionPick
 import dittocad.model.document.DraftFeature
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.FaceReference
@@ -42,13 +42,13 @@ import kotlin.math.abs
  * face picked, a cylinder or a cone (a hole, a boss), linked to it so it follows edits until unlinked; null where one round
  * face of a volume is not all that is picked.
  */
-internal fun Session.lineFromRoundFace(): Datum? = (view.selection as? Selection.Faces)?.faces?.singleOrNull()?.let(::axisLine)
+internal fun Session.lineFromRoundFace(): ConstructionPick? = (view.selection as? Selection.Faces)?.faces?.singleOrNull()?.let(::axisLine)
 
 /**
  * The line along the axis of the one circle or arc edge picked: that of the round face it bounds that shares its axis,
  * linked to that face; null where there is none, or a circle edge is not all that is picked.
  */
-internal fun Session.lineFromCircle(): Datum? {
+internal fun Session.lineFromCircle(): ConstructionPick? {
     val edge = (view.selection as? Selection.Edges)?.edges?.singleOrNull() ?: return null
     val circle = edge.edge.curve as? Circle ?: return null
     return roundFacesBy(edge).firstOrNull { round -> onAxisOf(round.face, circle) }?.let(::axisLine)
@@ -216,8 +216,8 @@ private const val SQUARE = 1e-9
 val AXIS_FROM_ROUND: String get() = Language.spoken.axisFromCylinder()
 
 // The line on [round]'s axis, linked to it, where it is a round face of a volume.
-private fun axisLine(round: FaceKey): Datum? = round.takeIf { isRound(it.face) && toolOf(it.body) == null }?.let {
-    Datum.OnAxis(linkTo(BodyId(it.body), it.name))
+private fun axisLine(round: FaceKey): ConstructionPick? = round.takeIf { isRound(it.face) && toolOf(it.body) == null }?.let {
+    ConstructionPick.OnAxis(linkTo(BodyId(it.body), it.name))
 }
 
 // The faces [edge] bounds, as picked faces of its body.

@@ -68,13 +68,7 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext, private
         val speedMid: Double get() = speeds.third
     }
 
-    private class CarryEnd(val free: Boolean, val stopped: Boolean, val vertex: Vertex, val speed: Double, val span: Double)
-
-    /** What one way of ending the wedge [made], null where one of its ends would be left standing, and which ends lie past the edge's. */
-    private inner class RunAttempt(private val made: Body?, val pastLow: Boolean, val pastHigh: Boolean) {
-        /** What was made, where nothing lies past either end and no wall of the wedge is left. */
-        fun clean(): Body? = made?.takeIf { !pastLow && !pastHigh && ctx.leavesNoWall(it) }
-    }
+    private class CarryEnd(val free: Boolean, val vertex: Vertex, val speed: Double, val span: Double)
 
     /** The rails a wedge runs [along] between two parameters, [full] where its sections beside the edge are those of a whole-size wedge. */
     private class WedgeRails(val along: (Double, Double) -> List<BSplineCurve>?, val full: Boolean = false)
@@ -140,17 +134,12 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext, private
     private fun applyOpenCurve(on: Body, curve: Curve, sp: CurveSpan): Body? {
         val buildWedge = generalWedgeBuilder(curve, sp) ?: return null
         val job = sweepJob(on, curve, sp, buildWedge)
-        val tryRun = { stopLow: Boolean, stopHigh: Boolean, carryConcave: Boolean ->
-            outcomeOf { runGeneralMode(on, job, stopLow to stopHigh, carryConcave) }.orNull()
-        }
-        val firstTry = tryRun(false, false, false)
-        val chosen = firstTry?.clean()
-            ?: tryRun(firstTry?.pastLow ?: true, firstTry?.pastHigh ?: true, false)?.clean()
-            ?: tryRun(true, true, false)?.clean()
-            ?: if (!ctx.convex) tryRun(false, false, true)?.clean() else null
-        val farOn = { outcomeOf { runGeneralMode(on, job, false to false, carryFreeConcave = false, cornersFarOn = true) }.orNull() }
+        fun attempt(carryFreeConcave: Boolean = false, cornersFarOn: Boolean = false) =
+            outcomeOf { runGeneralMode(on, job, carryFreeConcave, cornersFarOn) }.orNull()
+
+        val chosen = attempt() ?: if (!ctx.convex) attempt(carryFreeConcave = true) else null
         // A bend swept soundly round is nearer its chamfer than the flat bevel left to try, though a sharp corner lies far on.
-        return chosen ?: applyTightGeneralCurve(on, curve, sp) ?: if (curve is Line) null else farOn()?.clean()
+        return chosen ?: applyTightGeneralCurve(on, curve, sp) ?: if (curve is Line) null else attempt(cornersFarOn = true)
     }
 
     private fun sweepJob(on: Body, curve: Curve, sp: CurveSpan, buildWedge: (Double, Double) -> Body?): SweepJob {
@@ -178,7 +167,7 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext, private
         if (ends.all { it == null }) return null
         val steps = { bend: Bend?, end: Vertex, speed: Double ->
             bend?.let { it.reaches.map { by -> by / speed } }
-                ?: listOf(generalCarryStep(CarryEnd(end !in ctx.joints, false, end, speed, sp.span), false))
+                ?: listOf(generalCarryStep(CarryEnd(end !in ctx.joints, end, speed, sp.span), false))
         }
         val lows = steps(ends[0], sp.startV, sp.speedStart).map { sp.from - it }
         val highs = steps(ends[1], sp.endV, sp.speedEnd).map { sp.to + it }
@@ -416,53 +405,38 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext, private
      * The wedge of [job] taken off [on]; past an end where a corner of what goes lies further on than its size. With
      * [cornersFarOn] a corner past the end of a curve that stops is read at that end, so a sharp one does not count.
      */
-    private fun runGeneralMode(
-        on: Body,
-        job: SweepJob,
-        stops: Pair<Boolean, Boolean>,
-        carryFreeConcave: Boolean,
-        cornersFarOn: Boolean = false,
-    ): RunAttempt? {
+    private fun runGeneralMode(on: Body, job: SweepJob, carryFreeConcave: Boolean, cornersFarOn: Boolean): Body? {
         val sp = job.sp
-        val low = sp.from - generalCarryStep(CarryEnd(job.freeLow, stops.first, sp.startV, sp.speedStart, sp.span), carryFreeConcave)
-        val high = sp.to + generalCarryStep(CarryEnd(job.freeHigh, stops.second, sp.endV, sp.speedEnd, sp.span), carryFreeConcave)
-        return standingAttempt(on, job, stops, low to high) ?: cutAttempt(on, job, stops, low..high, cornersFarOn)
+        val low = sp.from - generalCarryStep(CarryEnd(job.freeLow, sp.startV, sp.speedStart, sp.span), carryFreeConcave)
+        val high = sp.to + generalCarryStep(CarryEnd(job.freeHigh, sp.endV, sp.speedEnd, sp.span), carryFreeConcave)
+        return if (leavesEndStanding(on, job, low, high)) null else cutAttempt(on, job, low..high, cornersFarOn)
     }
 
-    private fun cutAttempt(
-        on: Body,
-        job: SweepJob,
-        stops: Pair<Boolean, Boolean>,
-        ends: ClosedFloatingPointRange<Double>,
-        cornersFarOn: Boolean,
-    ): RunAttempt? {
+    private fun cutAttempt(on: Body, job: SweepJob, ends: ClosedFloatingPointRange<Double>, cornersFarOn: Boolean): Body? {
         val sp = job.sp
         val cut = job.cut(ends.start, ends.endInclusive) ?: return null
         val mine = ctx.atEdge(cut.lumps)
         if (mine.isEmpty() && cut.lumps.isNotEmpty()) return null
         val ps = sampleParams(job.curve, sp, mine, pastEnds = !cornersFarOn)
-        val pastLow = job.freeLow && !stops.first && ps.any { it < sp.from - slack / sp.speedStart }
-        val pastHigh = job.freeHigh && !stops.second && ps.any { it > sp.to + slack / sp.speedEnd }
-        val past = pastLow || pastHigh
-        val done = if (mine.size == cut.lumps.size || past) cut.made else trimGeneralLump(on, job, cut, ends, ps)
-        return done?.takeIf { past || isTurnedDownOrSound(on, it, cut) }?.let { RunAttempt(it, pastLow, pastHigh) }
+        val pastLow = job.freeLow && ps.any { it < sp.from - slack / sp.speedStart }
+        val pastHigh = job.freeHigh && ps.any { it > sp.to + slack / sp.speedEnd }
+        val done = when {
+            pastLow || pastHigh -> null
+            mine.size == cut.lumps.size -> cut.made
+            else -> trimGeneralLump(on, job, cut, ends, ps)
+        }
+        return done?.takeIf(ctx::leavesNoWall)?.takeIf { if (it === cut.made) cut.sound else BodyCheck.wholeSince(it, listOf(on), fit) }
     }
-
-    /** Whether [made] of [cut] is a sound solid; one turned down anyway, for a wall it leaves, is not checked as well. */
-    private fun isTurnedDownOrSound(on: Body, made: Body, cut: WedgeCut): Boolean =
-        !ctx.leavesNoWall(made) || if (made === cut.made) cut.sound else BodyCheck.wholeSince(made, listOf(on), fit)
 
     /** How far past the edge's end what a wedge takes there may still reach. */
     private val slack: Double get() = max(size, ctx.curvedEnds.reach) + max(fit.linear, ctx.body.fit)
 
-    /** The attempt from one of [ends] to the other known to leave an end standing before it is cut; null where it, or which ends lie past, is not. */
-    private fun standingAttempt(on: Body, job: SweepJob, stops: Pair<Boolean, Boolean>, ends: Pair<Double, Double>): RunAttempt? {
-        val stands = job.tool(ends.first, ends.second)?.let { standing.of(on, it) }.orEmpty()
-        if (stands.isEmpty()) return null
-        val past = { tag: String, carried: Boolean, by: Double -> if (!carried) false else true.takeIf { tag in stands && by > slack } }
-        val low = past("low", job.freeLow && !stops.first, (job.sp.from - ends.first) * job.sp.speedStart)
-        val high = past("high", job.freeHigh && !stops.second, (ends.second - job.sp.to) * job.sp.speedEnd)
-        return if (low == null || high == null) null else RunAttempt(null, low, high)
+    private fun leavesEndStanding(on: Body, job: SweepJob, low: Double, high: Double): Boolean {
+        val stands = job.tool(low, high)?.let { standing.of(on, it) }.orEmpty()
+        if (stands.isEmpty()) return false
+        val pastLow = !job.freeLow || ("low" in stands && (job.sp.from - low) * job.sp.speedStart > slack)
+        val pastHigh = !job.freeHigh || ("high" in stands && (high - job.sp.to) * job.sp.speedEnd > slack)
+        return pastLow && pastHigh
     }
 
     /** Where along [curve] each corner of [lumps] lies: with [pastEnds], past the end of a curve that stops, as far on along its tangent there. */
@@ -491,7 +465,7 @@ internal class ChamferCurveSweep(private val ctx: CarriedChamferContext, private
     private fun generalCarryStep(end: CarryEnd, carryFreeConcave: Boolean): Double {
         val wallHere = ctx.walls.any { abs(it.surface.signedDistance(end.vertex.position)) <= max(fit.linear, ctx.body.fit) * four }
         return when {
-            !end.free || end.stopped -> 0.0
+            !end.free -> 0.0
             ctx.convex -> max(size * two / end.speed, end.span * quarter)
             wallHere -> size / end.speed
             ctx.curvedEnds.reachAt(end.vertex) > 0.0 -> ctx.curvedEnds.reachAt(end.vertex) / end.speed

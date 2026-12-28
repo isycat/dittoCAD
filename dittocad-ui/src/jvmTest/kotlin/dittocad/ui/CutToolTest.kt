@@ -1,6 +1,7 @@
 package dittocad.ui
 
 import dittocad.kernel.check.MassProperties
+import dittocad.model.document.Anchor
 import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Cutting
@@ -8,6 +9,7 @@ import dittocad.model.document.Datum
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.HandleOwner
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
@@ -140,7 +142,8 @@ class CutToolTest {
         assertTrue(session.cutWithPick(Pick.OnFace(top)))
         val made = assertNotNull(session.view.cut?.cut)
         assertEquals(5, session.part.features.size, "a plane made on the face")
-        assertIs<Datum.OnFace>((session.part.feature(made).definition as ConstructionFeature).datum)
+        assertIs<Datum.Plane>((session.part.feature(made).definition as ConstructionFeature).datum)
+        assertTrue(session.document.snapLinks.any { it.handle.of == HandleOwner.Feature(made) && it.to is Anchor.OnFace })
         session.applyCut()
         val (low, high) = Side.entries.map { pieceId(made, BodyId("F4"), it, 1) }
         assertTrue(abs(session.volume(low) - 5.0 * 5.0 * 10.0) < 1e-6, "the post up to the block's top")

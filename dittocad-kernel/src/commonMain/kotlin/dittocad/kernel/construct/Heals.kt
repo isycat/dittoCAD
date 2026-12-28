@@ -35,11 +35,11 @@ object Heals {
         faces: Set<FaceName>,
         tolerance: Tolerance = Tolerance.DEFAULT,
         alone: Set<FaceName> = emptySet(),
-    ): Outcome<Body> {
+    ): Outcome<Body> = withRoundTries {
         // The faces round the gap run on to close it, so they change too.
         val gone = body.facesCalledAll(faces)
         val changing = gone.flatMapTo(LinkedHashSet(gone), body::facesBeside)
-        return body.editedOn(changing, tolerance) { edit ->
+        body.editedOn(changing, tolerance) { edit ->
             val stock = faces.singleOrNull()?.let(edit.body::faceCalled)?.let { band ->
                 BandRounds(edit.body, edit.tolerance).continued(band)
             }
@@ -230,13 +230,18 @@ object Heals {
     private fun closed(body: Body, faces: Set<FaceName>, tolerance: Tolerance, worked: Tolerance): Body {
         val taken = body.faces.filterTo(LinkedHashSet()) { it.name in faces }
         val tries = (sequenceOf(emptySet<Edge>()) + Strips.railsOf(body, taken).asSequence()).map { rails ->
-            MoveWork.closings += 1
+            val unround = {
+                MoveWork.closings += 1
+                outcomeOf { Resurfacing(body, Unrounding(faces, rails), tolerance).result() }
+            }
+            val key = RoundTries.UnroundingKey(body, faces, rails, emptyMap(), tolerance.over(body))
+            val made = ambientRoundTries()?.body(key, unround) ?: unround()
             outcomeOf {
-                val made = Resurfacing(body, Unrounding(faces, rails), tolerance).result()
-                if (!BodyCheck.soundSince(made, listOf(body), worked)) {
+                val result = made.orFail()
+                if (!BodyCheck.soundSince(result, listOf(body), worked)) {
                     fail(FailureKind.INVALID_RESULT, "the faces round them do not close the gap they leave", faces = faces.toList())
                 }
-                made
+                result
             }
         }
         // Each try works the faces out anew, so none is asked for twice: why the first failed is kept to be told.

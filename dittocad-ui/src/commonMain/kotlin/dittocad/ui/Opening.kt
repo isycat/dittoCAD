@@ -101,7 +101,7 @@ fun Session.openFeatureEditor(feature: FeatureId, focus: SizeField? = null) {
     val definition = part.featureOrNull(feature)?.definition ?: return
     if (definition is SketchFeature) return openSketch(feature)
     if (view.operation != feature) view.enter(view.editing, feature)
-    (focus ?: leadingSizeOf(feature))?.let { view.opening = Opening(feature, it) }
+    (focus ?: leadingSize(definition))?.let { view.opening = Opening(feature, it) }
 }
 
 /**

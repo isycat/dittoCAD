@@ -21,6 +21,7 @@ import dittocad.kernel.geometry.curvatureBound
 import dittocad.kernel.geometry.ends
 import dittocad.kernel.geometry.highestAlong
 import dittocad.kernel.geometry.isSearched
+import dittocad.kernel.geometry.ruled
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -37,8 +38,10 @@ import kotlin.math.min
  */
 internal fun extentOf(face: Face, around: Aabb = face.bounds): Aabb = with(face) {
     when (val shape = surface) {
-        is Plane, is Cylinder, is Cone, is Ruled, is Sphere, is Torus, is BSplineSurface, is OffsetSurface ->
+        is Plane, is Cylinder, is Cone, is Ruled, is Sphere, is Torus ->
             reach.takeIf { it > 0.0 }?.let(around::grown) ?: around
+        is BSplineSurface -> splineExtent(shape, around, 0.0)
+        is OffsetSurface -> splineExtent(shape.base, around, abs(shape.distance))
         is Pipe -> {
             val widest = edges.flatMap { edge -> listOf(edge.start, edge.end, (edge.start + edge.end) / 2).map(edge.curve::point) }
                 .maxOf { shape.radiusAt(shape.spine.parameter(it)) }
@@ -47,6 +50,26 @@ internal fun extentOf(face: Face, around: Aabb = face.bounds): Aabb = with(face)
             closeBox(loose).intersection(loose)
         }
     }
+}
+
+private fun Face.splineExtent(base: BSplineSurface, around: Aabb, offset: Double): Aabb {
+    val ruled = offset == 0.0 && base.ruled
+    val baseBox = if (isWhole || ruled || rim.held != null) {
+        around
+    } else {
+        val (low, high) = rim.reach
+        val stepV = rim.spanStep.y
+        val patch = base.boxOver(low.x, high.x, low.y - stepV, high.y + stepV)
+        if (patch == null) {
+            around
+        } else {
+            val swell = offset + rim.past
+            val covered = if (swell > 0.0) patch.grown(swell) else patch
+            val edgeBox = edges.map(Edge::box).reduce(Aabb::union)
+            edgeBox.union(covered).intersection(around)
+        }
+    }
+    return reach.takeIf { it > 0.0 }?.let(baseBox::grown) ?: baseBox
 }
 
 /**

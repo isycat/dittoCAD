@@ -43,6 +43,9 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.sqrt
 
+/** What a fillet is refused with whose ball rolls over more than one rim along the same edge. */
+internal const val MORE_THAN_ONE_RIM = "a fillet whose ball rolls over more than one rim along an edge is not built yet"
+
 /**
  * A concave fillet's ball where it rolls on [floor] and over [rim], the convex edge where [wall] turns out round the body
  * onto the face beyond, as a wall lower than the fillet's contact on it would have (report 162): the ball touches the
@@ -1017,7 +1020,7 @@ private class Splitting(
         val ordered = along.sortedBy { it.from?.split ?: edge.start }
         val overlap = ordered.zipWithNext().any { (a, b) -> (a.to?.split ?: edge.end) > (b.from?.split ?: edge.start) - tolerance.linear }
         if (overlap) {
-            refuse("a fillet whose ball rolls over more than one rim along an edge is not built yet", along.map { it.edge.midpoint })
+            refuse(MORE_THAN_ONE_RIM, along.map { it.edge.midpoint })
         }
         val cuts = ordered.flatMap { it.cuts }.sortedBy { it.split }
         if (cuts.isEmpty()) return ordered.map { Rolled(edge, it, emptySet()) } to listOf(edge)

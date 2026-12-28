@@ -204,14 +204,16 @@ internal object DeMorganShell {
         val fit = tolerance.over(part)
         if (body.anyFaceMeeting(part.bounds, fit.linear) { it !in faces }) return null
         val move = OffsetMove({ -wall }, tolerance, true)
-        val reduced = FoldedRounds(part, wall, faces, move, fit).reduced()?.takeIf { it.faceNamed(slot.name) == null }
+        val folds = FoldedRounds(part, wall, faces, move, fit)
+        val reduced = folds.reduced()?.takeIf { it.faceNamed(slot.name) == null }
         val core = reduced?.let { ShellChecks(wall, tolerance).hollow(it, emptyList(), RoundContacts(move, fit), name) }
         val walls = core?.takeIf { BodyCheck.findings(it, fit).isEmpty() }?.faces?.map {
             Face(it.surface, !it.forward, it.loops.map(Loop::reversed), it.name, it.origins)
         } ?: return null
         val stock = carriedBody(part, emptyMap(), walls)
         val ok = BodyCheck.soundSince(stock, listOf(part), fit) && stock.fit <= maxOf(part.fit, fit.linear)
-        return if (ok) carriedBody(body, emptyMap(), walls).takeIf { BodyCheck.soundSince(it, listOf(body), fit) } else null
+        val made = if (ok) carriedBody(body, emptyMap(), walls).takeIf { BodyCheck.soundSince(it, listOf(body), fit) } else null
+        return made?.let { folds.restored(it, name) }
     }
 
     internal fun closedCoreOpening(body: Body, thickness: Double, open: Set<FaceName>, name: String, tolerance: Tolerance): Body? {

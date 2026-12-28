@@ -135,6 +135,10 @@ object RoundWork {
     var closings: Long = 0L
         internal set
 
+    /** How many times an in-place resize ran resurfacing ([ResizedInPlace]), not kept from the same try earlier in the edit. */
+    var inPlaceTries: Long = 0L
+        internal set
+
     /** How many resizes were made in place ([ResizedInPlace]). */
     var inPlace: Long = 0L
         internal set
@@ -187,11 +191,11 @@ object Rounds {
         faces: Set<FaceName>,
         tolerance: Tolerance = Tolerance.DEFAULT,
         underLaid: Lazy<Outcome<Body>?> = lazy { removeFromUnder(body, faces, tolerance) },
-    ): Outcome<Body> {
+    ): Outcome<Body> = withRoundTries {
         RoundWork.removals++
         val worked = tolerance.over(body)
         val landed = LandsBetween(body, worked, RoundPutting::landName).putBack(faces) ?: body
-        return offJoinedRims(body, landed, faces, tolerance)
+        offJoinedRims(body, landed, faces, tolerance)
             ?: RoundRemoval.mitred(landed, faces, tolerance)
             ?: RoundRemoval.onRidge(landed, faces, tolerance)
             ?: offAloneOrUnder(body, landed, faces, tolerance, underLaid)
@@ -239,8 +243,9 @@ object Rounds {
      * each is laid back where both the faces it rounded are still there to meet. One that rounded an edge of a fillet
      * taken off has gone with it. Null where nothing lies over [faces].
      */
-    fun removeFromUnder(body: Body, faces: Set<FaceName>, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body>? =
+    fun removeFromUnder(body: Body, faces: Set<FaceName>, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body>? = withRoundTries {
         RoundRemoval.removeFromUnder(body, faces, tolerance, laidBack = true)
+    }
 
     /**
      * [body] with its fillets [faces] at [radius], each with the whole chain it runs on into: taken off and put back, the
@@ -257,15 +262,17 @@ object Rounds {
         radius: Double,
         tolerance: Tolerance = Tolerance.DEFAULT,
         alone: Boolean = false,
-    ): Outcome<Body> = body.editedOn(body.facesCalledAll(faces), tolerance) { near ->
-        outcomeOf {
-            val (whole, asked) = halvesJoined(near.body, faces, near.tolerance)
-            val own = if (alone) asked + runOverFillets(whole, asked, near.tolerance) else asked
-            val grown = outcomeOf { grownPastThoseUnder(whole, own, radius, near.tolerance) }.orNull()
-            val reach = if (alone) Reach.OWN else Reach.CHAIN
-            val made = grown ?: resized(whole, own, radius, near.tolerance, reach)
-            val over = LostCorners(made, whole).ranOnFrom(own)
-            (if (over.isEmpty()) made else resized(whole, own + over, radius, near.tolerance, reach)).closedUp(near.body)
+    ): Outcome<Body> = withRoundTries {
+        body.editedOn(body.facesCalledAll(faces), tolerance) { near ->
+            outcomeOf {
+                val (whole, asked) = halvesJoined(near.body, faces, near.tolerance)
+                val own = if (alone) asked + runOverFillets(whole, asked, near.tolerance) else asked
+                val grown = outcomeOf { grownPastThoseUnder(whole, own, radius, near.tolerance) }.orNull()
+                val reach = if (alone) Reach.OWN else Reach.CHAIN
+                val made = grown ?: resized(whole, own, radius, near.tolerance, reach)
+                val over = LostCorners(made, whole).ranOnFrom(own)
+                (if (over.isEmpty()) made else resized(whole, own + over, radius, near.tolerance, reach)).closedUp(near.body)
+            }
         }
     }
 
@@ -629,6 +636,7 @@ object RoundPieces {
      * to where it now meets the next. Which fillets come off is the caller's to say; one that is no fillet is refused.
      */
     fun off(body: Body, faces: Set<FaceName>, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> = outcomeOf {
+        BetweenBalls(body, tolerance).removeNamedAtRing(faces)?.let { return@outcomeOf it }
         val all = Rounds.withSwept(body, tolerance)
         val given = chainsOf(all, faces).flatten().filter { it.face in faces }
         val fillets = all.mapTo(LinkedHashSet()) { it.face }
@@ -819,7 +827,12 @@ private object RoundRemoval {
         val worked = tolerance.over(body)
         val over = direct.filter { it !in base }
         val baseWalls = base.flatMapTo(LinkedHashSet()) { it.sides.first + it.sides.second } - closing
-        return outcomeOf { Resurfacing(wider, Unrounding(closing, rails), tolerance).result().also { leftStopped(body, it) } }
+        val unround = {
+            outcomeOf { Resurfacing(wider, Unrounding(closing, rails), tolerance).result() }
+        }
+        val key = RoundTries.UnroundingKey(wider, closing, rails, emptyMap(), tolerance.over(wider))
+        val resurfaced = ambientRoundTries()?.body(key, unround) ?: unround()
+        return outcomeOf { resurfaced.orFail().also { leftStopped(body, it) } }
             .takeIf { made ->
                 made is Outcome.Done &&
                     noExposedWallEdge(body, made.value, over, closing, baseWalls) &&
@@ -886,13 +899,22 @@ private object RoundRemoval {
     @Volatile
     private var closedLast: Pair<Closing, Outcome<Body>>? = null
 
-    /** The body of [asked] with its fillets closed over, the faces beside them [wider], or why it cannot be: the last one is kept. */
-    private fun closedOver(asked: Closing, wider: Body): Outcome<Body> = closedLast?.takeIf { it.first == asked }?.second ?: run {
-        RoundWork.closings++
-        outcomeOf { Resurfacing(wider, Unrounding(asked.closing, asked.rails, asked.tips), asked.tolerance).result() }.also { made ->
-            // A run out of stack is of where it was asked from, not of what was asked.
-            if ((made as? Outcome.Failed)?.failure?.message != KERNEL_STOPPED) closedLast = asked to made
+    /** The body of [asked] with its fillets closed over, the faces beside them [wider], or why it cannot be: remembered for the edit and kept as last. */
+    private fun closedOver(asked: Closing, wider: Body): Outcome<Body> {
+        val worked = asked.tolerance.over(asked.body)
+        val key = RoundTries.ClosingKey(asked.body, asked.rounds, asked.closing, asked.rails, asked.tips, worked)
+        val compute = {
+            closedLast?.takeIf { it.first == asked }?.second ?: run {
+                RoundWork.closings++
+                outcomeOf {
+                    Resurfacing(wider, Unrounding(asked.closing, asked.rails, asked.tips), asked.tolerance).result()
+                }.also { made ->
+                    // A run out of stack is of where it was asked from, not of what was asked.
+                    if ((made as? Outcome.Failed)?.failure?.message != KERNEL_STOPPED) closedLast = asked to made
+                }
+            }
         }
+        return ambientRoundTries()?.closing(key, wider, compute) ?: compute()
     }
 
     /** [body] without [rounds], its other fillets as [found] reads them: those met at an end come off with their chains there. */
@@ -904,25 +926,43 @@ private object RoundRemoval {
         found: List<Round>? = null,
         deleting: Set<FaceName> = emptySet(),
     ): Body {
-        val rails = rounds.flatMap { it.rails }.toSet()
-        val closing = rounds.flatMap { it.chain }.toSet()
-        val parted = body.withTouchedRailsParted(closing)
-        if (parted !== body) {
-            val split = Rounds.withSwept(parted, tolerance).filter { it.face in closing }
-            return removed(parted, split, tolerance, mode, deleting = deleting)
+        val tries = ambientRoundTries()
+        val key = tries?.let { RoundTries.RemovedKey(body, rounds.map(Round::key), tolerance, mode, found != null, deleting) }
+        val run = {
+            outcomeOf {
+                val rails = rounds.flatMap { it.rails }.toSet()
+                val closing = rounds.flatMap { it.chain }.toSet()
+                val parted = tries?.parted(body, closing) { body.withTouchedRailsParted(closing) }
+                    ?: body.withTouchedRailsParted(closing)
+                if (parted !== body) {
+                    val split = Rounds.withSwept(parted, tolerance).filter { it.face in closing }
+                    return@outcomeOf removed(parted, split, tolerance, mode, deleting = deleting)
+                }
+                earlyRemoval(body, rounds, closing to rails, tolerance, mode)?.let { return@outcomeOf it }
+                val all = found ?: Rounds.withSwept(body, tolerance)
+                val over = if (mode.runsOn) RolledOver(body, closing, all, WIDER, tolerance.over(body)) else null
+                val wider = widenedBeside(body, rounds, closing, over?.surfaces.orEmpty())
+                // The pieces of a chain's end that are no fillet are its own, and close with it.
+                val ends = endPieces(body, rounds, chainsByFace(all)).mapTo(LinkedHashSet()) { it.name } +
+                    PinchedPieces.of(body, rounds, tolerance)
+                val closed = closedOver(
+                    Closing(body, rounds.map { it.face }, closing + ends, rails, over?.tips.orEmpty(), tolerance),
+                    wider,
+                )
+                // Fillets the faces round them cannot be carried across come off where their sides' surfaces meet again.
+                val consumedKey =
+                    RoundTries.FallbackKey(RoundTries.FallbackKind.CONSUMED, body, rounds.map(Round::key), closing, deleting, tolerance)
+                closed.orNull() ?: fallbackRemoval(body, rounds, tolerance, mode, all)
+                    ?: rememberedFallback(consumedKey) { ConsumedWalls(body, tolerance).removed(rounds, closing, deleting) }
+                    ?: closed.orFail()
+            }
         }
-        earlyRemoval(body, rounds, closing to rails, tolerance, mode)?.let { return it }
-        val all = found ?: Rounds.withSwept(body, tolerance)
-        val over = if (mode.runsOn) RolledOver(body, closing, all, WIDER, tolerance.over(body)) else null
-        val wider = widenedBeside(body, rounds, closing, over?.surfaces.orEmpty())
-        // The pieces of a chain's end that are no fillet are its own, and close with it.
-        val ends = endPieces(body, rounds, chainsByFace(all)).mapTo(LinkedHashSet()) { it.name } +
-            PinchedPieces.of(body, rounds, tolerance)
-        val closed = closedOver(Closing(body, rounds.map { it.face }, closing + ends, rails, over?.tips.orEmpty(), tolerance), wider)
-        // Fillets the faces round them cannot be carried across come off where their sides' surfaces meet again.
-        return closed.orNull() ?: fallbackRemoval(body, rounds, tolerance, mode, all)
-            ?: ConsumedWalls(body, tolerance).removed(rounds, closing, deleting)
-            ?: closed.orFail()
+        return (if (key != null) tries.body(key, run) else run()).orFail()
+    }
+
+    private fun rememberedFallback(key: RoundTries.FallbackKey, compute: () -> Body?): Body? {
+        val tries = ambientRoundTries() ?: return compute()
+        return tries.optionalBody(key) { outcomeOf(compute) }.orFail()
     }
 
     /** [chains] ordered so that each comes after every chain one of its fillets rounds an edge of: as they were put on. */
@@ -1080,29 +1120,55 @@ private object RoundRemoval {
         val opened = hasOpenedLoop(body, closing, rails, mode.topological)
         // A full round leaves a flat end at its far point, never its walls run on to wherever they would meet: where its
         // wedge cannot be filled, that is what is said.
-        if (Wedges.anyFull(body, rounds)) return flatEndAcrossRim(body, rounds, tolerance) ?: Wedges.removed(body, rounds, tolerance)
-        return if (opened) outcomeOf { Wedges.removed(body, rounds, tolerance) }.orNull() else null
+        if (Wedges.anyFull(body, rounds)) {
+            return flatEndAcrossRim(body, rounds, tolerance) ?: Wedges.removedRemembered(body, rounds, tolerance)
+        }
+        return if (opened) outcomeOf { Wedges.removedRemembered(body, rounds, tolerance) }.orNull() else null
     }
 
     private fun fallbackRemoval(body: Body, rounds: List<Round>, tolerance: Tolerance, mode: Mode, all: List<Round>): Body? {
         val closing = rounds.flatMap { it.chain }.toSet()
         // A ball a file wrote as a patch, where fillets that come off meet one that stays, is no fillet's to take: a
         // wedge filled beside it would leave it standing, and is not cut to find that out.
-        val wedged = { if (endsOnBall(body, closing)) null else outcomeOf { Wedges.removed(body, rounds, tolerance) }.orNull() }
-        return RingRounds.removed(body, closing, rounds, tolerance)
+        val wedged = { if (endsOnBall(body, closing)) null else outcomeOf { Wedges.removedRemembered(body, rounds, tolerance) }.orNull() }
+        val roundKeys = rounds.map(Round::key)
+        val fallbackKey = { kind: RoundTries.FallbackKind ->
+            RoundTries.FallbackKey(kind, body, roundKeys, closing, emptySet(), tolerance)
+        }
+        return rememberedFallback(fallbackKey(RoundTries.FallbackKind.RING)) {
+            RingRounds.removed(body, closing, rounds, tolerance)
+        }
             ?: wedged()
             ?: Junctions(all, tolerance).laidBack(body, rounds, closing, mode.nested) { taking, back ->
                 val sharp = removed(body, taking, tolerance, Mode.NESTED_NO_CURVED_WEDGE)
                 RoundPutting.rounded(sharp, body, underFirst(together(sharp, back, tolerance)), null, tolerance, meetingOnly = true)
             }
-            ?: (if (mode.topological) CurvedRoundWedge.unroundTopological(body, closing, rounds, tolerance) else null)
-            ?: (if (mode.curvedWedge) CurvedRoundWedge.removed(body, rounds, tolerance) else null)
+            ?: (
+                if (mode.topological) {
+                    rememberedFallback(fallbackKey(RoundTries.FallbackKind.TOPOLOGICAL_WEDGE)) {
+                        CurvedRoundWedge.unroundTopological(body, closing, rounds, tolerance)
+                    }
+                } else {
+                    null
+                }
+                )
+            ?: (
+                if (mode.curvedWedge) {
+                    rememberedFallback(fallbackKey(RoundTries.FallbackKind.CURVED_WEDGE)) {
+                        CurvedRoundWedge.removed(body, rounds, tolerance)
+                    }
+                } else {
+                    null
+                }
+                )
     }
 
     private fun closedAfter(cut: CutRuns.Cut, tolerance: Tolerance): Body {
         if (cut.closing.isEmpty()) return cut.body
         val rails = Rounds.withSwept(cut.body, tolerance).filter { it.face in cut.closing }.flatMapTo(LinkedHashSet()) { it.rails }
-        return Resurfacing(cut.body, Unrounding(cut.closing, rails), tolerance).result()
+        val unround = { outcomeOf { Resurfacing(cut.body, Unrounding(cut.closing, rails), tolerance).result() } }
+        val key = RoundTries.UnroundingKey(cut.body, cut.closing, rails, emptyMap(), tolerance.over(cut.body))
+        return (ambientRoundTries()?.body(key, unround) ?: unround()).orFail()
     }
 
     private fun widenedBeside(
@@ -1201,14 +1267,24 @@ private object RoundPutting {
         sized: Map<FaceName, Double> = emptyMap(),
         about: Set<FaceName> = emptySet(),
     ): Body {
-        val size = { chain: List<Round> -> Sizes.of(chain, radius, sized).radius }
-        val together = acrossCorners(merged(chains, radius), LostCorners(body, was), size)
-        val groups = onTighter(together.let { if (edgesGone) crowded(it, body) else it }, body, tolerance)
-        if (radius != null && !meetingOnly && !edgesGone) {
-            tryBatchedRound(body, was, groups, radius, tolerance)?.let { return it }
+        val tries = ambientRoundTries()
+        val key = tries?.let {
+            val options = RoundTries.PutOptions(meetingOnly, edgesGone, sized, about)
+            RoundTries.PutKey(body, was, chains.map { it.map(Round::key) }, radius, tolerance, options)
         }
-        val laying = LayingBack(was, radius, tolerance, meetingOnly, edgesGone, sized, about)
-        return groups.fold(body, laying::onto)
+        val run = {
+            outcomeOf {
+                val size = { chain: List<Round> -> Sizes.of(chain, radius, sized).radius }
+                val together = acrossCorners(merged(chains, radius), LostCorners(body, was), size)
+                val groups = onTighter(together.let { if (edgesGone) crowded(it, body) else it }, body, tolerance)
+                if (radius != null && !meetingOnly && !edgesGone) {
+                    tryBatchedRound(body, was, groups, radius, tolerance)?.let { return@outcomeOf it }
+                }
+                val laying = LayingBack(was, radius, tolerance, meetingOnly, edgesGone, sized, about)
+                groups.fold(body, laying::onto)
+            }
+        }
+        return (if (key != null) tries.body(key, run) else run()).orFail()
     }
 
     /** Fillets of [was] put back one group at a time, at [radius] or their own. */
@@ -1253,9 +1329,9 @@ private object RoundPutting {
             // A rail joined on across the chain after it was made stays whole: the chain is cut back round it, not blended.
             // A face another fillet of the chain rounds, as one a row resized alone ([Rounds.resize]) has and laid back before
             // the rest, crosses none of them either.
-            if (Wedges.joinedOver(was, chain) { fillets + kin(chain) }) return Wedges.rounded(made, was, chain, size, worked)
+            if (Wedges.joinedOver(was, chain) { fillets + kin(chain) }) return Wedges.roundedRemembered(made, was, chain, size, worked)
             val blended = outcomeOf { Wedges.cutAgain(blended(made, was, chain, sizes, worked, all, about), made, was, chain, worked) }
-            return blended.orNull() ?: outcomeOf { Wedges.rounded(made, was, chain, size, worked) }.orNull()
+            return blended.orNull() ?: outcomeOf { Wedges.roundedRemembered(made, was, chain, size, worked) }.orNull()
                 ?: chain.takeIf {
                     meetingOnly && radius == null && it.size == all.size
                 }?.let { ReturnedRound(made, was, worked).restore(it) }
@@ -1938,8 +2014,9 @@ fun Rounds.endToEndRun(body: Body, face: FaceName, tolerance: Tolerance = Tolera
  * [body] with the fillets [faces] alone taken off, sharp where they were, those of their chain left as they lie
  * ([resizedApart]). Refused where one of [faces] is no fillet, or with [remove]'s reason where no sound body comes of it.
  */
-fun Rounds.removeAlone(body: Body, faces: Set<FaceName>, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
+fun Rounds.removeAlone(body: Body, faces: Set<FaceName>, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> = withRoundTries {
     offAlone(body, faces, tolerance)?.let { Outcome.Done(it) } ?: remove(body, faces, tolerance)
+}
 
 /**
  * [body] with the fillets [faces] alone taken off where that leaves a whole solid, or null: with the balls at their

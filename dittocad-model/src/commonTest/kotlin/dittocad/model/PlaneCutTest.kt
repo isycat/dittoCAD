@@ -4,6 +4,7 @@ import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
 import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.ConstructionPick
 import dittocad.model.document.Datum
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
@@ -75,12 +76,12 @@ class PlaneCutTest {
     fun aSlantedPlaneCutsACubeAlongItsDiagonalExactly() {
         val cube = ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")
         // Through (10, 0, 0), (10, 10, 0) and (0, 0, 10): the plane x + z = 10, its normal (1, 0, 1) away from the origin.
-        val slant = ConstructionFeature(
-            Datum.ThroughPoints(
-                listOf(listOf("10 mm", "0 mm", "0 mm"), listOf("10 mm", "10 mm", "0 mm"), listOf("0 mm", "0 mm", "10 mm")),
-            ),
+        val slant = ConstructionPick.ThroughPoints(
+            listOf(listOf("10 mm", "0 mm", "0 mm"), listOf("10 mm", "10 mm", "0 mm"), listOf("0 mm", "0 mm", "10 mm")),
         )
-        assertNear(500.0, volume(evaluate(cut(cube, slant).first), "F1"), "half the cube, a prism")
+        val (part, plane) = Part().adding("cube", cube).first.placing("plane", slant)
+        val cut = part.adding("cut", PlaneCutFeature(PlaneReference.Construction(plane))).first
+        assertNear(500.0, volume(evaluate(cut), "F1"), "half the cube, a prism")
     }
 
     @Test

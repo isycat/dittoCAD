@@ -3,17 +3,9 @@ package dittocad.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import dittocad.kernel.math.Transform
-import dittocad.model.document.AT_ORIGIN
 import dittocad.model.document.ConstructionFeature
-import dittocad.model.document.Datum
-import dittocad.model.document.ElementId
-import dittocad.model.document.Feature
+import dittocad.model.document.ConstructionPick
 import dittocad.model.document.FeatureId
-import dittocad.model.document.HandleOwner
-import dittocad.model.document.UNTURNED
-import dittocad.model.evaluation.inCoordinatesOf
-import dittocad.model.evaluation.levelFor
 
 /**
  * A construction tool open as an operation (report 607): what is picked is its inputs, each click on the model added to
@@ -85,36 +77,25 @@ internal fun Session.constructPicked() {
 }
 
 /** [datum], placed by [way] from the picks, shown by the open operation: made, or what it shows changed; tied where the way ties it. */
-private fun Session.shownMade(tool: ConstructTool, way: Way, datum: Datum) {
+private fun Session.shownMade(tool: ConstructTool, way: Way, datum: ConstructionPick) {
     val made = tool.made
-    val tied = tiedMade(way, datum)
-    when {
-        made == null -> tool.made = tied?.let { (definition, place) -> add(way.base, definition, select = false, tied = place) }
-            ?: add(way.base, constructionMade(datum), select = false)
-        tied != null -> changeDocument(
-            document.updatingPart(active) { it.updating(made) { feature -> feature.copy(definition = tied.first) } }
-                .tying(active, made, tied.second(made)),
-        )
-        else -> changeDocument(
-            document.updatingPart(active) { it.updating(made) { feature -> feature.untied(keptIn(feature.element, datum)) } }
-                .let { it.copy(snapLinks = it.snapLinks.filterNot { link -> link.handle.of == HandleOwner.Feature(made) }) },
+    val (definition, place) = tiedMade(datum, way) ?: run {
+        if (made != null) toolEdit.restart()
+        tool.made = null
+        return view.announce(way.needs)
+    }
+    if (made == null) {
+        tool.made = add(way.base, definition, select = false, tied = place)
+    } else {
+        changeDocument(
+            document.updatingPart(active) { it.updating(made) { feature -> feature.copy(definition = definition) } }
+                .tying(active, made, place(made)),
         )
     }
 }
 
-/** This construction placed by [datum]'s numbers alone, standing at its own zero, unturned. */
-private fun Feature.untied(datum: Datum) = copy(definition = ConstructionFeature(datum), location = AT_ORIGIN, rotation = UNTURNED)
-
-/** Construction geometry [datum], picked where the part's coordinates are, as made at the level a new one is made at. */
-internal fun Session.constructionMade(datum: Datum): ConstructionFeature =
-    ConstructionFeature(keptIn(part.levelFor(ConstructionFeature(datum), view.editing, evaluation), datum))
-
-/** [datum], picked where the part's coordinates are, in the coordinates of [level], as its numbers are kept there. */
-private fun Session.keptIn(level: ElementId?, datum: Datum): Datum =
-    inCoordinatesOf(datum, evaluation.frames[level] ?: Transform.IDENTITY) { Units.written.length(it) }
-
 /** The first of [tool]'s ways that places something from what is picked, and what it places; asked cheaply first where it can. */
-private fun Session.inferred(tool: HoldTool): Pair<Way, Datum>? =
+private fun Session.inferred(tool: HoldTool): Pair<Way, ConstructionPick>? =
     tool.ways.firstNotNullOfOrNull { way -> way.takeIf { it.offered?.invoke(this) != false }?.datum(this)?.let { way to it } }
 
 /** Whether a tool open takes the clicks on the model as its picks: the cut tool, a construction way's operation, or a tool waiting. */

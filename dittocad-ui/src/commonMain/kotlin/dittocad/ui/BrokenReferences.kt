@@ -7,6 +7,9 @@ import dittocad.model.document.FaceLink
 import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
+import dittocad.model.document.HandleOwner
+import dittocad.model.document.relinked
+import dittocad.model.document.snapLinksOf
 import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.Problem
@@ -57,10 +60,13 @@ private object KeptNames {
  * extrudes or runs up to, reflects or cuts in, or a plane or axis of it a sketch is drawn on; each to be replaced by one
  * the user picks.
  */
-internal fun Session.goneLinksOf(feature: Feature): List<FaceLink> = feature.faceLinks.distinct().filter { link ->
-    link.faces(evaluation.bodies.laidOutView()).isEmpty() && !suppressedMaker(link.made) &&
-        part.featureOrNull(link.body.creator)?.suppressed != true &&
-        feature.definition.relinking(link, FaceLink(link.body, link.made + MOVED)) != feature.definition
+internal fun Session.goneLinksOf(feature: Feature): List<FaceLink> {
+    val snapped = document.snapLinksOf(active, HandleOwner.Feature(feature.id)).filter { it.to.part == active }.flatMap { it.to.faces }
+    return (feature.faceLinks + snapped).distinct().filter { link ->
+        link.faces(evaluation.bodies.laidOutView()).isEmpty() && !suppressedMaker(link.made) &&
+            part.featureOrNull(link.body.creator)?.suppressed != true &&
+            (link in snapped || feature.definition.relinking(link, FaceLink(link.body, link.made + MOVED)) != feature.definition)
+    }
 }
 
 // Any name no face has: a definition that changes on being relinked from a link to it holds that link.
@@ -98,7 +104,19 @@ internal fun Session.relinkFace(feature: FeatureId, gone: FaceLink, picked: Face
     view.pickingFace = null
     if (toolOf(picked.body) != null) return
     val link = linkTo(BodyId(picked.body), picked.name)
-    update(feature) { it.copy(definition = it.definition.relinking(gone, link)) }
+    val held = document.snapLinksOf(active, HandleOwner.Feature(feature)).filter { it.to.part == active && gone in it.to.faces }
+    val changed = document.updatingPart(active) { part ->
+        part.updating(feature) { it.copy(definition = it.definition.relinking(gone, link)) }
+    }
+    changeDocument(
+        if (held.isEmpty()) {
+            changed
+        } else {
+            changed.copy(
+                snapLinks = changed.snapLinks.map { if (it in held) it.copy(to = it.to.relinked(gone, link)) else it },
+            )
+        },
+    )
 }
 
 /** Points [feature] at [picked] wherever it read [gone]; a face of a tool volume is no volume's to read, and is refused. */

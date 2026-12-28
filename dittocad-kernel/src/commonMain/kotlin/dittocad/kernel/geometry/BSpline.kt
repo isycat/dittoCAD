@@ -855,7 +855,7 @@ class BSplineCurve(val degree: Int, givenKnots: List<Double>, givenPoints: List<
     override val period: Double? get() = null
 
     /**
-     * A bound on the curvature over the parameters from [from] to [to]: of the curve cut to that stretch by knots inserted
+     * A bound on the curvature over the parameters from [from] to [to]: of the derivatives cut by knots inserted
      * at its ends, from the control points of its weighted points' derivatives, measured from its start. With weights,
      * C' = (G' - (C - c) w') / w and C'' = (G'' - 2 C' w' - (C - c) w'') / w, where G is the weighted points moved by
      * the start c times their weight, each derivative within the hull of its control points and C - c no further than
@@ -865,41 +865,48 @@ class BSplineCurve(val degree: Int, givenKnots: List<Double>, givenPoints: List<
      */
     fun curvatureOver(from: Double, to: Double): Double {
         val (low, high) = maxOf(minOf(from, to), basis.from) to minOf(maxOf(from, to), basis.to)
-        val inner = basis.knots.filter { it > low && it < high }
         return when {
             corners(low, high).isNotEmpty() -> Double.POSITIVE_INFINITY
-            degree < 2 -> if (inner.isEmpty() && ws == null) 0.0 else Double.POSITIVE_INFINITY
+            degree < 2 -> if (basis.span(low) >= basis.span(high, before = true) && ws == null) 0.0 else Double.POSITIVE_INFINITY
             high <= low -> 0.0
             else -> stretchBound(low, high).takeIf { it.isFinite() } ?: spanCurvature(low, high)
         }
     }
 
-    // Cutting beside a knot can round adjacent controls to one point. The enclosing spans also bound the subarc.
+    // The enclosing spans also bound the subarc where its own controls give no positive speed.
     private fun spanCurvature(low: Double, high: Double): Double {
-        val start = basis.knots.last { it <= low }
-        val end = basis.knots.first { it >= high }
+        val start = basis.knots[basis.span(low)]
+        val end = basis.knots[basis.span(high, before = true) + 1]
         return if (low == start && high == end) Double.POSITIVE_INFINITY else stretchBound(start, end)
     }
 
     /** The knots strictly between [from] and [to] where the curve turns a corner wider than the angular tolerance. */
     fun corners(from: Double, to: Double): List<Double> {
         val k = basis.knots
-        return k.filter { it > from && it < to }.distinct().filter { u ->
-            k.count { it == u } >= degree &&
-                cornerAt(u) > Tolerance.DEFAULT.angular
-        }
+        val first = if (from < basis.from) 0 else basis.span(from) + 1
+        val last = if (to > basis.to) k.lastIndex else basis.span(to, before = true)
+        return (first..last).filter { i ->
+            k[i] > from && k[i] < to && (i == 0 || k[i - 1] < k[i]) && k.getOrNull(i + degree - 1) == k[i]
+        }.map { k[it] }.filter { cornerAt(it) > Tolerance.DEFAULT.angular }
     }
 
     /** [curvatureOver] of the stretch from [low] to [high], once its corners are ruled out. */
     private fun stretchBound(low: Double, high: Double): Double {
-        val (knots, weighted) = cut(low, high)
-        val weights = weighted.map { it.second }
-        if (weights.any { it <= 0.0 }) return Double.POSITIVE_INFINITY
+        val controls = basis.span(low) - degree..basis.span(high)
+        SplineWork.bendControls += controls.count()
+        val knots = basis.knots.asList().subList(controls.first, controls.last + degree + 2)
         val start = point(low)
-        val moved = weighted.map { (p, w) -> p - start * w }
+        val raw = controls.map { i -> (ws?.get(i) ?: 1.0).let { w -> (points[i] - start) * w to w } }
+        fun trimmed(order: Int, polygon: List<Pair<Vec3, Double>>) =
+            cut(low, high, degree - order, knots.subList(order, knots.size - order), polygon).unzip()
+        val (moved, weights) = trimmed(0, raw)
+        if (weights.any { it <= 0.0 }) return Double.POSITIVE_INFINITY
         val furthest = moved.indices.maxOf { (moved[it] / weights[it]).length }
-        val first = rates(knots, moved, weights, degree)
-        val second = rates(knots.drop(1), first.first, first.second, degree - 1)
+        // Differentiate before cutting. Close trims can round adjacent controls to the same point.
+        val velocityNet = rates(knots, raw, degree)
+        val acceleration = rates(knots.drop(1), velocityNet, degree - 1)
+        val first = trimmed(1, velocityNet)
+        val second = trimmed(2, acceleration)
         val velocity = derivative((low + high) / 2)
         if (velocity.length == 0.0) return Double.POSITIVE_INFINITY
         val along = velocity.normalized()
@@ -912,23 +919,26 @@ class BSplineCurve(val degree: Int, givenKnots: List<Double>, givenPoints: List<
         return if (speed <= 0.0) Double.POSITIVE_INFINITY else bending / leastWeight / (speed * speed)
     }
 
-    /**
-     * The knots and weighted points, each a point times its weight with the weight, of the curve from [low] to [high]:
-     * each end inserted as a knot until it is repeated [degree] times, and the points outside the stretch dropped.
-     */
-    private fun cut(low: Double, high: Double): Pair<List<Double>, List<Pair<Vec3, Double>>> {
-        var knots = basis.knots.toList()
-        var weighted = points.indices.map { i -> (ws?.get(i) ?: 1.0).let { w -> points[i] * w to w } }
+    private fun cut(
+        low: Double,
+        high: Double,
+        order: Int,
+        given: List<Double>,
+        polygon: List<Pair<Vec3, Double>>,
+    ): List<Pair<Vec3, Double>> {
+        if (order == 0) return polygon.filterIndexed { i, _ -> given[i] < high && given[i + 1] > low }
+        var knots = given
+        var weighted = polygon
         listOf(low, high).forEach { u ->
-            repeat(degree - knots.count { it == u }) {
-                val span = knots.indexOfLast { it <= u }.coerceAtMost(knots.size - degree - 2)
+            repeat(order - knots.count { it == u }) {
+                val span = knots.indexOfLast { it <= u }.coerceAtMost(knots.size - order - 2)
                 val before = weighted
                 weighted = (0..before.size).map { i ->
                     when {
-                        i <= span - degree -> before[i]
+                        i <= span - order -> before[i]
                         i > span -> before[i - 1]
                         else -> {
-                            val share = (u - knots[i]) / (knots[i + degree] - knots[i])
+                            val share = (u - knots[i]) / (knots[i + order] - knots[i])
                             (before[i - 1].first * (1 - share) + before[i].first * share) to
                                 (before[i - 1].second * (1 - share) + before[i].second * share)
                         }
@@ -937,25 +947,19 @@ class BSplineCurve(val degree: Int, givenKnots: List<Double>, givenPoints: List<
                 knots = knots.take(span + 1) + u + knots.drop(span + 1)
             }
         }
-        // The stretch's own points: the curve passes through the point before a knot repeated [degree] times, counted
-        // from that knot's last copy at the start and its first copy at the end.
-        val first = knots.lastIndexOf(low) - degree
+        // A knot repeated [order] times puts the curve through the control immediately before it.
+        val first = knots.lastIndexOf(low) - order
         val last = knots.indexOf(high) - 1
-        return knots.subList(first, last + degree + 2).toList() to weighted.subList(first, last + 1).toList()
+        return weighted.subList(first, last + 1)
     }
 
-    /** The control points of the derivative of a curve of [order] on [knots] with weighted [points] and [weights]. */
-    private fun rates(knots: List<Double>, points: List<Vec3>, weights: List<Double>, order: Int): Pair<List<Vec3>, List<Double>> =
-        (0 until points.size - 1).map { i ->
+    private fun rates(knots: List<Double>, polygon: List<Pair<Vec3, Double>>, order: Int): List<Pair<Vec3, Double>> =
+        (0 until polygon.lastIndex).map { i ->
             val run = knots[i + order + 1] - knots[i + 1]
-            if (run >
-                0.0
-            ) {
-                (points[i + 1] - points[i]) * (order / run) to (weights[i + 1] - weights[i]) * (order / run)
-            } else {
-                Vec3.ZERO to 0.0
-            }
-        }.let { pairs -> pairs.map { it.first } to pairs.map { it.second } }
+            val (a, wa) = polygon[i]
+            val (b, wb) = polygon[i + 1]
+            if (run > 0.0) (b - a) * (order / run) to (wb - wa) * (order / run) else Vec3.ZERO to 0.0
+        }
 
     /** The angle between its direction just before and just after [u]: nothing where it runs on smoothly there. */
     internal fun cornerAt(u: Double): Double = jet(u, true).first.normalized().let { before ->
@@ -1748,8 +1752,8 @@ data class BSplineSurface(
     val net: List<List<Vec3>>,
     val weights: List<List<Double>>? = null,
 ) : Surface {
-    private val basisU = Basis(degreeU, knotsU)
-    private val basisV = Basis(degreeV, knotsV)
+    internal val basisU = Basis(degreeU, knotsU)
+    internal val basisV = Basis(degreeV, knotsV)
 
     /** Its hash, of every knot and point, found once: a surface is a key a body's faces are looked up by, mesh after mesh. */
     private val hash by lazy { listOf(degreeU, degreeV, knotsU, knotsV, net, weights).hashCode() }
@@ -4133,8 +4137,14 @@ private fun DoubleArray.product(a: Int, b: Int): Double = product(this[a], this[
 
 private fun DoubleArray.product(x: Double, y: Double, z: Double, at: Int): Double = x * this[at] + y * this[at + 1] + z * this[at + 2]
 
-/** How much work is done on spline curves, counted and never timed. */
+/** How much work is done on spline curves and surfaces, counted and never timed. */
 internal object SplineWork {
+    /** How many controls a curvature query takes from the original spline. */
+    var bendControls: Long = 0L
+
     /** How many pieces were searched for where they turn along a plane's normal ([BSplineCurve.stopsAcross]). */
     var piecesSearched: Long = 0L
+
+    /** How many control points [BSplineSurface.boxOver] lifted to clip a face's patch. */
+    var boxControls: Long = 0L
 }

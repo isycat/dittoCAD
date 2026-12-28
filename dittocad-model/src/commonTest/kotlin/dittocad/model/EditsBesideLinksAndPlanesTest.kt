@@ -224,8 +224,12 @@ class EditsBesideLinksAndPlanesTest {
         outline(2.0 to 2.0, x to 2.0, x to 8.0, 2.0 to 8.0).copy(on = on, origin = origin)
 
     /** A plane on the top of block F1, [off] above it. */
-    private fun planeOnTop(off: Int) =
-        ConstructionFeature(Datum.OnFace(FaceLink(BodyId("F1"), "F1.top"), listOf("0 mm", "0 mm", "$off mm")))
+    private fun Document.planeOnTop(plane: FeatureId, off: Int): Document {
+        val part = parts.single().id
+        val top = Anchor.OnFace(part, FaceLink(BodyId("F1"), "F1.top"), listOf(0.0, 0.0))
+        val handle = SnappedHandle(part, HandleOwner.Feature(plane), listOf(HandleNames.LOCATION[2]))
+        return linkingSnap(SnapLink(handle, top, "$off mm"))
+    }
 
     /** A plane square to X at [x] that cuts what it crosses. */
     private fun cuttingAt(x: Int) = ConstructionFeature(Datum.Plane(SketchPlane.YZ, listOf("$x mm", "0 mm", "0 mm")), Cutting())
@@ -234,15 +238,15 @@ class EditsBesideLinksAndPlanesTest {
      * A block F1, a plane F2 on its top, a sketch F3 on that plane and a post F4 made from it, then [count] blocks apart and
      * a plane F(count + 5) cutting through the first of them.
      */
-    private fun facePlanedAmong(count: Int): Part = Part().adding("block", block("10 mm", 0)).first
-        .adding("plane", planeOnTop(5)).first
+    private fun facePlanedAmong(count: Int): Document = Part().adding("block", block("10 mm", 0)).first
+        .adding("plane", ConstructionFeature(Datum.Plane())).first
         .adding("on the plane", SketchFeature(square(10.0, on = FeatureId("F2")))).let { (part, sketch) ->
             part.adding("post", ExtrudeFeature(ProfileDefinition.Sketched(sketch), "4 mm")).first
         }
         .let { part -> (1..count).fold(part) { on, i -> on.adding("block ${i + 1}", block("10 mm", i)).first } }
-        .adding("cutting plane", cuttingAt(40)).first
+        .adding("cutting plane", cuttingAt(40)).first.let { Document.of(it).planeOnTop(FeatureId("F2"), 5) }
 
-    private fun Part.cuttingPlaneAt(x: Int) = updating(FeatureId("F${features.size}")) { it.copy(definition = cuttingAt(x)) }
+    private fun Document.cuttingPlaneAt(x: Int) = updating(parts.single().features.last().id, cuttingAt(x))
 
     /**
      * A plane on a block's face, with a post drawn on it, and a plane cutting a block apart, among blocks: an edit of the
@@ -255,13 +259,13 @@ class EditsBesideLinksAndPlanesTest {
         val steps = listOf(FEW, MANY).map { count ->
             val part = facePlanedAmong(count)
             val evaluator = Evaluator()
-            evaluator.evaluate(part)
-            val block = (1..EDITS).map { k -> evaluator.stepsOf(part.height(FeatureId("F1"), "${10 + k} mm")) }
+            evaluator.evaluate(part, part.parts.single().id)
+            val block = (1..EDITS).map { k -> evaluator.stepsOfLinked(part.height(FeatureId("F1"), "${10 + k} mm")) }
             val plane = (1..EDITS).map { k ->
-                evaluator.stepsOf(part.updating(FeatureId("F2")) { it.copy(definition = planeOnTop(5 + k)) })
+                evaluator.stepsOfLinked(part.planeOnTop(FeatureId("F2"), 5 + k))
             }
-            val cutting = (1..EDITS).map { k -> evaluator.stepsOf(part.cuttingPlaneAt(40 + k)) }
-            val split = (1..EDITS).map { k -> evaluator.stepsOf(part.height(FeatureId("F5"), "${10 + k} mm")) }
+            val cutting = (1..EDITS).map { k -> evaluator.stepsOfLinked(part.cuttingPlaneAt(40 + k)) }
+            val split = (1..EDITS).map { k -> evaluator.stepsOfLinked(part.height(FeatureId("F5"), "${10 + k} mm")) }
             listOf(block, plane, cutting, split).map { it.distinct() }
         }
         assertEquals(
@@ -281,17 +285,17 @@ class EditsBesideLinksAndPlanesTest {
         val random = Random(SEED)
         val evaluator = Evaluator()
         val start = facePlanedAmong(APART)
-        val extrusions = start.features.filter { it.definition is ExtrudeFeature }.map { it.id }
-        val edits = extrusions.map { id -> { part: Part -> part.height(id, "${4 + random.nextInt(8)} mm") } } + listOf(
-            { part: Part -> part.updating(FeatureId("F2")) { it.copy(definition = planeOnTop(2 + random.nextInt(6))) } },
-            { part: Part -> part.cuttingPlaneAt(32 + random.nextInt(16)) },
+        val extrusions = start.parts.single().features.filter { it.definition is ExtrudeFeature }.map { it.id }
+        val edits = extrusions.map { id -> { part: Document -> part.height(id, "${4 + random.nextInt(8)} mm") } } + listOf(
+            { part: Document -> part.planeOnTop(FeatureId("F2"), 2 + random.nextInt(6)) },
+            { part: Document -> part.cuttingPlaneAt(32 + random.nextInt(16)) },
         )
         var edit = edits.first()
         (1..RANDOM_EDITS).fold(start) { before, _ ->
             if (random.nextInt(3) == 0) edit = edits.random(random)
             val part = edit(before)
-            val made = evaluator.evaluate(part)
-            val fresh = Evaluator().evaluate(part)
+            val made = evaluator.evaluate(part, part.parts.single().id)
+            val fresh = part.evaluated()
             assertSame(fresh, made)
             assertEquals(fresh.datums, made.datums)
             part
@@ -594,7 +598,7 @@ class EditsBesideLinksAndPlanesTest {
         val (started, holder) = Part().adding("block", block("10 mm", 0)).first
             .adding("point", pointAt(15)).first
             .adding("sketch", sketchAt(12)).first
-            .adding("plane", planeOnTop(5)).first
+            .adding("plane", ConstructionFeature(Datum.Plane())).first
             .addingElement("holder")
         val start = started.adding("post on the point", block("15 mm", 1), element = holder).first
             .adding("post on the sketch", block("12 mm", 2), element = holder).first
@@ -604,7 +608,7 @@ class EditsBesideLinksAndPlanesTest {
             FeatureId("F5") to Anchor.Construction(part.id, FeatureId("F2")),
             FeatureId("F6") to Anchor.Sketched(part.id, FeatureId("F3"), SketchPointId("P1")),
             FeatureId("F7") to Anchor.Construction(part.id, FeatureId("F4")),
-        ).fold(Document.of(part)) { document, (post, to) ->
+        ).fold(Document.of(part).planeOnTop(FeatureId("F4"), 5)) { document, (post, to) ->
             document.linkingSnap(SnapLink(SnappedHandle(part.id, HandleOwner.Feature(post), listOf(HandleNames.DISTANCE)), to))
         }
     }
@@ -620,7 +624,7 @@ class EditsBesideLinksAndPlanesTest {
         val steps = listOf(FEW, MANY).map { count ->
             val document = constructionReadWithinAmong(count)
             val evaluator = Evaluator()
-            evaluator.evaluate(document, document.parts.single().id).also { assertEquals(3, it.links.held.size, "the links hold") }
+            evaluator.evaluate(document, document.parts.single().id).also { assertEquals(document.snapLinks.toSet(), it.links.held) }
             val apart = (1..EDITS).map { k -> evaluator.stepsOfLinked(document.height(FeatureId("F${8 + count / 2}"), "${10 + k} mm")) }
             val point = (1..EDITS).map { k ->
                 evaluator.stepsOfLinked(document.updating(FeatureId("F2"), pointAt(15 + k)).height(FeatureId("F5"), "${15 + k} mm"))
@@ -654,7 +658,7 @@ class EditsBesideLinksAndPlanesTest {
         val edits = extrusions.map { id -> { document: Document -> document.height(id, "${4 + random.nextInt(12)} mm") } } + listOf(
             { document: Document -> document.updating(FeatureId("F2"), pointAt(8 + random.nextInt(12))) },
             { document: Document -> document.updating(FeatureId("F3"), sketchAt(8 + random.nextInt(12))) },
-            { document: Document -> document.updating(FeatureId("F4"), planeOnTop(2 + random.nextInt(6))) },
+            { document: Document -> document.planeOnTop(FeatureId("F4"), 2 + random.nextInt(6)) },
         )
         var edit = edits.first()
         (1..RANDOM_EDITS).fold(start) { before, _ ->

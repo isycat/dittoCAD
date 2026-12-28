@@ -4,7 +4,7 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Axis
-import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.ConstructionPick
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.document.Element
@@ -15,7 +15,7 @@ import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.Locating
-import dittocad.model.evaluation.inCoordinatesOf
+import dittocad.model.evaluation.standingIn
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -34,11 +34,11 @@ class PickedInElementTest {
     private fun mm(vararg values: Double) = values.map { "$it mm" }
 
     /** Element E1, placed by [place], and [datum], picked where the part's coordinates are, made in it as picks are kept. */
-    private fun pickedIn(datum: Datum, place: (Element) -> Element): Pair<Part, FeatureId> {
+    private fun pickedIn(datum: ConstructionPick, place: (Element) -> Element): Pair<Part, FeatureId> {
         val (held, element) = Part().addingElement("held")
         val part = held.copy(elements = held.elements.map(place))
         val frame = evaluate(part).frames[element] ?: Transform.IDENTITY
-        return part.adding("picked", ConstructionFeature(inCoordinatesOf(datum, frame)), element = element)
+        return part.placing("picked", datum, element, frame)
     }
 
     private fun Part.geometryOf(feature: FeatureId): DatumGeometry = evaluate(this).datums.getValue(feature)
@@ -92,7 +92,7 @@ class PickedInElementTest {
     @Test
     fun aPlaneThroughThreePickedPointsInAMovedTurnedElementLiesWhereItWasPicked() {
         val (a, b, c) = Triple(Vec3(1.0, 2.0, 3.0), Vec3(6.0, 2.0, 3.0), Vec3(1.0, 9.0, 4.0))
-        val picked = Datum.ThroughPoints(listOf(a, b, c).map { mm(it.x, it.y, it.z) })
+        val picked = ConstructionPick.ThroughPoints(listOf(a, b, c).map { mm(it.x, it.y, it.z) })
         val (part, plane) = pickedIn(picked) { it.copy(location = moved, rotation = turned) }
         val x = (b - a).normalized()
         val normal = ((b - a) cross (c - a)).normalized()
@@ -129,13 +129,13 @@ class PickedInElementTest {
     fun aPointPickedInAnElementThatStandsWhereThePartDoesIsKeptAsPicked() {
         val picked = Datum.Point(mm(12.0, 3.5, -4.0))
         val (part, point) = pickedIn(picked) { it }
-        assertEquals(picked, (part.feature(point).definition as ConstructionFeature).datum)
+        assertEquals(picked.origin, part.feature(point).location)
     }
 
     @Test
     fun numbersTypedAsExpressionsAreKeptAsTheyAre() {
         val typed = Datum.Point(listOf("width / 2", "3 mm", "0 mm"))
         val place = Transform.translation(Vec3(10.0, -5.0, 3.0))
-        assertEquals(typed, inCoordinatesOf(typed, place))
+        assertEquals(typed, typed.standingIn(place)?.datum)
     }
 }

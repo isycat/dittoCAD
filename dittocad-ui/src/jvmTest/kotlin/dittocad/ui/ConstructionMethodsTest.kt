@@ -35,7 +35,7 @@ class ConstructionMethodsTest {
 
     private fun datum(): Datum = (sample.part.features.last().definition as ConstructionFeature).datum
 
-    private fun typed(value: String) = sample.leadingSizeOf(made())?.let { field ->
+    private fun typed(value: String) = leadingSize(sample.part.feature(made()).definition)?.let { field ->
         sample.dragTo(made(), listOf(Change(Target.Size(field), value)))
     }
 
@@ -56,13 +56,26 @@ class ConstructionMethodsTest {
         view.select(Selection.Faces(listOf(FaceKey("F1", top))))
         workspace.runWay(way(Commands.PLANE_ON_FACE))
         assertIs<Datum.Plane>(datum(), "a plain plane, held on the face by its links")
-        assertEquals(SurfaceWays.ON_FACE, sample.document.leadingLink(sample.active, made())?.offset, "its offset out on its link")
+        assertEquals(SurfaceWays.ON_FACE, leadingValue(sample.part.feature(made()).definition), "its offset out on its link")
         assertEquals(Opening(made(), SizeField.DISTANCE), view.opening?.copy(onModel = null), "its offset open to type")
         typed("5 mm")
         assertEquals(25.0, plane().origin.z, 1e-9, "5 mm out from the top")
         val arrow = sample.offsetHandlesOf(made()).single()
         assertTrue(arrow.drags)
         assertEquals(5.0, arrow.length, 1e-9)
+    }
+
+    @Test
+    fun aRenamedParameterStillDrivesTheOffsetOfAPlane() {
+        val scope = ParameterScope.OfPart(sample.active)
+        sample.setParameter(scope, "gap", "3 mm")
+        view.select(Selection.Feature(add(Datum.Plane())))
+        workspace.runWay(way(HoldTools.PLANE_OFFSET))
+        typed("gap * 2")
+        assertEquals(null, sample.renameParameter(scope, "gap", "clearance"))
+        assertEquals("clearance * 2", leadingValue(sample.part.feature(made()).definition))
+        sample.setParameter(scope, "clearance", "4 mm")
+        assertEquals(8.0, plane().origin.z, 1e-9)
     }
 
     @Test

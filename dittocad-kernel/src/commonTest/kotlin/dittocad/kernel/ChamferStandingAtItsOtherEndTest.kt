@@ -53,9 +53,16 @@ class ChamferStandingAtItsOtherEndTest {
         val bar = Solids.box(Vec3(BAR, BAR, 2 * BAR), "bar", Frame.fromZ(plate.rims().single().midpoint - way * BAR, way)).orThrow()
         val body = Booleans.union(plate, bar).orThrow()
         val rim = body.rims().maxBy { it.midpoint.x }
-        val before = Booleans.runs
-        assertNull(CarriedChamfer.of(body, listOf(rim), Section.Flat(SIZE), "bevel", Tolerance.DEFAULT))
-        assertEquals(CUTS, Booleans.runs - before)
+        for (count in listOf(0, 10, 1000)) {
+            val far = (1..count).flatMap {
+                val frame = Frame(Vec3.X * (FAR * it), Vec3.X, Vec3.Y)
+                Solids.box(Vec3(BAR, BAR, BAR), "far$it", frame).orThrow().faces
+            }
+            val model = if (far.isEmpty()) body else Body(body.faces + far)
+            val before = Booleans.runs
+            assertNull(CarriedChamfer.of(model, listOf(rim), Section.Flat(SIZE), "bevel", Tolerance.DEFAULT))
+            assertEquals(CUTS, Booleans.runs - before)
+        }
     }
 
     private companion object {
@@ -66,6 +73,6 @@ class ChamferStandingAtItsOtherEndTest {
         const val SLOPE = 0.1
         const val BAR = 3.0
         const val SIZE = 0.5
-        const val CUTS = 6L
+        const val CUTS = 3L
     }
 }

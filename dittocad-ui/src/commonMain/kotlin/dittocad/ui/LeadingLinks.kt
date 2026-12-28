@@ -1,40 +1,44 @@
 package dittocad.ui
 
 import dittocad.model.document.Anchor
+import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.Datum
 import dittocad.model.document.Document
 import dittocad.model.document.FeatureId
-import dittocad.model.document.HandleNames
 import dittocad.model.document.HandleOwner
 import dittocad.model.document.PartId
 import dittocad.model.document.SnapLink
+import dittocad.model.document.measureOf
 import dittocad.model.document.snapLinksOf
 
-/**
- * The size [feature] is made around: its definition's, or for construction a link holds, the offset of its link part
- * it is made around ([leadingLink]).
- */
-internal fun Session.leadingSizeOf(feature: FeatureId): SizeField? =
-    part.featureOrNull(feature)?.definition?.let(::leadingSize) ?: document.leadingLink(active, feature)?.leadingField
+/** The link naming the place [feature] of part [part], construction, measures its angle, distance or share from. */
+internal fun Document.leadingLink(part: PartId, feature: FeatureId): SnapLink? {
+    val datum = (partsById[part]?.featureOrNull(feature)?.definition as? ConstructionFeature)?.datum ?: return null
+    return snapLinksOf(part, HandleOwner.Feature(feature)).firstOrNull { !it.measureOf(datum).isNullOrBlank() }
+}
 
-/**
- * The link part [feature] of part [part] is made around, where it is one (Model: links): its facing turned about a line
- * by an angle (a plane at an angle about a line), or its location out along its own Z by a distance (a plane out from a
- * face). That offset is typed and dragged as the value it is made around.
- */
-internal fun Document.leadingLink(part: PartId, feature: FeatureId): SnapLink? =
-    snapLinksOf(part, HandleOwner.Feature(feature)).firstOrNull {
-        it.offset.isNotBlank() && (it.to is Anchor.Turned || it.handle.names == OUT_ALONG_Z)
+internal val SnapLink.leadingField: SizeField
+    get() = when {
+        to is Anchor.Turned -> SizeField.ANGLE
+        along -> SizeField.PORTION
+        else -> SizeField.DISTANCE
     }
 
-/** The size the offset of [this] link part is: an angle for a facing turned about a line, else a distance. */
-internal val SnapLink.leadingField: SizeField get() = if (to is Anchor.Turned) SizeField.ANGLE else SizeField.DISTANCE
+/** The number construction is made around, open to type as it is made: its angle, its distance or its share of the way. */
+internal fun Datum.leading(): Pair<SizeField, String>? = when (this) {
+    is Datum.Plane -> listOf(SizeField.ANGLE to angle, SizeField.DISTANCE to distance)
+    is Datum.Line -> listOf(SizeField.ANGLE to angle)
+    is Datum.Point -> listOf(SizeField.PORTION to share)
+}.firstOrNull { (_, value) -> value.isNotBlank() }
 
-// A location held out along its own Z alone.
-private val OUT_ALONG_Z = listOf(HandleNames.LOCATION[2])
-
-/** The offset of the link part [feature] is made around, as a tool's size to set; null where it has none. */
-internal fun Session.leadingLinkInput(feature: FeatureId): ToolInput.Size? =
-    document.leadingLink(active, feature)?.let { ToolInput.Size(it.leadingField, it.offset) }
+/** This construction with the number it is made around, where that is [field], written [value]. */
+internal fun Datum.withLeading(field: SizeField, value: String): Datum = when {
+    leading()?.first != field -> this
+    this is Datum.Plane -> if (field == SizeField.ANGLE) copy(angle = value) else copy(distance = value)
+    this is Datum.Line -> copy(angle = value)
+    this is Datum.Point -> copy(share = value)
+    else -> this
+}
 
 /** This document with [link] standing [offset] off its place. */
 internal fun Document.withOffset(link: SnapLink, offset: String): Document =

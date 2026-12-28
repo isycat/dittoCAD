@@ -114,7 +114,8 @@ class ConstructionOperationTest {
         val links = sample.document.snapLinksOf(sample.active, HandleOwner.Feature(made.id))
         val facing = links.single { it.handle.names == listOf(HandleNames.FACING) }
         assertIs<Anchor.Turned>(facing.to, "facing the face turned about the edge")
-        assertEquals(PlaneAtAngle.START, facing.offset, "by the angle its link holds")
+        assertEquals("", facing.offset, "its link names only what it is turned from")
+        assertEquals(PlaneAtAngle.START, assertIs<Datum.Plane>(lastDatum()).angle, "its angle its own")
         assertEquals(1, links.count { it.handle.names == HandleNames.LOCATION }, "located on the edge")
         assertEquals(1, links.count { it.handle.names == listOf(HandleNames.AIMING) }, "its x axis along the edge")
         assertEquals(Opening(made.id, SizeField.ANGLE), view.opening?.copy(onModel = null), "its angle open to type at once")
@@ -127,9 +128,9 @@ class ConstructionOperationTest {
             faces30.any { abs(abs(it.normalAt((a + b) / 2.0) dot z) - cos(degrees * PI / 180)) < 1e-6 }
         }
         assertTrue(fromFace(45.0), "45 degrees from a face the edge bounds")
-        // Typed, as the field takes it: 30 degrees from the face, out of the volume, written on its link.
+        // Typed, as the field takes it: 30 degrees from the face, out of the volume, written on the plane.
         sample.dragTo(made.id, listOf(Change(Target.Size(SizeField.ANGLE), "30 deg")))
-        assertEquals("30 deg", sample.document.leadingLink(sample.active, made.id)?.offset)
+        assertEquals("30 deg", leadingValue(sample.part.feature(made.id).definition))
         assertTrue(fromFace(30.0), "30 degrees from a face the edge bounds")
         // And dragged: a ring about the edge sets its angle.
         val ring = assertNotNull(PlaneAtAngle.ringOf(sample, made.id))

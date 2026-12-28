@@ -9,7 +9,11 @@ import kotlinx.serialization.Serializable
  * distance from another (format 124). Every dependency of one attribute on another is a link like this.
  */
 @Serializable
-data class SnapLink(val handle: SnappedHandle, val to: Anchor, val offset: String = "")
+data class SnapLink(val handle: SnappedHandle, val to: Anchor, val offset: String = "") {
+    /** A full location along an edge or between two places takes a share, not a distance. */
+    val along: Boolean
+        get() = handle.of is HandleOwner.Feature && handle.names == HandleNames.LOCATION && (to is Anchor.OnEdge || to is Anchor.Between)
+}
 
 /**
  * The handle a snap moved, found again by what owns it in part [part] and its [names]: one name for an arrow or a face's
@@ -72,10 +76,10 @@ sealed interface Anchor {
     @SerialName("centre")
     data class Centre(override val part: PartId, override val faces: List<FaceLink>, val near: List<Double>) : Anchor
 
-    /** The point of [face] at [at], its surface's two parameters there. */
+    /** The point of [face] at its surface parameters [at], or the origin of its round [axis]. */
     @Serializable
     @SerialName("face")
-    data class OnFace(override val part: PartId, val face: FaceLink, val at: List<Double>) : Anchor {
+    data class OnFace(override val part: PartId, val face: FaceLink, val at: List<Double>, val axis: Boolean = false) : Anchor {
         override val faces: List<FaceLink> get() = listOf(face)
     }
 
@@ -138,6 +142,17 @@ sealed interface Anchor {
     }
 
     /**
+     * The plane halfway between the first two of [places], planes that cross or lie side by side: through where they
+     * cross, nearest the middle of the two; facing, its normal. Planes that cross have two such, square to each other:
+     * the one facing between their ways, the second's turned about where [opposed].
+     */
+    @Serializable
+    @SerialName("halfway")
+    data class Halfway(override val part: PartId, val places: List<Anchor>, val opposed: Boolean = false) : Anchor {
+        override val faces: List<FaceLink> get() = places.flatMap { it.faces }.distinct()
+    }
+
+    /**
      * Facing, the way of [from] taken square to the way of [about], then turned about that way by the angle its link's
      * offset gives (a plane at an angle about a line); the point of [about].
      */
@@ -161,6 +176,7 @@ private val Anchor.named: List<Anchor> get() = when (this) {
     is Anchor.Between -> ends.flatMap { it.named }
     is Anchor.Meeting -> places.flatMap { it.named }
     is Anchor.Square -> places.flatMap { it.named }
+    is Anchor.Halfway -> places.flatMap { it.named }
     is Anchor.Turned -> from.named + about.named
     else -> listOf(this)
 }
@@ -176,16 +192,25 @@ fun Anchor.relinked(from: FaceLink, to: FaceLink): Anchor = when (this) {
     is Anchor.Centroid -> copy(of = of.map { it.relinked(from, to) })
     is Anchor.Meeting -> copy(places = places.map { it.relinked(from, to) })
     is Anchor.Square -> copy(places = places.map { it.relinked(from, to) })
+    is Anchor.Halfway -> copy(places = places.map { it.relinked(from, to) })
     is Anchor.Turned -> copy(from = this.from.relinked(from, to), about = about.relinked(from, to))
 }
 
-/** The document with [link] made: one already made for any of the same numbers, an arrow of its handle, is replaced. */
-fun Document.linkingSnap(link: SnapLink): Document = copy(snapLinks = snapLinks.filterNot { it.handle overlaps link.handle } + link)
+/**
+ * The document with [link] made: one already made for any of the same numbers, an arrow of its handle, is replaced. An
+ * angle, a distance or a share construction measures from the link's place is the construction's own.
+ */
+fun Document.linkingSnap(link: SnapLink): Document {
+    val cleared = snapLinks.filter { it.handle overlaps link.handle }.fold(this, Document::unlinkingSnap)
+    val own = cleared.constructionHeldBy(link)?.let(link::measureOf) != null
+    val made = if (own) link.copy(offset = "") else link
+    return cleared.measuring(link, link.offset).let { it.copy(snapLinks = it.snapLinks + made) }
+}
 
 private infix fun SnappedHandle.overlaps(other: SnappedHandle) = part == other.part && of == other.of && names.any { it in other.names }
 
-/** The document without [link]: what it moved stays where it is now. */
-fun Document.unlinkingSnap(link: SnapLink): Document = copy(snapLinks = snapLinks - link)
+/** The document without [link]: what it moved stays where it is now, measured from nothing. */
+fun Document.unlinkingSnap(link: SnapLink): Document = measuring(link, "").copy(snapLinks = snapLinks - link)
 
 /** The links made by snapping a handle of [owner] of part [part], looked up. */
 fun Document.snapLinksOf(part: PartId, owner: HandleOwner): List<SnapLink> = linksByOwner[part to owner].orEmpty()

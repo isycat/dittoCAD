@@ -60,6 +60,9 @@ internal class ShiftMove(
     /** Whether a corner where a round runs out over an edge is sought on its rail too ([RunOutCorners]). */
     val runningOut: Boolean get() = runsOut && resizing
 
+    /** Whether a try with [runsOut] false hit a branch where [runsOut] true could behave differently. */
+    internal var couldRunOut: Boolean = false
+
     val resizing: Boolean get() = shifted.isEmpty() && by == Vec3.ZERO && anew.isNotEmpty()
 
     /** The rounds a resize makes anew: none where the move is another. */
@@ -96,9 +99,13 @@ internal class ShiftMove(
      * [edge]: it only ends there, as a fillet runs out over a slanted wall's foot, however shallowly, and may then touch
      * that face at one corner of the edge and cross it at the other.
      */
-    private fun endsOn(edge: Edge, a: Face, b: Face): Boolean = runningOut && listOf(a to b, b to a).any { (round, beside) ->
-        beside.name !in rounds && rounds[round.name]?.touches(beside) == false
-    } && listOf(edge.start, (edge.start + edge.end) / 2, edge.end).any { !smoothAt(a, b, edge.curve.point(it)) }
+    private fun endsOn(edge: Edge, a: Face, b: Face): Boolean {
+        val candidate = resizing && listOf(a to b, b to a).any { (round, beside) ->
+            beside.name !in rounds && rounds[round.name]?.touches(beside) == false
+        } && listOf(edge.start, (edge.start + edge.end) / 2, edge.end).any { !smoothAt(a, b, edge.curve.point(it)) }
+        if (candidate && !runsOut) couldRunOut = true
+        return runningOut && candidate
+    }
 
     /** [round], none of those this move makes anew, made beside them where they then lie. */
     fun madeBeside(round: RoundAnew): RoundAnew.Made = round.made(Placed(made))

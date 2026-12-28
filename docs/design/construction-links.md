@@ -158,14 +158,24 @@ plane tied by Facing alone keeps its x axis by the least turn, so no Aiming part
 every construction way reads them as points, tied by `Anchor.Sketched`. A Facing part may be turned about a line:
 `Anchor.Turned(from, about)` is the way of `from` taken square to the line, turned by the link's offset, an angle that
 stays live as a parameter (model `FacingSolving.kt`); a plane at an angle is Facing on it and Location on the line. Still
-to do: older variants read as links (piece 9), links between parts (piece 7).
+to do at that point: older variants read as links (piece 9), links between parts (piece 7).
+
+CON-02 (format 155): `Datum` stores only a plane, a line or a point, each standing by its own location and rotation. A
+value typed for one is its own attribute: a plane's `angle` and `distance`, a line's `angle`, a point's `share`. The link
+it is measured along names only the place it is measured from, so the element follows that place and keeps its value
+(model `document/Measures.kt`). `ConstructionPick` describes tool input, not file
+data. Before insertion the tool resolves the picks into a location and rotation, with ordinary snap links for the parts
+that follow geometry or a parameter. Unlinking leaves the solved placement in place. A file
+from before that holds any other construction is refused with the reason and left as it is on disk. Repository files are rewritten
+rather than converting old variants on open. Links between parts are separate work (piece 7).
 
 ## Other programs
 
 another app all tie a construction plane to its picks for good: it is rebuilt from them, and the
 only way out is to delete it or replace a pick (another app: or to give up the timeline altogether). None lets one part
 be cut while the rest holds, and none keeps what a cut part read so it can be tied again. another app's mid plane also
-takes two planes that cross, and its curve point plane stands square to a curve at a point; dittoCAD lacks both ways.
+takes two planes that cross, as dittoCAD's does: `Anchor.Halfway` is the one place its location and facing are tied to, so
+it stays halfway as either moves, through where they come to lie side by side (CON-05).
 
 ## Work
 

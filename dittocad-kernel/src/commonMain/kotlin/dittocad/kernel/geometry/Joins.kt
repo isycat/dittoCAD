@@ -15,9 +15,24 @@ import kotlin.math.sign
  * [t] lies in, and both where it lies at a knot, within a rounding of it, as a corner written at a join of pieces does.
  */
 internal fun BSplineSurface.piecesAt(side: Side, t: Double): List<Pair<Double, Double>> {
-    val knots = (if (side == Side.START_U || side == Side.END_U) knotsV else knotsU).distinct()
-    val near = (knots.last() - knots.first()) * AT_KNOT
-    return knots.zipWithNext().filter { (a, b) -> t >= a - near && t <= b + near }
+    val knots = sideKnots(side)
+    return knots.atParameter(t, (knots.last() - knots.first()) * AT_KNOT)
+}
+
+private fun BSplineSurface.sideKnots(side: Side) = if (side == Side.START_U || side == Side.END_U) knotsV else knotsU
+
+private fun List<Double>.atParameter(t: Double, near: Double): List<Pair<Double, Double>> {
+    val knots = this
+    var low = 0
+    var high = knots.size
+    while (low < high) {
+        val middle = (low + high).ushr(1)
+        if (t <= knots[middle] + near) high = middle else low = middle + 1
+    }
+    val start = maxOf(0, low - 1)
+    var end = start
+    while (end < knots.lastIndex && t >= knots[end] - near) end++
+    return knots.subList(start, end + 1).distinct().zipWithNext()
 }
 
 /**
@@ -26,8 +41,33 @@ internal fun BSplineSurface.piecesAt(side: Side, t: Double): List<Pair<Double, D
  * which may hold nothing asked, and is drawn by the one before it too.
  */
 internal fun BSplineSurface.piecesNear(side: Side, asked: List<Double>, t: Double): List<Pair<Double, Double>> =
-    asked.binarySearch(t).let { i -> if (i < 0) listOf(t) else listOfNotNull(asked.getOrNull(i - 1), t, asked.getOrNull(i + 1)) }
-        .flatMap { piecesAt(side, it) }.distinct()
+    piecesNear(side, asked, listOf(t))
+
+internal fun BSplineSurface.piecesNear(side: Side, asked: List<Double>, missed: List<Double>): List<Pair<Double, Double>> {
+    val knots = sideKnots(side)
+    val near = (knots.last() - knots.first()) * AT_KNOT
+    val pieces = mutableSetOf<Pair<Double, Double>>()
+    var low = Double.POSITIVE_INFINITY
+    var high = Double.NEGATIVE_INFINITY
+
+    fun visit(t: Double) {
+        // Strictly inside the last run, no span beyond either end can contain this point.
+        if (t > low && t < high) return
+        val found = knots.atParameter(t, near)
+        if (found.isNotEmpty()) {
+            low = found.first().first + near
+            high = found.last().second - near
+            pieces.addAll(found)
+        }
+    }
+    for (t in missed) {
+        val i = asked.binarySearch(t)
+        if (i > 0) visit(asked[i - 1])
+        visit(t)
+        if (i >= 0 && i < asked.lastIndex) visit(asked[i + 1])
+    }
+    return pieces.toList()
+}
 
 /** How near a knot, as a share of the span along a side, a point lies at it. */
 private const val AT_KNOT = 1e-12

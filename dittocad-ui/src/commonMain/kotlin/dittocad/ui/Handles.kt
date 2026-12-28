@@ -19,10 +19,7 @@ import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
-import dittocad.model.document.Datum
-import dittocad.model.document.Direction
 import dittocad.model.document.Element
-import dittocad.model.document.ElementId
 import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceMoveFeature
@@ -31,7 +28,6 @@ import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.HandleNames
 import dittocad.model.document.Part
-import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.radiusOf
@@ -243,9 +239,6 @@ sealed interface Target {
 
     /** How far wall [index] of a prism no longer regular stands out from a regular one's. */
     data class Wall(val index: Int) : Target
-
-    /** Coordinate [axis], 0 to 2, of point [point] of a construction plane through three points. */
-    data class Point(val point: Int, val axis: Int) : Target
 
     data class Parameter(val name: String) : Target
 

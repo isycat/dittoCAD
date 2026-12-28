@@ -225,13 +225,10 @@ fun kindOf(feature: Feature, way: FaceWay? = null): String = when (val definitio
     is ImportedFeature -> if (definition.sphere != null) "sphere" else "solid"
     // A cut with a plane is a cut, as any is.
     is PlaneCutFeature -> "cut"
-    is ConstructionFeature -> when (val datum = definition.datum) {
+    is ConstructionFeature -> when (definition.datum) {
         is Datum.Plane -> "plane"
-        is Datum.Line, is Datum.OnAxis, is Datum.FixedLine -> "line"
-        is Datum.AtAngle -> if (datum.line) "line" else "plane"
-        is Datum.ThroughPoints, is Datum.OnFace, is Datum.Fixed -> "plane"
-        is Datum.Point, is Datum.Between, is Datum.Centroid -> "point"
-        is Datum.Through -> if (datum.planar) "plane" else "line"
+        is Datum.Line -> "line"
+        is Datum.Point -> "point"
     }
     // An extrusion that cuts, adds or intersects is an extrusion all the same (regression case 215); its icon says which.
     is ExtrudeFeature -> "extrude"

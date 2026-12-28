@@ -6,9 +6,8 @@ import androidx.compose.material.icons.outlined.ContentCut
 import dittocad.kernel.geometry.Plane
 import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.ConstructionPick
 import dittocad.model.document.Cutting
-import dittocad.model.document.Datum
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.evaluation.Derivation
 import dittocad.model.evaluation.linkTo
@@ -37,7 +36,7 @@ fun Session.setCutting(plane: FeatureId, cutting: Boolean) = update(plane) { cur
  */
 fun Session.cutWith(face: FaceKey) {
     if (!face.isOn(Plane::class)) return
-    add(CUTTING_PLANE, ConstructionFeature(Datum.OnFace(linkTo(BodyId(face.body), face.name)), Cutting()))
+    addConstruction(CUTTING_PLANE, ConstructionPick.OnFace(linkTo(BodyId(face.body), face.name)), cutting = Cutting())
 }
 
 private val CUTTING_PLANE: String get() = Language.spoken.cuttingPlane()

@@ -11,6 +11,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
 import dittocad.model.document.CodeFeature
+import dittocad.model.document.ConstructionPick
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.document.DraftFeature
@@ -46,35 +47,35 @@ internal object ConstructionPicks {
      * The plane [face] lies in: one of the model's planes through a corner of it where it is square to an axis, so its
      * numbers are those of a corner; otherwise the plane through its corner and a step along each of its own axes.
      */
-    fun planeOn(face: FaceKey): Datum? {
+    fun planeOn(face: FaceKey): ConstructionPick? {
         // Written in the part's own frame, where its solid's face is carried.
         val plane = face.face.surface as? Plane ?: return null
         val corner = face.partOf(face.face.edges.firstOrNull()?.startVertex?.position ?: plane.frame.origin)
         val (x, y, z) = Triple(face.partAlong(plane.frame.x), face.partAlong(plane.frame.y), face.partAlong(plane.frame.z))
         return parallelTo(z)?.let { Datum.Plane(it, written(corner)) }
-            ?: Datum.ThroughPoints(listOf(corner, corner + x * STEP, corner + y * STEP).map(::written))
+            ?: ConstructionPick.ThroughPoints(listOf(corner, corner + x * STEP, corner + y * STEP).map(::written))
     }
 
     /** The plane through [points], three of them not on one line; null otherwise. */
-    fun planeThrough(points: List<Vec3>): Datum? {
+    fun planeThrough(points: List<Vec3>): ConstructionPick? {
         if (points.size != THREE) return null
         val (a, b, c) = points
         val normal = (b - a) cross (c - a)
         if (normal.length <= ON_ONE_LINE * maxOf((b - a).length, (c - a).length, 1.0)) return null
-        return Datum.ThroughPoints(points.map(::written))
+        return ConstructionPick.ThroughPoints(points.map(::written))
     }
 
     /** The line along straight [edge] from its start, in whatever direction it runs, running as [runs] says. */
-    fun lineAlong(edge: dittocad.kernel.topology.Edge, runs: Direction = Direction.BOTH): Datum? {
+    fun lineAlong(edge: dittocad.kernel.topology.Edge, runs: Direction = Direction.BOTH): ConstructionPick? {
         if (edge.curve !is Line) return null
         return lineAt(edge.startVertex.position, edge.endVertex.position - edge.startVertex.position, runs)
     }
 
     /** The line through [point] along Z, running both ways; its axis is chosen in the inspector. */
-    fun lineThrough(point: Vec3): Datum = Datum.Line(Axis.Z, written(point), Direction.BOTH)
+    fun lineThrough(point: Vec3): ConstructionPick = Datum.Line(Axis.Z, written(point), Direction.BOTH)
 
     /** A point at [point]. */
-    fun pointAt(point: Vec3): Datum = Datum.Point(written(point))
+    fun pointAt(point: Vec3): ConstructionPick = Datum.Point(written(point))
 
     /** The point midway between the two points [session] has picked, or along the one straight edge it has; null otherwise. */
     fun midpointOf(session: Session): Vec3? = when (val picked = session.view.selection) {
@@ -134,11 +135,11 @@ internal object ConstructionPicks {
      * running both ways, along any direction; null where two planes are not all that is picked,
      * or they are parallel.
      */
-    fun lineWhereMeet(session: Session): Datum? =
+    fun lineWhereMeet(session: Session): ConstructionPick? =
         session.constructionInputs().takeIf { it.only(planes = 2) }?.planes?.let { (a, b) -> meeting(a, b) }
 
     // The line where the planes of [a] and [b] meet, along any direction; null where they are parallel.
-    private fun meeting(a: Frame, b: Frame): Datum? {
+    private fun meeting(a: Frame, b: Frame): ConstructionPick? {
         val (na, nb) = a.z.normalized() to b.z.normalized()
         val along = na cross nb
         val square = along dot along
@@ -196,22 +197,22 @@ internal fun Session.pickedEdge(): dittocad.kernel.topology.Edge? = (view.select
 internal fun Session.pickedPoints(): List<Vec3> = (view.selection as? Selection.Vertices)?.vertices?.map { it.inPart() }.orEmpty()
 
 /** The line through [point] along [direction], running as [runs] says: by its axis where it runs along one, else fixed by numbers. */
-internal fun lineAt(point: Vec3, direction: Vec3, runs: Direction): Datum {
+internal fun lineAt(point: Vec3, direction: Vec3, runs: Direction): ConstructionPick {
     val unit = direction.normalized()
     return axisAlong(unit)?.let { axis ->
         val against = listOf(unit.x, unit.y, unit.z)[axis.ordinal] < 0
         Datum.Line(axis, written(point), if (runs == Direction.ALONG && against) Direction.AGAINST else runs)
-    } ?: Datum.FixedLine(listOf(point.x, point.y, point.z), listOf(unit.x, unit.y, unit.z), runs)
+    } ?: ConstructionPick.FixedLine(listOf(point.x, point.y, point.z), listOf(unit.x, unit.y, unit.z), runs)
 }
 
 /** The plane through [point] square to [normal]: one of the model's planes where it is square to an axis. */
-internal fun planeWithNormal(point: Vec3, normal: Vec3): Datum? {
+internal fun planeWithNormal(point: Vec3, normal: Vec3): ConstructionPick? {
     if (normal.length <= ALONG) return null
     val unit = normal.normalized()
     parallelTo(unit)?.let { return Datum.Plane(it, written(point)) }
     val across = (if (abs(unit.x) < ACROSS) Vec3.X else Vec3(0.0, 1.0, 0.0)).let { (it - unit * (it dot unit)).normalized() }
     val up = unit cross across
-    return Datum.ThroughPoints(listOf(point, point + across * STEP_ACROSS, point + up * STEP_ACROSS).map(::written))
+    return ConstructionPick.ThroughPoints(listOf(point, point + across * STEP_ACROSS, point + up * STEP_ACROSS).map(::written))
 }
 
 /** The model's plane square to [normal], where [normal] runs along an axis. */

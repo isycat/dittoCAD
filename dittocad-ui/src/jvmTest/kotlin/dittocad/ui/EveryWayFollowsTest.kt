@@ -101,6 +101,7 @@ class EveryWayFollowsTest {
             picked(faces = listOf(left), vertices = listOf(far))
         }, { picked(datums = listOf(high, pointA)) }),
         Triple(HoldTools.PLANE_MIDWAY, { picked(faces = listOf(left, right)) }, { picked(datums = listOf(high, higher)) }),
+        Triple(HoldTools.PLANE_MIDWAY, { picked(faces = listOf(top, near)) }, { picked(datums = listOf(high, front)) }),
         Triple(HoldTools.PLANE_AT_ANGLE, { picked(edges = listOf(topFront)) }, { picked(datums = listOf(across)) }),
         Triple(HoldTools.PLANE_OFFSET, null, { picked(datums = listOf(high)) }),
         Triple(HoldTools.PLANE_TANGENT, { picked(faces = listOf(round), vertices = listOf(far)) }, null),

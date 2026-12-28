@@ -4,7 +4,7 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.ConstructionFeature
-import dittocad.model.document.Datum
+import dittocad.model.document.ConstructionPick
 import dittocad.model.document.Part
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.Evaluator
@@ -54,8 +54,8 @@ class PlainConstructionTest {
 
     @Test
     fun aPlaneAtAnAngleIsReadWhereItEvaluates() {
-        val datum = Datum.AtAngle(listOf(1.0, 2.0, 3.0), listOf(0.0, 0.0, 1.0), listOf(1.0, 0.0, 0.0), "30 deg")
-        val (part, id) = Part().adding("made", ConstructionFeature(datum))
+        val datum = ConstructionPick.AtAngle(listOf(1.0, 2.0, 3.0), listOf(0.0, 0.0, 1.0), listOf(1.0, 0.0, 0.0), "30 deg")
+        val (part, id) = Part().placing("made", datum)
         val evaluated = assertIs<DatumGeometry.Plane>(Evaluator().evaluate(part).datums[id]).frame
         val read = assertIs<DatumGeometry.Plane>(pickedGeometry(datum)).frame
         assertNear(evaluated.origin, read.origin, "its origin")

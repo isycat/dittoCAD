@@ -2,8 +2,7 @@ package dittocad.ui
 
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.math.Vec3
-import dittocad.model.document.BodyId
-import dittocad.model.document.Datum
+import dittocad.model.document.ConstructionPick
 import dittocad.model.document.Direction
 import dittocad.model.document.HandleNames
 import dittocad.model.evaluation.Tie
@@ -18,7 +17,7 @@ import dittocad.viewport.EdgeKey
  */
 internal object CurveWays {
     /** The plane through the point picked square to the curved edge picked where it passes nearest; null otherwise. */
-    fun planeSquareToCurve(session: Session): Datum? = session.curveAndPoint()?.let { (edge, point) ->
+    fun planeSquareToCurve(session: Session): ConstructionPick? = session.curveAndPoint()?.let { (edge, point) ->
         val way = edge.derivativeAt(edge.parameterOf(point)).takeIf { it.length > 0.0 } ?: return null
         planeWithNormal(point, way.normalized())
     }
@@ -32,7 +31,7 @@ internal object CurveWays {
     }
 
     /** The line along the curved edge picked where it passes nearest the point picked, through that place on it. */
-    fun lineTangentToCurve(session: Session): Datum? = session.curveAndPoint()?.let { (edge, point) ->
+    fun lineTangentToCurve(session: Session): ConstructionPick? = session.curveAndPoint()?.let { (edge, point) ->
         val at = edge.parameterOf(point)
         val way = edge.derivativeAt(at).takeIf { it.length > 0.0 } ?: return null
         lineAt(edge.pointAt(at), way, Direction.BOTH)

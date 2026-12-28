@@ -5,6 +5,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.Datum
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.HandleOwner
@@ -12,12 +13,14 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.snapLinksOf
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.ui.Commands
+import dittocad.ui.HoldTools
 import dittocad.ui.Selection
 import dittocad.ui.Session
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
 import java.awt.event.KeyEvent
 import kotlin.math.abs
+import kotlin.math.sqrt
 
 internal const val CONSTRUCTION_FOLLOWS_CHECK = "construction-follows"
 
@@ -55,8 +58,54 @@ internal fun UiRun.constructionFollows(): String {
     }
     settled(session, "the box grown").takeIf { it.isNotEmpty() }?.let { fail("$name: ${it.joinToString("; ")}") }
     followed(session, box, plane, point, "the box grown")
+    held(session, box, plane)
+    halved(session, box)
     return "a plane made on a box's top and a point at the middle of a top edge, each linked, followed the top and the " +
-        "edge as the box grew 10 mm taller and 20 mm longer"
+        "edge as the box grew 10 mm taller and 20 mm longer, the plane kept a distance of its own from " +
+        "the top, and a plane halfway between the top and a side halved their corner"
+}
+
+/** A plane halfway between [box]'s top and a side of it: the edge they share lies on it, and it leans the same to each. */
+private fun UiRun.halved(session: Session, box: BodyId) {
+    val names = listOf(TOP, SIDE).map { FaceName("${box.creator.value}.$it") }
+    val plane = made(session, HoldTools.PLANE_MIDWAY, "Plane midway") {
+        Selection.Faces(names.map { FaceKey(box.value, checkNotNull(bodyOf(session, box).faceOfName(it))) })
+    }
+    step("the plane between picked") { session.view.select(Selection.Feature(plane)) }
+    pictured("the plane between")
+    val (frame, edge) = step("the plane between and the edge") {
+        (session.evaluation.datums[plane] as? DatumGeometry.Plane)?.frame to
+            Blends.edgesBetween(bodyOf(session, box), names[0], names[1]).single()
+    }
+    val way = frame?.z ?: fail("$name: the plane between the top and a side is not placed")
+    val off = listOf(edge.startVertex, edge.endVertex).maxOf { abs((it.position - frame.origin) dot way) }
+    if (off > CLOSE || abs(abs(way.z) - HALVED) > CLOSE) fail("$name: the plane between stands $off mm off the edge, facing $way")
+    if (!tied(session, plane)) fail("$name: the plane between is linked to nothing")
+}
+
+/** Gives [plane] a distance of its own from [box]'s top, and selects it: it stands that far off, still linked. */
+private fun UiRun.held(session: Session, box: BodyId, plane: FeatureId) {
+    step("the plane given a distance of its own") {
+        session.changeDocument(
+            session.document.updatingPart(session.part.id) { part ->
+                part.updating(plane) {
+                    val made = it.definition as ConstructionFeature
+                    it.copy(definition = made.copy(datum = (made.datum as Datum.Plane).copy(distance = OWN_DISTANCE)))
+                }
+            },
+        )
+        session.view.select(Selection.Feature(plane))
+    }
+    settled(session, "the plane held off").takeIf { it.isNotEmpty() }?.let { fail("$name: ${it.joinToString("; ")}") }
+    val off = step("how far off the plane stands") {
+        val top = bodyOf(session, box).vertices.maxOf { it.position.z }
+        (session.evaluation.datums[plane] as? DatumGeometry.Plane)?.let { it.frame.origin.z - top }
+    }
+    if (off == null || abs(off - OFF) > CLOSE) fail("$name: the plane given $OWN_DISTANCE stands $off mm off the top")
+    if (!tied(session, plane)) fail("$name: the plane given a distance of its own lost its links")
+    pictured("the plane held off")
+    val shown = step("the values shown") { inspectorTexts() }
+    if (shown.none { "Distance" in it }) fail("$name: the plane's own distance is not in the inspector: $shown")
 }
 
 /** Picks what [pick] says, runs [command] and Enter where a tool opens: the one construction feature it made. */
@@ -101,5 +150,8 @@ private const val TOP = "top"
 private const val SIDE = "side0"
 private const val HALF = 0.5
 private const val CLOSE = 1e-6
+private const val OFF = 5.0
+private val HALVED = sqrt(HALF)
+private const val OWN_DISTANCE = "5 mm"
 private const val GROWN_HEIGHT = "30 mm"
 private val GROWN_PROFILE = ProfileDefinition.Rectangle("80 mm", "40 mm")

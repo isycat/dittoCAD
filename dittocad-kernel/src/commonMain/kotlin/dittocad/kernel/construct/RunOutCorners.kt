@@ -34,15 +34,23 @@ internal class RunOutCorners(
 
     /** Where the rail of a round at [vertex] crosses an edge that stays, on all of [faces]; null where none does, or at a corner of three. */
     private fun onRail(vertex: Vertex, faces: List<Face>): Vec3? {
-        val shift = (move as? ShiftMove)?.takeIf { it.runningOut && faces.size > TouchingCorners.CORNER } ?: return null
+        val shift = (move as? ShiftMove)?.takeIf { it.resizing && faces.size > TouchingCorners.CORNER } ?: return null
         val p = vertex.position
         val incident = edgesAt.getValue(vertex).map { it to facesOf.getValue(it) }
             .filter { (_, pair) -> pair.size == 2 && pair[0] !== pair[1] }
-        val kept = incident.filter { (_, pair) -> pair.all(stays) }
-        return incident.firstNotNullOfOrNull { (edge, pair) ->
-            val wall = pair.singleOrNull(stays) ?: return@firstNotNullOfOrNull null
+        val kept = incident.filter { (_, pair) -> pair.all(stays) }.ifEmpty { return null }
+        val smoothRails = incident.filter { (edge, pair) ->
+            val wall = pair.singleOrNull(stays) ?: return@filter false
             val round = pair.single { it !== wall }
-            if (shift.madeOf(round) == null || !smoothAlong(edge, wall, round, tolerance)) return@firstNotNullOfOrNull null
+            shift.madeOf(round) != null && kept.any { (_, sides) -> wall in sides } && smoothAlong(edge, wall, round, tolerance)
+        }
+        if (smoothRails.isEmpty() || !shift.runningOut) {
+            if (smoothRails.isNotEmpty()) shift.couldRunOut = true
+            return null
+        }
+        return smoothRails.firstNotNullOfOrNull { (edge, pair) ->
+            val wall = pair.single(stays)
+            val round = pair.single { it !== wall }
             val rail = tried { move.smooth(edge, wall, round, p, p) } ?: return@firstNotNullOfOrNull null
             kept.filter { (_, sides) -> wall in sides }.firstNotNullOfOrNull { (over, sides) ->
                 val beyond = surfaces.getValue(sides.single { it !== wall })

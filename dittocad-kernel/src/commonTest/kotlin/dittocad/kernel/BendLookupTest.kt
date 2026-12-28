@@ -72,6 +72,23 @@ class BendLookupTest {
     }
 
     @Test
+    fun aNestedLookupDoesNotReplaceTheOuterCandidates() {
+        val hulls = listOf(Vec3.ZERO, Vec3.ZERO, Vec3.X).map { Aabb(it, it) }
+        val lookup = BendLookup.Spans(BoxTree(hulls), hulls)
+        repeat(2) {
+            val seen = mutableSetOf<Int>()
+            assertFalse(
+                lookup.any(Vec3.ZERO, 0.0) { at ->
+                    seen += at
+                    assertTrue(lookup.any(Vec3.X, 0.0) { it == 2 })
+                    false
+                },
+            )
+            assertEquals(setOf(0, 1), seen)
+        }
+    }
+
+    @Test
     fun aStoppedSearchCannotHideAnotherSheetOrAnExactTouch() {
         val points = listOf(Vec3.ZERO, Vec3.ZERO, Vec3.X, -Vec3.X, Vec3.Y, -Vec3.Y, Vec3.Z, -Vec3.Z)
         val hulls = points.map { Aabb(it, it) }

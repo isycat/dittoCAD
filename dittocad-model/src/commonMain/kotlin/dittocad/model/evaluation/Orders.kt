@@ -205,12 +205,9 @@ private fun FeatureDefinition.unsized(): FeatureDefinition = when (this) {
     is DraftFeature -> copy(angle = "", plane = (plane as? PlaneReference.Principal)?.copy(origin = emptyList()) ?: plane)
     // Where a plane, line or point placed by its numbers stands decides no order: what reads it is put after it alike.
     is ConstructionFeature -> when (val placed = datum) {
-        is Datum.Plane -> copy(datum = placed.copy(origin = emptyList()))
-        is Datum.Line -> copy(datum = placed.copy(origin = emptyList()))
-        is Datum.Point -> copy(datum = placed.copy(origin = emptyList()))
-        // Nor how far off its face a plane on a face stands: the face it reads does.
-        is Datum.OnFace -> copy(datum = placed.copy(origin = emptyList()))
-        else -> this
+        is Datum.Plane -> copy(datum = placed.copy(origin = emptyList(), angle = "", distance = ""))
+        is Datum.Line -> copy(datum = placed.copy(origin = emptyList(), angle = ""))
+        is Datum.Point -> copy(datum = placed.copy(origin = emptyList(), share = ""))
     }
     else -> this
 }

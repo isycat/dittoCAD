@@ -5,8 +5,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.model.document.Across
 import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
-import dittocad.model.document.ConstructionFeature
-import dittocad.model.document.Datum
+import dittocad.model.document.ConstructionPick
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.ExtrudeFeature
@@ -166,7 +165,7 @@ class PatternCopyUnlinkTest {
     fun everyCopyAlongALineOnTheModelStandsWhereItStood() {
         val (part, cube) = cube()
         val slant = kotlin.math.sqrt(0.5)
-        val (lined, line) = part.adding("line", ConstructionFeature(Datum.FixedLine(listOf(0.0, 0.0, 0.0), listOf(slant, slant, 0.0))))
+        val (lined, line) = part.placing("line", ConstructionPick.FixedLine(listOf(0.0, 0.0, 0.0), listOf(slant, slant, 0.0)))
         val along = Placement.Along(spacing = "22 mm", along = RotationAxis.Construction(line))
         val (patterned, pattern) = lined.adding("row", PatternFeature(cube, along, "3", across = Across(Axis.Z, "15 mm", "2")))
         assertNull(patterned.whyNotUnlinkableCopy(pattern, 2))
@@ -187,7 +186,7 @@ class PatternCopyUnlinkTest {
             ),
         )
         val slant = kotlin.math.sqrt(0.5)
-        val (lined, line) = holed.adding("line", ConstructionFeature(Datum.FixedLine(listOf(0.0, 0.0, 0.0), listOf(slant, slant, 0.0))))
+        val (lined, line) = holed.placing("line", ConstructionPick.FixedLine(listOf(0.0, 0.0, 0.0), listOf(slant, slant, 0.0)))
         val along = Placement.Along(spacing = "20 mm", along = RotationAxis.Construction(line))
         val (part, pattern) = lined.adding("holes", PatternFeature(hole, along, "3", Operation.Cut()))
         val before = evaluate(part)

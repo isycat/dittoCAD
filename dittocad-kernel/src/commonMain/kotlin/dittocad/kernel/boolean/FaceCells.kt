@@ -1,7 +1,9 @@
 package dittocad.kernel.boolean
 
 import dittocad.kernel.geometry.Cell
+import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.bendAbout
@@ -107,6 +109,10 @@ internal data class CoedgeValue(val curve: Curve, val start: Double, val end: Do
  */
 private class EdgeBounds(private val edge: Edge) {
     private val pieces = LinkedHashMap<Int, Aabb>()
+    private val prunesSubspan = edge.curve is IntersectionCurve || edge.curve is ContactCurve
+    private val extremePoints: List<Pair<Double, Vec3>> by lazy {
+        edge.curve.extremes(AXES, edge.start, edge.end).map { it to edge.curve.point(it) }
+    }
 
     /** How far, at least, every point of the edge lies from [p], up to [upTo]: no more than that is sought. */
     fun clearance(p: Vec3, upTo: Double): Double = clearance(1, edge.start to edge.end, p, upTo)
@@ -124,7 +130,12 @@ private class EdgeBounds(private val edge: Edge) {
     }
 
     private fun boxOf(index: Int, from: Double, to: Double): Aabb = pieces.getOrPut(index) {
-        val inside = edge.curve.outermost(AXES, from, to).map(edge.curve::point)
+        if (index == 1) return@getOrPut edge.bounds
+        val inside = if (prunesSubspan) {
+            edge.curve.outermost(AXES, from, to).map(edge.curve::point)
+        } else {
+            extremePoints.filter { (t, _) -> t > from && t < to }.map { it.second }
+        }
         val ends = listOfNotNull(edge.startVertex.position.takeIf { from == edge.start }, edge.endVertex.position.takeIf { to == edge.end })
         Aabb.of(listOf(edge.curve.point(from), edge.curve.point(to)) + inside + ends)
     }

@@ -357,9 +357,11 @@ private class InParameters(
             return if (piece.size > smallest) divide(piece) else stopsAt(piece)
         }
         val drawn = stretches != null && arcsOf(piece, c, alongU, stretches)
-        return drawn || stopsAt(piece) ||
-            (piece.size > smallest && sideCorners.any { piece.box.contains(it.second, 0.0) } && piece.halves()?.all(::settled) == true)
+        return drawn || stopsAt(piece) || settledAtSideCorner(piece)
     }
+
+    private fun settledAtSideCorner(piece: CrossingPiece): Boolean =
+        piece.size > smallest && sideCorners.any { piece.box.contains(it.second, 0.0) } && piece.halves()?.all(::settled) == true
 
     private fun resolvable(piece: CrossingPiece): Boolean = piece.bend.isFinite() && piece.bend * smallest * ARC_PER_CHORD <= PIECE_BEND
 

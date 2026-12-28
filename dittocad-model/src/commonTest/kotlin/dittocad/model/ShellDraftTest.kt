@@ -7,6 +7,7 @@ import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.ConstructionPick
 import dittocad.model.document.Datum
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
@@ -15,7 +16,6 @@ import dittocad.model.document.EdgeReference
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceLink
 import dittocad.model.document.FaceReference
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Link
 import dittocad.model.document.Part
@@ -221,15 +221,12 @@ class ShellDraftTest {
      */
     @Test
     fun aDraftAboutASlantedConstructionPlanePullsAlongItsNormalAndFollowsIt() {
-        val slant = { through: String ->
-            ConstructionFeature(
-                Datum.ThroughPoints(
-                    listOf(listOf("0 mm", "0 mm", through), listOf("10 mm", "0 mm", through), listOf("0 mm", "8 mm", "$through - 6 mm")),
-                ),
-            )
-        }
+        val slant = ConstructionPick.ThroughPoints(
+            listOf(listOf("0 mm", "0 mm", "0 mm"), listOf("10 mm", "0 mm", "0 mm"), listOf("0 mm", "8 mm", "-6 mm")),
+        )
         val (block, _) = block()
-        val (planed, plane) = block.withParameter("lift", "0 mm").adding("plane", slant("lift"))
+        val (placed, plane) = block.withParameter("lift", "0 mm").placing("plane", slant)
+        val planed = placed.updating(plane) { it.copy(location = listOf("0 mm", "0 mm", "lift")) }
         val side = evaluate(block).solids.getValue(BodyId("F1")).faces.single { face ->
             (face.surface as? Plane)?.frame?.let { abs(abs(it.z.x) - 1.0) < 1e-9 && abs(it.origin.x - 40.0) < 1e-9 } == true
         }

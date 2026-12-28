@@ -24,6 +24,7 @@ import kotlin.math.PI
 import kotlin.math.acos
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.math.tan
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -58,21 +59,54 @@ class FoldedRimTest {
         val wheel = rim.body()
         val known = wheel.faces.toSet()
 
-        fun reads(count: Int): Int {
+        fun reads(count: Int, wall: Double): Pair<Int, Double> {
             val others = List(count) { box(1.0, 1.0, 1.0, Vec3(2 * rim.outside, 2.0 * it, 0.0), "box$it") }
             val group = Body(wheel.faces + others.flatMap { it.faces })
             var hits = 0
-            val made = hollowUnderGrooves(wheel, FaceName("cylinder0"), rim.rounding, "inside", fit) { face ->
+            val made = hollowUnderGrooves(wheel, FaceName("cylinder0"), wall, "inside", fit) { face ->
                 check(face in known)
                 hits++
                 group.facesBeside(face)
             }
             val volume = checkedProperties(assertNotNull(made)).volume
-            assertEquals(32.82255836206, wheel.properties.volume - volume, fit.linear * rim.outside * rim.height)
             check(hits > 0)
-            return hits
+            return hits to (wheel.properties.volume - volume)
         }
-        assertEquals(reads(10), reads(1000))
+        for (wall in listOf(rim.rounding, 0.51)) {
+            val small = reads(10, wall)
+            assertEquals(small, reads(1000, wall))
+            if (wall == rim.rounding) assertEquals(32.82255836206, small.second, fit.linear * rim.outside * rim.height)
+        }
+    }
+
+    @Test
+    fun roundEndsStayBeyondTheFlanksAsTheWallChanges() {
+        val solid = FoldedWheel(24).body()
+        val before = checkedProperties(solid).volume
+        val removed = listOf(0.49, 0.5, 0.51, 0.52).map { wall ->
+            val inside = hollowUnderGrooves(solid, FaceName("round1"), wall, "inside", fit)
+            val made = assertNotNull(inside)
+            assertEquals(2, made.shells.size)
+            before - checkedProperties(made).volume
+        }
+        assertEquals(27.67608661325, removed[1], fit.linear)
+        assertEquals(removed.sortedDescending(), removed)
+    }
+
+    @Test
+    fun aVanishingNeckLeavesItsRoundClippedAtTheEndPlane() {
+        val rim = FoldedWheel(24, core = 1.4)
+        val wheel = rim.body(withNeck = true)
+        val before = checkedProperties(wheel).volume
+        val wall = 0.51
+        val made = Shells.shell(wheel, wall, setOf(FaceName("round1")), "inside").orThrow()
+        val cavity = before - checkedProperties(made).volume
+        check(cavity > 0.0 && made.shells.size == 2)
+        val round = made.faces.single { (it.surface as? Torus)?.major == rim.neckRound && it.forward }
+        val rise = wall - rim.neckLength
+        val radius = rim.neckFillet + wall
+        val edge = round.edges.map { (it.curve as Circle).radius }.min()
+        assertEquals(rim.neckRound - sqrt(radius * radius - rise * rise), edge, fit.linear)
     }
 
     @Test
@@ -83,14 +117,16 @@ class FoldedRimTest {
     }
 }
 
-private class FoldedWheel(val count: Int) {
+private class FoldedWheel(val count: Int, val core: Double = 1.0) {
     val shoulder = 2.5
     val rounding = 0.5
     val height = 3.0
     val pitch = 2 * PI / count
     val angle = 80 * PI / 180
     val taper = tan(angle)
-    val core = 1.0
+    val neckRound = 1.25
+    val neckFillet = 0.1
+    val neckLength = 0.5
     val outside = shoulder + rounding
     val base = shoulder + rounding * cos(angle)
     val roof = shoulder - rounding * cos(angle)
@@ -155,7 +191,30 @@ private class FoldedWheel(val count: Int) {
         val toe = Face(lower, true, listOf(Loop(listOf(bottomArc, b.rise, midArc.reversed(), a.rise.reversed()))), corner)
     }
 
-    fun body(): Body {
+    private fun neck(low: Coedge, high: Coedge, lowZ: Double, highZ: Double): List<Face> {
+        val root = lowZ - neckFillet
+        val foot = root - neckLength
+        val neck = neckRound - neckFillet
+        val bore = 0.05
+        val a = ring(neckRound, lowZ)
+        val b = ring(neck, root)
+        val c = ring(neck, foot)
+        val d = ring(bore, foot)
+        val e = ring(bore, highZ)
+        fun band(surface: Surface, forward: Boolean, start: Coedge, end: Coedge, name: String) =
+            Face(surface, forward, listOf(Loop(listOf(start.reversed())), Loop(listOf(end))), FaceName(name))
+
+        return listOf(
+            band(Plane(frame(lowZ)), false, low, a, "shoulder"),
+            band(Torus(frame(root), neckRound, neckFillet, seam = 0.0), false, a, b, "fillet"),
+            band(Cylinder(frame(root), neck), true, b, c, "neck"),
+            band(Plane(frame(foot)), false, c, d, "foot"),
+            band(Cylinder(frame(foot), bore), false, d, e, "bore"),
+            band(Plane(frame(highZ)), true, e, high, "roof"),
+        )
+    }
+
+    fun body(withNeck: Boolean = false): Body {
         val cuts = List(count) { i -> Valley(i * pitch, i) }
         val lands = (cuts + cuts.first()).zipWithNext { a, b -> Land(a, b) }
         val seam = ring(roof, top)
@@ -170,9 +229,15 @@ private class FoldedWheel(val count: Int) {
             Face(upper, true, listOf(topLoop, circle(seam.reversed())), FaceName("top")),
             Face(cap, false, listOf(circle(seam), circle(high.reversed())), FaceName("cap")),
             Face(floor, true, listOf(lowLoop.reversed(), circle(low)), FaceName("base")),
-            Face(Plane(frame(lowZ)), false, listOf(circle(low.reversed())), FaceName("bottomDisc")),
-            Face(Plane(frame(highZ)), true, listOf(circle(high)), FaceName("topDisc")),
         )
-        return Body(lands.flatMap { listOf(it.before.left.face, it.before.right.face, it.wall, it.toe) } + rest)
+        val hub = if (withNeck) {
+            neck(low, high, lowZ, highZ)
+        } else {
+            listOf(
+                Face(Plane(frame(lowZ)), false, listOf(circle(low.reversed())), FaceName("bottomDisc")),
+                Face(Plane(frame(highZ)), true, listOf(circle(high)), FaceName("topDisc")),
+            )
+        }
+        return Body(lands.flatMap { listOf(it.before.left.face, it.before.right.face, it.wall, it.toe) } + rest + hub)
     }
 }

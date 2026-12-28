@@ -46,9 +46,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ui.listenForWheelNotches
 import dittocad.code.units.Dimension
-import dittocad.code.units.Quantity
 import dittocad.kernel.geometry.Plane
-import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.FaceMesh
 import dittocad.kernel.topology.Containment
@@ -1376,7 +1374,7 @@ private fun Handle.naming(feature: FeatureId): Handle? {
 
 /** [this] number named as [feature]'s where it is a number of the feature it is set on; itself where it names its own; null where it cannot be named. */
 private fun Target.of(feature: FeatureId): Target? = when (this) {
-    is Target.Size, is Target.Origin, is Target.Wall, is Target.Point, is Target.SketchSize, is Target.SketchPoint, is Target.SketchRadius,
+    is Target.Size, is Target.Origin, is Target.Wall, is Target.SketchSize, is Target.SketchPoint, is Target.SketchRadius,
     is Target.Half,
     -> Target.Of(feature, this)
     is Target.Control -> Target.Of(feature, this)
@@ -1683,7 +1681,7 @@ private fun originHandles(session: Session, feature: FeatureId): List<Handle> {
     // A plane's arrow stands where the plane is drawn, about the model's middle, wherever its origin is.
     val plane = session.evaluation.datums[feature] as? DatumGeometry.Plane ?: return originHandlesOf(found, values, scope)
     val centre = DatumReach.of(session).centreOf(plane)
-    return originHandlesOf(found, values, scope).map { it.movedTo(centre) }.ifEmpty { normalHandleOf(found, values, plane.frame, centre) }
+    return originHandlesOf(found, values, scope).map { it.movedTo(centre) }
 }
 
 /** The sizes of what the open sketch's tool would draw next, live as the pointer moves, in the sketch's plane. */

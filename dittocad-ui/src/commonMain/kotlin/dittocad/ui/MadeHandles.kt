@@ -12,8 +12,6 @@ import dittocad.kernel.topology.FaceName
 import dittocad.model.document.Axis
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
-import dittocad.model.document.ConstructionFeature
-import dittocad.model.document.Datum
 import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
@@ -98,7 +96,6 @@ private fun handlesMadeBy(key: MadeKey): List<Handle> = with(key) {
         is ShellFeature -> made.wallsOf(definition, parameters)
         is BlendFeature -> made.blendsOf(definition, parameters, held)
         is SweepFeature -> listOfNotNull(path?.let { made.portionOf(definition, parameters, it) })
-        is ConstructionFeature -> listOfNotNull((definition.datum as? Datum.AtAngle)?.let { PlaneAtAngle.ringOf(it, parameters) })
         else -> emptyList()
     }
 }

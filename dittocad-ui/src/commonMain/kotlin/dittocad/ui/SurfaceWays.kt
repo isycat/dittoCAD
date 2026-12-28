@@ -8,12 +8,12 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Anchor
 import dittocad.model.document.BodyId
-import dittocad.model.document.ConstructionFeature
-import dittocad.model.document.Datum
+import dittocad.model.document.ConstructionPick
 import dittocad.model.document.Direction
 import dittocad.model.document.FeatureId
 import dittocad.model.document.FixedPlane
 import dittocad.model.document.HandleNames
+import dittocad.model.document.measured
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.Tie
 import dittocad.model.evaluation.edgePointAt
@@ -38,16 +38,16 @@ internal object SurfaceWays {
     const val PORTION = "0.5"
 
     /** The plane of the one flat face picked, linked to it, its offset out from the face open to type. */
-    fun planeOnFace(session: Session): Datum? {
+    fun planeOnFace(session: Session): ConstructionPick? {
         val face = session.pickedFace()?.takeIf { it.isOn(Plane::class) } ?: return null
-        return Datum.OnFace(linkTo(BodyId(face.body), face.name), listOf("0 mm", "0 mm", ON_FACE))
+        return ConstructionPick.OnFace(linkTo(BodyId(face.body), face.name), listOf("0 mm", "0 mm", ON_FACE))
     }
 
     /** A plane parallel to the one construction plane picked, offset from it along its normal. */
-    fun planeOffset(session: Session): Datum? {
+    fun planeOffset(session: Session): ConstructionPick? {
         if (session.view.selection.picks.faces.isNotEmpty()) return null
         val frame = session.constructionInputs().takeIf { it.only(planes = 1) }?.planes?.single() ?: return null
-        return Datum.Fixed(fixedOf(frame), listOf("0 mm", "0 mm", FROM_PLANE))
+        return ConstructionPick.Fixed(fixedOf(frame), listOf("0 mm", "0 mm", FROM_PLANE))
     }
 
     /** What ties a plane offset from a construction plane: facing as it faces, located on it and out from it by [FROM_PLANE]. */
@@ -60,9 +60,9 @@ internal object SurfaceWays {
     }
 
     /** The plane touching the one cylinder picked along the line of it nearest the one point picked with it. */
-    fun planeTangent(session: Session): Datum? = session.touching()?.let { (key, touches, out) ->
+    fun planeTangent(session: Session): ConstructionPick? = session.touching()?.let { (key, touches, out) ->
         val axis = (key.analytic as Cylinder).frame.z.normalized()
-        Datum.Fixed(FixedPlane(numbers(touches), numbers(axis), numbers(out)))
+        ConstructionPick.Fixed(FixedPlane(numbers(touches), numbers(axis), numbers(out)))
     }
 
     /**
@@ -101,25 +101,25 @@ internal object SurfaceWays {
     }
 
     /** The line through the one point picked, square to the one plane or flat face picked with it. */
-    fun lineNormal(session: Session): Datum? = session.constructionInputs().takeIf { it.only(points = 1, planes = 1) }?.let {
+    fun lineNormal(session: Session): ConstructionPick? = session.constructionInputs().takeIf { it.only(points = 1, planes = 1) }?.let {
         lineAt(it.points.single(), it.planes.single().z, Direction.BOTH)
     }
 
     /** The point part way along the one edge picked, straight or curved, linked to it, its portion open to type. */
-    fun pointAlong(session: Session): Datum? {
+    fun pointAlong(session: Session): ConstructionPick? {
         val key = (session.view.selection as? Selection.Edges)?.edges?.singleOrNull()?.let(session.view.shown::asDrawn) ?: return null
         val anchor = edgePointAt(session.active, BodyId(key.body), key.inPart(key.midpoint), NEAR, session.evaluation.bodies.laidOutView())
             ?: return null
-        return Datum.Between(listOf(anchor), along = PORTION)
+        return ConstructionPick.Between(listOf(anchor), along = PORTION)
     }
 
     /** The line through the one point picked, parallel to the one straight line picked with it. */
-    fun lineParallel(session: Session): Datum? = session.constructionInputs().takeIf { it.only(points = 1, lines = 1) }?.let {
+    fun lineParallel(session: Session): ConstructionPick? = session.constructionInputs().takeIf { it.only(points = 1, lines = 1) }?.let {
         lineAt(it.points.single(), it.lines.single().direction, Direction.BOTH)
     }
 
     /** The line midway between the two parallel lines picked, parallel to them. */
-    fun lineMidway(session: Session): Datum? {
+    fun lineMidway(session: Session): ConstructionPick? {
         val (a, b) = session.constructionInputs().takeIf { it.only(lines = 2) }?.lines ?: return null
         val along = a.direction.normalized()
         if ((along cross b.direction.normalized()).length > NEAR) return null
@@ -130,11 +130,11 @@ internal object SurfaceWays {
     }
 
     /** The plane a circle or arc edge lies in, through its centre. */
-    fun planeOfCircle(session: Session): Datum? {
+    fun planeOfCircle(session: Session): ConstructionPick? {
         val circle =
             (session.view.selection as? Selection.Edges)?.edges?.singleOrNull()?.let(session.view.shown::asDrawn)?.analytic as? Circle
                 ?: return null
-        return Datum.Fixed(fixedOf(circle.frame), listOf("0 mm", "0 mm", ON_FACE))
+        return ConstructionPick.Fixed(fixedOf(circle.frame), listOf("0 mm", "0 mm", ON_FACE))
     }
 
     private fun fixedOf(frame: Frame) = FixedPlane(numbers(frame.origin), numbers(frame.x), numbers(frame.z))
@@ -164,9 +164,5 @@ private fun Session.offsetArrowOf(feature: FeatureId): Handle? {
     return Handle(HandleName.DISTANCE, from, normal, term.value, Moves.Numbers(listOf(term)), free = true)
 }
 
-/** The distance [feature], construction, is made around: written in it, or the offset of the link part holding it out. */
-private fun Session.leadingDistanceOf(feature: FeatureId): String? {
-    val datum = (part.featureOrNull(feature)?.definition as? ConstructionFeature)?.datum ?: return null
-    return datum.leading()?.takeIf { it.first == SizeField.DISTANCE }?.second
-        ?: document.leadingLink(active, feature)?.takeIf { it.leadingField == SizeField.DISTANCE }?.offset
-}
+private fun Session.leadingDistanceOf(feature: FeatureId): String? =
+    document.leadingLink(active, feature)?.takeIf { it.leadingField == SizeField.DISTANCE }?.let(document::measured)?.offset

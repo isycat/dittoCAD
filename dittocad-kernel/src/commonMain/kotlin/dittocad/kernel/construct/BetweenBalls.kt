@@ -35,6 +35,13 @@ internal class BetweenBalls(
         }
     }
 
+    fun removeNamedAtRing(picked: Set<FaceName>): Body? {
+        if (picked.size < 2) return null
+        val strip = trace(picked.first(), picked) ?: return null
+        if (strip.spline != null || strip.rolls.size != picked.size) return null
+        return if (endsOnRing(strip)) FilletRun(body, tolerance, incident).removed(strip.rolls) else null
+    }
+
     private fun endsOnRing(strip: Strip): Boolean = strip.balls.any { ball ->
         ball.edges.any { edge -> incident(edge).any { it.surface is Torus && it.name !in strip.faces } }
     }
@@ -55,13 +62,13 @@ internal class BetweenBalls(
         val rails = rolls.flatMap { it.rails }.toSet()
     }
 
-    fun trace(picked: FaceName): Strip? {
+    fun trace(picked: FaceName, only: Set<FaceName>? = null): Strip? {
         val seed = Rounds.roundOf(body, picked, tolerance) ?: return null
         val start = body.faceNamed(picked) ?: return null
-        return trace(start, seed)
+        return trace(start, seed, only)
     }
 
-    private fun trace(start: Face, seed: Round): Strip? {
+    private fun trace(start: Face, seed: Round, only: Set<FaceName>?): Strip? {
         val rolls = mutableListOf<Round>()
         val splines = linkedSetOf<Face>()
         val faces = linkedSetOf<FaceName>()
@@ -80,7 +87,7 @@ internal class BetweenBalls(
                 if (!cap(face, ball, seed)) return null
                 balls.add(face)
             } else {
-                val piece = piece(face, seed) ?: return null
+                val piece = piece(face, seed, only) ?: return null
                 rolls.add(piece.roll)
                 pending.addAll(piece.ends)
             }
@@ -92,7 +99,8 @@ internal class BetweenBalls(
 
     private class Piece(val roll: Round, val ends: List<Face>)
 
-    private fun piece(face: Face, seed: Round): Piece? {
+    private fun piece(face: Face, seed: Round, only: Set<FaceName>?): Piece? {
+        if (only != null && face.name !in only) return null
         val roll = roll(face, seed) ?: return null
         val ends = face.edges.filterNot { it in roll.rails }
         if (ends.size != 2) return null

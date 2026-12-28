@@ -96,7 +96,27 @@ internal fun Surface.bendAlong(p: Vec3, along: Vec3): Double = when (this) {
         ((along dot along) - share * share) / distance
     }
     is BSplineSurface -> distanceBendAlong(p, along)
+    is OffsetSurface -> offsetBendAlong(p, along)
     else -> hessian(p).form(along)
+}
+
+private fun OffsetSurface.offsetBendAlong(p: Vec3, along: Vec3): Double {
+    val uv = parameters(p)
+    val pastU = periodU == null && (uv.x <= base.spanU.start || uv.x >= base.spanU.endInclusive)
+    val pastV = uv.y <= base.spanV.start || uv.y >= base.spanV.endInclusive
+    val sideways = standsSideways(p - point(uv), normal(uv), p)
+    return when {
+        !sideways || (!pastU && !pastV) -> distanceHessian(p).form(along)
+        pastU && pastV -> 0.0
+        else -> {
+            val sq = along dot along
+            if (sq == 0.0) return 0.0
+            val unit = along / sqrt(sq)
+            val step = MEASURE_STEP * maxOf(1.0, p.length)
+            val diff = normal(followed(p + unit * step, uv)) - normal(followed(p - unit * step, uv))
+            ((diff dot unit) / (step + step)) * sq
+        }
+    }
 }
 
 /** [circling]'s form along [along] about [frame]'s z axis, weighed by one over [p]'s distance from the axis. */

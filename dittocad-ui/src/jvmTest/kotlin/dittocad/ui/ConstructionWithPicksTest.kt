@@ -4,6 +4,7 @@ import dittocad.kernel.geometry.Plane
 import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.ConstructionPick
 import dittocad.model.document.Datum
 import dittocad.model.document.HandleOwner
 import dittocad.model.document.SketchPlane
@@ -13,6 +14,7 @@ import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 /**
@@ -100,7 +102,7 @@ class ConstructionWithPicksTest {
     fun slantedPlanesMeetAlongASlantedLine() {
         // Upright, through the Z axis at 45 degrees to X and Y, it meets the top face along no axis of the model.
         val points = listOf(listOf("0 mm", "0 mm", "0 mm"), listOf("1 mm", "1 mm", "0 mm"), listOf("0 mm", "0 mm", "1 mm"))
-        sample.add("plane", ConstructionFeature(Datum.ThroughPoints(points)))
+        assertNotNull(sample.addConstruction("plane", ConstructionPick.ThroughPoints(points)))
         val plane = sample.part.features.last().id
         view.select(Selection.Mixed(listOf(top), emptyList(), emptyList(), listOf(plane)))
         workspace.runCommand(Commands.ADD_LINE)

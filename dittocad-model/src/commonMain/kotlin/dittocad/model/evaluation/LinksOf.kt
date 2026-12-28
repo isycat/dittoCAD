@@ -7,8 +7,6 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
-import dittocad.model.document.ConstructionFeature
-import dittocad.model.document.Datum
 import dittocad.model.document.DraftFeature
 import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
@@ -48,7 +46,6 @@ fun Part.linksOf(feature: FeatureId): List<Link> = when (val definition = featur
     is PlaneCutFeature -> listOfNotNull(linkOf(definition.plane))
     is DraftFeature -> listOfNotNull(linkOf(definition.plane))
     is SketchFeature -> listOfNotNull(linkOf(definition.sketch))
-    is ConstructionFeature -> listOfNotNull(definition.datum.lyingOn?.let(Link::Face))
     else -> emptyList()
 }
 

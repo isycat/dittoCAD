@@ -52,13 +52,18 @@ fun Document.renamingParameter(
             else -> a
         }
     }
+    val readingIds = reading.map { it.id }.toSet()
     val document = copy(
         parts = renamedParts,
         assemblies = renamedAssemblies,
+        snapLinks = snapLinks.map { it.renamingOffset(readingIds, from, to) },
         parameters = if (part == null && assembly == null) parameters.map { rename.parameter(it, named = true) } else parameters,
     )
     return ParameterRenaming.Renamed(document)
 }
+
+private fun SnapLink.renamingOffset(reading: Set<PartId>, from: String, to: String): SnapLink =
+    if (offset.isBlank() || handle.part !in reading) this else copy(offset = renamedInMaths(offset, from, to))
 
 /**
  * Why [from] of [holder] cannot be named [to], where the parts that read it give [parts] and the assemblies that read
@@ -206,15 +211,9 @@ private class Rename(private val from: String, private val to: String, private v
     }
 
     private fun datum(datum: Datum): Datum = when (datum) {
-        is Datum.Plane -> datum.copy(origin = all(datum.origin))
-        is Datum.Line -> datum.copy(origin = all(datum.origin))
-        is Datum.Point -> datum.copy(origin = all(datum.origin))
-        is Datum.ThroughPoints -> datum.copy(points = datum.points.map(::all))
-        is Datum.OnFace -> datum.copy(origin = all(datum.origin))
-        is Datum.Fixed -> datum.copy(origin = all(datum.origin))
-        is Datum.AtAngle -> datum.copy(angle = maths(datum.angle))
-        is Datum.Between -> datum.copy(along = datum.along?.let(::maths))
-        is Datum.OnAxis, is Datum.FixedLine, is Datum.Centroid, is Datum.Through -> datum
+        is Datum.Plane -> datum.copy(origin = all(datum.origin), angle = maths(datum.angle), distance = maths(datum.distance))
+        is Datum.Line -> datum.copy(origin = all(datum.origin), angle = maths(datum.angle))
+        is Datum.Point -> datum.copy(origin = all(datum.origin), share = maths(datum.share))
     }
 
     private fun sketch(sketch: SketchDefinition): SketchDefinition = sketch.copy(

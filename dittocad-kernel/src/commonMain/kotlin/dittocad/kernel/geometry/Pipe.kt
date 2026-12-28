@@ -143,6 +143,9 @@ data class Pipe(
 
     private fun ring(u: Double): Ring = lastRing?.takeIf { it.first == u }?.second ?: freshRing(u).also { lastRing = u to it }
 
+    /** The spine's velocity at [u] on a constant-radius pipe, without evaluating curvature or frame turning. */
+    internal fun velocityAt(u: Double): Vec3 = ring(u).velocity
+
     private fun freshRing(u: Double): Ring {
         val centre = spine.point(u)
         val velocity = spine.derivative(u)

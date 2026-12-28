@@ -135,10 +135,8 @@ class VolumeSizesTest {
     @Test
     fun aPatternOfTwoAlongASlantedLineShowsItsSpacingAndItsHandle() {
         val slant = kotlin.math.sqrt(0.5)
-        val (lined, line) = session.part.adding(
-            "line",
-            ConstructionFeature(Datum.FixedLine(listOf(0.0, 0.0, 0.0), listOf(slant, slant, 0.0))),
-        )
+        val (placed, line) = session.part.adding("line", ConstructionFeature(Datum.Line(Axis.X)))
+        val lined = placed.updating(line) { it.copy(rotation = listOf("0 deg", "0 deg", "45 deg")) }
         val (part, pattern) = lined.adding(
             "repeat",
             PatternFeature(swept, Placement.Along(spacing = "40 mm", along = RotationAxis.Construction(line)), "2"),

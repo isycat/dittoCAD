@@ -126,7 +126,8 @@ internal class RoundOpening(
         val folds = FoldedRounds(part, wall, faces, move, fit)
         val reduced = (if (slot.loops.size > 1) folds.underOpening(slot) else folds.reduced()) ?: return null
         val core = ShellChecks(wall, resolution).hollow(reduced, emptyList(), RoundContacts(move, fit), name)
-        return if (BodyCheck.findings(core, fit).isEmpty()) cut(part, slot, core, name, fit) else null
+        val made = if (BodyCheck.findings(core, fit).isEmpty()) cut(part, slot, core, name, fit) else null
+        return made?.let { folds.restored(it, name) }
     }
 
     private fun cut(part: Body, slot: Face, core: Body, name: String, fit: Tolerance): Body? {

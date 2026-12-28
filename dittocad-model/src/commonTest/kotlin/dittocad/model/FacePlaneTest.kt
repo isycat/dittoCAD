@@ -3,17 +3,14 @@ package dittocad.model
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BodyId
-import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.ConstructionPick
 import dittocad.model.document.Cutting
-import dittocad.model.document.Datum
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceLink
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
-import dittocad.model.document.Link
 import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Part
 import dittocad.model.document.PlaneReference
@@ -21,16 +18,13 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchFeature
+import dittocad.model.document.linkingSnap
+import dittocad.model.document.measured
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.Evaluation
-import dittocad.model.evaluation.Evaluator
-import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.Side
-import dittocad.model.evaluation.frozenOf
-import dittocad.model.evaluation.linksOf
+import dittocad.model.evaluation.notHolding
 import dittocad.model.evaluation.pieceId
-import dittocad.model.evaluation.relinking
-import dittocad.model.evaluation.unlinking
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -42,48 +36,35 @@ import kotlin.test.assertTrue
 class FacePlaneTest {
     private val plate = FeatureId("F1")
 
-    private fun evaluate(part: Part): Evaluation = Evaluator().evaluate(part).also { assertEquals(emptyList(), it.problems) }
+    private fun evaluate(document: Document): Evaluation = document.evaluated().also { assertEquals(emptyList(), it.problems) }
 
     private fun assertNear(expected: Double, actual: Double, what: String) =
         assertTrue(abs(expected - actual) <= 1e-9 * maxOf(1.0, abs(expected)), "$what: expected $expected, got $actual")
 
     /** A 40 × 30 × [height] plate, and a plane on its top moved 5 out from it. */
-    private fun planed(height: String = "10 mm"): Pair<Part, FeatureId> = Part()
+    private val top = FaceLink(BodyId(plate.value), "${plate.value}.top")
+    private val plane = FeatureId("F2")
+
+    private fun planed(height: String = "10 mm", offset: String = "5 mm", cutting: Cutting? = null) = Part()
         .adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), height)).first
-        .adding(
-            "plane",
-            ConstructionFeature(
-                Datum.OnFace(FaceLink(BodyId(plate.value), "${plate.value}.top"), listOf("0 mm", "0 mm", "5 mm")),
-            ),
-        )
+        .constructing(ConstructionPick.OnFace(top, listOf("0 mm", "0 mm", offset)), cutting)
 
     private fun planeAt(evaluation: Evaluation, plane: FeatureId) = assertIs<DatumGeometry.Plane>(evaluation.datums[plane]).frame
 
     @Test
     fun aPlaneOnAFaceLiesOffItAndFollowsItAsItMoves() {
-        val (part, plane) = planed()
+        val part = planed()
         val frame = planeAt(evaluate(part), plane)
         assertNear(15.0, frame.origin.z, "5 above the plate's top")
         assertTrue(frame.z.distanceTo(Vec3.Z) <= 1e-12, "its normal out of the plate")
-        val (thicker, _) = planed("12 mm")
+        val thicker = planed("12 mm")
         assertNear(17.0, planeAt(evaluate(thicker), plane).origin.z, "the plate thicker, the plane rose with its top")
     }
 
     @Test
     fun aPlaneOnAFaceThatCutsSplitsWhereTheFaceLeavesIt() {
         // The plane 4 into the plate from its top, its normal out of the plate: in front of it lies the plate's top 4.
-        fun cut(height: String): Evaluation = evaluate(
-            Part()
-                .adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), height)).first
-                .adding(
-                    "plane",
-                    ConstructionFeature(
-                        Datum.OnFace(FaceLink(BodyId(plate.value), "${plate.value}.top"), listOf("0 mm", "0 mm", "-4 mm")),
-                        Cutting(),
-                    ),
-                ).first,
-        )
-        val plane = FeatureId("F2")
+        fun cut(height: String) = evaluate(planed(height, "-4 mm", Cutting()))
         val (behind, inFront) = listOf(Side.BEHIND, Side.IN_FRONT).map { pieceId(plane, BodyId(plate.value), it, 1) }
         listOf("10 mm" to 6.0, "12 mm" to 8.0).forEach { (height, level) ->
             val evaluation = cut(height)
@@ -96,8 +77,8 @@ class FacePlaneTest {
 
     @Test
     fun whatRunsUpToItIsDrawnOnItOrIsReflectedInItFollowsItToo() {
-        val (part, plane) = planed()
-        val (upTo, post) = part.adding(
+        val part = planed()
+        val (upTo, post) = part.parts.single().adding(
             "post",
             ExtrudeFeature(
                 ProfileDefinition.Rectangle("4 mm", "4 mm"),
@@ -109,7 +90,7 @@ class FacePlaneTest {
         val (withSketch, sketch) = upTo.adding("on it", SketchFeature(square(SketchDefinition(on = plane))))
         val (raised, boss) = withSketch.adding("boss", ExtrudeFeature(ProfileDefinition.Sketched(sketch), "2 mm"))
         val (mirrored, image) = raised.adding("image", MirrorFeature(plate, PlaneReference.Construction(plane)))
-        val evaluation = evaluate(mirrored)
+        val evaluation = evaluate(part.copy(parts = listOf(mirrored)))
         val body = { feature: FeatureId -> evaluation.solids.getValue(BodyId.of(feature)) }
         assertNear(15.0, body(post).bounds.maxZ, "the post runs up to the plane")
         assertNear(15.0, body(boss).bounds.minZ, "the boss stands on the plane")
@@ -118,7 +99,7 @@ class FacePlaneTest {
         val thicker = mirrored.updating(plate) { feature ->
             feature.copy(definition = (feature.definition as ExtrudeFeature).copy(distance = "12 mm"))
         }
-        val moved = evaluate(thicker)
+        val moved = evaluate(part.copy(parts = listOf(thicker)))
         assertNear(17.0, moved.bodies.getValue(BodyId.of(post)).bounds.maxZ, "the post follows the plane")
         assertNear(17.0, moved.bodies.getValue(BodyId.of(boss)).bounds.minZ, "the boss too")
     }
@@ -135,22 +116,17 @@ class FacePlaneTest {
 
     @Test
     fun aPlaneWhoseFaceIsGoneWaitsAndOneUnlinkedStaysWhereItLay() {
-        val (part, plane) = planed()
-        val gone = part.updating(plane) {
-            it.copy(definition = ConstructionFeature(Datum.OnFace(FaceLink(BodyId(plate.value), "${plate.value}.nowhere"))))
+        val part = planed()
+        val gone = part.updatingPart(part.parts.single().id) { it.updating(plate) { feature -> feature.copy(suppressed = true) } }
+        val missing = gone.evaluated()
+        part.snapLinks.forEach { assertNotNull(it.notHolding(missing.solids)) }
+        val unlinked = part.detached()
+        val thicker = unlinked.updatingPart(part.parts.single().id) {
+            it.updating(plate) { feature -> feature.copy(definition = (feature.definition as ExtrudeFeature).copy(distance = "12 mm")) }
         }
-        val problem = assertIs<FeatureOutcome.Failed>(Evaluator().evaluate(gone).outcomes[plane]).problem
-        assertTrue("not there now" in problem.message, problem.message)
-        val link = Link.Face(FaceLink(BodyId(plate.value), "${plate.value}.top"))
-        assertEquals(listOf(link), part.linksOf(plane))
-        val unlinked = assertNotNull(part.unlinking(plane, link, evaluate(part)))
-        assertEquals(listOf(link), unlinked.frozenOf(plane))
-        val thicker = unlinked.updating(plate) { feature ->
-            feature.copy(definition = (feature.definition as ExtrudeFeature).copy(distance = "12 mm"))
-        }
-        assertNear(15.0, planeAt(evaluate(thicker), plane).origin.z, "fixed where it lay, the plate's top now above it")
-        assertEquals(part, unlinked.relinking(plane, link), "linked again as it was")
-        assertEquals(unlinked, DocumentFormat.decode(DocumentFormat.encode(Document.of(unlinked))).parts.single(), "reads back as written")
-        assertEquals(part, DocumentFormat.decode(DocumentFormat.encode(Document.of(part))).parts.single(), "linked, too")
+        assertNear(15.0, planeAt(evaluate(thicker), plane).origin.z, "fixed where it lay")
+        val restored = part.snapLinks.map(part::measured).fold(thicker, Document::linkingSnap)
+        assertNear(17.0, planeAt(evaluate(restored), plane).origin.z, "linked again")
+        listOf(part, unlinked).forEach { assertEquals(it, DocumentFormat.decode(DocumentFormat.encode(it))) }
     }
 }

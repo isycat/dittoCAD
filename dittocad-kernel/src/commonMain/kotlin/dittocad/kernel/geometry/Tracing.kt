@@ -1206,13 +1206,14 @@ private class Cover(
         val ka = a.bendAbout(centre, radius)
         val kb = b.bendAbout(centre, radius)
         val flat = radius * max(ka, kb) <= FLAT
-        val (normalA, normalB) = a.gradient(centre) to b.gradient(centre)
-        if (leftOut(Cell(centre, radius, a, toA, normalA, ka), Cell(centre, radius, b, toB, normalB, kb))) return emptyList()
+        val normalA = a.gradient(centre)
+        val normalB = b.gradient(centre)
+        val first = Cell(centre, radius, a, toA, normalA, ka)
+        val second = Cell(centre, radius, b, toB, normalB, kb)
+        if (leftOut(first, second)) return emptyList()
         // Two tubes are told apart, or crossing, by how their spines' squared distances differ where they lie close beside each other.
         val squares = tubes?.at(centre, radius)
-        val crossing = crosses(normalA to normalB, ka to kb, radius) || squares?.normal?.let { level ->
-            crosses(normalA to level, ka to squares.bendOfLevel, radius) || crosses(normalB to level, kb to squares.bendOfLevel, radius)
-        } == true
+        val crossing = crossing(first, second, squares)
         val level = flat && level(toA to toB, normalA to normalB, ka + kb, radius)
         return when {
             squares?.clear == true || spacing?.holdsNone(centre, radius) == true -> emptyList()
@@ -1243,14 +1244,18 @@ private class Cover(
     private fun leftOut(first: Cell, second: Cell): Boolean = meeting.beyond(first.centre) > first.radius + soughtPast ||
         (wanted?.let { it.holdsNone(first) || it.holdsNone(second) } == true).also { if (it) filtered = true }
 
-    /**
-     * Whether two surfaces, their unit [normals] at a cell's centre and bending by no more than [bends] within its
-     * [radius], are both nearly flat in it and cross there: their normals' spreads cannot close the angle between them.
-     */
-    private fun crosses(normals: Pair<Vec3, Vec3>, bends: Pair<Double, Double>, radius: Double): Boolean {
-        val (ka, kb) = bends
+    private fun crossing(first: Cell, second: Cell, squares: TubePair.Reading?): Boolean {
+        val radius = first.radius
+        if (crosses(first.normal, second.normal, first.bend, second.bend, radius)) return true
+        val level = squares?.normal ?: return false
+        return crosses(first.normal, level, first.bend, squares.bendOfLevel, radius) ||
+            crosses(second.normal, level, second.bend, squares.bendOfLevel, radius)
+    }
+
+    // The normals' spreads cannot close the angle between two nearly flat surfaces that cross.
+    private fun crosses(normalA: Vec3, normalB: Vec3, ka: Double, kb: Double, radius: Double): Boolean {
         val spread = PI * (ka + kb) * radius
-        val angle = acos((normals.first dot normals.second).coerceIn(-1.0, 1.0))
+        val angle = acos((normalA dot normalB).coerceIn(-1.0, 1.0))
         return radius * max(ka, kb) <= FLAT && angle > spread && angle < PI - spread
     }
 
@@ -1372,29 +1377,32 @@ private class Cover(
 
     // Split long sides at a shared interior coordinate. Adjacent floating-point values have none.
     private fun halves(box: Aabb): List<Aabb>? {
-        val size = box.size
-        val half = size.largestComponent / 2
         val mid = box.center
-        val splitX = size.x >= half && mid.x > box.minX && mid.x < box.maxX
-        val splitY = size.y >= half && mid.y > box.minY && mid.y < box.maxY
-        val splitZ = size.z >= half && mid.z > box.minZ && mid.z < box.maxZ
-        if (!splitX && !splitY && !splitZ) return null
+        val split = splitAxes(box, mid)
+        if (split == 0) return null
         val out = ArrayList<Aabb>(CORNERS)
-        for (corner in 0 until CORNERS) {
-            val highX = corner and 1 != 0
-            val highY = corner shr 1 and 1 != 0
-            val highZ = corner shr 2 and 1 != 0
-            if ((highX && !splitX) || (highY && !splitY) || (highZ && !splitZ)) continue
+        for (high in 0 until CORNERS) {
+            if (high and split != high) continue
+            val low = split xor high
             out += Aabb(
-                if (highX) mid.x else box.minX,
-                if (highY) mid.y else box.minY,
-                if (highZ) mid.z else box.minZ,
-                if (splitX && !highX) mid.x else box.maxX,
-                if (splitY && !highY) mid.y else box.maxY,
-                if (splitZ && !highZ) mid.z else box.maxZ,
+                if (high and 1 != 0) mid.x else box.minX,
+                if (high shr 1 and 1 != 0) mid.y else box.minY,
+                if (high shr 2 and 1 != 0) mid.z else box.minZ,
+                if (low and 1 != 0) mid.x else box.maxX,
+                if (low shr 1 and 1 != 0) mid.y else box.maxY,
+                if (low shr 2 and 1 != 0) mid.z else box.maxZ,
             )
         }
         return out
+    }
+
+    private fun splitAxes(box: Aabb, mid: Vec3): Int {
+        val size = box.size
+        val half = size.largestComponent / 2
+        val x = if (size.x >= half && mid.x > box.minX && mid.x < box.maxX) 1 else 0
+        val y = if (size.y >= half && mid.y > box.minY && mid.y < box.maxY) 1 else 0
+        val z = if (size.z >= half && mid.z > box.minZ && mid.z < box.maxZ) 1 else 0
+        return x or (y shl 1) or (z shl 2)
     }
 
     /**

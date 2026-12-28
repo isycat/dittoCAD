@@ -708,6 +708,7 @@ private fun FeatureInspector(session: Session, id: FeatureId, face: FaceKey? = n
     if (head.adjusts) FeatureFaceAdjustments(session, id, face)
     if (face == null && head.stands) StandingFields(session, Selection.Feature(id))
     if (face == null) head.heldAt?.let { ReadOnlyRow(LOCATION_ROW, it) }
+    if (face == null) head.heldTurned?.let { ReadOnlyRow(ROTATION_ROW, it) }
     // A face picked has its own Material row, which says where the volume's comes from: one is shown, not two.
     if (face == null && head.makes) VolumeMaterialRow(session, id, head.material)
     if (head.links) LinksSection(session, id)
@@ -733,6 +734,7 @@ private data class FeatureHead(
     val stands: Boolean,
     /** Where construction its links hold stands, shown and not set: they say where. */
     val heldAt: String?,
+    val heldTurned: String?,
     val makes: Boolean,
     val material: Material?,
     val links: Boolean,
@@ -751,6 +753,7 @@ private data class FeatureHead(
                 feature.rotationsHeld.isNotEmpty() || feature.locationsHeld.isNotEmpty(),
                 session.moversOf(Selection.Feature(id)).size == 1 && !session.constructionAsMade(id),
                 session.heldPlaceOf(id),
+                session.heldRotationOf(id),
                 session.evaluation.bodies.keys.any { it.creator == id },
                 feature.material,
                 part.linksOf(id).isNotEmpty() || part.frozenOf(id).isNotEmpty() ||

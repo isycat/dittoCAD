@@ -2,6 +2,7 @@ package dittocad.kernel.blend
 
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.boolean.runOnReach
+import dittocad.kernel.boolean.unionSeeingAdded
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.construct.creasesSince
@@ -371,7 +372,7 @@ internal class CarriedCut(
         val (made, taken) = Booleans.subtractSeeingTaken(on, tool, tolerance).orFail()
         made to taken.ifEmpty { Booleans.intersect(on, tool, tolerance).orFail().shells.map { Body(it) } }
     } else {
-        Booleans.union(on, tool, tolerance).orFail() to Booleans.subtract(tool, on, tolerance).orFail().shells.map { Body(it) }
+        unionSeeingAdded(on, tool, tolerance).orFail()
     }
 
     private fun aside(): Nothing = fail(

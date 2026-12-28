@@ -18,6 +18,7 @@ import dittocad.model.document.SnapLink
 import dittocad.model.document.SnappedHandle
 import dittocad.model.document.linkingSnap
 import dittocad.model.document.locationHolderOf
+import dittocad.model.document.measured
 import dittocad.model.document.unlinkingSnap
 import dittocad.model.evaluation.OrderStep
 import dittocad.model.evaluation.ScopeOrder
@@ -86,7 +87,8 @@ internal fun Session.tiedAgain(link: SnapLink, target: SnapTarget) {
 /** Makes [link] part of the last edit; one it replaces, of the same numbers, is said in the heads-up as let go. */
 private fun Session.linking(link: SnapLink) {
     val next = document.linkingSnap(link)
-    document.snapLinks.filter { it !in next.snapLinks }.takeIf { it.isNotEmpty() }?.let { view.letGo = (view.letGo + it).distinct() }
+    document.snapLinks.filter { it !in next.snapLinks }.takeIf { it.isNotEmpty() }
+        ?.let { gone -> view.letGo = (view.letGo + gone.map(document::measured)).distinct() }
     amended = next
 }
 
@@ -154,8 +156,9 @@ internal fun Session.releasing(next: Document): Document {
     val kept = next.snapLinks.mapNotNull { link -> if (link in document.snapLinks) heldPartOf(link, next) else link }
     if (kept == next.snapLinks) return next
     // A link let go, whole or in part, is said in the heads-up, with a way to keep it (owner, 2026-11-18).
-    view.letGo = (view.letGo + next.snapLinks.filter { it !in kept }).distinct()
-    return next.copy(snapLinks = kept)
+    val gone = next.snapLinks.filter { it !in kept }
+    view.letGo = (view.letGo + gone.map(next::measured)).distinct()
+    return gone.fold(next, Document::unlinkingSnap).copy(snapLinks = kept)
 }
 
 // [link] as far as [next] leaves the numbers it holds as they are: each written as a follow writes it, which leaves the
@@ -189,7 +192,7 @@ internal fun Session.following(document: Document, link: SnapLink): Document? {
         moverOf(link.handle)?.let { place - placeOf(it, document).direction(Vec3(x, y, z)) } ?: place
     }
     // A link at a distance stands off its place by that, along the handle.
-    val off = link.offset.takeIf { it.isNotBlank() }?.let { offset ->
+    val off = document.measured(link).offset.takeIf { it.isNotBlank() }?.let { offset ->
         quantityOf(offset, resultOf(link.handle.part).evaluation.parameters.inScope, Dimension.LENGTH)?.value ?: return null
     } ?: 0.0
     val changes = point?.takeIf { handles.size == link.handle.names.size }?.let { place ->

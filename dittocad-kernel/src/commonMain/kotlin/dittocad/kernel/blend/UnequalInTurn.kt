@@ -100,10 +100,13 @@ internal class UnequalInTurn(
         }
 }
 
+/** What a corner where fillets of different radii meet that no order makes is refused with. */
+internal const val UNEQUAL_CORNER = "fillets of different radii meeting at a corner are not built yet"
+
 /** Refuses the corner at [vertex], between [faces]: fillets of different radii meet there that no order makes. */
 internal fun unequal(vertex: Vertex, faces: List<FaceName>): Nothing = fail(
     FailureKind.UNSUPPORTED_GEOMETRY,
-    "fillets of different radii meeting at a corner are not built yet",
+    UNEQUAL_CORNER,
     listOf(vertex.position),
     faces,
 )

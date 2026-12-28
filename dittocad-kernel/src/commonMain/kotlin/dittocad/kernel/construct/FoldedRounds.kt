@@ -1,8 +1,10 @@
 package dittocad.kernel.construct
 
+import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.OffsetSurface
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
@@ -13,6 +15,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.facesCalledAny
+import dittocad.kernel.topology.heldOn
 import dittocad.kernel.topology.reachable
 import dittocad.kernel.topology.withLoops
 import kotlin.math.abs
@@ -123,6 +126,42 @@ internal class FoldedRounds(
         val walls = rails.mapNotNull { side(face, it) }.toSet()
         val across = opposite(guide, far, face, walls)
         return rails.takeIf { walls.size == 2 && across && touches(guide, walls) }
+    }
+
+    fun restored(made: Body, name: String): Body? {
+        val patches = closing.flatMap(body::facesBeside).distinct().filter {
+            it.forward && it.surface is BSplineSurface && joined(it) != null && made.faceCalled(inner(name, it)) == null
+        }
+        val precision = fit.heldOn(body)
+        val restored = patches.fold(made) { solid, patch ->
+            val corner = corner(solid, patch, name) ?: return@fold solid
+            corner.fill(solid, OffsetSurface(patch.surface as BSplineSurface, -wall), inner(name, patch), precision) ?: return null
+        }
+        return restored.takeIf { patches.isEmpty() || BodyCheck.soundSince(it, listOf(made), precision) }
+    }
+
+    private fun inner(name: String, face: Face) = FaceName("$name.${face.name.value}")
+
+    private fun corner(solid: Body, patch: Face, name: String): CornerSeam? {
+        val sides = body.facesBeside(patch).mapNotNull { solid.faceCalled(inner(name, it)) }
+        val turn = sides.singleOrNull { it.surface is Torus }
+        val shaft = sides.singleOrNull { it.surface is Cylinder && !it.forward }
+        val cove = sides.singleOrNull { it.surface is Cylinder && it.forward }
+        return if (turn != null && shaft != null && cove != null) besideFlat(solid, shaft, turn, cove) else null
+    }
+
+    private fun besideFlat(solid: Body, shaft: Face, turn: Face, cove: Face): CornerSeam? {
+        val common = solid.facesBeside(turn).intersect(solid.facesBeside(cove))
+        val flat = common.singleOrNull { it.surface is Plane } ?: return null
+        val axis = (cove.surface as Cylinder).frame.z
+        val plane = flat.surface as Plane
+        val seam = turn.edges.singleOrNull { it in cove.edges } ?: return null
+        val along = abs(plane.frame.z dot axis) <= fit.angular
+        val ends = listOf(seam.startVertex, seam.endVertex).map(solid::edgesEnding)
+        val meets = ends.all { it.size == 3 } && listOf(shaft, flat).all { face ->
+            ends.count { pair -> pair.count { it in face.edges } == 2 } == 1
+        }
+        return if (along && meets) CornerSeam(shaft, turn, cove, flat) else null
     }
 
     private fun touches(arc: Circle, walls: Set<Face>): Boolean = walls.all { side ->

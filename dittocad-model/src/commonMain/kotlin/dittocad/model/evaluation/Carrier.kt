@@ -1,7 +1,6 @@
 package dittocad.model.evaluation
 
 import dittocad.kernel.geometry.Circle
-import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
@@ -89,6 +88,8 @@ internal fun Anchor.carrier(
     is Anchor.Meeting -> meetingOf(places.map { it.carrier(bodies, datums, points) ?: return null })
     is Anchor.Square -> places.take(SQUARE_TO).map { it.carrier(bodies, datums, points) ?: return null }.takeIf { it.size == SQUARE_TO }
         ?.let { (first, second) -> squareTo(first, second) }
+    is Anchor.Halfway -> places.take(2).map { it.carrier(bodies, datums, points) ?: return null }.takeIf { it.size == 2 }
+        ?.let { (first, second) -> halfway(first, second, opposed) }
     is Anchor.Turned -> about.carrier(bodies, datums, points)?.let { line ->
         from.carrier(bodies, datums, points)?.let { squareAbout(it, line) }
     }
@@ -102,6 +103,20 @@ internal fun Anchor.carrier(
 private fun squareTo(first: Carrier, second: Carrier): Carrier? {
     val across = (first.way ?: return null) cross (second.way ?: return null)
     return if (across.length <= PARALLEL) null else Carrier.Through(first.at, across.normalized())
+}
+
+/**
+ * The plane whose every point is as far from the plane [first] as from [second], their ways taken [opposed] or alike,
+ * through its point nearest the middle of the two; null where either faces no way, or their ways so taken cancel out.
+ */
+private fun halfway(first: Carrier, second: Carrier, opposed: Boolean): Carrier? {
+    val one = first.way?.normalized() ?: return null
+    val other = second.way?.normalized()?.let { if (opposed) -it else it } ?: return null
+    val way = one + other
+    if (way.length <= PARALLEL) return null
+    val middle = (first.at + second.at) * HALF
+    val off = ((one dot (first.at - middle)) + (other dot (second.at - middle))) / way.length
+    return way.normalized().let { Carrier.Flat(middle + it * off, it) }
 }
 
 /** The way of [from] taken square to the way of [line], through the line; null where either has none or they are parallel. */
@@ -119,13 +134,7 @@ private fun squareAbout(from: Carrier, line: Carrier): Carrier? {
 private fun faceCarrier(anchor: Anchor, bodies: Map<BodyId, Body>): Carrier? {
     val at = anchor.point(bodies) ?: return null
     return when (anchor) {
-        is Anchor.OnFace -> anchor.face.faces(bodies).firstOrNull()?.let { face ->
-            when (val surface = face.surface) {
-                is Plane -> Carrier.Flat(at, face.normalAt(middleOf(face)).normalized())
-                is Cylinder -> Carrier.Through(surface.frame.origin, surface.frame.z.normalized())
-                else -> null
-            }
-        }
+        is Anchor.OnFace -> anchor.face.faces(bodies).firstOrNull()?.let { carrierOn(it, at) }
         // Along the edge where the place is on it, a curved one's tangent there: what stands square to it faces so (CON-05).
         is Anchor.OnEdge -> edgesOf(anchor.faces, bodies).minByOrNull { it.distanceTo(at) }?.let { edge ->
             edge.curve.derivative(edge.start + (edge.end - edge.start) * anchor.along).takeIf { it.length > 0.0 }
@@ -136,6 +145,13 @@ private fun faceCarrier(anchor: Anchor, bodies: Map<BodyId, Body>): Carrier? {
         is Anchor.OnPlane -> Carrier.Flat(at, frameOn(anchor.plane, at).z.normalized())
         else -> null
     } ?: Carrier.Point(at)
+}
+
+/** [face]'s plane through [at] where it is flat; the axis of a round one. */
+private fun carrierOn(face: Face, at: Vec3): Carrier? = if (face.surface is Plane) {
+    Carrier.Flat(at, face.normalAt(middleOf(face)).normalized())
+} else {
+    axisOf(face)?.let { Carrier.Through(it.origin, it.direction.normalized()) }
 }
 
 /** The centroid of [centroid]'s faces taken together, by area, each in all its pieces; null where one is not there or they bound none. */

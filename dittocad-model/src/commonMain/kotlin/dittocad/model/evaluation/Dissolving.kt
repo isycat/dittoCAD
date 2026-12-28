@@ -83,11 +83,6 @@ private fun Datum.movedBy(by: List<String>): Datum = when (this) {
     is Datum.Plane -> copy(origin = plus(origin, by))
     is Datum.Line -> copy(origin = plus(origin, by))
     is Datum.Point -> copy(origin = plus(origin, by))
-    is Datum.ThroughPoints -> copy(points = points.map { plus(it, by) })
-    // On a face, it follows the face; fixed, it is carried as frozen numbers are.
-    is Datum.OnFace, is Datum.Fixed, is Datum.OnAxis, is Datum.FixedLine, is Datum.AtAngle, is Datum.Between, is Datum.Centroid,
-    is Datum.Through,
-    -> this
 }
 
 private fun PlaneReference.movedBy(by: List<String>): PlaneReference = when (this) {

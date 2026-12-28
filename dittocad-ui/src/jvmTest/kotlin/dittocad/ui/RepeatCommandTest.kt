@@ -10,6 +10,7 @@ import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
+import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.ExtrudeFeature
@@ -301,7 +302,8 @@ class RepeatCommandTest {
     fun aVolumeAndASlantedLinePickedTogetherArePatternedAlongIt() {
         val slant = sqrt(0.5)
         val withLine = Part().adding("block", block).first
-            .adding("line", ConstructionFeature(Datum.FixedLine(listOf(0.0, 0.0, 0.0), listOf(slant, slant, 0.0)))).first
+            .adding("line", ConstructionFeature(Datum.Line(Axis.X))).first
+            .updating(FeatureId("F2")) { it.copy(rotation = listOf("0 deg", "0 deg", "45 deg")) }
         val lined = Session(withLine, "line")
         lined.view.select(Selection.Rows(listOf(Selection.Feature(FeatureId("F2")), Selection.Feature(FeatureId("F1")))))
         val inside = Workspace(lined)

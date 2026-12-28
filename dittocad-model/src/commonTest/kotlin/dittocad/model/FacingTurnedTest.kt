@@ -26,7 +26,7 @@ import kotlin.test.assertTrue
 
 /**
  * A plane at an angle about a line (CON-08; Model: links, one link mechanism): its Facing part is the way of a place
- * turned about a line by the link's offset, an angle that stays live as a parameter, and its location part keeps it on
+ * turned about a line by the plane's own angle, which stays live as a parameter, and its location part keeps it on
  * the line. It follows the line, the place and the angle.
  */
 class FacingTurnedTest {
@@ -80,14 +80,14 @@ class FacingTurnedTest {
         assertSameWay(turned(Vec3.X, 55.0), normalOf(tied(part.withParameter("tilt", "55 deg"))), "turned 55 degrees now")
 
     @Test
-    fun itFollowsTheAngleAsTheLinkChangesInOneEvaluator() {
+    fun itFollowsItsAngleAsItChangesInOneEvaluator() {
         val evaluator = Evaluator()
         evaluator.evaluate(tied(part), part.id)
-        val retyped = tied(part).let {
-            it.copy(snapLinks = it.snapLinks.map { link -> if (link.offset.isBlank()) link else link.copy(offset = "55 deg") })
+        val retyped = tied(part).updatingPart(part.id) {
+            it.updating(tilted) { plane -> plane.copy(definition = ConstructionFeature(Datum.Plane(angle = "55 deg"))) }
         }
         val frame = assertIs<DatumGeometry.Plane>(evaluator.evaluate(retyped, part.id).datums[tilted]).frame
-        assertSameWay(turned(Vec3.X, 55.0), frame.z.normalized(), "turned 55 degrees as the link says now")
+        assertSameWay(turned(Vec3.X, 55.0), frame.z.normalized(), "turned 55 degrees as the plane says now")
     }
 
     @Test

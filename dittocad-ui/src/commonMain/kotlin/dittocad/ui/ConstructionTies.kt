@@ -6,25 +6,25 @@ import dittocad.kernel.math.Transform
 import dittocad.model.document.Anchor
 import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.ConstructionPick
+import dittocad.model.document.Cutting
 import dittocad.model.document.Datum
 import dittocad.model.document.Document
+import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
 import dittocad.model.document.HandleNames
 import dittocad.model.document.HandleOwner
 import dittocad.model.document.PartId
 import dittocad.model.document.SnapLink
-import dittocad.model.document.SnappedHandle
+import dittocad.model.document.linkingSnap
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.Tie
-import dittocad.model.evaluation.cornerAt
-import dittocad.model.evaluation.edgePointOn
-import dittocad.model.evaluation.facePointAt
 import dittocad.model.evaluation.facingWay
 import dittocad.model.evaluation.laidOutView
 import dittocad.model.evaluation.levelFor
 import dittocad.model.evaluation.linkedPlace
 import dittocad.model.evaluation.pickedGeometry
-import dittocad.model.evaluation.plainStanding
+import dittocad.model.evaluation.standingIn
 import dittocad.model.evaluation.ties
 
 /**
@@ -86,8 +86,25 @@ internal object ConstructionTies {
         ties(picked.points.singleOrNull(), picked.planes.singleOrNull())
     }
 
-    fun planeMidway(session: Session): List<Tie>? = session.pickedPlaces().planes.takeIf { it.size == 2 }?.let { (a, b) ->
-        ties(Anchor.Between(session.active, listOf(a ?: return null, b ?: return null)), a)
+    fun planeMidway(session: Session): List<Tie>? = halfway(session)?.let { ties(it, it) }
+
+    /**
+     * The place halfway between the two planes picked: between two faces that share an edge, the one that halves the
+     * corner they make; between any others, the one halving the smaller angle between them.
+     */
+    fun halfway(session: Session): Anchor.Halfway? = session.pickedPlaces().planes.takeIf { it.size == 2 }?.let { (a, b) ->
+        val places = listOf(a ?: return null, b ?: return null)
+        val (one, other) = places.map { place ->
+            session.evaluation.let { place.facingWay(it.bodies.laidOutView(), it.datums) } ?: return null
+        }
+        Anchor.Halfway(session.active, places, opposed = (one dot other) < 0.0 || session.facesPickedMeet())
+    }
+
+    private fun Session.facesPickedMeet(): Boolean {
+        val faces = view.selection.rows.flatMap { it.picks.faces }
+        val solid = faces.map { it.body }.distinct().singleOrNull()?.let { evaluation.bodies[BodyId(it)]?.solid } ?: return false
+        val names = faces.mapTo(LinkedHashSet()) { it.name }
+        return names.size == 2 && solid.edges.any { edge -> solid.facesOn(edge).mapTo(LinkedHashSet()) { it.name } == names }
     }
 
     fun lineWherePlanesMeet(session: Session): List<Tie>? = session.pickedPlaces().planes.takeIf { it.size == 2 }?.let { (a, b) ->
@@ -122,19 +139,28 @@ internal fun located(at: Anchor): List<Tie> = listOf(Tie(HandleNames.LOCATION, a
  * parts [Way.ties] gives, or for one that finds its own place on the model, the parts that find it there ([ties]). Null
  * where neither ties it, or where it is not placed now.
  */
-internal fun Session.tiedMade(way: Way, datum: Datum): Pair<ConstructionFeature, (FeatureId) -> TiedPlace>? {
-    val geometry =
-        pickedGeometry(datum) ?: linkedPlace(datum, evaluation.bodies.laidOutView(), evaluation.parameters.inScope) ?: return null
-    val ties = way.ties?.invoke(this) ?: datum.ties(active, geometry, evaluation.bodies.laidOutView()) ?: return null
-    val level = part.levelFor(ConstructionFeature(datum), view.editing, evaluation)
-    val standing = plainStanding(geometry, evaluation.frames[level] ?: Transform.IDENTITY)
-    return ConstructionFeature(standing.datum) to { feature ->
-        TiedPlace(
-            standing.location,
-            standing.rotation,
-            ties.map { SnapLink(SnappedHandle(active, HandleOwner.Feature(feature), it.names), it.to, it.offset) },
-        )
+internal fun Session.tiedMade(
+    datum: ConstructionPick,
+    way: Way? = null,
+    cutting: Cutting? = null,
+    level: ElementId? = view.editing,
+): Pair<ConstructionFeature, (FeatureId) -> TiedPlace>? {
+    val bodies = evaluation.bodies.laidOutView()
+    val geometry = pickedGeometry(datum) ?: linkedPlace(datum, bodies, evaluation.parameters.inScope)
+    val scope = if (cutting == null) level else part.levelFor(ConstructionFeature(Datum.Plane(), cutting), level, evaluation)
+    val standing = datum.standingIn(evaluation.frames[scope] ?: Transform.IDENTITY, geometry) ?: return null
+    val ties = way?.ties?.invoke(this) ?: if (geometry == null) emptyList() else datum.ties(active, geometry, bodies) ?: return null
+    return ConstructionFeature(standing.datum, cutting) to { feature ->
+        TiedPlace(standing.location, standing.rotation, ties.map { it.holding(active, feature) })
     }
+}
+
+internal fun Session.addConstruction(base: String, pick: ConstructionPick, way: Way? = null, cutting: Cutting? = null): FeatureId? {
+    val (made, tied) = tiedMade(pick, way, cutting) ?: run {
+        view.announce(way?.needs ?: base)
+        return null
+    }
+    return add(base, made, tied = tied)
 }
 
 /** Where a tied construction stands, its own [location] and [rotation], and the [links] holding it. */
@@ -143,6 +169,7 @@ class TiedPlace internal constructor(val location: List<String>, val rotation: L
 /** This document with [feature] of part [part] standing as [place] says and tied by its links, any it had before taken off. */
 internal fun Document.tying(part: PartId, feature: FeatureId, place: TiedPlace): Document =
     updatingPart(part) { it.updating(feature) { made -> made.copy(location = place.location, rotation = place.rotation) } }
-        .let { it.copy(snapLinks = it.snapLinks.filterNot { link -> link.handle.of == HandleOwner.Feature(feature) } + place.links) }
-
-// How near a vertex picked must be to the start of the edge it names.
+        .let { document ->
+            val kept = document.snapLinks.filterNot { it.handle.part == part && it.handle.of == HandleOwner.Feature(feature) }
+            place.links.fold(document.copy(snapLinks = kept), Document::linkingSnap)
+        }

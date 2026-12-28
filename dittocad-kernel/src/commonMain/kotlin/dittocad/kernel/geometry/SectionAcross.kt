@@ -6,6 +6,7 @@ import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import kotlin.concurrent.Volatile
 import kotlin.math.PI
 import kotlin.math.abs
 
@@ -33,16 +34,38 @@ class SectionAcross internal constructor(
     private val low: Double? by lazy { crossing(from, near) }
     private val high: Double? by lazy { crossing(to, nearTo) }
 
+    private class Sample(val t: Double, val u: Double, val tangent: Vec3)
+
+    @Volatile
+    private var sampledKept: List<Sample>? = null
+
+    private val extremesByAxis = AxisExtremes()
+
+    private fun sampled(): List<Sample> = sampledKept ?: List(EXTREME_SAMPLES + 1) { it.toDouble() / EXTREME_SAMPLES }.map { t ->
+        val uv = at(t)
+        Sample(t, uv.x, derivativeAt(uv))
+    }.also { sampledKept = it }
+
     private fun at(t: Double): Vec2 {
         val v = from + (to - from) * t
-        val seed = low?.let { start -> high?.let { end -> start + (end - start) * t } } ?: (near + (nearTo - near) * t)
+        val seed = sampledKept?.takeIf { t > 0.0 && t < 1.0 }?.let { samples ->
+            val scaled = t * EXTREME_SAMPLES
+            val i = scaled.toInt().coerceIn(0, EXTREME_SAMPLES - 1)
+            samples[i].u + (samples[i + 1].u - samples[i].u) * (scaled - i)
+        } ?: low?.let { start -> high?.let { end -> start + (end - start) * t } } ?: (near + (nearTo - near) * t)
         // A section the cutter misses is searched to the end of every step out: not again at an end already known missed.
         val missed = (t == 0.0 && low == null) || (t == 1.0 && high == null)
         return (if (missed) null else crossing(v, seed))?.let { Vec2(it, v) }
             ?: fail(FailureKind.INVALID_INPUT, "a blend does not reach the face at its end", listOf(surface.point(Vec2(seed, v))))
     }
 
-    private fun crossing(v: Double, seed: Double): Double? = outcomeOf { newton(v, seed) }.orNull() ?: bracketed(v, seed)
+    private fun crossing(v: Double, seed: Double): Double? {
+        SectionWork.crossings += 1
+        return outcomeOf {
+            val pipe = (surface as? Pipe)?.takeUnless { it.varies }
+            if (pipe != null) pipeSecant(pipe, cutter, v, seed) ?: newton(v, seed) else newton(v, seed)
+        }.orNull() ?: bracketed(v, seed)
+    }
 
     /** Newton's method on u from [seed]; null where it does not settle, or a step runs off without end. */
     private fun newton(v: Double, seed: Double): Double? = generateSequence(seed to Double.MAX_VALUE) { (u, _) ->
@@ -83,8 +106,9 @@ class SectionAcross internal constructor(
     override fun point(t: Double): Vec3 = surface.point(at(t))
 
     /** Across the section, less the drift along the blend that keeps the point on the cutter. */
-    override fun derivative(t: Double): Vec3 {
-        val uv = at(t)
+    override fun derivative(t: Double): Vec3 = derivativeAt(at(t))
+
+    private fun derivativeAt(uv: Vec2): Vec3 {
         val (du, dv) = surface.derivatives(uv)
         val gradient = cutter.gradient(surface.point(uv))
         return (dv - du * ((gradient dot dv) / (gradient dot du))) * (to - from)
@@ -113,10 +137,13 @@ class SectionAcross internal constructor(
     }
 
     /** Where the tangent's share along [axis] changes sign, bracketed between evenly spread fractions across. */
-    override fun extremes(axis: Vec3): List<Double> {
+    override fun extremes(axis: Vec3): List<Double> = extremesByAxis.of(axis) {
         val rate = OfNumber { t -> derivative(t) dot axis }
-        val knots = List(EXTREME_SAMPLES + 1) { it.toDouble() / EXTREME_SAMPLES }
-        return knots.zipWithNext().filter { (a, b) -> (rate(a) <= 0.0) != (rate(b) <= 0.0) }.map { (a, b) -> monotoneRoot(rate, a, b) }
+        sampled().zipWithNext().mapNotNull { (a, b) ->
+            val fa = a.tangent dot axis
+            val fb = b.tangent dot axis
+            if ((fa <= 0.0) != (fb <= 0.0)) monotoneRoot(rate, a.t, b.t, fa, fb) else null
+        }
     }
 
     override fun coincidesWith(other: Curve, tolerance: Tolerance): Boolean = other === this ||
@@ -127,10 +154,65 @@ class SectionAcross internal constructor(
 
     override fun toString(): String = "SectionAcross(${cutter::class.simpleName} across ${surface::class.simpleName})"
 
-    private companion object {
+    internal companion object {
         const val STEPS = 40
         const val SETTLED = 1e-12
         const val EXTREME_SAMPLES = 32
+    }
+}
+
+/** Secant steps on a constant-radius [pipe] towards [cutter] from [seed]: avoids spine curvature and offset Hessians inside root finding. */
+private fun pipeSecant(pipe: Pipe, cutter: Surface, v: Double, seed: Double): Double? {
+    val p0 = pipe.point(Vec2(seed, v))
+    val f0 = cutter.signedDistance(p0)
+    if (!f0.isFinite()) return null
+    val firstStep = if (f0 == 0.0) 0.0 else f0 / (cutter.gradient(p0) dot pipe.velocityAt(seed))
+    return if (!firstStep.isFinite()) null else pipe.secantFrom(cutter, v, seed to f0, firstStep)
+}
+
+private fun Pipe.secantFrom(cutter: Surface, v: Double, start: Pair<Double, Double>, firstStep: Double): Double? {
+    var prevU = start.first
+    var prevF = start.second
+    var u = prevU - firstStep
+    var settled: Double? = u.takeIf { abs(firstStep) <= SectionAcross.SETTLED * (1.0 + abs(u)) }
+    var remaining = SectionAcross.STEPS - 1
+    while (settled == null && remaining-- > 0) {
+        val f = cutter.signedDistance(point(Vec2(u, v)))
+        val step = if (f.isFinite() && f != prevF) (u - prevU) * f / (f - prevF) else Double.NaN
+        when {
+            !f.isFinite() -> remaining = 0
+            f == 0.0 || (f == prevF && abs(f) <= Tolerance.DEFAULT.linear) -> settled = u
+            !step.isFinite() -> remaining = 0
+            else -> {
+                prevU = u
+                prevF = f
+                u -= step
+                if (abs(step) <= SectionAcross.SETTLED * (1.0 + abs(u))) settled = u
+            }
+        }
+    }
+    return settled
+}
+
+/** Extremes cached for the three coordinate axes and the most recently asked scan direction. */
+private class AxisExtremes {
+    @Volatile
+    private var x: List<Double>? = null
+
+    @Volatile
+    private var y: List<Double>? = null
+
+    @Volatile
+    private var z: List<Double>? = null
+
+    @Volatile
+    private var last: Pair<Vec3, List<Double>>? = null
+
+    fun of(axis: Vec3, find: () -> List<Double>): List<Double> = when (axis) {
+        Vec3.X -> x ?: find().also { x = it }
+        Vec3.Y -> y ?: find().also { y = it }
+        Vec3.Z -> z ?: find().also { z = it }
+        else -> last?.takeIf { it.first == axis }?.second ?: find().also { last = axis to it }
     }
 }
 
@@ -138,4 +220,7 @@ class SectionAcross internal constructor(
 internal object SectionWork {
     /** How many times a crossing was sought without the cutter's slope. */
     var searches: Long = 0L
+
+    /** How many times a section crossing was solved along the blend. */
+    var crossings: Long = 0L
 }

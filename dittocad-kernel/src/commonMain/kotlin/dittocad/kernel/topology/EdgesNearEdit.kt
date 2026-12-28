@@ -18,7 +18,7 @@ import kotlin.math.ulp
 private const val ROUNDINGS = 64
 
 /** What an edit made of a file's solid as written keeps near its faces: no nearer than the whole of the solid. */
-private const val AS_WRITTEN = Double.POSITIVE_INFINITY
+internal const val AS_WRITTEN = Double.POSITIVE_INFINITY
 
 /**
  * A solid as an edit works on it: [body], with the edges near the faces it changes laid on their faces, and the
@@ -76,14 +76,15 @@ internal fun Body.editedOn(
     val exact = strayMost <= Tolerance.DEFAULT.linear
     if (tolerance.beside != null || touched.isEmpty() || exact) return edit(NearEdit(this, tolerance, emptyMap()))
     val first = NearEdit(this, tolerance.copy(beside = AS_WRITTEN), emptyMap())
-    val asWritten = edit(first)
+    val watched = BesideWatch()
+    val asWritten = watchingBeside(watched) { edit(first) }
     val written = asWritten.orNull()
     val stays = when (asWritten) {
         is Outcome.Done -> isMadeWell(asWritten.value, touched)
         is Outcome.Failed -> !liftable(asWritten.failure)
     }
     val near = if (stays) first else laidBeside(touched, tolerance)
-    return if (near.isWorkedOnAs(first)) {
+    return if (near.isWorkedOnAs(first, watched)) {
         asWritten
     } else {
         // An edit that changes nothing gives back the solid it was asked of, not the one laid; one left open is none.
@@ -92,10 +93,13 @@ internal fun Body.editedOn(
     }
 }
 
-/** Whether an edit of this comes out as one of [other]: the same solid, worked on at the same accuracy. */
-private fun NearEdit.isWorkedOnAs(other: NearEdit): Boolean = body === other.body &&
+/** Whether an edit of this comes out as one of [other]: the same solid, with every accuracy [watched] saw unchanged. */
+private fun NearEdit.isWorkedOnAs(other: NearEdit, watched: BesideWatch): Boolean = body === other.body &&
     tolerance.over(body).linear == other.tolerance.over(body).linear &&
-    tolerance.meeting(body).linear == other.tolerance.meeting(body).linear
+    (
+        tolerance.meeting(body).linear == other.tolerance.meeting(body).linear ||
+            watched.maxHeld <= maxOf(tolerance.linear, tolerance.beside ?: 0.0)
+        )
 
 /**
  * Whether the edges [made] has new keep nearer their faces than the file's own round [touched] ([strayNear]), or than any

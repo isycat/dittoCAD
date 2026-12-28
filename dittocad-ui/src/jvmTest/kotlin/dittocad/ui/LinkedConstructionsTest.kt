@@ -10,6 +10,7 @@ import dittocad.model.document.Datum
 import dittocad.model.document.Document
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureId
+import dittocad.model.document.HandleNames
 import dittocad.model.document.HandleOwner
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
@@ -60,6 +61,28 @@ class LinkedConstructionsTest {
     private fun Session.assertTied(feature: FeatureId, datum: Datum) {
         assertTrue(datum is Datum.Plane || datum is Datum.Line || datum is Datum.Point, "plain construction: $datum")
         assertTrue(document.snapLinksOf(active, HandleOwner.Feature(feature)).isNotEmpty(), "tied to what was picked")
+    }
+
+    @Test
+    fun aCylinderAxisFollowsItsFaceUntilOnlyItsLocationIsUnlinked() {
+        val session = session()
+        val boss = session.part.features.single { it.name == "boss" }.id
+        session.view.select(session.scene.faces.first { makerOf(it) == boss && it.face.surface is Cylinder })
+        assertTrue(Workspace(session).runCommand(Commands.LINE_FROM_CYLINDER))
+        val (line, datum) = session.made()
+        assertIs<Datum.Line>(datum)
+        fun links() = session.document.snapLinksOf(session.active, HandleOwner.Feature(line))
+        fun axis() = assertIs<DatumGeometry.Line>(session.evaluation.datums[line])
+        fun move(x: String) = session.update(boss) {
+            it.copy(definition = (it.definition as ExtrudeFeature).copy(origin = listOf(x, "15 mm", "20 mm")))
+        }
+        move("25 mm")
+        assertEquals(25.0, axis().origin.x, 1e-6)
+        session.unlinkSnap(links().single { it.handle.names == HandleNames.LOCATION })
+        move("20 mm")
+        assertEquals(25.0, axis().origin.x, 1e-6)
+        assertEquals(listOf(HandleNames.FACING), links().single().handle.names)
+        assertTrue(links().single() in session.evaluation.links.held)
     }
 
     @Test

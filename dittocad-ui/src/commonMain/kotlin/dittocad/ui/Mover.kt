@@ -98,3 +98,10 @@ internal fun Session.heldPlaceOf(feature: FeatureId): String? {
     val scope = evaluation.frameOf(made.element)
     return Locating.lengthsWritten(scope.inverse().point(at)).joinToString { shownAt(definitionShown(it), Units.decimals) }
 }
+
+/** The rotation linked construction [feature] stands at now, said as [heldPlaceOf] says its place; null for a point, which has none. */
+internal fun Session.heldRotationOf(feature: FeatureId): String? {
+    if (heldPlaceOf(feature) == null || evaluation.datums[feature] is DatumGeometry.Point) return null
+    val rotation = (evaluation.links.features[feature] ?: part.feature(feature)).rotation
+    return rotation.joinToString { shownAt(definitionShown(it), Units.decimals) }
+}

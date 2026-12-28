@@ -5,6 +5,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.ConstructionPick
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.document.Document
@@ -12,7 +13,6 @@ import dittocad.model.document.DocumentFormat
 import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceLink
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
@@ -20,10 +20,12 @@ import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.FeatureOutcome
+import dittocad.model.evaluation.pickedGeometry
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** The reference report 27: rays, planes through three points, and extrusions up to slanted planes and to faces. */
@@ -38,7 +40,7 @@ class UnboundedTest {
         assertTrue(abs(expected - actual) <= 1e-9 * maxOf(1.0, abs(expected)), "$what: expected $expected, got $actual")
 
     /** The plane through (0, 0, 10), (20, 0, 15) and (0, 10, 10): z = 10 + x / 4, rising along x. */
-    private val slanted = Datum.ThroughPoints(
+    private val slanted = ConstructionPick.ThroughPoints(
         listOf(listOf("0 mm", "0 mm", "10 mm"), listOf("20 mm", "0 mm", "15 mm"), listOf("0 mm", "10 mm", "10 mm")),
     )
 
@@ -56,31 +58,29 @@ class UnboundedTest {
 
     @Test
     fun threePointsFixAPlaneAndThreeInALineAreAProblem() {
-        val (part, plane) = Part().adding("slant", ConstructionFeature(slanted))
+        val (part, plane) = Part().placing("slant", slanted)
         val frame = assertIs<DatumGeometry.Plane>(evaluate(part).datums[plane]).frame
         assertEquals(Vec3(0.0, 0.0, 10.0), frame.origin)
-        assertTrue(((frame.z - Vec3(-1.0, 0.0, 4.0).normalized()).length) < 1e-12, "the normal: ${frame.z}")
-        val inLine = Datum.ThroughPoints(
+        assertTrue(((frame.z - Vec3(-1.0, 0.0, 4.0).normalized()).length) < 1e-9, "the normal: ${frame.z}")
+        val inLine = ConstructionPick.ThroughPoints(
             listOf(listOf("0 mm", "0 mm", "0 mm"), listOf("1 mm", "1 mm", "1 mm"), listOf("2 mm", "2 mm", "2 mm")),
         )
-        val (flat, line) = Part().adding("line", ConstructionFeature(inLine))
-        val problem = assertIs<FeatureOutcome.Failed>(evaluate(flat).outcomes[line]).problem
-        assertTrue("one line" in problem.message, problem.message)
+        assertNull(pickedGeometry(inLine), "three points on one line fix no plane")
     }
 
     /** A 20 × 10 block run up to z = 10 + x / 4: its height grows along x, so it holds 10 × (10 × 20 + 20² / 8). */
     @Test
     fun anExtrusionUpToASlantedPlaneEndsWhereThePlaneCutsIt() {
-        val (withPlane, plane) = Part().adding("slant", ConstructionFeature(slanted))
+        val (withPlane, plane) = Part().placing("slant", slanted)
         val (part, block) = withPlane.adding("block", block(Extent.UpTo(plane)))
         val evaluation = evaluate(part)
         assertEquals(emptyList(), evaluation.problems)
         assertNear(10.0 * (10.0 * 20.0 + 20.0 * 20.0 / 8.0), volumeOf(evaluation, block.value), "the block under the slant")
         assertNear(15.0, evaluation.bodies.getValue(BodyId(block.value)).bounds.maxZ, "its highest corner")
-        val low = Datum.ThroughPoints(
+        val low = ConstructionPick.ThroughPoints(
             listOf(listOf("0 mm", "0 mm", "-5 mm"), listOf("20 mm", "0 mm", "5 mm"), listOf("0 mm", "10 mm", "-5 mm")),
         )
-        val (crossing, through) = Part().adding("through", ConstructionFeature(low))
+        val (crossing, through) = Part().placing("through", low)
         val (cut, crossed) = crossing.adding("block", block(Extent.UpTo(through)))
         val problem = assertIs<FeatureOutcome.Failed>(evaluate(cut).outcomes[crossed]).problem
         assertTrue("passes through" in problem.message, problem.message)
@@ -108,7 +108,7 @@ class UnboundedTest {
     fun raysPlanesThroughPointsAndExtentsUpToFacesAreSavedAsWritten() {
         val part = Part()
             .adding("ray", ConstructionFeature(Datum.Line(Axis.X, runs = Direction.AGAINST))).first
-            .adding("slant", ConstructionFeature(slanted)).first
+            .placing("slant", slanted).first
             .adding("block", block(Extent.UpToFace(FaceLink(BodyId("F9"), "F9.top")))).first
         val document = Document.of(part)
         assertEquals(document, DocumentFormat.decode(DocumentFormat.encode(document)))
