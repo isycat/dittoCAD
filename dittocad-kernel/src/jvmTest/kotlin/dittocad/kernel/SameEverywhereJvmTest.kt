@@ -39,6 +39,9 @@ class SameEverywhereJvmTest {
     fun editsOfFilletsAreTheSameEverywhere() = assertEquals(mapOf(), differing(::filletEdits))
 
     @Test
+    fun editsOfFilletsThatTouchAreTheSameFarAway() = assertEquals(mapOf(), differing(::filletEdits, listOf("flatted shaft"), FAR))
+
+    @Test
     fun editsOfFacesAreTheSameEverywhere() = assertEquals(mapOf(), differing(::faceEdits))
 
     @Test
@@ -90,10 +93,14 @@ class SameEverywhereJvmTest {
     /** One request, made of the solid [on] at a place. */
     private class Request(val operation: String, val what: String, val on: Body, val make: (Body, Place) -> Outcome<Body>)
 
-    private fun differing(requests: (Body) -> List<Request>): Map<String, Int> = SOLIDS.flatMap { name ->
+    private fun differing(
+        requests: (Body) -> List<Request>,
+        solids: List<String> = SOLIDS,
+        places: List<Place> = PLACES,
+    ): Map<String, Int> = solids.flatMap { name ->
         requests(PromisedSolids.all.getValue(name)).filter { asked ->
             val here = Place("here", Transform.IDENTITY).let { asked.make(it.of(asked.on), it) }.orNull()
-            PLACES.any { place ->
+            places.any { place ->
                 val there = asked.make(place.of(asked.on), place).orNull()
                 Promises.same(here, there, "${asked.what} ${place.name}").isNotEmpty()
             }
@@ -188,5 +195,6 @@ class SameEverywhereJvmTest {
             Place("mirrored", Transform.reflection(Vec3(3.0, -2.0, 5.0), Vec3(1.0, 2.0, 2.0).normalized())),
             Place("listed the other way", Transform.IDENTITY, listed = true),
         )
+        val FAR = listOf(1.0, 10.0, 100.0).map { Place("$it m away", Transform.translation(Vec3(700.3, -500.1, 509.7) * it)) }
     }
 }

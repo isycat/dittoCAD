@@ -4,8 +4,10 @@ import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
 import dittocad.model.document.BodyId
 import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.FeatureLink
 import dittocad.model.document.LoftFeature
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
@@ -86,6 +88,33 @@ class RegionsFollowedTest {
 
     /** Which way [length] goes: 1, -1, or 0 where it goes nowhere. */
     private fun way(length: Double) = if (abs(length) > 1e-9) length / abs(length) else 0.0
+
+    @Test
+    fun changingAnExtrusionAndItsCopyReadsNoOtherProfiles() {
+        val (base, id) = extruded(drawn)
+        val (both, high) = base.adding("high", SketchFeature(drawn.copy(origin = listOf("0 mm", "0 mm", "30 mm"))))
+        val profile = (base.feature(id).definition as ExtrudeFeature).profile
+        val sections = listOf(profile, ProfileDefinition.Sketched(high, listOf(name)))
+        val copy = base.feature(id).copy(id = FeatureId("copy"), link = FeatureLink(id))
+        listOf(10, 1_000).forEach { count ->
+            var reads = 0
+            val profiles = object : AbstractList<ProfileDefinition>() {
+                override val size = sections.size
+
+                override fun get(index: Int): ProfileDefinition = sections[index].also { reads++ }
+            }
+            val lofts = List(count) { Feature(FeatureId("loft$it"), "loft", LoftFeature(profiles)) }
+            val before = both.copy(features = both.features + copy + lofts)
+            val after = before.updating(id) { it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = "12 mm")) }
+            reads = 0
+            val followed = after.followingRegions(before, emptyMap())
+            assertEquals(0, reads, "$count lofts")
+            assertEquals("12 mm", (followed.feature(copy.id).definition as ExtrudeFeature).distance)
+            val rescanned = after.copy(features = after.features.toList()).followingRegions(before, emptyMap())
+            assertTrue(reads > 0)
+            assertEquals(rescanned, followed)
+        }
+    }
 
     @Test
     fun aCornerAddedMovedAndTakenAwayStaysInTheSameRegion() {

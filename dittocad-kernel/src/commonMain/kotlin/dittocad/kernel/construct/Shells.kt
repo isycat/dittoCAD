@@ -494,7 +494,8 @@ object Shells {
             val carried = planned.straight.keys.map { it.name }.toSet()
             val stays = flat.map { it.name }.toSet() - carried
             val opening = open - carried
-            val move = OffsetMove({ moved(it.name, stays, opening, thickness) }, tolerance, true)
+            val rim = rimOffsets(body, flat.filter { it.name in stays }, thickness, tolerance)
+            val move = OffsetMove({ moved(it.name, stays, opening, thickness) }, tolerance, true, rim = rim)
             val tried = outcomeOf {
                 VanishingFaces(thickness, tolerance).hollow(body, open) { from ->
                     val staying = flat.filter { it.name in stays }.mapNotNull { from.faceNamed(it.name) }

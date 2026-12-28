@@ -573,7 +573,7 @@ internal fun capOf(meeting: Meeting, touch: Touch, direction: Vec3, region: Aabb
 }
 
 /** The least sine at which the walk takes over from a cap gone out as far as it is exact: well clear of the surfaces touching. */
-private const val LEAST_HANDOVER = 1e-3
+internal const val LEAST_HANDOVER = 1e-3
 
 /**
  * The branches through the touching points [touches]: from each way out of each point a cap, then the traced branch

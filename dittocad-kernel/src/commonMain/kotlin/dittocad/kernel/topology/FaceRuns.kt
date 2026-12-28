@@ -121,6 +121,20 @@ internal sealed class Runs {
             }
         }
 
+        /**
+         * The runs of [now] that [was] does not share, in order: what two trees hold alike is one node of both where the
+         * one was made from the other ([changed]), found under the same rank, and nothing under it is looked at.
+         */
+        fun since(now: Runs, was: Runs?): Sequence<Run> = when {
+            was != null && holds(was, now) -> emptySequence()
+            now is Fork -> now.runs.asSequence().flatMap { since(it, was) }
+            else -> sequenceOf(now as Run)
+        }
+
+        /** Whether [node] is a node of [tree]: it stands where its first face does. */
+        private fun holds(tree: Runs, node: Runs): Boolean =
+            generateSequence(tree) { on -> (on as? Fork)?.runs?.lastOrNull { it.first <= node.first } }.any { it === node }
+
         fun forEach(node: Runs?, action: (Face) -> Unit) {
             when (node) {
                 null -> Unit
@@ -167,4 +181,16 @@ internal class RunFaces(tree: Runs?) : AbstractList<Face>() {
 internal object FaceReads {
     @Volatile
     var faces = 0L
+}
+
+/**
+ * The faces of this body that [before] does not hold, in this one's order. Of two bodies one of which was made from the
+ * other ([carriedBody]), only the runs they do not share are looked at, whatever else they hold; of any others every
+ * face. The faces told are counted as read, not those of the same runs passed over, fewer than a run holds.
+ */
+internal fun Body.facesSince(before: Body): List<Face> {
+    val tree = (faces as? RunFaces)?.tree ?: ranksHeld.takeIf { before.faces is RunFaces && it.isInitialized() }?.value?.runs
+    if (tree == null) return faces.filterNot(before::holds)
+    val was = before.ranksHeld.value.runs
+    return Runs.since(tree, was).flatMap { it.faces.asSequence() }.filterNot(before::holds).toList().also { FaceReads.faces += it.size }
 }

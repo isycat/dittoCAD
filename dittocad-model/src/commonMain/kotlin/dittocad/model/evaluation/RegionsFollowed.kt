@@ -32,6 +32,7 @@ import kotlin.math.sin
  * says so. Sizes and places are solved with [parameters].
  */
 fun Part.followingRegions(before: Part, parameters: Map<String, Quantity>): Part {
+    if (features === before.features || sketchDefinitions === before.sketchDefinitions) return this
     val named = features.flatMapTo(LinkedHashSet()) { feature -> feature.definition.regionsNamed().map { it.first } }
     val renamed = named.mapNotNull { id ->
         val was = before.featureOrNull(id)?.let(::sketchIn)

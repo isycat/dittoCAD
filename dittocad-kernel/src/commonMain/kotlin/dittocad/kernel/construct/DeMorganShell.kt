@@ -306,10 +306,9 @@ internal object DeMorganShell {
             sealedTooth(target, thickness, pick, name, fit)
         }
         val hollow = joined ?: Session(target, thickness, open, name, fit).build(asked = asked)
-        val made = if (hollow != null && fit.linear > asked.linear && open.isNotEmpty()) {
-            OpeningSections(target, hollow, fit, asked).trimmed(open)
-        } else {
-            hollow
+        val made = hollow?.let {
+            val opened = if (fit.linear > asked.linear && open.isNotEmpty()) OpeningSections(target, it, fit, asked).trimmed(open) else it
+            lipTrimmed(opened, pick, thickness, fit)
         }
         return if (untouched.isEmpty() || made == null) {
             made
@@ -317,6 +316,9 @@ internal object DeMorganShell {
             Body(made.faces + untouched).takeIf { BodyCheck.wholeSince(it, listOf(fullBody), fit) }
         }
     }
+
+    private fun lipTrimmed(opened: Body?, pick: Face?, thickness: Double, fit: Tolerance): Body? =
+        if (opened == null || pick == null) opened else RecessLip(opened, thickness, fit).trimmed(pick) ?: opened
 
     private fun Body.coneOpening(thickness: Double, pick: Face, name: String, fit: Tolerance, asked: Tolerance): Body? {
         if (pick.forward || pick.surface !is Cone) return null
@@ -382,7 +384,7 @@ private fun Vec3.spatialKey(face: Face): Double {
     }
 }
 
-private class ShellNames(private val prefix: String) {
+internal class ShellNames(private val prefix: String) {
     private var nameId = 0
 
     fun compact(current: Body): Body {
@@ -391,7 +393,9 @@ private class ShellNames(private val prefix: String) {
             first >= 0 && face.name.value.indexOf('~', first + 1) >= 0
         }
         if (!deep) return current
-        return Body(current.faces.map { face -> Face(face.surface, face.forward, face.loops, FaceName("$prefix${nameId++}")) })
+        return Body(current.faces.map { face -> Face(face, FaceName("$prefix${nameId++}")) }).also {
+            it.settledAt = current.settledAt
+        }
     }
 }
 

@@ -140,6 +140,8 @@ internal fun carriedWith(
     val faceLevels = from.faceLevelsHeld.value
     val edgeLevels = from.edgeLevelsHeld.value
     from.facesAtHeld.value
+    from.calledHeld.value
+    from.answeringHeld.value
     val ranked = from.ranksHeld.value.carried(replaced, appended)
     val faces = RunFaces(ranked.runs)
     val body = Body(faces)
@@ -193,6 +195,26 @@ internal fun descendedBody(from: Body, faces: List<Face>): Pair<Body, Body.Desce
     val last = before.asSequence().toList()
     last.forEachIndexed { index, old -> replaced[old] = if (index == 0) made else emptyList() }
     return carriedWith(from, replaced, if (last.isEmpty()) made else emptyList())
+}
+
+/**
+ * This body with each of [changed]'s keys made as its faces, in its place, still told as made from what it was made from
+ * where it is ([carriedBody]).
+ */
+internal fun Body.withFaces(changed: Map<Face, List<Face>>): Body = when {
+    changed.isEmpty() -> this
+    faces is RunFaces -> carriedBody(this, changed, emptyList(), passing = true)
+    else -> Body(faces.flatMap { changed[it] ?: listOf(it) }, motion)
+}
+
+/**
+ * [Body.edgesEnding], in no order told: of a body made by changing a few faces of another, asked of the faces at [vertex],
+ * which it knows, so the edges of the rest are not walked for it.
+ */
+internal fun Body.edgesAround(vertex: Vertex): List<Edge> = if (faces is RunFaces) {
+    facesAt[vertex].orEmpty().flatMap { it.edges }.distinct().filter { it.startVertex === vertex || it.endVertex === vertex }
+} else {
+    edgesEnding(vertex)
 }
 
 /** The faces [gone] from a body and those [added] to it, the new body's [faces], and where each stands ([rankOf]). */

@@ -1,5 +1,6 @@
 package dittocad.kernel.construct
 
+import dittocad.kernel.blend.footOf
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.tried
@@ -9,6 +10,7 @@ import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.OffsetSurface
 import dittocad.kernel.geometry.Pipe
@@ -48,6 +50,7 @@ internal class OffsetMove(
     override val flips: Boolean = closing,
     override val merges: Boolean = false,
     private val foldCache: FoldCache = FoldCache(),
+    private val rim: RimOffsets? = null,
 ) : SurfaceMove {
     /** Monotonic per-move cache of [BSplineSurface.foldsOffset] keyed by surface identity. */
     internal class FoldCache {
@@ -148,7 +151,7 @@ internal class OffsetMove(
      */
     override fun surfaceOf(face: Face): Surface {
         if (distances(face) == 0.0) return face.surface
-        val surface = (face.surface as? Ruled)?.let { face.ruledAsSpline(it, tolerance) } ?: face.surface
+        val surface = rim?.wall(face) ?: (face.surface as? Ruled)?.let { face.ruledAsSpline(it, tolerance) } ?: face.surface
         if (!offsetsAlong(surface) && radiusOf(face) == null) {
             fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
@@ -209,7 +212,8 @@ internal class OffsetMove(
      * [edge], along which [a] and [b] meet smoothly, moved [distance] along [a]'s outward normal. A line goes along the
      * normal and a circle along its axis and out from it, as a cylinder's or a cone's normal holds along them; on a
      * file's B-spline face, whose normal may turn along a line or a circle it is written to, only where it holds so to
-     * their ends, and else the curve is carried point by point as a B-spline's is.
+     * their ends, and else the curve is carried point by point as a B-spline's is. An ellipse along a cylinder, as a
+     * smaller fillet leaves over the edge where two fillets meet, goes out from the cylinder's axis with it.
      */
     fun carriedAlong(edge: Edge, a: Face, b: Face, distance: Double): Curve {
         val normal = a.normalAtMiddleOf(edge)
@@ -241,7 +245,7 @@ internal class OffsetMove(
                 else -> when {
                     flat -> curve.transformed(Transform.translation(normal * distance))
                     curve is BSplineCurve -> carried(curve, a, distance)
-                    else -> null
+                    else -> carriedOut(curve, listOf(a, b), distance)
                 }
             } ?: edge.curve.takeIf { it !is BSplineCurve && a.surface is BSplineSurface }
                 ?.let { carried(it.asCubic(edge.start, edge.end, tolerance.linear * AS_CUBIC), a, distance) }
@@ -253,6 +257,10 @@ internal class OffsetMove(
         }
         return moved
     }
+
+    /** [curve] along a cylinder among [faces] moved [distance] out: each point goes straight out from the axis, and an ellipse stays one. */
+    private fun carriedOut(curve: Curve, faces: List<Face>, distance: Double): Curve? = faces.firstOrNull { it.surface is Cylinder }
+        ?.let { footOf(curve, it.surface.offset(if (it.forward) distance else -distance), tolerance) as? Ellipse }
 
     /** Whether [moved], [edge]'s curve carried [distance] along [a]'s normal, passes where its ends' points went. */
     private fun follows(moved: Curve, edge: Edge, a: Face, distance: Double): Boolean = listOf(edge.start, edge.end).all { t ->
@@ -316,7 +324,7 @@ internal class OffsetMove(
         return when {
             a === b && abs(distances(a)) <= tolerance.linear -> seamCurveOf(edge, a)
             alike && a.surface.coincidesWith(b.surface, tolerance, at) -> tried { smooth(edge, a, b, at, at) }
-            else -> coaxialCircle(edge, a, b)
+            else -> rim?.seam(edge, a, b, this) ?: coaxialCircle(edge, a, b)
         }
     }
 

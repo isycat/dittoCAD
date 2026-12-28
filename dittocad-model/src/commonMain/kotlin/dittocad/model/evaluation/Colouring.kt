@@ -14,9 +14,9 @@ internal class ColoursKept {
     private var bodies = emptyMap<BodyId, Volume>()
     private var files = emptyMap<BodyId, BodyColours>()
     private var last = Colouring(emptyMap(), emptyMap())
-    private val creators = HashMap<FeatureId, MutableSet<BodyId>>()
+    private val creators = LinkedHashMap<FeatureId, MutableSet<BodyId>>()
     private var answering: MutableMap<FaceName, MutableSet<BodyId>>? = null
-    private val choices = HashMap<FaceName, MutableMap<FeatureId, Material>>()
+    private val choices = LinkedHashMap<FaceName, MutableMap<FeatureId, Material>>()
     var coloured = 0L
         private set
 
@@ -48,7 +48,7 @@ internal class ColoursKept {
         creators.clear()
         choices.clear()
         part.features.forEach(::choose)
-        answering = if (choices.isEmpty()) null else HashMap()
+        answering = if (choices.isEmpty()) null else LinkedHashMap()
         val given = colours.filterKeys { it in now }
         val shown = buildMap {
             now.forEach { (id, volume) ->
@@ -60,7 +60,7 @@ internal class ColoursKept {
     }
 
     private fun choose(feature: Feature) = feature.faceMaterials.forEach { (name, material) ->
-        choices.getOrPut(FaceName(name), ::HashMap)[feature.id] = material
+        choices.getOrPut(FaceName(name), ::LinkedHashMap)[feature.id] = material
     }
 
     private fun revise(before: Feature?, after: Feature?, affected: MutableSet<BodyId>) {
@@ -74,7 +74,7 @@ internal class ColoursKept {
             if (choices.getValue(face).apply { remove(id) }.isEmpty()) choices.remove(face)
         }
         after?.let(::choose)
-        val names = answering ?: HashMap<FaceName, MutableSet<BodyId>>().also { index ->
+        val names = answering ?: LinkedHashMap<FaceName, MutableSet<BodyId>>().also { index ->
             bodies.forEach { (body, volume) -> index.indexFaces(body, volume, adding = true) }
             answering = index
         }
@@ -92,7 +92,7 @@ internal class ColoursKept {
 
     private fun <K> MutableMap<K, MutableSet<BodyId>>.record(key: K, id: BodyId, adding: Boolean) {
         if (adding) {
-            getOrPut(key, ::HashSet) += id
+            getOrPut(key, ::LinkedHashSet) += id
         } else {
             val ids = get(key) ?: return
             ids -= id

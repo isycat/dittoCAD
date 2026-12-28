@@ -1351,7 +1351,7 @@ fun Session.hasContext(feature: FeatureId): Boolean = evaluation.featureBodies[f
     evaluation.outcomes[feature] is FeatureOutcome.Failed
 
 // Between a part's id and its body's in the ids of the bodies of parts not being edited.
-private const val PART_MARK = ":"
+internal const val PART_MARK = ":"
 
 /**
  * Part [part]'s volumes as [result] made them, drawn among the other parts where [placed] puts them, each under an id of
@@ -1367,7 +1367,7 @@ internal fun placedAmongOthers(part: PartId, result: Session.PartResult, placed:
     }
 
 // What the id of each body of a part not being edited starts with.
-private const val OTHER_PART = "part:"
+internal const val OTHER_PART = "part:"
 
 /**
  * Whether the scene body [body] is of a part other than the one being edited. Feature and element ids are a part's own,

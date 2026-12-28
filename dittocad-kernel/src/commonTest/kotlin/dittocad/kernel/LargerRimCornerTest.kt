@@ -1,37 +1,41 @@
 package dittocad.kernel
 
+import dittocad.kernel.blend.BlendCorner
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.construct.LoftSection
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.EasedSpine
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Ruled
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.locate
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.sqrt
 import kotlin.math.tan
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/**
- * A top blended by more than the uprights under it are rounded: no ball of the blend's size rolls round an upright. The
- * blend keeps its size up to the corner, and the upright's round rolls on between its two sides
- * ([dittocad.kernel.blend.UprightsUnder]): one face at each corner, smooth to both, and under a fillet to the upright too.
- * What a fillet takes runs on from the upright's size as it grows past it.
- */
+/** A wide blend keeps the requested size as the corner shrinks to a point or carries its whole arc. */
 class LargerRimCornerTest {
     private val block = box(40.0, 30.0, 20.0)
     private val boxed: Body = Blends.fillet(block, uprights(block), UPRIGHT, "upright").orThrow()
@@ -63,24 +67,46 @@ class LargerRimCornerTest {
     private fun chamfer(body: Body, size: Double) = Blends.chamfer(body, level(body, 20.0), size, "top").orThrow()
 
     @Test
-    fun aBoxsTopFilletKeepsItsSizeWithOneFaceAtEachRoundedCorner() = assertOneFaceEach(fillet(boxed, TOP), corners = 4)
+    fun aBoxsTopFilletKeepsItsSizeWithOneFaceAtEachRoundedCorner() = assertTorusCorners(fillet(boxed, TOP), 20.0, Vec3.Z)
 
     @Test
-    fun aBoxsTopChamferKeepsItsSizeWithOneRoundAtEachCorner() {
+    fun aBoxsTopChamferClosesEachRoundToAPoint() {
         val made = chamfer(boxed, TOP)
-        assertOneRoundEach(made, corners = 4)
+        assertConeCorners(made, 20.0, Vec3.Z)
         assertNear(24_000.0 - 70.0 * TOP * TOP + 4 * TOP * TOP * TOP / 3 - 4 * rounds(20.0), checkedProperties(made).volume)
+    }
+
+    @Test
+    fun anEvenCornerKeepsItsArcAndItsWallIsMeasuredAlongItsNormal() {
+        val rim = level(boxed, 20.0)
+        listOf(UPRIGHT / 2, UPRIGHT, TOP).forEach { size ->
+            val even = Blends.chamfer(boxed, rim, size, "top", corner = BlendCorner.EVEN).orThrow()
+            val sharp = 24_000.0 - 70.0 * size * size + 4 * size * size * size / 3
+            assertNear(sharp - (4 - PI) * UPRIGHT * UPRIGHT * 20.0, checkedProperties(even).volume)
+            val x = UPRIGHT + size / 2 - UPRIGHT / sqrt(2.0)
+            val outside = Vec3(x, x, 20.0 - size / 2)
+            assertEquals(Containment.BOUNDARY, even.locate(outside, Tolerance.DEFAULT))
+            val thickness = minOf(size, UPRIGHT) / 4
+            val shell = Shells.shell(even, thickness, emptySet(), "shell").orThrow()
+            checkedProperties(shell)
+            // The arc tangent is (1, −1, 0) and the arc moves along (1, 1, 1).
+            val inward = Vec3(1.0, 1.0, -2.0).normalized() * thickness
+            assertEquals(Containment.INSIDE, shell.locate(outside + inward / 2.0, Tolerance.DEFAULT))
+            assertEquals(Containment.BOUNDARY, shell.locate(outside + inward, Tolerance.DEFAULT))
+            assertEquals(Containment.OUTSIDE, shell.locate(outside + inward * 1.5, Tolerance.DEFAULT))
+        }
     }
 
     /** The front side and its corners' arcs picked, the sides beside them not: the front's chamfer runs to the walls, and the rounds on up beside it. */
     @Test
     fun aChamferOfOneSideAndItsCornersArcsKeepsItsSizeToTheWalls() {
         val front = level(boxed, 20.0).filter { it.midpoint.y < UPRIGHT }
-        val made = Blends.chamfer(boxed, front, TOP, "top").orThrow()
+        val made = Blends.chamfer(boxed, front, TOP, "top", corner = BlendCorner.EVEN).orThrow()
+        checkedProperties(Blends.chamfer(boxed, front, TOP, "top").orThrow())
         val sharp = Blends.chamfer(block, level(block, 20.0).filter { it.midpoint.y < UPRIGHT }, TOP, "top").orThrow()
-        val byHand = Blends.fillet(sharp, uprights(sharp), UPRIGHT, "upright").orThrow()
-        assertNear(checkedProperties(byHand).volume, checkedProperties(made).volume)
-        assertEquals(2, made.faces.count { it.name.value.startsWith("top[") && it.surface is Cylinder })
+        val evenCorners = (4 - PI) * UPRIGHT * UPRIGHT * 20.0
+        assertNear(checkedProperties(sharp).volume - evenCorners, checkedProperties(made).volume)
+        assertEquals(2, made.faces.count { it.name.value.startsWith("upright[") && it.surface is BSplineSurface })
     }
 
     /** A part with such corners is hollowed as any other is. */
@@ -96,7 +122,10 @@ class LargerRimCornerTest {
     fun aTopFilletKeepsItsSizeAlongTheRimOfAHalfHole() = assertOneFaceEach(fillet(bitten, TOP), corners = 2)
 
     @Test
-    fun aTopChamferKeepsItsSizeAlongTheRimOfAHalfHole() = assertOneRoundEach(chamfer(bitten, TOP), corners = 2)
+    fun aTopChamferKeepsItsSizeAlongTheRimOfAHalfHole() {
+        val made = Blends.chamfer(bitten, level(bitten, 20.0), TOP, "top", corner = BlendCorner.EVEN).orThrow()
+        assertOneRoundEach(made, corners = 2, flat = false)
+    }
 
     /** Leaning uprights: the arc a round's top ends on is an ellipse's there. Each corner's point is where the two fillets' far sides meet. */
     @Test
@@ -108,7 +137,8 @@ class LargerRimCornerTest {
             val rounded = Blends.fillet(tapered, uprights(tapered), upright, "upright").orThrow()
             val made = Blends.fillet(rounded, level(rounded, 24.0), rim, "top").orThrow()
             assertOneFaceEach(made, corners = 4)
-            assertOneRoundEach(Blends.chamfer(rounded, level(rounded, 24.0), rim, "top").orThrow(), corners = 4)
+            val even = Blends.chamfer(rounded, level(rounded, 24.0), rim, "top", corner = BlendCorner.EVEN).orThrow()
+            assertOneRoundEach(even, corners = 4)
             // The side leans in 6 over 24: the fillet's contact on the top lies its size times the tangent of half the turn in.
             val inward = 6.0 + rim * tan(atan2(24.0, 6.0) / 2)
             val tip = Vec3(inward, inward, 24.0)
@@ -138,9 +168,9 @@ class LargerRimCornerTest {
         val pocket = Booleans.subtract(block, box(30.0, 20.0, 12.0, Vec3(5.0, 5.0, 8.0), "cut")).orThrow()
         val inside = uprights(pocket).filter { edge -> pocket.facesOn(edge).all { it.name.value.startsWith("cut") } }
         val rounded = Blends.fillet(pocket, inside, UPRIGHT, "upright").orThrow()
-        assertOneFaceEach(Blends.fillet(rounded, level(rounded, 8.0), TOP, "top").orThrow(), corners = 4)
+        assertTorusCorners(Blends.fillet(rounded, level(rounded, 8.0), TOP, "top").orThrow(), 8.0, -Vec3.Z)
         val chamfered = Blends.chamfer(rounded, level(rounded, 8.0), TOP, "top").orThrow()
-        assertOneRoundEach(chamfered, corners = 4)
+        assertConeCorners(chamfered, 8.0, -Vec3.Z)
         val air = 7_200.0 - 50.0 * TOP * TOP + 4 * TOP * TOP * TOP / 3 - 4 * rounds(12.0)
         assertNear(24_000.0 - air, checkedProperties(chamfered).volume)
     }
@@ -160,7 +190,10 @@ class LargerRimCornerTest {
     private fun assertOneFaceEach(body: Body, corners: Int) {
         checkedProperties(body)
         assertEquals(emptyList(), body.faces.filter { (it.surface as? Pipe)?.spine is EasedSpine || it.surface is Ruled }.map { it.name })
-        val between = body.faces.filter { it.name.value.startsWith("top[top[") }
+        val between = body.faces.filter { face ->
+            val torus = face.surface as? Torus
+            face.name.value.startsWith("top[top[") || (torus != null && torus.major < 0.0)
+        }
         assertEquals(corners, between.size, "corner faces of ${body.faces.map { it.name.value }}")
         between.forEach { face ->
             assertEquals(3, face.edges.size, "${face.name}'s edges")
@@ -174,16 +207,86 @@ class LargerRimCornerTest {
             .all { p -> (outward(face, p) - outward(other, p)).length < 1e-6 }
     }
 
-    /** [body] is valid with nothing in it eased; each of its [corners] has one round between the chamfers, smooth to both. */
-    private fun assertOneRoundEach(body: Body, corners: Int) {
+    /**
+     * [body] is valid with nothing in it eased; each of its [corners] has one face of the upright's fillet between the
+     * chamfers, smooth to both, meeting the upright's round along one whole arc.
+     */
+    private fun assertOneRoundEach(body: Body, corners: Int, flat: Boolean = true) {
         checkedProperties(body)
         assertEquals(emptyList(), body.faces.filter { (it.surface as? Pipe)?.spine is EasedSpine || it.surface is Ruled }.map { it.name })
-        val between = body.faces.filter { it.name.value.startsWith("top[top[") }
+        val between = body.faces.filter { it.name.value.startsWith("upright[top[") || it.name.value.contains("|top[") }
         assertEquals(corners, between.size, "corner faces of ${body.faces.map { it.name.value }}")
-        between.forEach { face -> assertEquals(2, face.edges.count { edge -> runsOn(body, face, edge) }, "${face.name}'s smooth edges") }
+        between.forEach { face ->
+            assertEquals(2, face.edges.count { edge -> runsOn(body, face, edge) }, "${face.name}'s smooth edges")
+            val upright = body.faces.single { it !== face && it.surface is Cylinder && it.edges.any(face.edges::contains) }
+            if (flat) assertEquals(4, upright.edges.size, "${upright.name}'s edges, one of them the corner's foot")
+        }
     }
 
-    /** What the rounds at a square corner [height] high take under a chamfer of [TOP]. */
+    @Test
+    fun anEvenFilletCarriesEachArcAlongTheMeetingOfTheTwoSideFillets() {
+        val rim = level(boxed, 20.0)
+        listOf(UPRIGHT / 2, UPRIGHT, TOP).forEach { size ->
+            val even = Blends.fillet(boxed, rim, size, "top", corner = BlendCorner.EVEN).orThrow()
+            val made = Blends.filletMade(boxed, rim, size, "top", corner = BlendCorner.EVEN).orThrow()
+            val sharp = 24_000.0 - 140 * size * size * (1 - PI / 4) + 4 * size * size * size * (5.0 / 3 - PI / 2)
+            val expected = sharp - (4 - PI) * UPRIGHT * UPRIGHT * 20.0
+            val inset = size * (1 - 1 / sqrt(2.0))
+            val x = inset + UPRIGHT * (1 - 1 / sqrt(2.0))
+            val middle = Vec3(x, x, 20.0 - inset)
+            listOf(even, made).forEach { body ->
+                assertNear(expected, checkedProperties(body).volume)
+                assertEquals(Containment.BOUNDARY, body.locate(middle, Tolerance.DEFAULT))
+                val arcs = level(body, 20.0).mapNotNull { it.curve as? Circle }
+                assertEquals(4, arcs.size)
+                arcs.forEach { assertNear(UPRIGHT, it.radius) }
+            }
+        }
+    }
+
+    private fun assertTorusCorners(body: Body, level: Double, toward: Vec3) {
+        checkedProperties(body)
+        assertEquals(emptyList(), body.faces.filter { (it.surface as? Pipe)?.spine is EasedSpine || it.surface is Ruled }.map { it.name })
+        val corners = body.faces.filter { it.surface is Torus }
+        assertEquals(4, corners.size)
+        corners.forEach { face ->
+            val torus = face.surface as Torus
+            assertNear(UPRIGHT - TOP, torus.major)
+            assertNear(TOP, torus.minor)
+            val foot = face.edges.mapNotNull { it.curve as? Circle }.single { abs(it.radius - UPRIGHT) <= Tolerance.DEFAULT.linear }
+            assertNear(level - toward.z * TOP, foot.frame.origin.z)
+            val apex = foot.frame.origin + toward * sqrt(UPRIGHT * (2 * TOP - UPRIGHT))
+            assertEquals(3, face.edges.size)
+            assertEquals(3, face.edges.count { runsOn(body, face, it) }, "${face.name}'s smooth edges")
+            val vertices = face.edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinct()
+            val tip = vertices.single { it.position.distanceTo(apex) <= Tolerance.DEFAULT.linear }
+            val seam = body.edgesEnding(tip).single { it !in face.edges }
+            assertEquals(2, body.facesOn(seam).count { it.surface is Cylinder })
+            assertNear(level, (if (seam.startVertex === tip) seam.endVertex else seam.startVertex).position.z)
+        }
+    }
+
+    private fun assertConeCorners(body: Body, level: Double, toward: Vec3) {
+        checkedProperties(body)
+        assertEquals(emptyList(), body.faces.filter { (it.surface as? Pipe)?.spine is EasedSpine || it.surface is Ruled }.map { it.name })
+        val corners = body.faces.filter { it.surface is Cone }
+        assertEquals(4, corners.size)
+        corners.forEach { face ->
+            val cone = face.surface as Cone
+            val arc = face.edges.single { it.curve is Circle }.curve as Circle
+            assertNear(UPRIGHT, arc.radius)
+            assertNear(level - toward.z * TOP, arc.frame.origin.z)
+            val apex = arc.frame.origin + toward * UPRIGHT
+            assertNear(apex, cone.frame.origin - cone.frame.z * (cone.radius / cone.slope))
+            assertEquals(3, face.edges.size)
+            assertEquals(2, face.edges.count { runsOn(body, face, it) }, "${face.name}'s smooth edges")
+            val tip = face.edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinct().single { it.position.distanceTo(apex) < 1e-7 }
+            val seam = body.edgesEnding(tip).single { it !in face.edges }
+            assertTrue(seam.curve is Line)
+            assertNear(level, (if (seam.startVertex === tip) seam.endVertex else seam.startVertex).position.z)
+        }
+    }
+
     private fun rounds(height: Double) = MatrixSweep.roundsTaken(PI / 4, UPRIGHT, height, TOP)
 
     private fun outward(face: Face, p: Vec3): Vec3 = face.surface.normal(face.surface.parameters(p)) * (if (face.forward) 1.0 else -1.0)

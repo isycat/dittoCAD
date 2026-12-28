@@ -1,7 +1,9 @@
 package dittocad.model
 
+import dittocad.kernel.blend.BlendCorner
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.check.area
+import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
@@ -68,6 +70,20 @@ class UnequalFilletsInTurnTest {
         val points = Tessellator().mesh(body).orThrow().faces.flatMap { it.positions }
         val past = points.maxOf { maxOf(maxOf(-it.x, it.x - x), maxOf(-it.y, it.y - y), maxOf(-it.z, it.z - z)) }
         assertTrue(past < 1e-9, "$what: the solid stands $past out of the box")
+    }
+
+    @Test
+    fun evenCornersKeepTheFullUprightArcForSmallerEqualAndLargerRims() {
+        val column = uprights(4, 2)
+        BlendShape.entries.forEach { shape ->
+            listOf(1, 2, 3).forEach { size ->
+                val rim = BlendFeature(emptyList(), "$size mm", shape, faces = listOf(top), corner = BlendCorner.EVEN)
+                val cap = made(column, rim).faces.single { it.name.value == top.value }
+                val arcs = cap.edges.mapNotNull { it.curve as? Circle }
+                assertEquals(4, arcs.size, "$shape at $size mm")
+                arcs.forEach { assertEquals(2.0, it.radius, 1e-9) }
+            }
+        }
     }
 
     /** With the uprights first, the rim runs evenly round each: a quarter torus on a cylinder that reaches up to it. */

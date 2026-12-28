@@ -5,9 +5,11 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.math.ulp
 
 // How a fillet's pipe bends where its centre path bends tighter than the ball (design/kb41-pipe-ring-bound.md).
@@ -193,6 +195,55 @@ private fun sineLeast(at: Double, widened: Double): Double {
 
 /** Rounding the bound out: a few dozen roundings of the sums and quotients it is made of. */
 private val RING_ROUNDED = 1.0 + 64 * 1.0.ulp
+
+internal class RingBand(val bend: Double, val stretch: Double)
+
+// Bound only the chart's arc where the other side of a closed pipe can fold.
+internal fun Pipe.ringBand(angles: ClosedFloatingPointRange<Double>): RingBand? {
+    val path = spine as? IntersectionCurve ?: return null
+    val wall = reference as? Cylinder ?: return null
+    val cylinder = path.first as? Cylinder ?: return null
+    val rim = path.second as? Torus ?: return null
+    val axis = cylinder.frame.z
+    val m = cylinder.radius
+    val parallel = (axis cross wall.frame.z).length == 0.0 && (axis cross rim.frame.z).length == 0.0
+    val concentric = ((wall.frame.origin - cylinder.frame.origin) cross axis).length == 0.0
+    val aligned = parallel && concentric && wall.radius > m
+    if (path.period == null || varies || !aligned) return null
+    val off = ((rim.frame.origin - cylinder.frame.origin) cross axis).length
+    if (!rim.encircles(m, off)) return null
+    val at = path.point(0.0)
+    // Neither the height nor the direction round the cylinder can change sign on this branch.
+    val height = (at - rim.frame.origin) dot axis
+    val turn = ((at - cylinder.frame.origin) cross path.derivative(0.0)) dot axis
+    val arc = if (height * turn > 0.0) angles else -angles.endInclusive..-angles.start
+    return OuterBand(m, off, rim).bound(arc, radius)
+}
+
+private fun Torus.encircles(m: Double, off: Double) = off < m && m + off < major && major - m + off < minor
+
+private class OuterBand(private val m: Double, d: Double, rim: Torus) {
+    private val gap = rim.major - m + d
+    private val height = sqrt((rim.minor - gap) * (rim.minor + gap))
+    private val slope = gap * d / height
+
+    // For radial distance p from the rim axis, |p'| ≤ d and 4p'' = (m² − d²)²/p³ − p.
+    private val up = gap * m * d / ((m - d) * height)
+    private val down = gap * m * d / ((m + d) * height) + rim.minor * rim.minor * d * d / (height * height * height)
+
+    // For speed s and height h above the rim, the spine bends toward the ring by −m cos(v)/s² + m h'' sin(v)/s³.
+    fun bound(arc: ClosedFloatingPointRange<Double>, radius: Double): RingBand? {
+        val angle = maxOf(abs(arc.start), abs(arc.endInclusive))
+        if (angle >= PI / 2) return null
+        val high = maxOf(up * sin(arc.endInclusive), -down * sin(arc.start), 0.0)
+        val toward = (high / (m * m) - m * cos(angle) / (m * m + slope * slope)) * RING_ROUNDED
+        if (radius * toward >= 1.0) return null
+        val bend = maxOf(1.0 / radius, toward / (1.0 - radius * toward))
+        val spine = hypot(1.0 / m, maxOf(up, down) / (m * m))
+        // Per unit of spine the radial normal turns by at most 1/m, the tangent by at most the spine's bend.
+        return RingBand(bend * RING_ROUNDED, 1.0 + radius * (1.0 / m + spine))
+    }
+}
 
 /**
  * A bound on how sharply a tube about this ellipse bends along it within [reach] of [p]; infinite where it may fold there.

@@ -45,6 +45,8 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
     }
 
     private fun searched(p: Vec3): Vec2 {
+        val generator = generators?.nearest(this, p)
+        if (generator != null && point(generator).distanceTo(p) <= Tolerance.DEFAULT.linear) return generator
         val seed = base.movedSpread.nearest(p, distance)
         // A point the steps from the spread's nearest settle on within the tolerance of [p] is its foot: the base is not
         // searched whole as well, two whole searches of each point asked of a cup's offset walls.
@@ -57,9 +59,11 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
         }
         val baseUv = if (fromSeed != null) base.parametersNear(p, fromSeed, within, hint = true) else base.parameters(p)
         val fromBase = refined(baseUv, p)
-        if (atSeed == null) return fromBase
-        return if (atSeed.point.distanceTo(p) <= evaluated(fromBase).point.distanceTo(p)) fromSeed else fromBase
+        val best = if (atSeed != null && atSeed.point.distanceTo(p) <= evaluated(fromBase).point.distanceTo(p)) fromSeed else fromBase
+        return if (generator == null || evaluated(best).point.distanceTo(p) <= evaluated(generator).point.distanceTo(p)) best else generator
     }
+
+    private val generators by lazy { ConeGenerators.of(base) }
 
     /**
      * The parameters of [p], searched for first from [near], as a point beside it along an edge has them: where steps from
@@ -67,10 +71,13 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
      * a moved face asked a whole search, the base's spread and its dips, for each of its hundreds of points, each move of
      * a range anew: gigabytes for one pick. Else as [parameters] finds them.
      */
-    internal fun parametersNear(p: Vec3, near: Vec2, within: Double): Vec2 = knownAt(p)
-        ?: offsetParameters.get()[OffsetQuery(this, p)]?.also { keepRecent(p, it) }
-        ?: refined(near, p).takeIf { evaluated(it).point.distanceTo(p) <= within }?.also { known(p, it) }
-        ?: parameters(p)
+    internal fun parametersNear(p: Vec3, near: Vec2, within: Double): Vec2 {
+        if (generators != null) return parameters(p)
+        return knownAt(p)
+            ?: offsetParameters.get()[OffsetQuery(this, p)]?.also { keepRecent(p, it) }
+            ?: refined(near, p).takeIf { evaluated(it).point.distanceTo(p) <= within }?.also { known(p, it) }
+            ?: parameters(p)
+    }
 
     /**
      * The parameters steps on the offset settle on from [near] towards [p], with no search of the whole offset: the sheet

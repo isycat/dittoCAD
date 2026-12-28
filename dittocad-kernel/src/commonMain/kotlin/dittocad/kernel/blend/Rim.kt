@@ -24,6 +24,7 @@ import dittocad.kernel.topology.Vertex
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.sqrt
 
 /**
  * A blended circle where a plane square to a cylinder's axis meets it: a fillet sweeps a torus round the axis, a chamfer a
@@ -84,38 +85,41 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, val section: 
 
     val radius = pinned?.radius ?: (edge.curve as Circle).radius
 
-    /**
-     * Whether the blend is wider than the circle's radius on the circle's inside, as a top blended by more than the
-     * upright under it is rounded: no ball of its size rolls round the arc. A ball of the arc's own radius closes over
-     * it as at an [apex], and the blends either side ease down to that radius as they come to it ([EasedCorner]). A whole
-     * circle has no blends either side to ease, and a blend of it is refused as too wide, not made narrower.
-     */
-    val swallows: Boolean = outward < 0.0 && !edge.isClosed && askedOn(plane, wall) > radius + tolerance.linear
+    // An even fillet carries the whole circular section along the seam.
+    private val evenWidth = section is Section.Round && section.corner == BlendCorner.EVEN &&
+        outward < 0.0 && !edge.isClosed && pinned == null
+    val swallows: Boolean = !evenWidth && outward < 0.0 && !edge.isClosed && askedOn(plane, wall) > radius + tolerance.linear
 
-    private val setback = if (swallows) radius else section.size
+    val cutsThrough = swallows && when (section) {
+        is Section.Round -> section.corner == BlendCorner.TOOL_ACCURATE
+        is Section.Flat -> section.corner == BlendCorner.TOOL_ACCURATE
+    }
+    private val setback = if (swallows && !cutsThrough) radius else section.size
 
     /** How far back the blend runs across the plane, and along the wall: a chamfer of two distances by each face's own. */
     private val inPlane = backOn(plane, wall)
     private val alongWall = backOn(wall, plane)
 
-    private fun backOn(face: Face, other: Face): Double = if (swallows) radius else askedOn(face, other)
+    private fun backOn(face: Face, other: Face): Double = if (swallows && !cutsThrough) radius else askedOn(face, other)
 
     private fun askedOn(face: Face, other: Face): Double = (section as? Section.Flat)?.on(face, other) ?: section.size
 
     /** The blend's size, which every distance at its ends scales with. */
     val size: Double get() = setback
 
-    /**
-     * Whether the blend is as wide as the circle's radius on the circle's inside: its contact with the plane closes to
-     * the one point on the axis, its [apex], as a fillet round an upright rounded by its own radius does.
-     */
-    val closesToApex: Boolean = outward < 0.0 && abs(radius - inPlane) <= tolerance.linear
+    /** The section shrinks to one point at or before the plane. */
+    val closesToApex: Boolean = cutsThrough || (!evenWidth && outward < 0.0 && abs(radius - inPlane) <= tolerance.linear)
 
     /**
      * The point on the axis where a blend that [closesToApex] touches the plane: one vertex, shared by both its ends.
      * Round a whole circle the plane's face closes to it and is gone, the blend a dome or a cone over the wall.
      */
-    val apex: Vertex? = Vertex(pinned?.apex ?: centre).takeIf { closesToApex }
+    val apex: Vertex? = when {
+        cutsThrough && section is Section.Round -> Vertex(centre + axis * (up * (setback - sqrt(radius * (2 * setback - radius)))))
+        cutsThrough -> Vertex(centre + axis * (up * alongWall * ((inPlane - radius) / inPlane)))
+        closesToApex -> Vertex(pinned?.apex ?: centre)
+        else -> null
+    }
 
     /**
      * The blend's surface: for a fillet the torus its ball's centre circle sweeps, its seam opposite the blend, or the
@@ -123,8 +127,11 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, val section: 
      */
     val ballCentre: Vec3 = pinned?.centre ?: (centre + axis * (up * alongWall))
 
-    val surface: Surface = when (section) {
-        is Section.Round -> if (closesToApex) {
+    val wallCircle = Circle(Frame(ballCentre, frame.x, frame.y), radius)
+    private val even = if (evenWidth) EvenFillet(edge, wallCircle, centre - ballCentre, outward) else null
+
+    val surface: Surface = even?.surface ?: when (section) {
+        is Section.Round -> if (closesToApex && !cutsThrough) {
             ballAbout(ballCentre, pinned?.let { roundAxis() } ?: edge, setback)
         } else {
             Torus(
@@ -134,19 +141,22 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, val section: 
                 atan2(-up, -outward) - PI,
             )
         }
-        is Section.Flat -> Cone(Frame(centre, frame.x, frame.y), radius + outward * inPlane, -outward * up * (inPlane / alongWall))
+        is Section.Flat -> if (cutsThrough) {
+            Cone(Frame(ballCentre, frame.x, frame.y), radius, up * (inPlane / alongWall))
+        } else {
+            Cone(Frame(centre, frame.x, frame.y), radius + outward * inPlane, -outward * up * (inPlane / alongWall))
+        }
     }
 
     /** Whether the blend face's outward normal is its surface's natural one: away from a convex fillet's tube or the removed edge. */
     val surfaceForward: Boolean = when (val shape = surface) {
         is Cone -> (shape.signedDistance(point) > 0.0) == convex
-        else -> convex
+        else -> if (evenWidth) (wall.normalAt(point) dot radial) * up < 0.0 else convex
     }
 
     /** Where the blend touches the plane and the wall, and the path of a fillet's ball between them. */
     private val apexRadius = if (closesToApex) 0.0 else radius + outward * inPlane
-    val planeCircle = Circle(Frame(centre, frame.x, frame.y), apexRadius)
-    val wallCircle = Circle(Frame(ballCentre, frame.x, frame.y), radius)
+    val planeCircle = even?.top ?: Circle(Frame(centre, frame.x, frame.y), apexRadius)
     private val ballCircle = Circle(Frame(ballCentre, frame.x, frame.y), apexRadius)
 
     /** The circle its ball's centre runs on, with the wall's side of it: outwards (+1) or inwards (-1). */
@@ -175,13 +185,18 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, val section: 
     }
 
     /** The blend's section where the plane through the axis at [onPlane] cuts it, from there to [onWall], facing [near]. */
-    fun sectionAt(onPlane: Vertex, onWall: Vertex, near: Vec3): Edge = when (section) {
+    fun sectionAt(onPlane: Vertex, onWall: Vertex, near: Vec3): Edge = even?.rail(onWall, onPlane) ?: when (section) {
         is Section.Flat -> segment(onPlane, onWall)
         is Section.Round -> {
             // An apex lies on the axis, at no angle round it: the wall's contact gives the angle there. A pinned ball's
             // section runs from its centre's foot on the slanted face to the wall, square to neither.
             val angle = wallCircle.parameter((if (closesToApex) onWall else onPlane).position)
-            val ball = ballCircle.point(angle)
+            val ball = if (cutsThrough) {
+                val toward = (onWall.position - ballCentre).normalized()
+                ballCentre + toward * (radius - setback)
+            } else {
+                ballCircle.point(angle)
+            }
             val square = if (pinned == null) wallCircle.derivative(angle) else (onPlane.position - ball) cross (onWall.position - ball)
             along(Circle(Frame.fromZ(ball, square), setback), onPlane, onWall, near)
         }
@@ -228,7 +243,11 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, val section: 
             (if (outward > 0.0) near - radius else radius - far) / (if (other in moving) 2.0 else 1.0)
         }
         val along = wallClearances(moving, carried, beside)
-        return (across + along + listOfNotNull(radius.takeIf { outward < 0.0 && !closesToApex })).minOrNull() ?: Double.MAX_VALUE
+        // The fit check compares against the larger distance. Each side limits only its own share of it.
+        val radial = across + listOfNotNull(radius.takeIf { outward < 0.0 && !closesToApex && !evenWidth })
+        val width = radial.minOrNull()?.let { it * (size / inPlane) } ?: Double.MAX_VALUE
+        val height = along.minOrNull()?.let { it * (size / alongWall) } ?: Double.MAX_VALUE
+        return minOf(width, height)
     }
 
     private fun wallClearances(moving: Set<Edge>, carried: Set<Edge>, beside: (Edge) -> Boolean): List<Double> =

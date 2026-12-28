@@ -35,6 +35,19 @@ class FilletOverLowWallTest {
     }
 
     @Test
+    fun theOutsideRoundEndsAtTheWallsFoot() {
+        val top = step.edges.single { it.midpoint.distanceTo(Vec3(0.0, LONG / 2, WALL)) < 1e-9 }
+        val made = Blends.filletMade(step, listOf(top), RADIUS, "fillet").orThrow()
+        val reach = sqrt(WALL * (2 * RADIUS - WALL))
+        val round = made.faces.single { it.surface is Cylinder }
+        val centre = (round.surface as Cylinder).frame.origin
+        assertNear(-reach, centre.x)
+        assertNear(WALL - RADIUS, centre.z)
+        assertTrue(round.edges.any { it.midpoint.distanceTo(foot.midpoint) < 1e-9 })
+        assertEquals(emptyList(), BodyCheck.findings(made))
+    }
+
+    @Test
     fun aFilletTallerThanItsWallRollsOverTheWallsTopEdge() {
         val filleted = Blends.fillet(step, listOf(foot), RADIUS, "fillet").orThrow()
         // The ball touches the floor at x = c and passes through the top edge (0, 3): c² + (r - h)² = r².

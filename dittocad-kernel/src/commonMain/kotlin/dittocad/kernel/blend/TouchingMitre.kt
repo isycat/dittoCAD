@@ -9,6 +9,7 @@ import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.IntersectionCurve
+import dittocad.kernel.geometry.LEAST_HANDOVER
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Meeting
 import dittocad.kernel.geometry.Pipe
@@ -254,6 +255,14 @@ private fun unjoined(start: Vec3, to: Vec3): Nothing = fail(
     "two blends at a corner do not meet along one curve between their ends",
     listOf(start, to),
 )
+
+// A seam shorter than the handover from the tangent plane has no transverse part to trace.
+internal fun filletSeam(first: Surface, second: Surface, start: Vec3, to: Vec3, tolerance: Tolerance): Curve {
+    if (Meeting(first, second).crossingSine(to) < LEAST_HANDOVER) {
+        fittedTouchingSeam(first to second, Touch(first, second, start), start to to, tolerance)?.let { return it }
+    }
+    return touchingSeam(first, second, start, to, tolerance)
+}
 
 private fun fittedTouchingSeam(surfaces: Pair<Surface, Surface>, touch: Touch, ends: Pair<Vec3, Vec3>, tolerance: Tolerance): Curve? {
     val (first, second) = surfaces

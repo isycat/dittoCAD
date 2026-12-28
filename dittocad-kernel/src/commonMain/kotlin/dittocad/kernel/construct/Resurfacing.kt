@@ -302,12 +302,15 @@ internal class Resurfacing(
 
     private val carriedSnap = CarriedSnap(facesOf, surfaces, move, ::stays, tolerance)
 
+    private val looseKept = LooseKept(given, surfaces, rejoined + anew, tolerance)
+
     private val cornersMet: Map<Vertex, Vertex> = body.vertices.associateWith { vertex ->
         stillWanted()
         whileWanted(going)
         val splitting = move.flips && depth < LEVELS
         when {
             vertex in given.placed.corners || (facesAt.getValue(vertex).all(::stays) && vertex !in rejoinedAt) -> vertex
+            vertex !in rejoinedAt && looseKept.at(vertex, facesAt.getValue(vertex)) -> vertex
             // A corner whose faces all stay, whose edges all run on as they ran, each between the faces it lay between,
             // and which lies on them as near as those edges do, is where it was: an edge a face closed up beside left
             // that only ends elsewhere at its other end.
@@ -597,7 +600,7 @@ internal class Resurfacing(
         val remade = LinkedHashMap<Face, List<Face>>()
         body.faces.forEach { face ->
             // A face that stays as it was, its names too, is kept: its names are looked at, never made anew.
-            if (!stays(face) || face.edges.any { edges.getValue(it) !== it } || !keepsNames(face)) {
+            if (!stays(face) || face.edges.any { edges.getValue(it) !== it } || !keepsNames(face, rename)) {
                 val named = rename(face.name) to face.origins.map(rename).toSet()
                 val loops = face.loops.map(::movedLoop)
                 val surface = ranOn(noArea.surfaceOf(face, edges, tolerance), loops, tolerance)
@@ -650,10 +653,6 @@ internal class Resurfacing(
     private fun movedLoop(loop: Loop): Loop =
         loop.takeIf { loop.coedges.all { edges.getValue(it.edge) === it.edge && it.edge !in backwards } }
             ?: Loop(loop.coedges.map { Coedge(edges.getValue(it.edge), it.forward != (it.edge in backwards)) })
-
-    /** Whether [rename] leaves [face]'s name and the names it answers to as they are. */
-    private fun keepsNames(face: Face): Boolean =
-        rename(face.name) == face.name && (face.origins.all { rename(it) == it } || face.origins.map(rename).toSet() == face.origins)
 
     /**
      * The edges that have closed up between corners that are [lost], no two sharing a corner: those to flip, each with
@@ -959,7 +958,7 @@ internal class Resurfacing(
         val staying = stays(a) && stays(b) && edge !in rejoined && edge !in anew
         val whereItWas = start === edge.startVertex && end === edge.endVertex
         // An edge a flip has left with a new corner ([EdgeFlips]) still spans to its old one, and is spanned anew.
-        if (staying && whereItWas && rests(edge)) return edge
+        if (whereItWas && looseKept.rests(edge, a, b, staying)) return edge
         val middle = edge.midpoint
         val (curve, from, to) = respanned(edge, a to b, start.position to end.position, staying)
         val (first, last) = if (edge in backwards) end to start else start to end
@@ -968,9 +967,6 @@ internal class Resurfacing(
         }
         return Edge(curve, from, to, first, last)
     }
-
-    /** Whether [edge], its faces and corners where they were, is kept as it is: one the move began with, or one that ends on its corners. */
-    private fun rests(edge: Edge): Boolean = edge.endGap <= tolerance.linear || edge in given.edges
 
     /** Whether [curve] ends at the moved corners of [edge], [from] its start's and [to] its end's, each as near as [reachOf] asks. */
     private fun ends(edge: Edge, curve: Curve, from: Pair<Double, Vec3>, to: Pair<Double, Vec3>): Boolean {
@@ -1542,6 +1538,10 @@ private fun closedSpline(curve: Curve, start: Vec3, tolerance: Tolerance): Tripl
     }?.let { Triple(it, it.from, it.to) }
 
 private const val UNCLOSED = "a closed edge moved onto a curve that does not close on itself is not built yet"
+
+/** Whether [rename] leaves [face]'s name and the names it answers to as they are. */
+private fun keepsNames(face: Face, rename: (FaceName) -> FaceName): Boolean =
+    rename(face.name) == face.name && (face.origins.all { rename(it) == it } || face.origins.map(rename).toSet() == face.origins)
 
 /** The refusal of a move that would part [parted], a face moved and one that stays on the surface they share, [said] so. */
 private fun refuseParted(parted: Pair<Face, Face>, said: String): Nothing {

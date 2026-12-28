@@ -89,9 +89,10 @@ internal class HeldCorner private constructor(
             // The rounds' ends on F3 meet where the ball touches it: the one end of the held edges on F3.
             val onWall = vertices.singleOrNull { faces.f3 in body.facesAt[it].orEmpty() }
                 ?.takeIf { it.position.distanceTo(foot(faces.f3, centre)) <= fit.linear }
+            // Rounds that bend the other way than the rim's, as those over an inside upright, hold no ball: it rolls on over them.
             val rim = chosen.filter { it !in held }.singleOrNull { edge ->
                 body.facesOn(edge).toSet() == setOf(faces.f1, faces.f2) && (edge.startVertex in vertices || edge.endVertex in vertices)
-            }
+            }?.takeIf { convexAlong(it, body.facesOn(it)) == faces.convex }
             // Where the ball touches F1 and F2, on the edges the rounds leave there: a round's tangent edge lies only as
             // nearly as the body's fit, and the vertex must lie on the edge it ends.
             val onEdge = { face: Face, round: Face ->

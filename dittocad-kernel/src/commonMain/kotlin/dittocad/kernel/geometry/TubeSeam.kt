@@ -82,13 +82,16 @@ data class TubeSeam(
         )
     }
 
+    /** How near the paths' moved copies must meet: no nearer than numbers as large as the seam's coordinates tell apart. */
+    private val within = SETTLED * maxOf(1.0, length, start.largestComponent)
+
     private fun settled(from: At, u: Double): At? = (0 until NEWTON_STEPS).fold(from as At?) { at, _ ->
         at ?: return null
         val (a, b, c) = residual(at, u)
-        if (abs(a) + abs(b) + abs(c) <= SETTLED * maxOf(1.0, length)) return at
+        if (abs(a) + abs(b) + abs(c) <= within) return at
         val step = solve3(rates(at), Vec3(-a, -b, -c)) ?: return null
         At(at.t1 + step.x, at.t2 + step.y, (at.psi + step.z).coerceIn(0.0, PI / 2))
-    }?.takeIf { at -> residual(at, u).let { (a, b, c) -> abs(a) + abs(b) + abs(c) <= SETTLED * maxOf(1.0, length) } }
+    }?.takeIf { at -> residual(at, u).let { (a, b, c) -> abs(a) + abs(b) + abs(c) <= within } }
 
     /** The seam settled at evenly spread parameters, each from the last, from [start] where the paths meet. */
     private val samples: List<At> by lazy {
@@ -160,7 +163,7 @@ data class TubeSeam(
         private const val SAMPLES = 16
         private const val PROBES = 2
 
-        /** How near the paths' moved copies must meet, per millimetre of the seam's chord, to count as met. */
+        /** How near the paths' moved copies must meet, per millimetre of the seam's chord or of how far out it lies, to count as met. */
         private const val SETTLED = 1e-12
 
         /**

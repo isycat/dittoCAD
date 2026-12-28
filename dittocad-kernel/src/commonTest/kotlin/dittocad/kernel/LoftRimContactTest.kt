@@ -2,10 +2,13 @@ package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.check.MassProperties
+import dittocad.kernel.check.MeasureWork
 import dittocad.kernel.construct.LoftSection
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.geometry.Pipe
+import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.TraceWork
 import dittocad.kernel.geometry.TracingWork
 import dittocad.kernel.geometry.forgetLately
@@ -48,6 +51,25 @@ class LoftRimContactTest {
 
     @Test
     fun aTightRimKeepsTheSeamOnTheOutsideOfTheBend() = checkWork(8.0) { TraceWork.ringPieces }
+
+    @Test
+    fun volumeFollowsTheSeamsWithoutIntegratingEveryTraceKnot() {
+        val counts = listOf(10, 1000).map { count ->
+            val part = loft(8.0)
+            val boxes = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (30.0 + 2.0 * it), "far$it").faces }
+            val stock = Body(part.faces + boxes)
+            val made = rounded(stock)
+            val seams = made.edges.mapNotNull { it.curve as? TouchingBranch }
+            forgetLately()
+            val before = MeasureWork.pieces
+            val volume = MassProperties.taken(stock, made, part.bounds)
+            val pieces = MeasureWork.pieces - before
+            assertNear(44.29347263019554, volume)
+            assertTrue(pieces > 0 && pieces < seams.sumOf { it.joins.size })
+            pieces
+        }
+        assertEquals(counts.first(), counts.last())
+    }
 
     private fun checkWork(radius: Double, work: () -> Long) {
         val counts = listOf(10, 1000).map { count ->

@@ -10,6 +10,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.edgesAround
 import dittocad.kernel.topology.over
 import kotlin.math.abs
 
@@ -95,7 +96,7 @@ internal fun Body.continuation(edge: Edge, vertex: Vertex, smooth: Double): Edge
 private fun Body.continuation(edge: Edge, vertex: Vertex, picking: Boolean = false, smooth: (Edge, Edge) -> Double): Edge? {
     val out = leaving(edge, vertex)
     val sides = facesOn(edge)
-    return edgesEnding(vertex).singleOrNull {
+    return edgesAround(vertex).singleOrNull {
         if (it === edge || it.isClosed) return@singleOrNull false
         val on = leaving(it, vertex)
         if ((out dot on) >= 0.0) return@singleOrNull false

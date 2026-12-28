@@ -317,7 +317,7 @@ class SpacePointer(
         if (mode.pickingPlane) return pickPlane(at)
         aimAt(at)?.let {
             if (mode.drawingInput?.blank != false) {
-                mode.typed = null
+                mode.stopTyping()
                 session.placeInSpace(feature, it)
             } else {
                 mode.spaceAim = it

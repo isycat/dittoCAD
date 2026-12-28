@@ -49,6 +49,7 @@ import dittocad.kernel.geometry.curvatureBound
 import dittocad.kernel.geometry.ends
 import dittocad.kernel.geometry.isFlat
 import dittocad.kernel.geometry.isSearched
+import dittocad.kernel.geometry.ringBand
 import dittocad.kernel.geometry.signedDistance
 import dittocad.kernel.geometry.splineBase
 import dittocad.kernel.geometry.wrapped
@@ -909,7 +910,9 @@ class Tessellator(
                 // that point: the pipe's own bend is measured at the points instead.
                 reachAt(1.0 / points.maxOf { surface.bendAt(chart.point(it)) })
             } else if (!surface.varies) {
-                reachAt(1.0 / surface.curvatureBound(chart.point(points.first()), points.maxOf { it.distanceTo(points.first()) }))
+                val arc = (heights.start / chart.scaleV)..(heights.endInclusive / chart.scaleV)
+                surface.ringBand(arc)?.let { reachAt(1.0 / it.bend) / it.stretch }
+                    ?: reachAt(1.0 / surface.curvatureBound(chart.point(points.first()), points.maxOf { it.distanceTo(points.first()) }))
             } else {
                 // A canal's bending is taken as its narrowest ball's, or its spine's bend past its widest ball where that is more.
                 val radii = points.map { surface.radiusAt(surface.spine.parameter(chart.point(it))) }

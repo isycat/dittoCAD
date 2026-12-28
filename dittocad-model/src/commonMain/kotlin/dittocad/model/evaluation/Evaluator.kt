@@ -27,6 +27,7 @@ import dittocad.exchange.step.ImportedSolid
 import dittocad.exchange.step.StepException
 import dittocad.exchange.step.motionOf
 import dittocad.kernel.Tasks
+import dittocad.kernel.blend.BlendCorner
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.MassProperties
@@ -1875,7 +1876,8 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             val (results, grown) = heldIn.madeOrGrown(blending.keys.associateWith(touched::getValue), on, sizeAt(null).first) { id, body ->
                 connected(id, body, run.part.withRoundsBetween(body, feature, blending.getValue(id), tolerance), sizeAt(null).first)
                     ?: forkedBlend(definition, id, body, sizeAt) { on, its, by ->
-                        kernel(definition.blendOf(on, run.part.withRoundsBetween(on, feature, its, tolerance), by, named, tolerance))
+                        val edges = run.part.withRoundsBetween(on, feature, its, tolerance)
+                        kernel(definition.blendOf(on, edges, by, named, tolerance, resized = body !== touched.getValue(id)))
                     }
             }
             // A file's fillets the row made at its size under the blends laid over them are made already ([HeldBlends.offWhereResized]).
@@ -1907,12 +1909,14 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
          */
         private fun connected(id: BodyId, body: Body, own: List<Edge>, radius: Double): Body? {
             if (!joinable(feature) || radius == 0.0) return null
-            val waiting = joining.filter { other -> body.faces.none { it.name.value.startsWith("${other.id.value}[") } }
-                .mapNotNull { other ->
-                    blendedEdges(other.definition as BlendFeature, id, body).takeIf { it.isNotEmpty() }?.let {
-                        other to run.part.withRoundsBetween(body, other, it, tolerance)
-                    }
-                }.let { others -> others.filter { (row, _) -> row !in madeInTurn(others + (feature to own)) { sizeOf(it, radius) } } }
+            val corner = (feature.definition as BlendFeature).corner
+            val waiting = joining.filter { other ->
+                (other.definition as BlendFeature).corner == corner && body.faces.none { it.name.value.startsWith("${other.id.value}[") }
+            }.mapNotNull { other ->
+                blendedEdges(other.definition as BlendFeature, id, body).takeIf { it.isNotEmpty() }?.let {
+                    other to run.part.withRoundsBetween(body, other, it, tolerance)
+                }
+            }.let { others -> others.filter { (row, _) -> row !in madeInTurn(others + (feature to own)) { sizeOf(it, radius) } } }
             val ends = { edges: List<Edge> -> edges.flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) } }
             val group = generateSequence(listOf(feature to own)) { found ->
                 val reached = ends(found.flatMap { it.second })
@@ -1931,19 +1935,10 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                     owner[it] = row
                 }
             }
-            val made = Blends.filletEach(body, radii, named, tolerance).orNull() ?: return null
-            val keys = owner.entries.associate { (edge, row) ->
-                body.facesOn(edge).map { it.name.value }.sorted().joinToString("|", "$named[", "]") to row.id.value
-            }
-            val first = run.part.features.first { row -> group.any { it.first === row } }.id.value
-            return made.renamed { name ->
-                val value = name.value
-                when {
-                    !value.startsWith("$named[") -> name
-                    else -> (keys.entries.firstOrNull { value.startsWith(it.key) }?.value ?: first)
-                        .let { FaceName(it + value.removePrefix(named)) }
-                }
-            }
+            val held = owner.earlierOutside(Blends.passingAcross(body, radii, tolerance), feature)
+            val made = corner.filletsTogether(body, radii, held, named, tolerance) ?: return null
+            val first = group.minBy { run.part.featurePlaces.getValue(it.first.id) }.first.id.value
+            return made.namedAfterFillets(body, owner, named, first)
         }
 
         private fun radiusOf(row: Feature): Double = length((row.definition as BlendFeature).size, "radius")
@@ -4574,21 +4569,32 @@ private fun blendContinuedRim(
     return if (split !== solid) split else kernel(direct)
 }
 
-/** [body] with [edges] rounded or bevelled as this blend does, [size] wide, its faces named after [name]. */
-private fun BlendFeature.blendOf(body: Body, edges: List<Edge>, size: BlendSizes, name: String, tolerance: Tolerance): Outcome<Body> =
-    when (shape) {
-        BlendShape.FILLET -> Blends.filletMade(body, edges, size.first, name, tolerance, tangentFromOldFile)
-        BlendShape.CHAMFER -> Blends.chamfer(
-            body,
-            edges,
-            size.first,
-            name,
-            tolerance,
-            tangentFromOldFile,
-            second = size.second,
-            along = along?.let { named -> body.faces.map { it.name }.filter { baseOf(it) == named }.toSet() }.orEmpty(),
-        )
-    }
+/**
+ * [body] with [edges] rounded or bevelled as this blend does, [size] wide, its faces named after [name]; [resized] where a
+ * file's blend was taken off for it.
+ */
+private fun BlendFeature.blendOf(
+    body: Body,
+    edges: List<Edge>,
+    size: BlendSizes,
+    name: String,
+    tolerance: Tolerance,
+    resized: Boolean = false,
+): Outcome<Body> = when (shape) {
+    BlendShape.FILLET ->
+        Blends.filletMade(body, edges, size.first, name, tolerance, tangentFromOldFile, corner = corner, resized = resized)
+    BlendShape.CHAMFER -> Blends.chamfer(
+        body,
+        edges,
+        size.first,
+        name,
+        tolerance,
+        tangentFromOldFile,
+        second = size.second,
+        along = along?.let { named -> body.faces.map { it.name }.filter { baseOf(it) == named }.toSet() }.orEmpty(),
+        corner = corner,
+    )
+}
 
 /** What a blend is sized by: its radius or first distance, and a chamfer's second distance (the first for a fillet). */
 private data class BlendSizes(val first: Double, val second: Double)
@@ -5002,6 +5008,36 @@ private fun PartEvaluator.Run.patternPath(
 private const val UP_TO_GONE = "bring the face back, or run up to another"
 private const val UP_TO_FLAT = "run up to a flat face"
 private const val CURVED_UP_TO = "running up to a curved face is not built yet"
+
+private fun Map<Edge, Feature>.earlierOutside(pairs: List<Pair<Edge, Edge>>, current: Feature): Set<Edge> =
+    pairs.mapNotNullTo(LinkedHashSet()) { (outside, inside) ->
+        val a = getValue(outside)
+        val b = getValue(inside)
+        outside.takeIf { a !== b && (a === current || (b !== current && compareValuesBy(a, b, { it.priority }, { it.id }) < 0)) }
+    }
+
+/** The fillets of [radii] on [body], made together round corners of this kind; an even corner has one radius and holds no earlier round. */
+private fun BlendCorner.filletsTogether(body: Body, radii: Map<Edge, Double>, held: Set<Edge>, name: String, tolerance: Tolerance): Body? =
+    when (this) {
+        BlendCorner.TOOL_ACCURATE -> Blends.filletEach(body, radii, name, tolerance, held).orNull()
+        BlendCorner.EVEN -> radii.values.distinct().singleOrNull()?.takeIf { held.isEmpty() }?.let { radius ->
+            Blends.filletMade(body, radii.keys.toList(), radius, name, tolerance, corner = this).orNull()
+        }
+    }
+
+private fun Body.namedAfterFillets(stock: Body, owner: Map<Edge, Feature>, named: String, first: String): Body {
+    val keys = owner.entries.associate { (edge, row) ->
+        stock.facesOn(edge).map { it.name.value }.sorted().joinToString("|", "$named[", "]") to row.id.value
+    }
+    return renamed { name ->
+        val value = name.value
+        when {
+            !value.startsWith("$named[") -> name
+            else -> (keys.entries.firstOrNull { value.startsWith(it.key) }?.value ?: first)
+                .let { FaceName(it + value.removePrefix(named)) }
+        }
+    }
+}
 
 private fun PartEvaluator.Run.driven(feature: Feature): Boolean =
     feature.link != null || feature.id in links || feature.id in solving.links || feature.id in solving.anew

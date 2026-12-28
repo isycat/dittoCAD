@@ -1,6 +1,7 @@
 package dittocad.kernel.blend
 
 import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -10,6 +11,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.locate
+import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.tan
 
@@ -41,14 +43,23 @@ internal fun Body.valleysTurnedOn(chosen: List<Edge>, size: Double, name: String
         val turns = users.mapNotNull { (face, _) ->
             val passed = stationsAlong(edge).all { at -> face.locate(footOn(face, plain, at), tolerance) == Containment.OUTSIDE }
             val across = users.single { it.first !== face }.first
-            far.getValue(face).singleOrNull()?.takeIf { passed && !endsOnNext(edge, plain, across, facesOn(it).single { f -> f !== face }) }
-                ?.let { OverValley(edge, face, it) }
+            val corner = far.getValue(face).singleOrNull()?.takeIf { passed } ?: return@mapNotNull null
+            val next = facesOn(corner).single { it !== face }
+            OverValley(edge, face, corner).takeIf { squareStep(face, across, next, tolerance) || !endsOnNext(edge, plain, across, next) }
         }
         val turned = turns.takeIf { it.isNotEmpty() }?.let { on ->
             outcomeOf { RollingBall(edge, users, section, name, tolerance, turning = on.associate { it.over to it.on }) }.orNull()
         }
         turns.takeIf { turned != null && rollsClear(turned, it, tolerance) }.orEmpty()
     }
+}
+
+// Across a square step the ordinary arc meets only the extension of the far wall below its foot.
+private fun squareStep(face: Face, across: Face, next: Face, tolerance: Tolerance): Boolean {
+    val shelf = face.surface as? Plane ?: return false
+    val outer = across.surface as? Plane ?: return false
+    val inner = next.surface as? Plane ?: return false
+    return abs(shelf.frame.z dot outer.frame.z) <= tolerance.angular && (outer.frame.z cross inner.frame.z).length <= tolerance.angular
 }
 
 /** How far from [edge] across either face a ball of [size] touches it, as the faces' tangent planes at the edge's middle place it. */

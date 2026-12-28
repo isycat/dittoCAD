@@ -45,6 +45,13 @@ internal class WallsPastSeams(
 
     private val corners by lazy(LazyThreadSafetyMode.NONE) { corners() }
 
+    var cornersRead = 0L
+        private set
+
+    private val byEnd by lazy(LazyThreadSafetyMode.NONE) {
+        corners.withIndex().flatMap { item -> item.value.ends.map { it to item } }.toMap()
+    }
+
     fun trim(start: Body): Body = corners.fold(start) { core, corner ->
         if (corner.ends.any { exposed(core, it, at.getValue(it)) }) trimmed(core, corner) else core
     }
@@ -55,8 +62,10 @@ internal class WallsPastSeams(
 
     /** [tool], what the wall under [face] cuts, without what lies behind every wall of the part across a seam that ends there. */
     private fun clear(tool: Body, face: Face): Body {
-        val ends = face.edges.flatMap { listOf(it.startVertex, it.endVertex) }.filter { it in at }.toSet()
-        val near = corners.filter { it.ends.any(ends::contains) && it.box.overlaps(tool.bounds) && it.ends.none(::runsOnUnbounded) }
+        val adjacent = face.edges.flatMap { listOfNotNull(byEnd[it.startVertex], byEnd[it.endVertex]) }
+            .distinctBy { it.index }.sortedBy { it.index }.map { it.value }
+        cornersRead += adjacent.size
+        val near = adjacent.filter { it.box.overlaps(tool.bounds) && it.ends.none(::runsOnUnbounded) }
         return near.fold(tool) { left, corner -> cleared(left, corner, face) ?: left }
     }
 
@@ -77,12 +86,21 @@ internal class WallsPastSeams(
         val across = if (face in one) other else one.takeIf { face in other }
         // A wall turned over its face's whole span juts out past the corner by up to its thickness.
         val box = corner.box.grown(wall)
-        val block = across?.let { DeMorganShell.junctionBox(box, emptyList(), fit) } ?: return null
+        if (across == null || across.any { outside(tool, it) }) return null
+        val block = DeMorganShell.junctionBox(box, emptyList(), fit) ?: return null
         val behind = across.fold(block as Body?) { left, side ->
             outside(block, side, box)?.let { past -> left?.let { subtract(it, past) } }
         }
         val sides = block.faces.map(Face::surface).toSet()
         return behind?.let { subtract(tool, it) }?.takeIf { cut -> cut.facesMeeting(box, fit.linear).none { it.surface in sides } }
+    }
+
+    // A block behind every offset plane misses any wall wholly on the other side of even one.
+    private fun outside(tool: Body, side: Face): Boolean {
+        val plane = side.surface as? Plane ?: return false
+        val normal = if (side.forward) plane.frame.z else -plane.frame.z
+        val point = plane.frame.origin - normal * wall
+        return tool.bounds.corners.all { ((it - point) dot normal) > fit.linear * FIT_MARGIN }
     }
 
     private fun corners(): List<Corner> {

@@ -9,6 +9,8 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.facesSince
+import dittocad.kernel.topology.holds
 import kotlin.math.PI
 import kotlin.math.cos
 
@@ -118,14 +120,13 @@ private fun Body.besideAt(edge: Edge, name: FaceName): FaceName? = facesOn(edge)
 
 /** The edges this body has and [before] has not where two faces meet at more than half a degree and less than ten. */
 internal fun Body.creasesSince(before: Body, among: (List<Face>) -> Boolean = { true }): List<Edge> {
-    val old = before.edges.toSet()
-    val uses = facesOf
     val degree = PI / 180.0
     val least = 0.5
     val most = 10.0
     val shallow = cos(most * degree)..cos(least * degree)
-    return edges.filter { edge ->
-        val faces = if (edge in old) emptyList() else uses[edge].orEmpty()
+    // An edge new to the body lies between faces new to it.
+    return facesSince(before).flatMap { it.edges }.distinct().filterNot { before.holds(it) }.filter { edge ->
+        val faces = facesOn(edge)
         faces.size == 2 && among(faces) && edge.midpoint.let { faces[0].normalAt(it) dot faces[1].normalAt(it) } in shallow
     }
 }

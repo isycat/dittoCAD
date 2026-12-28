@@ -38,7 +38,15 @@ import kotlin.math.sqrt
  */
 internal class SharpStep(private val body: Body, private val between: Face, private val pieces: List<Piece>, private val how: How) {
     /** A side: its convex edge [rim] with the face [outer] beyond it, its concave edge [root] with the face [inner] beyond it, and the radii there. */
-    class Piece(val rim: Edge, val outer: Face, val root: Edge, val inner: Face, val round: Double, val fill: Double)
+    class Piece(
+        val rim: Edge,
+        val outer: Face,
+        val root: Edge,
+        val inner: Face,
+        val round: Double,
+        val fill: Double,
+        val holdOutside: Boolean = false,
+    )
 
     /** The [name] the rounds are called by, and what ends the build where the faces are too short for them. */
     class How(val name: String, val tolerance: Tolerance, val refuse: () -> Nothing)
@@ -60,7 +68,7 @@ internal class SharpStep(private val body: Body, private val between: Face, priv
         private val section = piece.rim.startVertex.position.let { p ->
             StepSection.across(origin + across * ((p - origin) dot across), origin, piece.outer, between, piece.inner)
         }
-        private val laid = section.carried(piece.round, piece.fill, tolerance.linear) ?: how.refuse()
+        private val laid = section.carried(piece.round, piece.fill, tolerance.linear, piece.holdOutside) ?: how.refuse()
 
         /** Where the section goes over from face to face, from the top down. */
         val stations: List<Station> = laid.run {

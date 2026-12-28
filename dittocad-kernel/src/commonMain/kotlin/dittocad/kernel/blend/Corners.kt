@@ -123,7 +123,12 @@ internal class Corners(
     /** How far an edge of the body may lie off its faces, as a file laid it ([looselyLaid]): nothing for one that lies on them. */
     internal val stray: (Edge) -> Double = { 0.0 },
 ) {
+    private val cutThrough by lazy {
+        arcs.values.filter(Rim::cutsThrough).flatMap { CutterCorner(this, it).joints().toList() }.toMap()
+    }
+
     fun joint(vertex: Vertex, turns: List<Turn>): Joint {
+        cutThrough[vertex]?.let { return it }
         val edges = turns.flatMap { listOf(it.arriving.edge, it.leaving.edge) }.distinct()
         val faces = turns.map(Turn::face)
         val made = outcomeOf {
@@ -828,18 +833,6 @@ internal class Corners(
             }
         }
 
-    /** Two fillets rolled on across a face past the end of the edge between their other faces; null where none lies there. */
-    private fun runAcross(vertex: Vertex, a: Ending, b: Ending, between: (Face, Face) -> Edge): Joint? =
-        acrossFrom(vertex, a, b, between)?.joint()
-
-    /** The fillets' run across a face past the end of the edge between their other faces; null where that edge ends on nothing. */
-    private fun acrossFrom(vertex: Vertex, a: Ending, b: Ending, between: (Face, Face) -> Edge): RunAcross? {
-        val shared = listOf(a.first, a.second).single { it === b.first || it === b.second }
-        val g = between(listOf(a.first, a.second).single { it !== shared }, listOf(b.first, b.second).single { it !== shared })
-        val far = if (g.startVertex === vertex) g.endVertex else g.startVertex
-        return turnsAt(far).takeIf { it.isNotEmpty() }?.let { RunAcross(a, b, g, it, ::cornerName, tolerance, fit) }
-    }
-
     /** The blend along [edge], whatever its kind, as its end at a corner sees it. */
     internal fun endingOf(edge: Edge): Ending = alone[edge] ?: arcs[edge]?.ending ?: sweeps.getValue(edge).ending
 
@@ -1017,6 +1010,18 @@ internal fun Corners.wrapJoint(vertex: Vertex, a: Sweep, b: Sweep, between: (Fac
         blendEnds = mapOf(core.edge to listOf(equator), wrapper.edge to listOf(junctionArc)),
         corners = listOf(patch),
     )
+}
+
+/** Two fillets rolled on across a face past the end of the edge between their other faces; null where none lies there. */
+private fun Corners.runAcross(vertex: Vertex, a: Ending, b: Ending, between: (Face, Face) -> Edge): Joint? =
+    acrossFrom(vertex, a, b, between)?.joint()
+
+/** The fillets' run across a face past the end of the edge between their other faces; null where that edge ends on nothing. */
+private fun Corners.acrossFrom(vertex: Vertex, a: Ending, b: Ending, between: (Face, Face) -> Edge): RunAcross? {
+    val shared = listOf(a.first, a.second).single { it === b.first || it === b.second }
+    val g = between(listOf(a.first, a.second).single { it !== shared }, listOf(b.first, b.second).single { it !== shared })
+    val far = if (g.startVertex === vertex) g.endVertex else g.startVertex
+    return turnsAt(far).takeIf { it.isNotEmpty() }?.let { RunAcross(a, b, g, it, ::cornerName, tolerance, fit) }
 }
 
 /** How far [point] lies from [line]. */

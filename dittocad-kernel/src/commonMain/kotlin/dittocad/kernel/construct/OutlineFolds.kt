@@ -8,7 +8,8 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
-import dittocad.kernel.topology.holds
+import dittocad.kernel.topology.facesSince
+import dittocad.kernel.topology.withFaces
 import dittocad.kernel.topology.withLoops
 
 /**
@@ -21,7 +22,7 @@ internal fun Body.withoutFolds(before: Body, tolerance: Tolerance): Body = gener
 
 /** This body with its first fold on a face [before] does not hold closed; null where it has none. */
 private fun Body.unfolded(before: Body, tolerance: Tolerance): Body? =
-    faces.asSequence().filterNot(before::holds).flatMap { face -> foldsOf(face, tolerance) }.firstOrNull()?.closed(tolerance)
+    facesSince(before).asSequence().flatMap { face -> foldsOf(face, tolerance) }.firstOrNull()?.closed(tolerance)
 
 private fun Body.foldsOf(face: Face, tolerance: Tolerance): List<OutlineFold> =
     face.loops.flatMap { loop -> loop.coedges.indices.mapNotNull { at -> foldAt(face, loop, at, tolerance) } }
@@ -31,12 +32,12 @@ private fun Body.foldsOf(face: Face, tolerance: Tolerance): List<OutlineFold> =
  * two parts of a face a filleted groove cut through, where the groove's sharp bottom ends short of its far edge.
  */
 internal fun Body.withMetFacesJoined(before: Body, tolerance: Tolerance): Body {
-    val changed = faces.filterNot(before::holds)
+    val changed = facesSince(before)
     val met = { a: Face, b: Face -> before.faceCalled(a.name)?.let { was -> before.facesBeside(was).none { it.name == b.name } } == true }
     val placed = Simplifier(tolerance, across = met, bySurface = true).mergeFacesPlaced(changed)
     if (placed.all { (at, made) -> made.singleOrNull() === changed[at] }) return this
     val made = placed.associate { (at, joined) -> changed[at] to joined }
-    return Body(faces.flatMap { face -> if (before.holds(face)) listOf(face) else made[face].orEmpty() }, motion)
+    return withFaces(changed.associateWith { made[it].orEmpty() }.filterNot { (face, joined) -> joined.singleOrNull() === face })
 }
 
 private fun Body.foldAt(face: Face, loop: Loop, at: Int, tolerance: Tolerance): OutlineFold? {
@@ -84,7 +85,7 @@ private class OutlineFold(
             },
             beside.last() to beside.last().rewritten { use -> if (use.edge === long.edge) used(use, whole) else listOf(use) },
         )
-        return Body(body.faces.map { made[it] ?: it }, body.motion)
+        return body.withFaces(made.mapValues { listOf(it.value) })
     }
 
     /** What is left of the long edge past [foot], the way it runs; nothing where both edges end there, null where none can be. */

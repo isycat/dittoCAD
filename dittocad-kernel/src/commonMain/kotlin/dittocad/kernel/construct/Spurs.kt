@@ -10,19 +10,22 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.facesSince
+import dittocad.kernel.topology.withFaces
 import dittocad.kernel.topology.withLoops
 
 /**
  * This body with the spurs of its faces' outlines taken out: an edge a loop runs out along and straight back, with the
  * same face on both its sides, bounds nothing. Two fillets that met over a wall no thickness of which is left, as a
  * bore's and a plate's rim's where the bore's side reaches the plate's, leave one where they come off.
+ Only the faces [before] did not hold can have one.
  */
-internal fun Body.withoutSpurs(): Body {
-    val cut = faces.map { face ->
+internal fun Body.withoutSpurs(before: Body): Body {
+    val cut = facesSince(before).mapNotNull { face ->
         val loops = face.loops.map { it.withoutSpurs() }
-        if (loops == face.loops) face else face.withLoops(loops)
+        if (loops == face.loops) null else face to listOf(face.withLoops(loops))
     }
-    return if (cut == faces) this else Body(cut, motion)
+    return withFaces(cut.toMap())
 }
 
 private fun Loop.withoutSpurs(): Loop {

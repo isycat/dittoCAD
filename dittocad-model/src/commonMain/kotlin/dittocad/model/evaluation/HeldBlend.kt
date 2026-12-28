@@ -4,6 +4,8 @@ import dittocad.exchange.archive.PackedText
 import dittocad.exchange.step.ImportedSolid
 import dittocad.exchange.step.StepExport
 import dittocad.exchange.step.StepSolid
+import dittocad.kernel.blend.BlendCorner
+import dittocad.kernel.blend.UprightRim
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.ChamferMoves
 import dittocad.kernel.construct.FullRounds
@@ -55,6 +57,7 @@ internal class HeldBlend(
     val second: Double,
     val sides: Pair<Set<FaceName>, Set<FaceName>>,
     val apart: Boolean = false,
+    val corner: BlendCorner? = null,
 ) {
     /** Whether it lies between [a] and [b], one on each side: a corner's round beside both, between two others, does not. */
     fun lies(a: FaceName, b: FaceName): Boolean = (a in sides.first && b in sides.second) || (b in sides.first && a in sides.second)
@@ -86,7 +89,8 @@ private fun HeldBlend.followedOnto(body: Body, scope: String, filed: Body, toler
     val name = { those: Set<Face> -> those.mapTo(LinkedHashSet()) { it.name } }
     // A side used up is named as the file has it.
     val beside = { side: Set<Face>, names: Set<FaceName> -> name(side).ifEmpty { names.scopedBy(scope) } }
-    return HeldBlend(name(own), size, this.second, sides = beside(first, sides.first) to beside(second, sides.second), apart = apart)
+    val walls = beside(first, sides.first) to beside(second, sides.second)
+    return HeldBlend(name(own), size, this.second, walls, apart, corner)
 }
 
 /** These faces of a file's solid named as its part names them, under [scope]. */
@@ -162,6 +166,7 @@ internal fun heldBlendsOf(
     // Read at the resolution the body's file is read at, as its blends were found when it was opened
     // ([withBlendsAsFeatures]): what was read of its faces then is what is asked now, and is not read again.
     val fine = tolerance.over(body)
+    definition.heldRim(body, fine)?.let { return listOf(it) }
     return definition.edgesNamed.flatMap { edge ->
         val (a, b) = FaceName(edge.first.value) to FaceName(edge.second.value)
         val (first, second) = body.facesCalled(a) to body.facesCalled(b)
@@ -184,6 +189,35 @@ internal fun heldBlendsOf(
             definition.ownAmong(chains, edge, maxOf(TOUCHING, body.fit), rows)
         }
     }.distinctBy { it.faces }
+}
+
+private fun BlendFeature.heldRim(body: Body, tolerance: Tolerance): HeldBlend? {
+    val cap = capNamed() ?: return null
+    val end = body.faceCalled(FaceName(cap.value)) ?: return null
+    val rim = UprightRim.read(body, end, tolerance) ?: return null
+    val walls = edgesNamed.mapTo(LinkedHashSet()) { FaceName(if (it.first == cap) it.second.value else it.first.value) }
+    if (rim.fillet != (shape == BlendShape.FILLET) || rim.sides != walls) return null
+    return HeldBlend(rim.faces, rim.size, rim.second, setOf(rim.cap) to rim.sides, corner = rim.corner)
+}
+
+/** The one face every edge this names lies on, of two edges or more and none told by a point near it. */
+private fun BlendFeature.capNamed(): FaceReference? {
+    val named = edgesNamed
+    val seed = named.firstOrNull()?.takeIf { named.size > 1 && named.all { it.near == null } } ?: return null
+    return listOf(seed.first, seed.second).singleOrNull { face -> named.all { it.first == face || it.second == face } }
+}
+
+private data class RemovedRim(val cap: FaceName, val faces: Set<FaceName>, val walls: Set<FaceName>, val tolerance: Tolerance)
+
+private fun HeldBlend.takeRimOff(body: Body, tolerance: Tolerance): Outcome<Body>? {
+    if (corner == null) return null
+    val cap = sides.first.singleOrNull()?.let(body::faceCalled) ?: return null
+    val fine = tolerance.over(body)
+    return body.latestResultOrNull(RemovedRim(cap.name, faces, sides.second, fine)) {
+        val rim = UprightRim.read(body, cap, fine) ?: return@latestResultOrNull null
+        if (rim.faces != faces || rim.sides != sides.second || rim.corner != corner) return@latestResultOrNull null
+        rim.removed(body, fine)?.let { Outcome.Done(it) }
+    }
 }
 
 /** The fillets of the chain [blend] of [body]; none for a chamfer. */
@@ -236,7 +270,7 @@ private fun statedBlendsOf(
     val between = beside.bySide[a].orEmpty().filter { it.shape == definition.shape && lies(it) }
         .map { blend ->
             val sides = blend.sides.flatMapTo(LinkedHashSet()) { it.first } to blend.sides.flatMapTo(LinkedHashSet()) { it.second }
-            ChainPieces(HeldBlend(blend.faces, blend.size, blend.second, sides), filed) { blend.pieces }
+            ChainPieces(HeldBlend(blend.faces, blend.size, blend.second, sides, corner = blend.corner), filed) { blend.pieces }
         }
     return definition.ownAmong(between, edge, maxOf(TOUCHING, filed.fit), rows)
 }
@@ -373,7 +407,7 @@ internal class HeldBlends(
         val own = faces.scopedBy(scope).flatMapTo(LinkedHashSet()) { body.facesAnswering(it) }
         if (own.isEmpty() || own.any { !it.surface.isRolledAt(size, tolerance) }) return null
         val named = own.mapTo(LinkedHashSet()) { it.name }
-        return HeldBlend(named, size, size, sides.first.scopedBy(scope) to sides.second.scopedBy(scope), apart)
+        return HeldBlend(named, size, size, sides.first.scopedBy(scope) to sides.second.scopedBy(scope), apart, corner)
     }
 
     /** The row's blends a file states that came through to a body ([followedOn]), and whether every edge it names has one. */
@@ -387,6 +421,7 @@ internal class HeldBlends(
     private fun filedAt(size: Double, second: Double): Set<FaceName> = files().flatMapTo(LinkedHashSet()) { file ->
         val near = maxOf(TOUCHING, file.solid.body.fit)
         stated(file)
+            .filter { it.corner == null || it.corner == definition.corner }
             .filter { abs(it.size - size) <= near && abs(it.second - second) <= near }
             .flatMap { blend -> blend.faces.map { FaceName(file.scope + it.value) } }
     }
@@ -431,6 +466,7 @@ internal class HeldBlends(
         // An edit may take off the file's loosest edge: its blends' sizes are still only as exact as the file has them.
         val near by lazy { maxOf(TOUCHING, body.fit, files().maxOfOrNull { it.solid.body.fit } ?: 0.0) }
         val differing = of(body).filter { blend ->
+            if (blend.corner != null && blend.corner != definition.corner) return@filter true
             val off = maxOf(abs(blend.size - size), abs(blend.second - second))
             off > maxOf(TOUCHING, body.fit) && off > near
         }
@@ -443,11 +479,14 @@ internal class HeldBlends(
                 (isFull(blend) && filed.containsAll(blend.faces))
         }
         if (resized.isEmpty()) return Outcome.Done(body)
+        resized.singleOrNull()?.takeRimOff(body, tolerance)?.let { return it }
         // A full round has no radius apart from its walls: they move with it, the wall it rounds twice its radius thick.
         val (full, rest) = resized.partition(isFull)
-        if (full.isNotEmpty()) return fullResized(body, full, rest.isNotEmpty(), size, second)
-        // Taking a blend off gives the same result at every size the row tries.
-        return withThoseItReaches(body, rest, size)?.let { Outcome.Done(it) } ?: resizeRest(body, rest, size)
+        return if (full.isNotEmpty()) {
+            fullResized(body, full, rest.isNotEmpty(), size, second)
+        } else {
+            withThoseItReaches(body, rest, size)?.let { Outcome.Done(it) } ?: resizeRest(body, rest, size)
+        }
     }
 
     /**
@@ -736,7 +775,8 @@ private fun Part.withOff(row: BlendFeature, evaluator: Evaluator): Outcome<Part>
             val held = groups.flatMapTo(LinkedHashSet()) { it.faces }
             if (held.isEmpty()) return@fold at
             val alone = if (groups.any { it.apart }) Rounds.removeAlone(file.body, held, tolerance) else null
-            val off = (alone ?: takenOff(row.shape, file.body, held, tolerance))
+            val rim = groups.singleOrNull()?.takeRimOff(file.body, tolerance)
+            val off = (rim ?: alone ?: takenOff(row.shape, file.body, held, tolerance))
                 .orElse { takenOffEach(row.shape, file.body, groups, tolerance) }
                 .orElse {
                     part.withNeighboursOff(row, scope, file.body, held, tolerance)?.let { bare ->
@@ -773,9 +813,9 @@ private fun Part.sizedRows(scope: String): List<Unscoped> = blendRows { measured
 internal fun Part.standAsFiled(rows: Set<FeatureId>, scope: String, body: Body): Boolean =
     features.filter { it.id in rows }.all { feature ->
         val near = maxOf(TOUCHING, body.fit)
-        val row = copy(features = listOf(feature)).sizedRows(scope).singleOrNull()?.row
-        val held = row?.let { heldBlendsOf(it.definition, body, Tolerance.DEFAULT) }.orEmpty()
-        held.isNotEmpty() && held.all { sizeOf(it.size, near) == row?.size }
+        val row = copy(features = listOf(feature)).sizedRows(scope).singleOrNull()?.row ?: return@all false
+        val held = heldBlendsOf(row.definition, body, Tolerance.DEFAULT)
+        held.isNotEmpty() && held.all { sizeOf(it.size, near) == row.size && (it.corner == null || it.corner == row.definition.corner) }
     }
 
 /** This part's blend rows, each at its size as [length] reads it; a row whose size reads as none is left out. */

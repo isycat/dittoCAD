@@ -13,11 +13,8 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.acos
 import kotlin.math.atan2
 import kotlin.math.cos
-import kotlin.math.hypot
-import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tan
@@ -78,11 +75,11 @@ class MatrixSweep(private val shape: String, private val points: List<Vec2>) {
      * The volume of a prism [height] high on [outline], its uprights filleted and its top rim blended as [rim] says,
      * by Pappus: the rim loses the blend's section along its straight runs and, round the corners, which turn a whole
      * turn in all, that section turned about the uprights' axes at its centroid's distance from them; a blend larger
-     * than the uprights' radius by [rolledOn] or, a chamfer, by [chamfered].
+     * than the uprights' radius by [filletPastTip] or, a chamfer, by [chamfered].
      */
     private fun volume(outline: Outline, height: Double, rim: Rim): Double? {
         val (radius, round, size) = rim
-        if (size > radius + EXACT) return if (round) rolledOn(outline, height, rim) else chamfered(outline, height, rim)
+        if (size > radius + EXACT) return if (round) filletPastTip(outline, height, rim) else chamfered(outline, height, rim)
         val section = if (round) size * size * (1 - PI / 4) else size * size / 2
         val fromWall = if (round) size * (5.0 / 6 - PI / 4) / (1 - PI / 4) else size / 3
         return (outline.area - radius * radius * (tangents - PI)) * height - (outline.length - 2 * radius * tangents) * section -
@@ -95,31 +92,14 @@ class MatrixSweep(private val shape: String, private val points: List<Vec2>) {
         atan2(one.x * two.y - one.y * two.x, one.x * two.x + one.y * two.y) / 2
     }
 
-    /**
-     * The volume of a prism [height] high on [outline] whose rim is filleted by more than its uprights' radius: the fillet
-     * keeps its size up to each corner, and a ball of the uprights' radius rolls up every upright and on along the line
-     * where the two fillets there meet. That ball rolled inside the prism with its rim filleted up to sharp corners fills
-     * what is left, so it is the shape every ball centre keeps to, grown back by the radius: by Steiner's formula, from
-     * that inner shape's volume, area and mean curvature. Grown so its floor's edges are rounded too, which is given back.
-     */
-    private fun rolledOn(outline: Outline, height: Double, rim: Rim): Double {
-        val radius = rim.radius
-        val inner = rim.size - radius
-        val base = Outline(outline.area - radius * outline.length + radius * radius * tangents, outline.length - 2 * radius * tangents)
-        val tall = height - 2 * radius
-        val top = base.area - inner * base.length + inner * inner * tangents
-        val volume = base.area * tall - filleted(base, inner)
-        val band = base.length * inner * PI / 2 - 2 * tangents * inner * inner * (PI / 2 - 1)
-        val area = base.area + top + base.length * (tall - inner) + band
-        val seams = halfTurns.sumOf { half ->
-            // The turn between the two fillets' faces where both have turned [up] from the sides towards the top.
-            val turn = { up: Double -> cos(up).pow(2).let { acos(it * cos(2 * half) + 1 - it) } }
-            inner * PI / 2 * simpson { t -> (t * PI / 2).let { turn(it) * hypot(sin(it) / cos(half), cos(it)) } }
-        }
-        val curvature = base.length * PI / 4 + (tall - inner) * PI + (if (inner > 0.0) band / (2 * inner) else 0.0) + seams / 2
-        val grown = volume + area * radius + curvature * radius * radius + 4 * PI / 3 * radius * radius * radius
-        val floor = listOf(0.0, radius).map { checkNotNull(volume(outline, height, Rim(radius, true, it))) }
-        return grown + floor.first() - floor.last()
+    // The corner radius at height z above the foot is sqrt(size² − z²) − gap until the two fillets meet.
+    private fun filletPastTip(outline: Outline, height: Double, rim: Rim): Double {
+        val (radius, _, size) = rim
+        val gap = size - radius
+        val tip = sqrt(radius * (2 * size - radius))
+        val above = size * size * (tip - gap * atan2(tip, gap)) - tip * tip * tip / 3
+        val corners = (tangents - PI) * (radius * radius * (height - size) + above)
+        return outline.area * height - filleted(outline, size) - corners
     }
 
     /** What a fillet of [size] up to sharp corners takes of the top of a prism on [outline]: by how far in it stands at each level. */
@@ -129,7 +109,7 @@ class MatrixSweep(private val shape: String, private val points: List<Vec2>) {
     /** What a rim fillet of [size] and uprights of the smaller [radius] take at each corner beyond the fillet run up to the sharp corner. */
     fun takenAtEachCorner(radius: Double, size: Double): Double {
         val whole = Outline(area, perimeter)
-        return (area * HEIGHT - filleted(whole, size) - rolledOn(whole, HEIGHT, Rim(radius, true, size))) / points.size
+        return (area * HEIGHT - filleted(whole, size) - filletPastTip(whole, HEIGHT, Rim(radius, true, size))) / points.size
     }
 
     /**
@@ -170,7 +150,7 @@ class MatrixSweep(private val shape: String, private val points: List<Vec2>) {
         }
         val foot = HEIGHT - rim.size - walls * (sqrt(2.0) - 1)
         // Where the walls' inner faces under the chamfers meet below the top, nothing is left to open: no closed form.
-        if (rim.size > rim.radius + EXACT || walls + (HEIGHT - foot) >= deepest) return null
+        if (walls + (HEIGHT - foot) >= deepest) return null
         val slice = { z: Double ->
             val moved = walls + maxOf(0.0, z - foot)
             if (moved <= rim.radius) level(moved, rim.radius - moved) else level(moved, 0.0)
@@ -179,6 +159,11 @@ class MatrixSweep(private val shape: String, private val points: List<Vec2>) {
         return levels.zipWithNext().sumOf { (low, high) ->
             (high - low) / 6 * (slice(low) + 4 * slice((low + high) / 2) + slice(high))
         }
+    }
+
+    fun openChamferVolume(radius: Double, size: Double, walls: Double): Double {
+        val rim = Rim(radius, false, size)
+        return checkNotNull(volume(Outline(area, perimeter), HEIGHT, rim)) - checkNotNull(openHollow(rim, walls))
     }
 
     /**
@@ -264,10 +249,7 @@ class MatrixSweep(private val shape: String, private val points: List<Vec2>) {
         }
 
         private fun closedAndTop(walls: Double) {
-            // Where the walls leave more of a chamfer than of the uprights, the corners' cones close to their points
-            // inside the hollow: no closed form is held against that here.
-            val fits = rim.size > rim.radius + EXACT || left(rim, walls).let { it.size <= it.radius + EXACT }
-            val closed = hollow(rim, walls).takeIf { fits }
+            val closed = hollow(rim, walls)
             held("${rim.blend}, shell closed", case, less(closed), Shells.shell(made, walls, emptySet(), "s"))
             val top = Shells.shell(made, walls, setOf(FaceName("p.top")), "s")
             held("${rim.blend}, shell open top", case, less(openHollow(rim, walls)), top)
@@ -291,32 +273,14 @@ class MatrixSweep(private val shape: String, private val points: List<Vec2>) {
         private const val EXACT = 1e-12
         private const val CAUSE_LENGTH = 240
 
-        /** The panels of Simpson's rule, and each way over an eased fillet's canal: its error is far under [CLOSE] of a volume. */
-        private const val PANELS = 2000
+        /** The panels of Simpson's rule each way over an eased fillet's canal. */
         private const val CANAL_PANELS = 200
 
-        /**
-         * What the upright's cylinder of [radius] and the one that runs on from it between the two chamfers of [size] take of a
-         * corner of a prism [height] high, its sides turning there by twice [half]. A level above the chamfers' foot is
-         * bounded, some way across from the corner's middle, by whichever of the two lies further in; the second leans in as the
-         * chamfers do and the upright's does not, so what the level loses falls off evenly until the second takes over.
-         */
-        fun roundsTaken(half: Double, radius: Double, height: Double, size: Double): Double {
-            val slope = 1 / cos(half)
-            val wide = radius * sin(half)
-            val upright = { across: Double -> radius * slope - sqrt(radius * radius - across * across) - across * tan(half) }
-            val between = { across: Double ->
-                val lean = sqrt((1 + slope * slope) * (radius * radius - across * across))
-                if (across >= wide / sqrt(2.0)) 0.0 else sqrt(2.0) * radius * slope - lean - across * tan(half)
-            }
-            val taken = { across: Double -> between(across).let { it * size + (upright(across) - it).pow(2) / slope / 2 } }
-            val rounds = listOf(0.0, wide / sqrt(2.0), wide).zipWithNext().sumOf { (from, to) ->
-                (to - from) * simpson { taken(from + (to - from) * it) }
-            }
-            return radius * radius * (tan(half) - half) * (height - size) + 2 * rounds
-        }
+        // Above the foot each section loses the square of the remaining radius, down to zero at the cone's tip.
+        fun roundsTaken(half: Double, radius: Double, height: Double, size: Double): Double =
+            (tan(half) - half) * radius * radius * (height - size + radius / 3)
 
-        private fun simpson(panels: Int = PANELS, f: (Double) -> Double): Double = (0..panels).sumOf { k ->
+        private fun simpson(panels: Int, f: (Double) -> Double): Double = (0..panels).sumOf { k ->
             val weight = when {
                 k == 0 || k == panels -> 1.0
                 k % 2 == 1 -> 4.0

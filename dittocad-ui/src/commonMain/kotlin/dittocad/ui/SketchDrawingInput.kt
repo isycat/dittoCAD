@@ -33,7 +33,7 @@ import kotlin.math.sqrt
 @Composable
 internal fun DrawingSizeField(session: Session) {
     val mode = session.view.sketch
-    val input = mode.drawingInput ?: return
+    val input = mode.sizeInput ?: return
     val home = LocalHome.current
     val focus = remember { FocusRequester() }
     var field by remember(input.active) { mutableStateOf(TextFieldValue(input.current, TextRange(input.current.length))) }
@@ -43,15 +43,15 @@ internal fun DrawingSizeField(session: Session) {
             if (field.text == input.current) field else TextFieldValue(input.current, TextRange(input.current.length)),
             onValueChange = {
                 field = it
-                if (it.text != input.current) session.editDrawingSize(it.text)
-                if (mode.drawingInput == null) home?.requestFocus()
+                if (it.text != input.current) session.editSize(it.text)
+                if (mode.sizeInput == null) home?.requestFocus()
             },
             modifier = Modifier.padding(FIELD_INSET).widthIn(min = FIELD_HEIGHT).width(IntrinsicSize.Max)
                 .testTag(SIZE_EDITOR).focusRequester(focus).onPreviewKeyEvent { event ->
                     val command = event.key == Key.Tab || event.key == Key.Enter || event.key == Key.NumPadEnter ||
                         event.key == Key.Escape || (event.key == Key.Backspace && input.current.isEmpty())
                     val taken = command && event.type == KeyEventType.KeyDown && typedSize(session, event)
-                    if (taken && mode.drawingInput == null) home?.requestFocus()
+                    if (taken && mode.sizeInput == null) home?.requestFocus()
                     taken
                 },
             look = FieldLook(invalid = input.invalid),
@@ -61,9 +61,23 @@ internal fun DrawingSizeField(session: Session) {
 
 internal data class DrawingValue(val written: String, val value: Double)
 
-internal class DrawingInput(val tool: SketchTool, val text: String, val active: Int, parameters: Map<String, Quantity>) {
-    private val parts = text.split(',')
+/** Sizes typed one after another, commas between them, the one [active] in the field open on the model. */
+internal abstract class SizeInput(val text: String, val active: Int) {
+    protected val parts = text.split(',')
     val current = parts.getOrNull(active).orEmpty()
+
+    /** Whether nothing is typed in any of its fields: a click then places what the pointer gives, as with none open. */
+    val blank = parts.all { it.isBlank() }
+    abstract val fieldCount: Int
+    abstract val invalid: Boolean
+    abstract val ready: Boolean
+
+    fun replaced(value: String): String = (0..maxOf(active, parts.lastIndex))
+        .joinToString(",") { if (it == active) value else parts.getOrNull(it).orEmpty() }
+        .trimEnd(',')
+}
+
+internal class DrawingInput(val tool: SketchTool, text: String, active: Int, parameters: Map<String, Quantity>) : SizeInput(text, active) {
     private val rectangle = tool == SketchTool.RECTANGLE || tool == SketchTool.CENTRE_RECTANGLE
     private val polygon = tool == SketchTool.POLYGON
     val first = read(parts.first(), Dimension.LENGTH, parameters)
@@ -74,13 +88,13 @@ internal class DrawingInput(val tool: SketchTool, val text: String, val active: 
         SketchTool.POLYGON -> read(parts.getOrNull(2), Dimension.ANGLE, parameters)
         else -> null
     }
-    val fieldCount = when {
+    override val fieldCount = when {
         polygon -> 3
         rectangle || tool == SketchTool.LINE -> 2
         else -> 1
     }
     val dimensionIndex = if (polygon) 0 else active
-    val invalid = parts.indices.any { index ->
+    override val invalid = parts.indices.any { index ->
         parts[index].isNotBlank() && when (index) {
             0 -> first == null
             1 -> height == null && sides == null && (polygon || angle == null)
@@ -88,14 +102,7 @@ internal class DrawingInput(val tool: SketchTool, val text: String, val active: 
             else -> true
         }
     }
-
-    /** Whether nothing is typed in any of its fields: a click then places what the pointer gives, as with none open. */
-    val blank = parts.all { it.isBlank() }
-    val ready = !invalid && (first != null || height != null || (tool == SketchTool.LINE && angle != null))
-
-    fun replaced(value: String): String = (0..maxOf(active, parts.lastIndex))
-        .joinToString(",") { if (it == active) value else parts.getOrNull(it).orEmpty() }
-        .trimEnd(',')
+    override val ready = !invalid && (first != null || height != null || (tool == SketchTool.LINE && angle != null))
 
     private fun read(text: String?, dimension: Dimension, parameters: Map<String, Quantity>): DrawingValue? {
         if (text.isNullOrBlank()) return null

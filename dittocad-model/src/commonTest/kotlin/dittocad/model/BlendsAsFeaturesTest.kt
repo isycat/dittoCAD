@@ -2,6 +2,8 @@ package dittocad.model
 
 import dittocad.exchange.step.StepExport
 import dittocad.exchange.step.StepSolid
+import dittocad.kernel.blend.BlendCorner
+import dittocad.kernel.blend.Blends
 import dittocad.kernel.check.facesMeasured
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
@@ -9,6 +11,7 @@ import dittocad.kernel.construct.RoundWork
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
@@ -484,6 +487,54 @@ class BlendsAsFeaturesTest {
         // Deleting the round leaves its wall sharp into the root: what the round filled in is gone.
         val deleted = read.deleting(setOf(read.rows().first()))
         assertTrue(bodyOf(deleted).properties.volume < bodyOf(read).properties.volume, "the wall sharp into the root")
+    }
+
+    @Test
+    fun aWideEvenChamferKeepsItsSweptCornersWhenResized() = editedRim(BlendShape.CHAMFER, BlendCorner.EVEN)
+
+    @Test
+    fun aWideToolChamferKeepsItsConeTipsWhenResized() = editedRim(BlendShape.CHAMFER, BlendCorner.TOOL_ACCURATE)
+
+    @Test
+    fun aWideEvenFilletKeepsItsSweptCornersWhenResized() = editedRim(BlendShape.FILLET, BlendCorner.EVEN)
+
+    @Test
+    fun aWideToolFilletKeepsItsRollingCornersWhenResized() = editedRim(BlendShape.FILLET, BlendCorner.TOOL_ACCURATE)
+
+    private fun editedRim(shape: BlendShape, corner: BlendCorner) {
+        val prism = Solids.box(Vec3(40.0, 30.0, 20.0), "box").orThrow()
+        val tall = prism.edges.filter { it.startVertex.position.z != it.endVertex.position.z }
+        val column = Blends.fillet(prism, tall, 2.0, "upright").orThrow()
+        val rim = column.facesCalled(FaceName("box.top")).single().edges
+        fun made(size: Double, mode: BlendCorner = corner) = when (shape) {
+            BlendShape.CHAMFER -> Blends.chamfer(column, rim, size, "rim", corner = mode).orThrow()
+            BlendShape.FILLET -> Blends.fillet(column, rim, size, "rim", corner = mode).orThrow()
+        }
+        val original = made(3.0)
+        val read = opened(original)
+        val row = read.rows().single { id ->
+            val feature = read.feature(id).definition as BlendFeature
+            feature.shape == shape && feature.size == "3 mm"
+        }
+        val blend = read.feature(row).definition as BlendFeature
+        assertEquals(corner, blend.corner)
+        val evaluator = Evaluator()
+        assertSameVolume(original.properties.volume, bodyOf(read, evaluator).properties.volume)
+        val other = BlendCorner.entries.single { it != corner }
+        val switched = read.updating(row) { it.copy(definition = blend.copy(corner = other)) }
+        assertSameVolume(made(3.0, other).properties.volume, bodyOf(switched, evaluator).properties.volume)
+        assertSameVolume(original.properties.volume, bodyOf(read, evaluator).properties.volume)
+        val edited = read.updating(row) { it.copy(definition = (it.definition as BlendFeature).copy(size = "4 mm")) }
+        val resized = bodyOf(edited)
+        val expected = made(4.0)
+        assertSameVolume(expected.properties.volume, resized.properties.volume)
+        if (shape == BlendShape.CHAMFER) {
+            assertEquals(if (corner == BlendCorner.EVEN) 4 else 0, resized.faces.count { it.surface is BSplineSurface })
+            assertEquals(if (corner == BlendCorner.TOOL_ACCURATE) 4 else 0, resized.faces.count { it.surface is Cone })
+        }
+        val restored = bodyOf(read.deleting(setOf(row)))
+        assertSameVolume(column.properties.volume, restored.properties.volume)
+        assertEquals(4, restored.faces.count { it.surface is Cylinder })
     }
 
     @Test

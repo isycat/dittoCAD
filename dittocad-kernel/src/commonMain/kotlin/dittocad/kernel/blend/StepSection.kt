@@ -49,6 +49,14 @@ internal class StepSection(val width: Double, val solid: Double, val open: Doubl
     /** Whether the concave edge's round of [fill] has room to rest on the step's face: its contact there lies on it. */
     fun rests(fill: Double): Boolean = fill / tan(open / 2) <= width
 
+    fun reversed(): StepSection = StepSection(width, open, solid)
+
+    // Swapping the two walls and reversing both axes makes the outside round the one held in place.
+    private fun outsideFirst(round: Double, fill: Double): Pair<Vec2, Vec2>? {
+        val (other, held) = reversed().centres(fill, round) ?: return null
+        return (edge - held) to (edge - other)
+    }
+
     /** The centre of the concave edge's round of [fill]: on the step's face where it rests there, else on the convex edge. */
     private fun filled(fill: Double): Vec2? =
         if (rests(fill)) Vec2(fill / tan(open / 2), fill) else reach(off * fill - edge, up, fill)?.let { up * it + off * fill }
@@ -89,11 +97,13 @@ internal class StepSection(val width: Double, val solid: Double, val open: Doubl
      * concave edge's is laid on it, touching the face beyond its own edge; elsewhere as [centres] has them. Null where
      * they do not come together.
      */
-    fun carried(round: Double, fill: Double, slack: Double): Laid? {
+    fun carried(round: Double, fill: Double, slack: Double, holdOutside: Boolean = false): Laid? {
         val back = round / tan(solid / 2)
         val ordinary = Vec2(width - back, -round)
         if (!pass(round, fill, -slack)) return Laid(Vec2(fill / tan(open / 2), fill), ordinary, fill, round, null)
-        val centres = if (back <= width + slack) {
+        val centres = if (holdOutside) {
+            outsideFirst(round, fill)
+        } else if (back <= width + slack) {
             reach(off * fill - ordinary, up, round + fill)?.let { ordinary to up * it + off * fill }
         } else {
             centres(round, fill)
@@ -120,8 +130,8 @@ internal class StepSection(val width: Double, val solid: Double, val open: Doubl
      * Where the tangent the rounds of [round] and [fill] share, at the point they touch, cuts the step's face and the
      * faces beyond its edges: how far from each edge. Null where the rounds do not come together so.
      */
-    fun tangent(round: Double, fill: Double): Tangent? {
-        val (convex, concave) = centres(round, fill) ?: return null
+    fun tangent(round: Double, fill: Double, holdOutside: Boolean = false): Tangent? {
+        val (convex, concave) = (if (holdOutside) outsideFirst(round, fill) else centres(round, fill)) ?: return null
         val normal = (convex - concave) * (1.0 / (round + fill))
         val touch = concave + normal * fill
         val (across, outer, inner) = Triple(normal.x, down dot normal, up dot normal)

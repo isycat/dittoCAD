@@ -12,6 +12,7 @@ import dittocad.model.evaluation.edited
 import dittocad.model.evaluation.lengthWritten
 import dittocad.model.evaluation.removing
 import dittocad.model.evaluation.setting
+import dittocad.model.evaluation.sketchIn
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
@@ -1054,20 +1055,27 @@ data class Part(
     @Transient private var membersCarried: Any? = null
     internal val members: Any by lazy { membersCarried ?: Any() }
 
+    // Shared only while every sketch keeps its id and definition, including through edits of linked copies.
+    @Transient private var sketchesCarried: Any? = null
+    internal val sketchDefinitions: Any by lazy { sketchesCarried ?: Any() }
+
     /** The elements by id, found once a part as [feature] finds features; the first of an id. */
     val elementsById: Map<ElementId, Element> by lazy { elements.asReversed().associateBy { it.id } }
 
     fun element(id: ElementId): Element = elementsById[id] ?: throw NoSuchElementException("no element $id")
 
-    /**
-     * Adds a feature with a new id to [element], or to the part when that is null; returns the part and the id. Without
-     * a [priority] it takes the last place there ([lastPriority]), so it applies after what is already there wherever
-     * dependencies leave a choice (regression case 374).
-     */
+    @Transient private var endCarried: LevelEnd? = null
+
+    private fun endOf(level: ElementId?): LevelEnd = endCarried?.takeIf { it.level == level } ?: LevelEnd.of(this, level)
+
+    /** Adds a feature at the end of its level unless a [priority] is given. */
     fun adding(name: String, definition: FeatureDefinition, priority: Int? = null, element: ElementId? = null): Pair<Part, FeatureId> {
         val id = FeatureId("F$nextFeature")
-        val feature = Feature(id, name, definition, priority ?: lastPriority(element), element = element)
-        return copy(features = features + feature, nextFeature = nextFeature + 1) to id
+        val end = if (priority == null) endOf(element) else LevelEnd(element, priority, false)
+        val feature = Feature(id, name, definition, end.placeFor(definition), element = element)
+        return copy(features = features.appending(feature), nextFeature = nextFeature + 1).also { added ->
+            if (priority == null) added.endCarried = end.withLast(feature)
+        } to id
     }
 
     /**
@@ -1076,7 +1084,7 @@ data class Part(
      */
     fun addingElement(name: String, parent: ElementId? = null, joined: Boolean = true): Pair<Part, ElementId> {
         val id = ElementId("E$nextElement")
-        val element = Element(id, name, parent, lastPriority(parent), joined = joined)
+        val element = Element(id, name, parent, endOf(parent).priority, joined = joined)
         return copy(elements = elements + element, nextElement = nextElement + 1) to id
     }
 
@@ -1111,6 +1119,7 @@ data class Part(
             next.placesCarried = featurePlaces
             if (feature.link == before.link) next.copiesCarried = linkedCopies
             if (feature.element == before.element) next.membersCarried = members
+            if (sketchIn(feature) === sketchIn(before)) next.sketchesCarried = sketchDefinitions
             if (feature.definition.facesMoved == before.definition.facesMoved) next.moversCarried = movers
         }
         return next
@@ -1120,14 +1129,28 @@ data class Part(
     fun withParameter(name: String, expression: String): Part = copy(parameters = parameters.setting(name, expression))
 }
 
-/**
- * The priority of the last place at level [scope] of the part, its own level when null: the highest among its features
- * and elements, which are all 0 until rows are put in order and each row's place in the list after that. A feature or
- * element made there takes it, so it comes after what is already there rather than before all of it.
- */
-private fun Part.lastPriority(scope: ElementId?): Int =
-    (features.filter { it.element == scope }.map { it.priority } + elements.filter { it.parent == scope }.map { it.priority })
-        .maxOrNull() ?: 0
+// A cut tied with a face fillet would run first and give that fillet the new edges of the cut.
+internal class LevelEnd(val level: ElementId?, val priority: Int, val roundsFace: Boolean) {
+    fun placeFor(definition: FeatureDefinition): Int =
+        if (roundsFace && definition.operation is Operation.Cut && priority < Int.MAX_VALUE) priority + 1 else priority
+
+    fun withLast(row: Feature) = LevelEnd(level, row.priority, row.roundsFace || (roundsFace && priority == row.priority))
+
+    companion object {
+        /** The last place of [part] at [level], the part's own when null: a row made with its priority is tied with the last there. */
+        fun of(part: Part, level: ElementId?): LevelEnd {
+            val last = part.features.asSequence().filter {
+                it.element == level
+            }.maxWithOrNull(compareBy({ it.priority }, { it.roundsFace }))
+            val child = part.elements.asSequence().filter { it.parent == level }.maxOfOrNull { it.priority }
+            val priority = listOfNotNull(last?.priority, child).maxOrNull() ?: 0
+            return LevelEnd(level, priority, last != null && last.priority == priority && last.roundsFace)
+        }
+    }
+}
+
+private val Feature.roundsFace: Boolean
+    get() = !suppressed && definition is BlendFeature && definition.shape == BlendShape.FILLET && definition.faces.isNotEmpty()
 
 /**
  * A document: an assembly of [parts], each evaluated on its own, and the [parameters] every part's expressions can read.

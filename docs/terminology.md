@@ -187,6 +187,8 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   its own element and is no extension.
   Pushed inwards it is a **cut**. Never "press-pull", "pull", "push" as an element's name (report 283).
 - **fillet**: a rounded edge; **chamfer**: a bevelled edge; **blend** is the code's word for both and never shown.
+- **Corners** on a Fillet or Chamfer: **Tool-accurate** follows the cutting tool, so the arc can narrow to a point.
+  **Even** keeps the full arc of the rounded upright at every size.
 - **what stands of a feature**: what a feature selected whole shows in the edit context: its own faces still there, and
   the fillets' and chamfers' faces after it that lie between its faces or took one over whole. Never a face the edit
   context no longer has.

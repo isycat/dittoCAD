@@ -100,4 +100,6 @@ numbers-scaled
 numbers-palette
 numbers-reopened
 chamfer-angle
+corner-choice
+made-typing
 hold-list

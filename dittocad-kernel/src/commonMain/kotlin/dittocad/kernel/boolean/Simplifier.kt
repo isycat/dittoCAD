@@ -28,11 +28,13 @@ import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.chained
 import dittocad.kernel.topology.closesWhole
+import dittocad.kernel.topology.facesSince
 import dittocad.kernel.topology.goesRoundTheTube
 import dittocad.kernel.topology.holds
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.parameterPolyline
 import dittocad.kernel.topology.poledClear
+import dittocad.kernel.topology.withFaces
 import kotlin.math.abs
 
 /**
@@ -454,6 +456,16 @@ internal class Simplifier(
  */
 fun Body.withSplitEdgesJoined(tolerance: Tolerance): Body =
     Simplifier(tolerance).joinEdges(faces).let { joined -> if (joined === faces) this else Body(joined) }
+
+/** [withSplitEdgesJoined] at the corners of the faces that differ from [before]'s: two edges elsewhere meet as they did there. */
+internal fun Body.withSplitEdgesJoined(tolerance: Tolerance, before: Body): Body {
+    val corners = (facesSince(before) + before.facesSince(this)).flatMap { it.edges }
+        .flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) }
+    corners.retainAll(facesAt::containsKey)
+    val beside = corners.flatMap(facesAt::getValue).distinct().sortedWith(inBodyOrder)
+    val joined = beside.zip(Simplifier(tolerance).joinEdgesFrom(beside, corners)).filterNot { (was, now) -> was === now }
+    return withFaces(joined.associate { (was, now) -> was to listOf(now) })
+}
 
 /**
  * This solid with each face a file wrote in pieces round a closed surface, as a cylinder's wall in two halves, one face

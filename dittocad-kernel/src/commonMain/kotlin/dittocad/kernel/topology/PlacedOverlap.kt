@@ -78,7 +78,7 @@ class PlacedOverlap(private val tolerance: Tolerance = Tolerance.DEFAULT, privat
             }
         }
         if (!wanted()) return null
-        result ?: fail(FailureKind.UNCLASSIFIABLE_REGION, "The overlap could not be measured at the model resolution.")
+        result ?: fail(FailureKind.UNCLASSIFIABLE_REGION, "the overlap could not be measured")
     }
 
     private fun levels(a: PlacedSolid, b: PlacedSolid, box: Aabb, axis: Vec3): List<Double> {

@@ -64,6 +64,15 @@ import kotlin.math.acos
 import kotlin.math.round
 import kotlin.math.tan
 
+/** How a chamfer or fillet continues round a rounded upright. */
+enum class BlendCorner {
+    /** Each section is the offset of the upright at that height. The arc ends where its radius reaches zero. */
+    TOOL_ACCURATE,
+
+    /** The arc keeps its radius along the seam between the two sides. */
+    EVEN,
+}
+
 /**
  * Chamfers and fillets on any straight edges between planar faces, swept along the edges as they are now, built from exact
  * pieces. With `chain`, a chamfer or fillet of an edge takes with it every edge the edge runs on into smoothly
@@ -80,11 +89,12 @@ object Blends {
         chain: Boolean = false,
         second: Double = distance,
         along: Set<FaceName> = emptySet(),
+        corner: BlendCorner = BlendCorner.TOOL_ACCURATE,
     ): Outcome<Body> = body.editedOn(body.facesOnAll(edges), tolerance, Failure::isOfLooseEdges) { near ->
         val picked = edges.map(near::edge)
         // Two distances no further apart than two points may be and still be one are one distance.
         val other = if (abs(second - distance) <= tolerance.linear) distance else second
-        near.orWithSidesJoined(picked) { chamfered(it, picked, Section.Flat(distance, other, along), name, chain) }
+        near.orWithSidesJoined(picked) { chamfered(it, picked, Section.Flat(distance, other, along, corner), name, chain) }
     }
 
     private fun chamfered(on: NearEdit, edges: List<Edge>, section: Section.Flat, name: String, chain: Boolean): Outcome<Body> = outcomeOf {
@@ -145,10 +155,11 @@ object Blends {
     private fun wholeChamfer(body: Body, picked: List<Edge>, section: Section.Flat, name: String, tolerance: Tolerance): Body? =
         outrightChamfer(body, picked, section, name, tolerance)?.takeUnless { leftSharp(body, picked, it, tolerance).isNotEmpty() }
 
-    /** The even chamfer of [picked] running round uprights rounded by less than its size ([UprightsUnder]); null for any other. */
+    /** The chamfer of [picked] where it reaches across rounded uprights ([UprightsUnder]). */
     private fun overUprights(body: Body, picked: List<Edge>, section: Section.Flat, name: String, tolerance: Tolerance): Body? =
-        UprightsUnder(body, picked, section.size, name, tolerance, endsOnArc = true).takeIf { section.even }
-            ?.made { on, edges -> chamfer(on, edges, section.size, name, tolerance) }
+        UprightsUnder(body, picked, section.size, name, tolerance, endsOnArc = true).chamfer(section) { on, edges ->
+            chamfer(on, edges, section.distance, name, tolerance, second = section.second, along = section.along, corner = section.corner)
+        }
 
     /**
      * The chamfer cut away as the wedge between its faces' surfaces, carried past its free ends ([CarriedChamfer]). Its
@@ -203,13 +214,16 @@ object Blends {
         name: String,
         tolerance: Tolerance = Tolerance.DEFAULT,
         chain: Boolean = false,
+        corner: BlendCorner = BlendCorner.TOOL_ACCURATE,
     ): Outcome<Body> = body.editedOn(body.facesOnAll(edges), tolerance, Failure::isOfLooseEdges) { near ->
-        filletOf(near, edges.map(near::edge), radius, name, chain)
+        filletOf(near, edges.map(near::edge), Section.Round(radius, radius, corner), name, chain)
     }
 
-    private fun filletOf(on: NearEdit, edges: List<Edge>, radius: Double, name: String, chain: Boolean): Outcome<Body> = outcomeOf {
+    private fun filletOf(on: NearEdit, edges: List<Edge>, section: Section.Round, name: String, chain: Boolean): Outcome<Body> = outcomeOf {
+        val radius = section.radius
         val (body, tolerance) = on.body to on.tolerance
         val picked = filletEdges(body, edges, radius, chain, tolerance)
+        roundedCorners(body, picked, section, name, tolerance)?.let { return@outcomeOf it }
         acrossSteps(body, picked.associateWith { radius }, name, tolerance)?.let { met ->
             return@outcomeOf onwards(met) { on, left -> filleted(on, left, radius, name, tolerance).orFail() }
         }
@@ -291,6 +305,7 @@ object Blends {
      * The [fillet] a user asks for. An edge with no corner that runs along no round leaves the body as it is, as does a
      * radius of 0; [fillet] itself refuses both, for a construction that needs the round it asks for. A created fillet can
      * run past a wall or an end: sizing a round during a move uses the local construction alone.
+     * One [resized], a file's own made again at another size, is not held to the room a new pair has across a rib ([ThinRib]).
      */
     fun filletMade(
         body: Body,
@@ -299,14 +314,26 @@ object Blends {
         name: String,
         tolerance: Tolerance = Tolerance.DEFAULT,
         chain: Boolean = false,
+        corner: BlendCorner = BlendCorner.TOOL_ACCURATE,
+        resized: Boolean = false,
     ): Outcome<Body> = body.editedOn(body.facesOnAll(edges), tolerance, Failure::isOfLooseEdges) { near ->
-        filletMadeOf(near, edges.map(near::edge), radius, name, chain)
+        filletMadeOf(near, edges.map(near::edge), Section.Round(radius, radius, corner), name, chain, resized)
     }
 
-    private fun filletMadeOf(on: NearEdit, edges: List<Edge>, radius: Double, name: String, chain: Boolean): Outcome<Body> = outcomeOf {
+    private fun filletMadeOf(
+        on: NearEdit,
+        edges: List<Edge>,
+        section: Section.Round,
+        name: String,
+        chain: Boolean,
+        resized: Boolean = false,
+    ) = outcomeOf {
+        val radius = section.radius
         val (body, tolerance) = on.body to on.tolerance
         if (radius == 0.0) return@outcomeOf body
         val chained = filletEdges(body, edges, radius, chain, tolerance)
+        if (!resized) ThinRib(body, chained, radius, tolerance.over(body)).requireRoom()
+        roundedCorners(body, chained, section, name, tolerance)?.let { return@outcomeOf it }
         val joined = filletJoined(body, chained, radius, name, tolerance)
         val made = joined?.let { Outcome.Done(it) } ?: filletAsCut(body, chained, radius, name, tolerance)
         val tooLarge = (made as? Outcome.Failed)?.failure?.kind == FailureKind.INVALID_INPUT
@@ -342,7 +369,9 @@ object Blends {
             }
             val section = Section.Round(radius)
             if (pastItsFaces(body, picked, section, beyond = Beyond.WIDE_FACE) != null) return@outcomeOf made.orFail()
-            CutInstead(body, picked, section, name, tolerance).of(made) ?: made.orFail()
+            val cut = CutInstead(body, picked, section, name, tolerance).of(made) ?: made.orFail()
+            val alone = { on: Body, edge: Edge -> filletAsCut(on, listOf(edge), radius, name, tolerance) }
+            UnderSeams(body, picked, name, tolerance, { fillet(body, it, radius, name, tolerance) }, alone).insteadOf(cut)
         }
 
     /**
@@ -479,25 +508,35 @@ object Blends {
 
     /**
      * Fillets of the edges [radii] names, each of its own radius, made together; where three of them meet at a corner and
-     * their balls there differ, in turn, the largest first ([UnequalInTurn]). Of one radius throughout, it is [fillet].
+     * their balls there differ, in turn, the largest first ([UnequalInTurn]). A step's [outsideFirst] edges hold the
+     * round made by an earlier fillet where its inside round reaches it.
      */
-    fun filletEach(body: Body, radii: Map<Edge, Double>, name: String, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
-        body.editedOn(body.facesOnAll(radii.keys), tolerance, Failure::isOfLooseEdges) { near ->
-            filletEachOf(near.body, radii.mapKeys { near.edge(it.key) }, name, near.tolerance)
-        }
+    fun filletEach(
+        body: Body,
+        radii: Map<Edge, Double>,
+        name: String,
+        tolerance: Tolerance = Tolerance.DEFAULT,
+        outsideFirst: Set<Edge> = emptySet(),
+    ): Outcome<Body> = body.editedOn(body.facesOnAll(radii.keys), tolerance, Failure::isOfLooseEdges) { near ->
+        val held = outsideFirst.mapTo(LinkedHashSet(), near::edge)
+        filletEachOf(near.body, radii.mapKeys { near.edge(it.key) }, name, near.tolerance, held)
+    }
 
-    private fun filletEachOf(body: Body, radii: Map<Edge, Double>, name: String, tolerance: Tolerance): Outcome<Body> {
+    private fun filletEachOf(body: Body, radii: Map<Edge, Double>, name: String, tolerance: Tolerance, held: Set<Edge>): Outcome<Body> {
         val sizes = radii.values.distinct()
-        if (sizes.size == 1) return fillet(body, radii.keys.toList(), sizes.single(), name, tolerance).closedUp(body)
+        val radius = sizes.singleOrNull()
+        if (radius != null && held.isEmpty()) return fillet(body, radii.keys.toList(), radius, name, tolerance).closedUp(body)
         return outcomeOf {
             if (sizes.any { it <= 0.0 }) {
                 fail(FailureKind.INVALID_INPUT, "a fillet of no radius removes nothing", remedy = "use positive radii")
             }
-            acrossSteps(body, radii, name, tolerance)?.let { met ->
+            RoundsAcrossSteps(body, tolerance, held).tilted(radii, name)?.let { met ->
+                if (radius != null) return@outcomeOf onwards(met) { on, left -> filleted(on, left, radius, name, tolerance).orFail() }
                 val sectionOf = { edge: Edge -> Section.Round(met.radii.getValue(edge)) }
                 return@outcomeOf onwards(met) { on, left -> BlendBuild(on, left, sectionOf, name, tolerance).result() }
             }
-            UnequalInTurn(body, radii, tolerance) { on, edges, radius -> fillet(on, edges, radius, name, tolerance).orFail() }.result()
+            if (radius != null) return@outcomeOf fillet(body, radii.keys.toList(), radius, name, tolerance).orFail()
+            UnequalInTurn(body, radii, tolerance) { on, edges, size -> fillet(on, edges, size, name, tolerance).orFail() }.result()
                 ?: BlendBuild(body, radii.keys.toList(), { Section.Round(radii.getValue(it)) }, name, tolerance).result()
         }.closedUp(body)
     }
@@ -852,6 +891,30 @@ private fun sweptOver(over: OverRims, section: Section, name: String, tolerance:
     val made = outcomeOf { BlendBuild(over.body, over.edges, { section }, name, tolerance, overs = over).result() }
     return if (made is Outcome.Failed) Outcome.Failed(over.refusedFor(made.failure)) else made
 }
+
+private fun roundedCorners(body: Body, picked: List<Edge>, section: Section.Round, name: String, tolerance: Tolerance): Body? {
+    val even = section.corner == BlendCorner.EVEN
+    val candidates = picked.filter { edge ->
+        val circle = edge.curve as? Circle
+        circle != null && !edge.isClosed && (even || circle.radius + tolerance.linear < section.radius)
+    }
+    if (candidates.isEmpty()) return null
+    val ends = picked.flatMap { listOf(it.startVertex to it, it.endVertex to it) }.groupBy({ it.first }, { it.second })
+    val onRim = candidates.any { edge ->
+        val uses = body.usesOf[edge].orEmpty()
+        Rim.fits(edge, uses, tolerance) && Rim(edge, uses, section, name, tolerance).outward < 0.0 &&
+            listOf(edge.startVertex, edge.endVertex).all { vertex ->
+                ends[vertex]?.singleOrNull { it !== edge }?.let { runOnAt(edge, it, vertex) } == true
+            }
+    }
+    if (!onRim) return null
+    val made = outcomeOf { BlendBuild(body, picked, { section }, name, tolerance).result() }
+    // The arc carried on is what an even corner asks for; any other also rounds as the edges beside it let it, across a step too.
+    return if (even) made.orFail() else made.orNull()
+}
+
+internal fun sweptChamfer(body: Body, picked: List<Edge>, section: Section.Flat, name: String, tolerance: Tolerance): Body =
+    BlendBuild(body, picked, { section }, name, tolerance).result()
 
 /** One blend of [edges] on [body]. */
 private class BlendBuild(
@@ -1503,7 +1566,7 @@ private class BlendBuild(
 }
 
 /** [limit], the size at which the blend stops fitting, to the nearest micrometre as a length; null when that is nothing. */
-private fun fitting(limit: Double): Message.Size? {
+internal fun fitting(limit: Double): Message.Size? {
     val micrometres = round(limit * MICROMETRES_PER_MILLIMETRE).toLong()
     return if (micrometres <= 0) null else Message.Size.ExactLength(Real.of(Rational.of(micrometres, MICROMETRES_PER_MILLIMETRE.toLong())))
 }

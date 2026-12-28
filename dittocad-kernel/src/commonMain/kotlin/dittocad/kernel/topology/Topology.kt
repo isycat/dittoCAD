@@ -584,6 +584,19 @@ class Face internal constructor(
     constructor(surface: Surface, forward: Boolean, loops: List<Loop>, name: FaceName, origins: Set<FaceName> = emptySet()) :
         this(lazyOf(surface), forward, loops, name, origins)
 
+    // A finding names the old face. Only successful checks carry across the rename.
+    internal constructor(face: Face, name: FaceName) : this(face.made, face.forward, face.loops, name, emptySet()) {
+        given = face.workHeld
+        edgesKept = face.edgesKept
+        edgeTreeKept = face.edgeTreeKept
+        loopTreeKept = face.loopTreeKept
+        boundsKept = face.boundsKept
+        reachKept = face.reachKept
+        aloneKept = face.aloneKept?.takeIf { it.crossing == null }?.let { BodyCheck.Alone(this, null, it.area) }
+        loopsFound = face.loopsFound?.takeIf { it.second == null }
+        uncrossed = face.uncrossed
+    }
+
     /**
      * Its surface: given, or for a face of a moved body ([transformed]) worked out the first time it is read. A large
      * assembly's part opened places every other part's volumes where they stand from it: the RC buggy's moved every

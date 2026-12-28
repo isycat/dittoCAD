@@ -5,6 +5,8 @@ import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -23,12 +25,24 @@ class FilletEndingOnAShaftTest {
         assertEndsOnTheShaft(rib, Blends.filletMade(rib, listOf(edgeAt(rib, 0.0)), 1.4, "round").orThrow())
     }
 
+    /** With the other side's fillet there first, one that fits the flat it leaves ends on the shaft too. */
     @Test
-    fun aFilletWiderThanTheFlatBesideItEndsOnTheShaft() {
-        val rib = ribOverAShaft()
-        val far = Blends.filletMade(rib, listOf(edgeAt(rib, WIDTH)), 0.9, "far").orThrow()
-        assertEndsOnTheShaft(far, Blends.filletMade(far, listOf(edgeAt(far, 0.0)), 1.4, "round").orThrow())
+    fun aFilletBesideAnotherOnTheRibEndsOnTheShaft() {
+        val far = filletedOnTheFarSide()
+        assertEndsOnTheShaft(far, Blends.filletMade(far, listOf(edgeAt(far, 0.0)), 1.0, "round").orThrow())
     }
+
+    /** Together they are wider than the rib: refused, saying the largest that fits. */
+    @Test
+    fun twoFilletsWiderThanTheRibAreRefused() {
+        val far = filletedOnTheFarSide()
+        val failure = (Blends.filletMade(far, listOf(edgeAt(far, 0.0)), 1.4, "round") as Outcome.Failed).failure
+        assertEquals(FailureKind.INVALID_INPUT, failure.kind)
+        assertEquals("the two fillets do not fit across the rib between them, 2 mm wide", failure.message)
+    }
+
+    private fun filletedOnTheFarSide(): Body =
+        ribOverAShaft().let { rib -> Blends.filletMade(rib, listOf(edgeAt(rib, WIDTH)), 0.9, "far").orThrow() }
 
     private fun assertEndsOnTheShaft(rib: Body, made: Body) {
         assertEquals(emptyList(), BodyCheck.findings(made).map { it.message })

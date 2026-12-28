@@ -111,6 +111,9 @@ internal class SpanPatch(val degreeU: Int, val degreeV: Int, val span: Parameter
         return Aabb(Vec3(minX, minY, minZ), Vec3(maxX, maxY, maxZ))
     }
 
+    val corners: List<Vec3>
+        get() = listOf(0, degreeV, degreeU * across, degreeU * across + degreeV).map(::pointAt)
+
     private fun pointAt(k: Int): Vec3 = weighted[k * HOMOGENEOUS + AXES].let { w ->
         Vec3(weighted[k * HOMOGENEOUS] / w, weighted[k * HOMOGENEOUS + 1] / w, weighted[k * HOMOGENEOUS + 2] / w)
     }
@@ -781,12 +784,12 @@ internal fun SpanPatch.reachAlong(axis: Vec3): Pair<Double, Double> {
 /**
  * This surface's highest point along [axis], a unit direction, to within [within]: of its knot spans, those whose
  * points reach no higher than a point of the surface already found are let go, and the one reaching highest is halved
- * across its longer side, its middle a point found, until it reaches no more than [within] above the highest found.
+ * across its longer side, its middle and corners points found, until it reaches no more than [within] above the highest found.
  * A Bernstein sum lies within the hull of its coefficients, and halving draws them in to the surface.
  */
 internal fun BSplineSurface.highestAlong(axis: Vec3, within: Double): Vec3 {
-    val middle = { patch: SpanPatch -> patch.point(patch.span.middleU, patch.span.middleV) }
-    var best = spans.map(middle).maxBy { it dot axis }
+    val highest = { patch: SpanPatch -> (patch.corners + patch.point(patch.span.middleU, patch.span.middleV)).maxBy { it dot axis } }
+    var best = spans.map(highest).maxBy { it dot axis }
     var bestAlong = best dot axis
     val domainU = spanU.endInclusive - spanU.start
     val domainV = spanV.endInclusive - spanV.start
@@ -808,7 +811,7 @@ internal fun BSplineSurface.highestAlong(axis: Vec3, within: Double): Vec3 {
         if (width <= scale.ulp * 2) continue
         var improved = false
         patch.halved(longer).toList().forEach { half ->
-            val at = middle(half)
+            val at = highest(half)
             val along = at dot axis
             if (along > bestAlong) {
                 best = at

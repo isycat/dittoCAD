@@ -22,7 +22,9 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.crossingsOf
 import dittocad.kernel.topology.over
 import kotlin.math.PI
@@ -31,6 +33,18 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
+
+// Seen from the other side of the step, the outside round is the one the second ball rolls on.
+internal class ReversedStep(private val body: Body, between: Face) {
+    private val reversed = (listOf(between) + between.edges.flatMap(body::facesOn)).distinct().associateWith(::reverse)
+    val patch = Body(reversed.values.toList())
+
+    operator fun get(face: Face): Face = reversed.getValue(face)
+
+    private fun reverse(face: Face) = Face(face.surface, !face.forward, face.loops.map(Loop::reversed), face.name, face.origins)
+
+    fun restored(faces: List<Face>): Body = carriedBody(body, reversed.keys.associateWith { emptyList() }, faces.map(::reverse))
+}
 
 /**
  * The rounds on both edges of a step whose width changes along it, as between a shaft and a boss off its middle, or
@@ -57,10 +71,12 @@ internal class ChangingStep(
     private val refuse: () -> Nothing,
 ) {
     /** The face beyond the step's convex edge, the step's own face, and the face beyond its concave edge. */
-    class Sides(val outer: Face, val between: Face, val inner: Face)
+    class Sides(val outer: Face, val between: Face, val inner: Face, val reversed: Boolean = false)
 
     /** The radius of the convex edge's round and of the concave edge's, and whether that one [rests] on the step's face. */
-    class Sizes(val round: Double, val fill: Double, val rests: Boolean)
+    class Sizes(val round: Double, val fill: Double, val rests: Boolean) {
+        fun reversed() = Sizes(fill, round, rests)
+    }
 
     /**
      * The ball of the concave edge: its centres' path, its surface, where it touches the face beyond that edge, and
@@ -117,7 +133,21 @@ internal class ChangingStep(
     private val concave: Edge? = sides.between.edges.singleOrNull { sides.inner in body.facesOn(it) }
 
     /** The body with both rounds along the step; null where the step is neither once round the body nor from one face across it to another. */
-    fun made(): Body? {
+    fun made(holdOutside: Boolean = false): Body? {
+        val made = if (holdOutside) {
+            val turn = ReversedStep(body, sides.between)
+            val swapped = Sides(turn[sides.inner], turn[sides.between], turn[sides.outer], reversed = true)
+            val other = ChangingStep(turn.patch, swapped, sizes.reversed(), name, tolerance, refuse)
+            turn.restored(other.panels() ?: return null)
+        } else {
+            Body(panels() ?: return null, body.motion)
+        }
+        if (BodyCheck.newFindings(made, listOf(body), tolerance.over(body)).isNotEmpty()) refuse()
+        if (listOf(sides.outer, sides.inner).any { leaves(made, it) }) refuse()
+        return made
+    }
+
+    private fun panels(): List<Face>? {
         val (rim, root) = (convex ?: return null) to (concave ?: return null)
         // The first round's path is worked out past the step's ends as far as the rounds may reach there, to find how
         // far they do, and then only that far: a path much longer than the step is a spine much longer than its round.
@@ -131,10 +161,7 @@ internal class ChangingStep(
         val rolled = Rolled(fill, rim)
         val marks = (if (rim.isClosed) round(fill, rim, root, rolled) else along(fill, rim, root, rolled)) ?: return null
         val stretches = marks.zipWithNext(rolled::stretch)
-        val made = Body(ChangingStepFaces(body, sides, fill, name, tolerance, refuse).of(rim, root, stretches), body.motion)
-        if (BodyCheck.newFindings(made, listOf(body), tolerance.over(body)).isNotEmpty()) refuse()
-        if (listOf(sides.outer, sides.inner).any { leaves(made, it) }) refuse()
-        return made
+        return ChangingStepFaces(body, sides, fill, name, tolerance, refuse).of(rim, root, stretches)
     }
 
     /**
@@ -162,6 +189,11 @@ internal class ChangingStep(
     fun on(root: Edge, rim: Edge, beside: List<Vec3> = emptyList()): Rolled = Rolled(fill(root, rim, beside = beside), rim)
 
     private fun fill(root: Edge, rim: Edge, past: Double = 0.0, beside: List<Vec3> = emptyList()): Fill {
+        val annular = root.isClosed && rim.isClosed && sides.between.surface is Plane
+        if (sides.reversed && !sizes.rests && annular) {
+            val down = sides.between.normalAt(root.midpoint)
+            offsetShelf(root to rim, sides.inner, down, sizes.fill, tolerance)?.let { return it }
+        }
         val uses = body.usesOf.getValue(root)
         return if (sizes.rests) {
             RollingBall(root, uses, Section.Round(sizes.fill), name, tolerance).let {
@@ -215,7 +247,7 @@ internal class ChangingStep(
             Edge(curve, from, to, Vertex(curve.point(from)), Vertex(curve.point(to)))
         }
         // A turn at or past the face across an end leaves nothing beyond it to build.
-        val inside = { p: Vec3 -> ends.all { -outside(it.face, p) > tolerance.linear } }
+        val inside = { p: Vec3 -> ends.all { fromEnd(it.face, p) > tolerance.linear } }
         val turns = floor?.let { turns(fill, it) }.orEmpty().sorted().map(rolled::cut)
             .filter { inside(it.foot.position) && inside(it.touch.position) }
         return listOf(low) + turns + high
@@ -246,6 +278,8 @@ internal class ChangingStep(
 
     /** How far [p] lies outside the solid from [face]'s surface. */
     private fun outside(face: Face, p: Vec3): Double = face.surface.signedDistance(p) * (if (face.forward) 1.0 else -1.0)
+
+    private fun fromEnd(face: Face, p: Vec3): Double = if (sides.reversed) outside(face, p) else -outside(face, p)
 
     /**
      * Where along the first ball's path the rounds begin or cease to have room side by side on the step's face: where
@@ -343,7 +377,7 @@ internal class ChangingStep(
             } else {
                 emptyList()
             }
-            return (own + ridden).maxOf { -outside(face, it) }
+            return (own + ridden).maxOf { fromEnd(face, it) }
         }
 
         private fun touching(s: Double): Vec3 = path.derivative(s).let { it + (centre(s).second - it) * share }

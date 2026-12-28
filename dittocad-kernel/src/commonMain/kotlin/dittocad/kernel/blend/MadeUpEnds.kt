@@ -10,6 +10,7 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.facesSince
 import dittocad.kernel.topology.heldOn
 import dittocad.kernel.topology.over
 import kotlin.math.abs
@@ -29,8 +30,6 @@ internal class MadeUpEnds(
 ) {
     /** As nearly as [body]'s own edges and corners meet, which those of faces run on do no nearer. */
     private val fit = tolerance.over(body)
-
-    private val was = body.faces.mapTo(LinkedHashSet()) { it.name }
 
     /**
      * [made] without them ([off]), or, where one edge's still shows some, run on past the edge ([CarriedCut.goneOn], [hollowFilled]).
@@ -79,10 +78,10 @@ internal class MadeUpEnds(
 
     private fun creasedMore(made: Body, closed: Body): Boolean = closed.creasesSince(made).size > made.creasesSince(closed).size
 
-    private fun standing(made: Body): List<Face> = made.faces.filter(::isEnd)
+    private fun standing(made: Body): List<Face> = made.facesSince(body).filter(::isEnd)
 
     /** Whether [face] is one of the cutter's ends and sides, and not a face of the part's as well, merged with one in its plane. */
-    private fun isEnd(face: Face): Boolean = face.name.value.startsWith(name) && roleOf(face.name) in ENDS && !face.answersTo(was)
+    private fun isEnd(face: Face): Boolean = face.name.value.startsWith(name) && roleOf(face.name) in ENDS && !face.answersTo(body)
 
     /** What [face] was on the cutter. */
     private fun roleOf(face: FaceName): String = face.value.substringBefore('~').substringAfterLast(']').removePrefix(name)
@@ -183,15 +182,13 @@ internal class MadeUpEnds(
 }
 
 /** Whether this, a fillet called [name] of [body], keeps a flat end or side of what cut it, which lies on no face of the part. */
-internal fun Body.showsCutter(body: Body, name: String): Boolean {
-    val was = body.faces.mapTo(LinkedHashSet()) { it.name }
-    return faces.any { face -> !face.answersTo(was) && face.name.value.startsWith(name) && CUTTER_SIDE.containsMatchIn(face.name.value) }
+internal fun Body.showsCutter(body: Body, name: String): Boolean = facesSince(body).any { face ->
+    face.name.value.startsWith(name) && CUTTER_SIDE.containsMatchIn(face.name.value) && !face.answersTo(body)
 }
 
 /** Whether this keeps such a face by its own name, whatever the faces are called that a blend's name says it runs between. */
-internal fun Body.keepsCutter(body: Body, name: String): Boolean {
-    val was = body.faces.mapTo(LinkedHashSet()) { it.name }
-    return faces.any { !it.answersTo(was) && it.name.value.startsWith(name) && CUTTER_SIDE.containsMatchIn(it.name.outsideBrackets()) }
+internal fun Body.keepsCutter(body: Body, name: String): Boolean = facesSince(body).any { face ->
+    face.name.value.startsWith(name) && CUTTER_SIDE.containsMatchIn(face.name.outsideBrackets()) && !face.answersTo(body)
 }
 
 /**
@@ -204,8 +201,8 @@ internal fun Body.withoutCutOff(body: Body, name: String): Body {
     return if (off.isEmpty() || kept.isEmpty()) this else Body(kept.flatten(), motion)
 }
 
-/** Whether this face is one of [names], or was made of one. */
-private fun Face.answersTo(names: Set<FaceName>): Boolean = name in names || origins.any(names::contains)
+/** Whether this face is called as one of [body]'s, or was made of one. */
+private fun Face.answersTo(body: Body): Boolean = body.faceCalled(name) != null || origins.any { body.faceCalled(it) != null }
 
 /** This, a fillet called [name] of [body], where [made] is none, or where this keeps nothing of its cutter; null otherwise. */
 internal fun Body.insteadOf(made: Outcome<Body>, body: Body, name: String): Body? =

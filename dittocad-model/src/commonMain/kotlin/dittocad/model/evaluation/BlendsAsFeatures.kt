@@ -3,11 +3,21 @@ package dittocad.model.evaluation
 import dittocad.exchange.archive.PackedText
 import dittocad.exchange.step.ImportedSolid
 import dittocad.kernel.Tasks
+import dittocad.kernel.blend.BlendCorner
+import dittocad.kernel.blend.UprightRim
 import dittocad.kernel.construct.Chamfers
+import dittocad.kernel.construct.Round
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.diagnostics.DroppedException
+import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.over
 import dittocad.model.document.BlendFeature
@@ -50,6 +60,7 @@ internal fun Part.withFilletsOn(feature: FeatureId, body: Body, faces: Set<FaceN
     val near = maxOf(TOUCHING, body.fit)
     val blends = blendsOf(body, Tolerance.DEFAULT.over(body)).first
     val rows = blends.mapNotNull { blend ->
+        if (blend.corner != null) return@mapNotNull blend.takeIf { it.shape == BlendShape.FILLET && it.faces.any(faces::contains) }
         val pieces = blend.pieces.filter { it.face in faces }
         Blend(
             pieces.mapTo(LinkedHashSet()) {
@@ -132,6 +143,7 @@ internal class Blend(
     val size: Double,
     val second: Double = size,
     val pieces: List<BlendPiece> = emptyList(),
+    val corner: BlendCorner? = null,
 ) {
     val sideFaces: Set<FaceName> = sides.flatMapTo(LinkedHashSet()) { it.first + it.second }
 
@@ -147,21 +159,51 @@ internal class Blend(
  * One pass over its faces.
  */
 internal fun blendsOf(body: Body, tolerance: Tolerance): Pair<List<Blend>, List<String>> {
-    // Work dropped on the way is no failure to read them: it stays dropped.
-    val rounds = runCatching { Rounds.withSwept(body, tolerance) }.onFailure { if (it is DroppedException) throw it }
-    val cuts = runCatching { Chamfers.of(body, tolerance) }.onFailure { if (it is DroppedException) throw it }
-    val fillets = rounds.getOrNull().orEmpty().groupBy { it.chain + it.face }.map { (faces, chain) ->
+    val rounds = readOf { Rounds.withSwept(body, tolerance) }
+    val cuts = readOf { Chamfers.of(body, tolerance) }
+    val measured = rounds.getOrNull().orEmpty()
+    val found = readOf { body.uprightRims(measured, tolerance) }
+    val rims = found.getOrNull().orEmpty()
+    val claimed = rims.flatMapTo(LinkedHashSet()) { it.faces + it.cap }
+    val fillets = measured.groupBy { it.chain + it.face }.filterKeys { faces -> faces.none(claimed::contains) }.map { (faces, chain) ->
         Blend(faces, chain.map { it.sides }, BlendShape.FILLET, chain.first().radius, pieces = chain.map { BlendPiece(it.face, it.sides) })
     }
-    val chamfers = cuts.getOrNull().orEmpty().map { cut ->
+    val chamfers = cuts.getOrNull().orEmpty().filterNot { cut -> cut.any { it.faces.any(claimed::contains) } }.map { cut ->
         val (first, second) = cut.first().distances
         Blend(cut.flatMapTo(LinkedHashSet()) { it.faces }, cut.map { it.first to it.second }, BlendShape.CHAMFER, first, second)
     }
     val unread = listOfNotNull(
         rounds.exceptionOrNull()?.let { "its fillets stay as the file has them: the engine failed (${it.message})" },
+        found.exceptionOrNull()?.let { "its rim corners could not be read: " + it.message },
         cuts.exceptionOrNull()?.let { "its chamfers stay as the file has them: the engine failed (${it.message})" },
     )
-    return fillets + chamfers to unread
+    val lifted = rims.map { rim ->
+        val shape = if (rim.fillet) BlendShape.FILLET else BlendShape.CHAMFER
+        Blend(rim.faces, listOf(setOf(rim.cap) to rim.sides), shape, rim.size, rim.second, corner = rim.corner)
+    }
+    return fillets + chamfers + lifted to unread
+}
+
+/** What [read] reads, or why it could not. Work dropped on the way is no failure to read: it stays dropped. */
+private fun <T> readOf(read: () -> T): Result<T> = runCatching(read).onFailure { if (it is DroppedException) throw it }
+
+private fun Body.uprightRims(rounds: List<Round>, tolerance: Tolerance): List<UprightRim> {
+    val caps = LinkedHashSet<Face>()
+    val beyond = LinkedHashMap<Face, Set<Face>>()
+    rounds.forEach { round ->
+        val wall = faceCalled(round.face) ?: return@forEach
+        val tube = wall.surface as? Cylinder ?: return@forEach
+        val patches = wall.edges.filter { it.curve is Circle }.flatMap(::facesOn).filter {
+            it.surface is Cone || it.surface is Torus || it.surface is BSplineSurface
+        }
+        val cap = { face: Face -> (face.surface as? Plane)?.let { (it.frame.z cross tube.frame.z).length <= tolerance.angular } == true }
+        val neighbours = patches.flatMap(::facesBeside)
+        neighbours.filterTo(caps, cap)
+        neighbours.filter { it !== wall && !cap(it) && (it.surface is Plane || it.surface is Cylinder) }.forEach { strip ->
+            beyond.getOrPut(strip) { facesBeside(strip) }.filterTo(caps, cap)
+        }
+    }
+    return caps.mapNotNull { UprightRim.read(this, it, tolerance) }
 }
 
 /**
@@ -200,6 +242,7 @@ private fun underFirst(blends: List<Blend>): List<Blend> {
 private fun rowsOf(blends: List<Blend>, near: Double): List<List<Blend>> = blends.fold(ArrayList<MutableList<Blend>>()) { rows, blend ->
     val last = rows.lastOrNull()?.takeIf { row ->
         val first = row.first()
+        if (first.corner != null || blend.corner != null) return@takeIf false
         val same = first.shape == BlendShape.CHAMFER && blend.shape == BlendShape.CHAMFER &&
             sizeOf(first.size, near) == sizeOf(blend.size, near) && sizeOf(first.second, near) == sizeOf(blend.second, near)
         same && row.none { blend.liesOver(it) }
@@ -243,6 +286,7 @@ private fun featureOf(row: List<Blend>, scope: String, near: Double, naming: Pie
         blend.shape,
         second = if (uneven) "${plainNumber(sizeOf(blend.second, near))} mm" else "",
         along = if (uneven) blend.sides.first().first.firstOrNull()?.let(reference) else null,
+        corner = blend.corner ?: BlendCorner.TOOL_ACCURATE,
     )
 }
 

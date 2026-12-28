@@ -276,19 +276,12 @@ internal class CornerSplits(
         val (a, b, c, d) = way.across
         return edgesAt(corner).all { edge ->
             if (edge.isClosed) return@all true
-            val far = (if (edge.startVertex === corner) edge.endVertex else edge.startVertex).position
+            val end = if (edge.startVertex === corner) edge.endVertex else edge.startVertex
+            val far = end.position
             val (to, three) = if (b in facesOf.getValue(edge)) way.one.first to listOf(a, b, c) else way.other.first to listOf(c, d, a)
-            ((to - far) dot (corner.position - far)) > 0.0 && !meetAt(three, far, to)
+            ((to - far) dot (corner.position - far)) > 0.0 && !meetAt(facesAt, three, end, to, tolerance)
         }
     }
-
-    /**
-     * Whether [found], where [three] faces were found to meet, is [at] as far as can be told: they pass through that and
-     * halfway to it as well. Where they only touch, as a cone, its end and a flat beside its end's circle do, the search
-     * for where they meet stops anywhere along that way.
-     */
-    private fun meetAt(three: List<Face>, at: Vec3, found: Vec3): Boolean =
-        listOf(at, (at + found) * HALF).all { on -> three.all { abs(it.surface.signedDistance(on)) <= tolerance.linear } }
 
     /**
      * The way [corner] splits where one of its new corners is placed away from it and the three faces of the other
@@ -412,6 +405,13 @@ internal class CornerSplits(
     companion object {
         /** The faces at a corner that splits. */
         const val SPLIT = 4
+
+        // Three surfaces can share a line even where one face ends before the far vertex.
+        fun meetAt(facesAt: Map<Vertex, List<Face>>, three: List<Face>, end: Vertex, found: Vec3, tolerance: Tolerance): Boolean {
+            if (!facesAt.getValue(end).containsAll(three)) return false
+            val at = end.position
+            return listOf(at, (at + found) * HALF).all { on -> three.all { abs(it.surface.signedDistance(on)) <= tolerance.linear } }
+        }
 
         /** A maximal subset of [corners] with no two joined by an edge of [body]. */
         fun nonAdjacent(body: Body, corners: Collection<Vertex>): List<Vertex> = corners.fold(emptyList()) { chosen, corner ->

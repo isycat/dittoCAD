@@ -55,10 +55,13 @@ class FreeFormCornerBetweenFilletsTest {
         val straight = body.faces.filter { it.surface is Cylinder && it.name.value.startsWith("f[") }.map { it.name }.toSet()
         for (radius in listOf(2.4, 4.0)) {
             val exact = Blends.fillet(upright, rim, radius, "f").orThrow()
-            val made = Rounds.resize(body, straight, radius, alone = true).orThrow()
-            assertEquals(emptyList(), BodyCheck.findings(made), "a sound solid at $radius")
-            assertEquals(exact.properties.volume, made.properties.volume, CLOSE, "the corner rounded too at $radius")
-            assertEquals(exact.faces.map { it.name }.toSet(), made.faces.map { it.name }.toSet(), "every face by its name at $radius")
+            // One of the two asked takes the other along: one ball rolled both and the corner, and none is left there otherwise.
+            for (asked in listOf(straight, straight.take(1).toSet(), straight.drop(1).toSet())) {
+                val made = Rounds.resize(body, asked, radius, alone = true).orThrow()
+                assertEquals(emptyList(), BodyCheck.findings(made), "a sound solid at $radius")
+                assertEquals(exact.properties.volume, made.properties.volume, CLOSE, "the corner rounded too at $radius")
+                assertEquals(exact.faces.map { it.name }.toSet(), made.faces.map { it.name }.toSet(), "every face by its name at $radius")
+            }
         }
     }
 

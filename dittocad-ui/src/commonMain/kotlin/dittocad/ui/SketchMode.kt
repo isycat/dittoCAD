@@ -190,15 +190,12 @@ class SketchMode(private val changed: () -> Unit = {}) {
     var placed: List<Placed> by mutableStateOf(emptyList())
     var pointer: Vec2? by mutableStateOf(null)
 
-    /** The size being typed for the next point the tool places, while one is. */
-    private var otherText: String? by mutableStateOf(null)
     internal var drawingInput: DrawingInput? by mutableStateOf(null)
-    var typed: String?
-        get() = drawingInput?.text ?: otherText
-        set(value) {
-            drawingInput = null
-            otherText = value
-        }
+    internal var madeInput: MadeInput? by mutableStateOf(null)
+    internal val sizeInput: SizeInput? get() = drawingInput ?: madeInput
+
+    /** The size being typed, for the next point the tool places or for what it just made, while one is. */
+    val typed: String? get() = sizeInput?.text
 
     /** How many sides the polygon tool draws: as last typed after its size, "20, 8", else [FIRST_SIDES]. */
     var sides: Int by mutableStateOf(FIRST_SIDES)
@@ -334,6 +331,7 @@ class SketchMode(private val changed: () -> Unit = {}) {
 
     /** Draws with [next] from here on, from its first click, as [taking] says: until another tool is taken unless it says otherwise. */
     fun use(next: SketchTool, taking: Taking = Taking.KEPT) {
+        stopTyping()
         offsetting?.let {
             offsetting = null
             it.finish()
@@ -355,7 +353,6 @@ class SketchMode(private val changed: () -> Unit = {}) {
         planeThrough = emptyList()
         // Only lines are drawn in 3D: another drawing tool draws on the sketch's plane.
         if (next.places && next != SketchTool.LINE) threeD = false
-        typed = null
         arcRadius = null
         slotLength = null
         hovered = null

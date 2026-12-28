@@ -5,6 +5,7 @@ import dittocad.kernel.construct.Axis2
 import dittocad.kernel.construct.DeMorganShell
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.construct.WallsPastSeams
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
@@ -17,6 +18,7 @@ import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 class WallsPastSeamsTest {
     private val fit = Tolerance.DEFAULT
@@ -61,6 +63,28 @@ class WallsPastSeamsTest {
         val simpson = radii.zip(listOf(1, 4, 1)) { rho, share -> share * section(rho, inset) }
         val block = (far.x - near.x - 2 * inset) * (far.y - near.y - 2 * inset) * rise
         return section(straight, inset) * (low + depth) + simpson.sum() * (top - low) / 6 + block
+    }
+
+    @Test
+    fun onlyCornersOnTheWallAreCheckedWhenItIsCutBack() {
+        val body = part()
+        val outline = Profile.polygon(
+            listOf(Vec2(0.0, 0.0), Vec2(4.0, 0.0), Vec2(4.0, 2.0), Vec2(2.0, 2.0), Vec2(2.0, 4.0), Vec2(0.0, 4.0)),
+        )
+        val tool = cylinder(radius, depth, Frame(-Vec3.Z * depth, Vec3.X, Vec3.Y), "wall")
+        val expected = checkedProperties(WallsPastSeams(body, wall, fit, emptySet()).clear(tool, body.faces)).volume
+        fun work(count: Int): Long {
+            val away = (1..count).flatMap { i ->
+                val frame = Frame(Vec3.X * (far.x + i * rise), Vec3.X, Vec3.Y)
+                Solids.extrude(outline, frame, rise, "far$i").orThrow().faces
+            }
+            val seams = WallsPastSeams(Body(body.faces + away), wall, fit, emptySet())
+            val after = seams.clear(tool, body.faces)
+            assertEquals(expected, checkedProperties(after).volume)
+            assertTrue(seams.cornersRead > 0)
+            return seams.cornersRead
+        }
+        assertEquals(work(10), work(1000))
     }
 
     @Test

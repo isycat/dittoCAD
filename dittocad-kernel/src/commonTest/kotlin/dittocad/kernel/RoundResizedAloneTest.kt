@@ -2,11 +2,13 @@ package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.construct.Profile
+import dittocad.kernel.construct.Round
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.construct.endToEndRun
 import dittocad.kernel.construct.removeAlone
 import dittocad.kernel.construct.resizedApart
+import dittocad.kernel.construct.retainedSizes
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
@@ -14,8 +16,10 @@ import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import kotlin.math.abs
+import kotlin.math.nextUp
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -27,6 +31,43 @@ import kotlin.test.assertTrue
  * the chain takes them all. The fillet resized keeps its own name, though the top's beside it lie on its two faces too.
  */
 class RoundResizedAloneTest {
+    @Test
+    fun onlyTheRetainedRunIsReadForItsSize() {
+        val run = Rounds.of(rounded())
+        assertTrue(run.isNotEmpty())
+        for (others in listOf(10, 1000)) {
+            val reads = mutableListOf<Int>()
+            val rounds = object : AbstractList<Round>() {
+                override val size = others + run.size
+
+                override fun get(index: Int): Round = run[index % run.size].also { reads += index }
+            }
+            assertTrue(retainedSizes(rounds.subList(0, run.size), Tolerance.DEFAULT).isEmpty())
+            assertEquals(run.indices.toList(), reads)
+        }
+    }
+
+    @Test
+    fun onlyReadingsOfOneRadiusAreKeptTogether() {
+        val block = box(LENGTH, DEPTH, HEIGHT)
+        val rounded = Blends.fillet(block, block.edges.toList(), RADIUS, TOP).orThrow()
+        val wall = rounded.faces.first { it.surface is Cylinder }
+        val cylinder = wall.surface as Cylinder
+        val shifted = cylinder.copy(radius = cylinder.radius.nextUp())
+        val changed = Face(shifted, wall.forward, wall.loops, wall.name, wall.origins)
+        val imported = Body(rounded.faces.map { if (it === wall) changed else it })
+        val upright = setOf(uprightOf(imported).first { it != wall.name })
+        val rest = Rounds.of(imported).filterNot { it.face in upright }
+        val expected = listOf(wall.name to RADIUS)
+        assertEquals(expected, retainedSizes(rest, Tolerance.DEFAULT))
+        assertEquals(expected, retainedSizes(rest.reversed(), Tolerance.DEFAULT))
+        val made = Rounds.resize(imported, upright, LARGER, alone = true).orThrow()
+        val clean = Rounds.resize(rounded, upright, LARGER, alone = true).orThrow()
+        assertEquals(checkedProperties(clean).volume, checkedProperties(made).volume, NEAR)
+        assertTrue(retainedSizes(Rounds.of(made), Tolerance.DEFAULT).isEmpty())
+        assertEquals(LARGER, Rounds.roundOf(made, upright.single())?.radius)
+    }
+
     @Test
     fun aRowsOwnFilletIsResizedAloneAndTheRestOfItsChainKeepsItsRadius() {
         val rounded = rounded()

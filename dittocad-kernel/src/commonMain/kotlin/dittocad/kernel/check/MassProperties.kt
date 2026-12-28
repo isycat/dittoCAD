@@ -598,7 +598,36 @@ private fun Face.from(kept: EdgeSum, base: Double): Integrals? = if (kept.base =
 private fun Face.coedgeIntegral(coedge: Coedge, areaAlone: Boolean, crossing: Crossing?, base: Double): Integrals {
     if (crossing != null && crossing.acrossU) return patchAcrossU(crossing, coedge)
     val at = pointSums(coedge.edge.curve, areaAlone, crossing, base)
-    return bridged(coedge, pieces(coedge), areaAlone, at)
+    val branch = coedge.edge.curve as? TouchingBranch
+    val pipe = surface as? Pipe
+    val traced = pipe != null && !pipe.varies && pipe.spine is IntersectionCurve
+    return if (branch != null && traced) {
+        alongBranch(branch, coedge, areaAlone, at)
+    } else {
+        bridged(coedge, pieces(coedge), areaAlone, at)
+    }
+}
+
+// Only the caps change the curve's definition. Between them the trace knots locate one smooth intersection.
+private fun Face.alongBranch(branch: TouchingBranch, coedge: Coedge, areaAlone: Boolean, at: (Passing) -> Integrals): Integrals {
+    val from = coedge.startParameter
+    val to = coedge.endParameter
+    val start = branch.start.length
+    val length = branch.tail.trace.lengths.last()
+    val end = start + length
+    val joins = listOf(start, end).filter { it > minOf(from, to) && it < maxOf(from, to) }
+    val pieces = listOf(from) + (if (from <= to) joins else joins.asReversed()) + to
+    val check = Check(agreed(), rules = listOf(KRONROD_7, KRONROD_15))
+    return bridgedBy(coedge, pieces, at) { curve, a, b, f ->
+        if (curve === branch && minOf(a, b) >= start && maxOf(a, b) <= end) {
+            val runs = branch.tail.runs((a - start).coerceIn(0.0, length), (b - start).coerceIn(0.0, length))
+            runs.fold(Integrals.ZERO) { sum, run ->
+                sum + settled(run.marks.first(), run.marks.last(), check) { f(run.at(it)) }
+            }
+        } else {
+            along(curve, a, b, areaAlone, f)
+        }
+    }
 }
 
 /** What a coedge adds at each point it passes, the integrand [coedgeIntegral] sums along its curve. */

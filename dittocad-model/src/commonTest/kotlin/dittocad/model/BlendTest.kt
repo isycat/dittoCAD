@@ -1,5 +1,6 @@
 package dittocad.model
 
+import dittocad.kernel.blend.BlendCorner
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
 import dittocad.model.document.BlendFeature
@@ -118,6 +119,23 @@ class BlendTest {
         assertIs<FeatureOutcome.Done>(evaluation.outcomes[made])
         assertEquals(emptyList(), evaluation.problems)
         assertTrue(evaluation.bodies.isEmpty(), "no volume")
+    }
+
+    @Test
+    fun savedCornersRoundTripAndAnOmittedChoiceMeansToolAccurate() {
+        BlendShape.entries.forEach { shape ->
+            val (part, id) = blended(shape)
+            val definition = part.feature(id).definition as BlendFeature
+            val even = part.updating(id) { it.copy(definition = definition.copy(corner = BlendCorner.EVEN)) }
+            val written = DocumentFormat.encode(Document.of(even))
+            assertTrue("corner: even" in written)
+            assertEquals(even, DocumentFormat.decode(written).parts.single())
+            val omitted = DocumentFormat.encode(Document.of(part))
+            assertTrue("corner:" !in omitted)
+            val reopened = DocumentFormat.decode(omitted).parts.single()
+            assertEquals(BlendCorner.TOOL_ACCURATE, (reopened.feature(id).definition as BlendFeature).corner)
+            assertEquals(part, reopened)
+        }
     }
 
     @Test

@@ -26,7 +26,7 @@ class BlendForkTest {
     private val fillet = FeatureId("F2")
 
     /** A block filleted along one top edge, then a slot cut right through it, across the fillet. */
-    private fun part(round: Boolean = false, blend: (BlendFeature) -> BlendFeature = { it }): Part {
+    private fun part(round: Boolean = false, beforeCut: (Part) -> Part = { it }, blend: (BlendFeature) -> BlendFeature = { it }): Part {
         val (block, b) = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "20 mm"))
         val edge = EdgeReference(FaceReference("$b.side0"), FaceReference("$b.top"))
         val slot = ExtrudeFeature(
@@ -43,7 +43,8 @@ class BlendForkTest {
                 origin = listOf("20 mm", "15 mm", "25 mm"),
                 operation = Operation.Cut(),
             )
-        return block.adding("Fillet", blend(BlendFeature(listOf(edge), "4 mm"))).first.adding("slot", if (round) hole else slot).first
+        val rounded = block.adding("Fillet", blend(BlendFeature(listOf(edge), "4 mm"))).first
+        return beforeCut(rounded).adding("slot", if (round) hole else slot).first
     }
 
     private fun Evaluation.halves(part: Part) = blendHalves(fillet, part.feature(fillet).definition as BlendFeature)
@@ -53,6 +54,19 @@ class BlendForkTest {
     }
 
     private fun near(expected: Double, actual: Double?) = actual != null && abs(expected - actual) < 1e-6
+
+    @Test
+    fun aSuppressedFaceFilletDoesNotStopAnEdgeFilletFromForking() {
+        val cut = part(beforeCut = { rounded ->
+            val rim = BlendFeature(emptyList(), "2 mm", faces = listOf(FaceReference("F1.top")))
+            val (both, id) = rounded.adding("rim", rim)
+            both.updating(id) { it.copy(suppressed = true) }
+        })
+        val result = Evaluator().evaluate(cut)
+        assertEquals(emptyList(), result.problems)
+        assertEquals(listOf("F1", "F4", "F2"), result.order.map { it.value })
+        assertEquals(listOf("F4.side1", "F4.side3"), result.halves(cut).map { it.at.value }.sorted())
+    }
 
     @Test
     fun aCutThroughAFilletsVolumeForksItIntoTwoLinkedHalves() {

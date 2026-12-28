@@ -38,8 +38,7 @@ fun HeadsUp(session: Session, modifier: Modifier, told: (Notice) -> Unit = {}) {
     val dragging = view.dragging
     val reaching = view.reaching
     when {
-        view.sketch.drawingInput != null -> Unit
-        view.sketch.typed != null -> Readout(checkNotNull(view.sketch.typed), null, modifier)
+        view.sketch.typed != null -> Unit
         view.sketch.placing -> Readout(placingText(view.sketch.aimed, session::nameOf), null, modifier)
         view.sketch.arming != null -> Readout(checkNotNull(view.sketch.arming).title, null, modifier)
         view.pickingCurves != null -> Readout(PICK_PATH, null, modifier)

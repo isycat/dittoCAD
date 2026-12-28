@@ -1063,6 +1063,12 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
     "the {} is too large for the faces at this corner: the blend runs past the edge it would " +
         "end on" to
         { s, a -> s.problemTheIsTooLargeFor(a[0]) },
+    "the two fillets do not fit across the rib between them, {} wide" to
+        { s, a -> s.problemTheTwoFilletsDoNot(a[0]) },
+    "the two fillets do not fit across the rib between them" to
+        { s, a -> s.problemTheTwoFilletsDoNot2() },
+    "use a radius of {} or less" to
+        { s, a -> s.problemUseARadiusOf(a[0]) },
     "the {} is too large for these edges: it runs past {} edges beside it" to
         { s, a -> s.problemTheIsTooLargeFor2(a[0], a[1]) },
     "the {} is too large for this edge: its two ends would pass each other" to
@@ -1241,6 +1247,10 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemTheLineItTurnsAbout3() },
     "the lines it runs along do not meet end to end in one path from the profile's plane" to
         { s, a -> s.problemTheLinesItRunsAlong() },
+    "the lines it runs along do not meet end to end in one path" to
+        { s, a -> s.problemTheLinesItRunsAlong2() },
+    "the overlap could not be measured" to
+        { s, a -> s.problemTheOverlapCouldNotBe() },
     "the mesh of {} did not come within {} of the surface in {} points" to
         { s, a -> s.problemTheMeshOfDidNot(a[0], a[1], a[2]) },
     "the move closes every face up and leaves nothing of the volume" to
@@ -1563,6 +1573,8 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemALoftRunsThroughTwo() },
     "pick another sketch region or flat face for it to run through" to
         { s, a -> s.problemPickAnotherForTheLoft() },
+    "pick lines that meet end to end" to
+        { s, a -> s.problemPickLinesThatMeetEnd() },
     "profile {} of the loft has {} regions, and it runs through one at each profile" to
         { s, a -> s.problemProfileOfTheLoftHasRegions(a[0], a[1]) },
     "pick one region there" to
@@ -1575,4 +1587,12 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemProfilesOfTheLoftInOnePlane(a[0], a[1]) },
     "pick a profile in another plane to go between them, or take one out" to
         { s, a -> s.problemPickOneBetweenInAnotherPlane() },
+    "the inset arc has no distinct end along its chord" to
+        { s, a -> s.problemTheInsetArcHasNo() },
+    "the inward chamfer misses the upright" to
+        { s, a -> s.problemTheInwardChamferMissesThe() },
+    "the arc has no pair of tangent edges to meet past its tip" to
+        { s, a -> s.problemTheArcHasNoPair() },
+    "the end of the cut meets a curved rail" to
+        { s, a -> s.problemTheEndOfTheCutMeets() },
 )

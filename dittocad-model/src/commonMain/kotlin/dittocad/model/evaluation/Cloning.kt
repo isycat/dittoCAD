@@ -5,6 +5,7 @@ import dittocad.model.document.ElementId
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.FeatureLink
+import dittocad.model.document.LevelEnd
 import dittocad.model.document.Part
 import dittocad.model.document.actingAs
 import dittocad.model.document.sourceOf
@@ -52,7 +53,13 @@ fun Part.cloningForEach(id: FeatureId, evaluation: Evaluation, nameOf: (Part) ->
     )
     return clones.drop(1).fold(moved to listOf(id)) { (at, ids), (level, bodies) ->
         val source = at.feature(id)
-        val (added, clone) = at.adding(nameOf(at), checkNotNull(source.definition.actingOnly(bodies)), element = level)
+        // Tied with what is last there, never after it as a new cut is: a fillet of a face rounds what the copy makes as well.
+        val (added, clone) = at.adding(
+            nameOf(at),
+            checkNotNull(source.definition.actingOnly(bodies)),
+            LevelEnd.of(at, level).priority,
+            level,
+        )
         val linked = added.feature(clone).copy(
             link = FeatureLink(id),
             suppressed = source.suppressed,

@@ -64,12 +64,11 @@ fun Session.offsetTo(feature: FeatureId, pointer: Vec2) {
     editSketch(feature) { placed }
 }
 
-/** Places the offset being placed, at the distance [written] where one was typed, else where it stands. */
-fun Session.placeOffset(feature: FeatureId, written: String? = null) {
-    val from = view.sketch.offsetting?.from ?: return
-    written?.let { size -> editSketch(feature) { sketch -> sketch.offsetOf(from)?.let { sketch.resizedAt(it, size) } ?: sketch } }
+/** Places the offset being placed where it stands. */
+fun Session.placeOffset() {
+    view.sketch.offsetting ?: return
     view.sketch.offsetting = null
-    view.sketch.typed = null
+    view.sketch.stopTyping()
     endGesture()
     view.sketch.drawn()
 }
@@ -79,7 +78,7 @@ fun Session.cancelOffset() {
     view.sketch.offsetting ?: return
     backToGestureStart()
     view.sketch.offsetting = null
-    view.sketch.typed = null
+    view.sketch.stopTyping()
     endGesture()
 }
 

@@ -6,6 +6,7 @@ import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Torus
@@ -182,11 +183,13 @@ class RimFilletTest {
         val blend = { s: Double -> (if (round) Blends.fillet(column, rim, s, "r") else Blends.chamfer(column, rim, s, "r")).orThrow() }
         val case = "$what, ${if (round) "fillet" else "chamfer"} ${sizes.first}"
         val made = blend(sizes.first)
-        assertEquals(
-            corners,
-            made.faces.count { it.name.value.startsWith("r[r[") },
-            "$case: corner faces",
-        )
+        if (round) {
+            val tori = made.faces.mapNotNull { it.surface as? Torus }
+            assertEquals(corners, tori.size, "$case: corner faces")
+            tori.forEach { assertNear(sizes.second - sizes.first, it.major, what = case) }
+        } else {
+            assertEquals(corners, made.faces.count { it.surface is Cone }, "$case: corner faces")
+        }
         assertTrue(
             checkedProperties(made).volume < checkedProperties(blend(sizes.second)).volume,
             "$case takes more than one of ${sizes.second}",

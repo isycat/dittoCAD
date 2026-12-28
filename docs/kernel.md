@@ -410,6 +410,16 @@ stays as it was. At its other end the run is carried on past the last edge as th
 beside it runs on into within the ball's radius (`RunEnds`). So is any fillet that, run straight on past its end, would
 meet a face at a slight angle there, where rolling on over the round leaves fewer of these (`rolledOver`).
 
+An upright filleted after the rim or floor it runs into comes, past its own edge, to the seam where two of the earlier
+fillets meet. Where the fillet would be left with a flat of its own there, the ball rolls on along that seam, one face
+narrowing to a point where the earlier fillets' far sides meet, and several uprights are made one by one
+(`UnderSeams`).
+
+Two fillets along opposite sides of the same outline on a rib's top, between parallel walls, are refused with the
+largest radius that fits when together they are wider than the top (`ThinRib`). As wide as it, they are a full round.
+Fillets on separate outlines, as on the inner and outer rims of a hollow wall, may meet in a ridge. So may a file's
+fillet made larger beside the one along the other side: only a new pair is refused.
+
 A blend picked on part of a tangent chain, its edge running on smoothly at a vertex into an edge not blended along a
 flat face, runs out along that edge, its size easing to nothing (`FadedEnd`): a fillet or a chamfer, on a straight
 edge, an arc or any curved edge. Run out at both its ends, it takes as long a stretch at each, the longer edge no more

@@ -2,6 +2,7 @@ package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.check.CheckWork
 import dittocad.kernel.construct.Axis2
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Solids
@@ -15,6 +16,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.FaceReads
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
@@ -196,6 +198,48 @@ class RoundsAcrossAStepTest {
             assertEquals(1, Blends.passingAcross(shaft, radii).size, "the rounds pass each other on the shoulder")
             assertAnS(Blends.filletEach(shaft, radii, "fillet").orThrow(), round, fill)
         }
+    }
+
+    @Test
+    fun anEarlierOutsideRoundKeepsItsCentre() {
+        val outer = between(shaft, "shaft.side1", "shaft.side2")
+        val inner = between(shaft, "shaft.side2", "shaft.side3")
+        listOf(1.0 to 1.0, 2.0 to 2.0, 3.0 to 1.0, 1.0 to 3.0).forEach { (round, fill) ->
+            val radii = mapOf(inner to fill, outer to round)
+            val made = Blends.filletEach(shaft, radii, "fillet", outsideFirst = setOf(outer)).orThrow()
+            val (convex, concave) = rounds(made)
+            assertEquals(round, convex.minor, NEAR)
+            assertEquals(WIDE - round, convex.major, NEAR)
+            assertEquals(STEP - rise(round), convex.frame.origin.z, NEAR)
+            assertEquals(fill, concave.minor, NEAR)
+            assertEquals(THIN + fill, concave.major, NEAR)
+            val distance = hypot(concave.major - convex.major, concave.frame.origin.z - convex.frame.origin.z)
+            assertEquals(round + fill, distance, NEAR)
+            assertAnS(Blends.filletEach(shaft, radii, "fillet").orThrow(), round, fill)
+        }
+    }
+
+    @Test
+    fun neitherShelfRoundReadsDistantSolids() {
+        fun work(count: Int): List<Long> {
+            val away = (1..count).flatMap { index ->
+                box(WIDE, WIDE, WIDE, Vec3(index * TOP, 0.0, 0.0), "away$index").faces
+            }
+            val body = Body(shaft.faces + away)
+            val outer = between(body, "shaft.side1", "shaft.side2")
+            val inner = between(body, "shaft.side2", "shaft.side3")
+            val radii = mapOf(outer to 2.0, inner to 1.0)
+            fun both() {
+                Blends.filletMade(body, listOf(outer), 2.0, "outer").orThrow()
+                Blends.filletEach(body, radii, "fillet", outsideFirst = setOf(outer)).orThrow()
+            }
+            both()
+            val reads = FaceReads.faces
+            val checks = CheckWork.faces
+            both()
+            return listOf(FaceReads.faces - reads, CheckWork.faces - checks)
+        }
+        assertEquals(work(10), work(1_000))
     }
 
     @Test

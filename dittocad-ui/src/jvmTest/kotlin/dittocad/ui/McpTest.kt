@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import dittocad.kernel.blend.BlendCorner
 import dittocad.model.document.Across
 import dittocad.model.document.Axis
 import dittocad.model.document.BlendFeature
@@ -109,7 +110,7 @@ class McpTest {
         }
         val fillet = listed.getValue(toolName(workspace.commands.first { it.id == Commands.FILLET })).getValue("inputSchema").jsonObject
         val filletInputs = fillet.getValue("properties").jsonObject
-        assertEquals(listOf("picks", "shape", "radius", "distance"), filletInputs.keys.toList())
+        assertEquals(listOf("picks", "shape", "radius", "corners", "distance"), filletInputs.keys.toList())
         assertTrue(
             filletInputs.getValue(
                 "distance",
@@ -167,10 +168,12 @@ class McpTest {
         val mcp = workspace.mcp
         val edges = tool(mcp, 1, "list_edges").getValue("content").jsonArray.single().jsonObject.getValue("text").jsonPrimitive.content
         val edge = edges.lines().first { it.contains("\"F1\"") }
-        val ran = tool(mcp, 2, "run_feature_fillet", """{"picks":[$edge],"radius":"1.5 mm"}""")
+        val ran = tool(mcp, 2, "run_feature_fillet", """{"picks":[$edge],"radius":"1.5 mm","corners":"Even"}""")
         assertFalse(ran.getValue("isError").jsonPrimitive.boolean, "$ran")
         val fillet = session.part.features.last()
-        assertEquals("1.5 mm", (fillet.definition as BlendFeature).size, "sized as its field sizes it")
+        val definition = fillet.definition as BlendFeature
+        assertEquals("1.5 mm", definition.size, "sized as its field sizes it")
+        assertEquals(BlendCorner.EVEN, definition.corner)
         assertNull(session.openTool(), "applied")
         assertIs<FeatureOutcome.Done>(session.evaluation.outcomes[fillet.id])
         val wrong = tool(mcp, 3, "run_feature_fillet", """{"picks":[$edge],"radius":"3 deg"}""")

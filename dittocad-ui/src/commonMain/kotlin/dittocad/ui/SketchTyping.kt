@@ -7,7 +7,6 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.utf16CodePoint
-import dittocad.code.units.Dimension
 import dittocad.kernel.math.Vec2
 import dittocad.model.document.Axis
 import dittocad.model.document.FeatureId
@@ -15,7 +14,6 @@ import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchPointId
-import dittocad.model.evaluation.evaluateExpression
 import dittocad.model.evaluation.lifted
 
 /**
@@ -24,7 +22,7 @@ import dittocad.model.evaluation.lifted
  */
 fun typesSize(session: Session): Boolean {
     val mode = session.view.sketch
-    return mode.feature != null && (mode.drawingSize || mode.offsetting != null || mode.sizing != null || session.patternTyped() != null)
+    return mode.feature != null && (mode.sizeInput != null || mode.drawingSize || mode.waitsForSize || session.patternTyped() != null)
 }
 
 /**
@@ -38,34 +36,49 @@ fun typedSize(session: Session, event: KeyEvent): Boolean {
         event.key == Key.Tab -> session.nextDrawingSize(event.isShiftPressed)
         typing && (event.key == Key.Enter || event.key == Key.NumPadEnter) -> true.also { session.placeTyped() }
         typing && event.key == Key.Backspace -> session.untypeSize()
-        typing && event.key == Key.Escape -> true.also { session.view.sketch.typed = null }
+        typing && event.key == Key.Escape -> true.also { session.dropTyped() }
         else -> event.utf16CodePoint.takeIf { it > 0 }?.toChar()?.let(session::typeSize) == true
     }
 }
 
+/** The sizes typed as [text], the field [active] open, for what the tool draws next or what it just made; null where neither takes one. */
+private fun Session.sizeInput(text: String, active: Int): SizeInput? {
+    val mode = view.sketch
+    val draws = mode.madeInput == null && mode.drawingSize
+    return if (draws) DrawingInput(mode.tool, text, active, evaluation.parameters.inScope) else madeInput(text, active)
+}
+
+private fun Session.take(input: SizeInput) = when (input) {
+    is DrawingInput -> view.sketch.drawingInput = input
+    is MadeInput -> takeMade(input)
+    else -> Unit
+}
+
+private val SketchMode.waitsForSize: Boolean get() = offsetting != null || sizing != null || patterning != null
+
 internal fun Session.nextDrawingSize(backwards: Boolean = false): Boolean {
     val mode = view.sketch
-    if (!mode.drawingSize || mode.threeD) return false
-    val values = evaluation.parameters.inScope
-    val open = mode.drawingInput
-    val input = open ?: DrawingInput(mode.tool, "", 0, values)
+    val open = mode.sizeInput
+    val opens = open is MadeInput || mode.waitsForSize || (mode.drawingSize && !mode.threeD)
+    val input = (open ?: sizeInput("", 0))?.takeIf { opens } ?: return false
     val next = when {
         open != null -> (open.active + if (backwards) -1 else 1).mod(open.fieldCount)
         backwards -> input.fieldCount - 1
         else -> 0
     }
-    mode.drawingInput = DrawingInput(mode.tool, input.text, next, values)
+    sizeInput(input.text, next)?.let(::take)
     return true
 }
 
-internal fun Session.editDrawingSize(value: String) {
+internal fun Session.editSize(value: String) {
     val mode = view.sketch
-    val input = mode.drawingInput
+    val input = mode.sizeInput
     val text = input?.replaced(value) ?: value
     val active = (input?.active ?: 0) + value.count { it == ',' }
-    val next = DrawingInput(mode.tool, text, active, evaluation.parameters.inScope)
-    if (active >= next.fieldCount || (mode.threeD && active != 0)) return
-    if (text.isEmpty() && value.isEmpty()) mode.typed = null else mode.drawingInput = next
+    val next = sizeInput(text, active) ?: return
+    val fields = if (next is DrawingInput && mode.threeD) 1 else next.fieldCount
+    if (active >= fields) return
+    if (text.isEmpty() && value.isEmpty()) dropTyped() else take(next)
 }
 
 fun Session.typeSize(char: Char): Boolean {
@@ -75,20 +88,17 @@ fun Session.typeSize(char: Char): Boolean {
     val axis = Axis.entries.firstOrNull { it.name.equals(char.toString(), ignoreCase = true) }
     return when {
         picksPlaneWith(char) -> true.also { pickPlaneInSpace() }
-        !typesSize(this) -> false.also { mode.typed = null }
+        !typesSize(this) -> false.also { mode.stopTyping() }
         typed == null && axis != null && typesInSpace(this) -> true.also { lockInSpace(axis) }
-        mode.drawingSize && !char.isISOControl() -> typeDrawingSize(char)
-        typed == null && (char.isDigit() || char == '.') -> true.also { mode.typed = char.toString() }
-        typed != null && !char.isISOControl() -> true.also { mode.typed = typed + char }
-        else -> false
+        else -> !char.isISOControl() && typeInField(char)
     }
 }
 
 /** Types [char] in the field open at a size, which a digit, a point or a bracket opens. */
-private fun Session.typeDrawingSize(char: Char): Boolean {
-    val current = view.sketch.drawingInput?.current
+private fun Session.typeInField(char: Char): Boolean {
+    val current = view.sketch.sizeInput?.current
     if (current == null && !char.isDigit() && char !in ".(") return false
-    editDrawingSize(current.orEmpty() + char)
+    editSize(current.orEmpty() + char)
     return true
 }
 
@@ -103,12 +113,11 @@ private fun Session.picksPlaneWith(char: Char): Boolean {
 
 /** Takes back the last character typed; with none left, typing stops. */
 fun Session.untypeSize(): Boolean {
-    val mode = view.sketch
-    val input = mode.drawingInput
+    val input = view.sketch.sizeInput
     return when {
-        input == null -> mode.typed?.let { mode.typed = it.dropLast(1).ifEmpty { null } } != null
+        input == null -> false
         input.current.isEmpty() && input.text.isNotEmpty() -> nextDrawingSize(backwards = true)
-        else -> true.also { editDrawingSize(input.current.dropLast(1)) }
+        else -> true.also { editSize(input.current.dropLast(1)) }
     }
 }
 
@@ -120,8 +129,9 @@ fun Session.untypeSize(): Boolean {
  */
 fun Session.placeTyped(): Boolean {
     val mode = view.sketch
-    val feature = mode.feature ?: return false
-    val input = mode.drawingInput ?: return placeTypedSize(feature)
+    val feature = mode.feature
+    val input = mode.drawingInput
+    if (feature == null || input == null) return mode.madeInput?.let(::placeMade) == true
     return when {
         !input.ready -> false
         typesInSpace(this) -> typedInSpace(feature, checkNotNull(input.first))
@@ -133,37 +143,13 @@ fun Session.placeTyped(): Boolean {
     }
 }
 
-/** Sets the size typed of the pattern, the offset or the corner just made. */
-private fun Session.placeTypedSize(feature: FeatureId): Boolean {
-    val mode = view.sketch
-    val typed = mode.typed ?: return false
-    if (patternTyped() != null) return placePattern(feature, typed)
-    // Each size kept as a field keeps it: a bare number in the length unit shown, a parameter by its name.
-    val values = evaluation.parameters.inScope
-    val written = definitionOf(typed, Dimension.LENGTH, values)
-    val length = evaluateExpression(written, values).valueOrNull()?.takeIf { it.dimension == Dimension.LENGTH && it.value > 0.0 }
-    val sets = length != null && (mode.offsetting != null || mode.sizing != null)
-    if (sets) if (mode.offsetting != null) placeOffset(feature, written) else placeSize(feature, written)
-    return sets
-}
-
 private fun Session.typedInSpace(feature: FeatureId, length: DrawingValue): Boolean {
     val mode = view.sketch
     val start = evaluation.sketches[feature]?.let { inModel(it, checkNotNull(mode.chainedFrom)) }
     val aim = mode.spaceAim?.takeIf { start != null && it.at != start } ?: return false
-    mode.typed = null
+    mode.stopTyping()
     placeInSpace(feature, aim, length.written to length.value)
     return true
-}
-
-/** The fillet's radius or the chamfer's distance just made set to [written], typed straight after the click. */
-private fun Session.placeSize(feature: FeatureId, written: String) {
-    val index = view.sketch.sizing ?: return
-    view.sketch.typed = null
-    view.sketch.sizing = null
-    editSketch(feature) { sketch ->
-        sketch.copy(constraints = sketch.constraints.mapIndexed { at, held -> if (at == index) resized(held, written) else held })
-    }
 }
 
 private class Typed(val session: Session, val feature: FeatureId, val from: Placed, val input: DrawingInput, val point: Vec2) {
@@ -211,12 +197,12 @@ private class Typed(val session: Session, val feature: FeatureId, val from: Plac
     fun place(): Boolean {
         if (mode.tool == SketchTool.ARC || (mode.tool == SketchTool.SLOT && mode.placed.size == 1)) {
             if (mode.tool == SketchTool.ARC) mode.arcRadius = first else mode.slotLength = first
-            mode.typed = null
+            mode.stopTyping()
             mode.placed = listOf(from, Placed.Free(point))
             return true
         }
         if (!drew()) return false
-        mode.typed = null
+        mode.stopTyping()
         if (mode.tool != SketchTool.LINE && mode.tool != SketchTool.TANGENT_ARC) mode.placed = emptyList()
         mode.drawn()
         return true

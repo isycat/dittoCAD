@@ -555,6 +555,18 @@ class ClosingAndCachingTest {
     }
 
     @Test
+    fun aRimLevelAllRoundIsFoundLowestWithoutHalving() {
+        val knots = listOf(0.0, 0.0, 0.0, 1.0, 1.0, 1.0)
+        val net = (0..2).map { x -> (0..2).map { y -> Vec3(x.toDouble(), y.toDouble(), if (x == 1 && y == 1) 5.0 else 1.0) } }
+        var halvings = 0
+        whileStillWanted({ ++halvings < 100 }) {
+            val lowest = BSplineSurface(2, 2, knots, knots, net).highestAlong(-Vec3.Z, Tolerance.DEFAULT.linear)
+            assertEquals(1.0, lowest.z)
+        }
+        assertEquals(0, halvings)
+    }
+
+    @Test
     fun boxTreePredicatesAndBernsteinAndSpanBoundsMatchExactReference() {
         val boxes = (0 until 24).map { i -> Aabb(Vec3(i * 2.0, 0.0, 0.0), Vec3(i * 2.0 + 1.0, 1.0, 1.0)) }
         val tree = BoxTree(boxes)

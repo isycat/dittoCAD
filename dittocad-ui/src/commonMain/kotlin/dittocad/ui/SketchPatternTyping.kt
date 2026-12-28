@@ -1,8 +1,8 @@
 package dittocad.ui
 
 import dittocad.code.units.Dimension
-import dittocad.model.document.FeatureId
 import dittocad.model.document.SketchConstraint
+import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.evaluateExpression
 import kotlin.math.PI
@@ -19,30 +19,25 @@ fun Session.patternTyped(): Int? {
 }
 
 /**
- * Sets the pattern [patternTyped] names in sketch [feature] to [typed]: how many in all, two or more, and after a comma
- * its step, a linear pattern's spacing or a circular one's angle. A circular pattern given its count alone goes once
- * round. False, typing on, where what is typed is not that.
+ * The sketch with the pattern [made] at [typed]: how many in all, two or more, and after a comma its step, a linear
+ * pattern's spacing or a circular one's angle, either left as it is where it is not typed. A circular pattern given its
+ * count alone goes once round. Null where what is typed is not that.
  */
-fun Session.placePattern(feature: FeatureId, typed: String): Boolean {
-    val index = patternTyped()
-    val solved = evaluation.sketches[feature]
-    val sketch = (part.featureOrNull(feature)?.definition as? SketchFeature)?.sketch
-    val circular = index?.let { sketch?.constraints?.getOrNull(it) } is SketchConstraint.CircularPattern
-    val asked = typedPattern(typed, circular)
-    if (index == null || solved == null || asked == null) return false
-    view.sketch.typed = null
-    view.sketch.patterning = null
-    editSketch(feature) { it.repatterned(index, solved, asked.first, asked.second) }
-    return true
+internal fun Session.patternChange(made: MadeSize, typed: String): ((SketchDefinition) -> SketchDefinition)? {
+    val pattern = made.from.constraints[made.index]
+    val asked = typedPattern(typed, pattern is SketchConstraint.CircularPattern, patternCount(pattern)) ?: return null
+    return { it.repatterned(made.index, made.solved, asked.first, asked.second) }
 }
 
-/** The count [typed] gives a pattern, [circular] or not, and its step as written and as a number, where it gives one. */
-private fun Session.typedPattern(typed: String, circular: Boolean): Pair<Int, Pair<String, Double>?>? {
+/** The count [typed] gives a pattern, [circular] or not, else [count], and its step as written and as a number, where it gives one. */
+private fun Session.typedPattern(typed: String, circular: Boolean, count: Int?): Pair<Int, Pair<String, Double>?>? {
     val parts = typed.split(',').map { it.trim() }
-    val count = parts.first().toIntOrNull()?.takeIf { it >= 2 && parts.size <= 2 } ?: return null
-    val written = parts.getOrNull(1) ?: return count to (if (circular) (2 * PI / count).let { startingAngle(it) to it } else null)
+    val written = parts.getOrNull(1).orEmpty()
+    val asked = (if (parts.first().isEmpty() && written.isNotEmpty()) count else parts.first().toIntOrNull())
+        ?.takeIf { it >= 2 && parts.size <= 2 } ?: return null
+    if (written.isEmpty()) return asked to (if (circular) (2 * PI / asked).let { startingAngle(it) to it } else null)
     val dimension = if (circular) Dimension.ANGLE else Dimension.LENGTH
     val definition = definitionOf(written, dimension, evaluation.parameters.inScope)
     return evaluateExpression(definition, evaluation.parameters.inScope).valueOrNull()
-        ?.takeIf { it.dimension == dimension && it.value > 0.0 }?.let { count to (definition to it.value) }
+        ?.takeIf { it.dimension == dimension && it.value > 0.0 }?.let { asked to (definition to it.value) }
 }

@@ -753,6 +753,10 @@ Already built, each held by its test:
   character drives the preview, the pointer keeps what is not typed, Tab goes on to the next size (or opens the first),
   Enter or a click draws it, and Escape or an emptied field gives the size back to the pointer. A letter keeps its own
   key until a field is open; in one, a parameter's name is taken: SketchTypingTest;
+- a size typed for what a sketch tool just made, a fillet's radius, a chamfer's distance, an offset's distance or a
+  pattern's count and, after Tab or a comma, its step, opens the same field where that size stands: the sketch follows
+  each character, all of it one step to undo; Enter, a click or another tool keeps it, Escape gives back the size it
+  had, or an offset to the pointer: MadeSizeTypedTest;
 - every click of a sketch tool that lands on a point, a middle or a curve holds what it draws there, the edge of a
   circle, an arc's end and a slot's side as well as a line's end: SketchSnapTest;
 - a sketch polygon's angle is optional: typed third after its size and sides ("20, 8, 15") it holds the first
@@ -1073,7 +1077,11 @@ FileTypesOfferTest checks the bar stays one line high. A notice only tells, so t
 own links and close button (`SeeThroughSurface`): a press or drag on its words is the view's under it. Its words take
 at most two lines (`NOTICE_LINES`); what it says is written short enough to read whole, and a list names a few and counts
 the rest. NoticePassThroughTest checks both (Support Wabeco, 2026-11-25: a notice of every blend in a file stood over the
-model and took the drag that should have turned it).
+model and took the drag that should have turned it). A question about one document that nothing has to wait for (an
+import's rounded edges that are nearly Fillets, `NearFillets`) is a floating notice too, under the tab's own: asked once for
+all it is about, never once each, its links the answers, the last of them leaving things as they are, so it has no close
+button. The model stays free to work on, and the question is no part of the document. What it takes long to find
+or do is done behind the window, the notice saying so meanwhile, and what could not be done is told in numbers. NearFilletsTest.
 
 **A label is never cut short** (owner, 2026-11-19). A menu row's title stays on one line, whole, and a menu is as wide as its
 widest row with its keys (`MenuRow`, MenuRowTest). No label of a row, in the settings, an inspector, a tool or a popup,

@@ -408,7 +408,7 @@ fun sketchSizes(sketch: SketchDefinition, solved: SolvedSketch, parameters: Map<
                     expression,
                     it,
                     dimension = dimension,
-                    key = "Size ${index + 1}",
+                    key = sizeKey(index),
                     stands = SketchItem.Constraint(index),
                 )
         }
@@ -635,7 +635,7 @@ class SketchPointer(
         mode.hovered = mode.arming?.let { armedAt(it, at) } ?: itemAt(at).takeIf { mode.arming == null }
         mode.trimming = if (mode.tool == SketchTool.TRIM) trimAt(at) else null
         mode.snap = if (mode.tool.places) placedAt(at) else null
-        mode.offsetting?.takeIf { mode.typed == null && it.follows(at, reach) }?.let {
+        mode.offsetting?.takeIf { mode.madeInput?.blank != false && it.follows(at, reach) }?.let {
             onPlane(at)?.let { on -> session.offsetTo(feature, on) }
         }
     }
@@ -653,12 +653,13 @@ class SketchPointer(
     }
 
     private fun planeClick(at: Offset, adding: Boolean) {
+        if (session.placeOnClick()) return
         // A size waiting to be typed waits no more once anything else is clicked.
         mode.sizing = null
         mode.arming?.let { return armedClick(it, at) }
         if (mode.tool in PICKING) return pickOrOffset(at, adding)
         val placed = placedAt(at) ?: return
-        if (mode.drawingInput?.blank == true) mode.typed = null
+        if (mode.drawingInput?.blank == true) mode.stopTyping()
         if (mode.drawingInput == null) {
             placeNext(at, placed)
         } else {
@@ -909,7 +910,7 @@ class SketchPointer(
      * following the pointer till the next click places it; a click while one follows places it.
      */
     private fun offsetAt(at: Offset) {
-        if (mode.offsetting != null) return session.placeOffset(feature)
+        if (mode.offsetting != null) return session.placeOffset()
         val solved = solved ?: return
         val sketch = sketch ?: return
         val curve = curveAt(at) ?: return

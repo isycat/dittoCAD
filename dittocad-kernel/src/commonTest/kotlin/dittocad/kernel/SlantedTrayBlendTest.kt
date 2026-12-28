@@ -8,7 +8,6 @@ import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.geometry.Line
-import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -140,15 +139,13 @@ class SlantedTrayBlendTest {
     fun aSlightSlopeBlendsNearlyAsALevelFloorDoes() {
         val added = { degrees: Double, flat: Boolean ->
             val tray = tray(degrees * PI / 180)
-            val blend = if (flat) {
-                { b: Body, e: List<Edge>, d: Double, n: String, t: Tolerance, c: Boolean ->
-                    Blends.chamfer(b, e, d, n, t, c)
-                }
+            val rim = picked(tray)
+            val made = if (flat) {
+                Blends.chamfer(tray, rim, 2.0, "e", chain = true)
             } else {
-                Blends::fillet
+                Blends.fillet(tray, rim, 2.0, "e", chain = true)
             }
-            checkedProperties(blend(tray, picked(tray), 2.0, "e", Tolerance.DEFAULT, true).orThrow()).volume -
-                checkedProperties(tray).volume
+            checkedProperties(made.orThrow()).volume - checkedProperties(tray).volume
         }
         listOf(true, false).forEach { flat ->
             val (level, slight) = added(0.0, flat) to added(1.0, flat)

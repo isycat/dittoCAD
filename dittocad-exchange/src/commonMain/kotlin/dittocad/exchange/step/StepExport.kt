@@ -522,11 +522,18 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
         // The kernel's normal is u across v, as STEP's is.
         is BSplineSurface -> exact(surface) to false
         is OffsetSurface -> w.add("OFFSET_SURFACE", "''", exact(surface.base), real(surface.distance), ".F.") to false
-        else -> fitFace(face, StepExport.APPROXIMATION / 2, "${face.name} of $solid").let {
+        else -> {
             approximated = true
-            val written = bSpline(it.surface)
-            it.toPoints.forEach { (edge, way) -> curvesOn[edge] = curvesOn[edge].orEmpty() + onSurface(written, way) }
-            written to it.turned
+            val precision = StepExport.APPROXIMATION / 2
+            val pipe = fitPipe(face, precision)
+            if (pipe != null) {
+                exact(pipe) to false
+            } else {
+                val fitted = fitFace(face, precision, "${face.name} of $solid")
+                val written = bSpline(fitted.surface)
+                fitted.toPoints.forEach { (edge, way) -> curvesOn[edge] = curvesOn[edge].orEmpty() + onSurface(written, way) }
+                written to fitted.turned
+            }
         }
     }
 

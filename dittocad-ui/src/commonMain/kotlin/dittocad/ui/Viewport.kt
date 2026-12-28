@@ -346,8 +346,10 @@ private fun SizesAndHandles(
             val handles = session.handlesKept.found?.seenBy(aim.camera)
                 ?.let { (feature, all) -> feature to if (session.handlesStay) all else aim.inSight(all, arrowPixels) }
             val sized = session.sizesKept.found.at(SizeView(aim.camera, aim.size, aim::visible, over, labelPixels))
-            val follows = session.view.reaching != null || handles != null || drawingSizes(session).isNotEmpty() ||
-                dragSize(session, sized.driven).isNotEmpty() || sized.driven.isNotEmpty() || sized.notes.isNotEmpty()
+            val follows =
+                session.view.reaching != null || session.view.sketch.madeInput != null || handles != null ||
+                    drawingSizes(session).isNotEmpty() ||
+                    dragSize(session, sized.driven).isNotEmpty() || sized.driven.isNotEmpty() || sized.notes.isNotEmpty()
             Following(follows, aim, sized, handles)
         }
     }.value
@@ -364,7 +366,7 @@ private fun SizesAndHandles(
     val (_, aim, sized) = found
     val camera = aim.camera
     val values = session.evaluation.parameters.inScope
-    val driven = sized.driven
+    val (driven, typed) = session.typedApart(sized.driven)
     // What was just made, evaluated, opens the value it is made around where its size shows on the model.
     session.view.opening?.takeIf { it.onModel == null && !session.evaluating }?.let { opening ->
         LaunchedEffect(opening, driven) {
@@ -399,8 +401,8 @@ private fun SizesAndHandles(
         camera,
         width,
         height,
-        live = drawingSizes(session) + dragSize(session, driven),
-        liveEditing = session.view.sketch.drawingInput?.dimensionIndex,
+        live = listOfNotNull(typed) + drawingSizes(session) + dragSize(session, driven),
+        liveEditing = if (typed != null) 0 else session.view.sketch.drawingInput?.dimensionIndex,
         liveField = { DrawingSizeField(session) },
         driven = driven,
         check = { size ->

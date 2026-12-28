@@ -34,7 +34,7 @@ class SpursTest {
         for (at in 0..4) {
             val spurred = spurred(at)
             assertEquals(block.edges.size + 1, spurred.edges.size)
-            assertEquals(block.edges.size, spurred.withoutSpurs().edges.size, "spur at $at")
+            assertEquals(block.edges.size, spurred.withoutSpurs(block).edges.size, "spur at $at")
         }
     }
 
@@ -45,9 +45,9 @@ class SpursTest {
         val uses = face.loops.single().coedges
         val turned = face.withLoops(listOf(Loop(uses.drop(2) + uses.take(2))))
         val round = Body(body.faces.map { if (it === face) turned else it }, body.motion)
-        assertEquals(block.edges.size, round.withoutSpurs().edges.size)
+        assertEquals(block.edges.size, round.withoutSpurs(block).edges.size)
     }
 
     @Test
-    fun aBodyWithoutSpursIsItself() = assertSame(block, block.withoutSpurs())
+    fun aBodyWithoutSpursIsItself() = assertSame(block, block.withoutSpurs(spurred(0)))
 }

@@ -69,6 +69,35 @@ internal object SurfaceFitWork {
     var points: Long = 0L
 }
 
+internal class FittedSections(val knots: List<Double>, val net: List<List<Vec3>>) {
+    val degree = DEGREE
+}
+
+// The same cubic along each column, checked at the path's joins too, where its parametrisation changes.
+internal fun fitSections(tolerance: Double, joins: List<Double>, section: (Double) -> List<Vec3>): FittedSections? {
+    val cache = mutableMapOf<Double, List<Vec3>>()
+    fun at(x: Double) = cache.getOrPut(x) { section(x).also { SurfaceFitWork.points += it.size } }
+    var knots = Knots.even(START_SPANS)
+    while (true) {
+        val sites = knots.sites
+        val full = knots.full
+        val solve = Collocation(full, sites)
+        val rows = sites.map(::at)
+        val columns = rows.first().indices.map { j -> solve.solve(rows.map { it[j] }) }
+        val split = (knots.checks + joins).mapNotNullTo(mutableSetOf()) { x ->
+            val (i, weights) = basis(full, sites.size, x)
+            val actual = at(x)
+            val off = columns.indices.any { j ->
+                val fitted = weights.indices.fold(Vec3.ZERO) { point, k -> point + columns[j][i - DEGREE + k] * weights[k] }
+                fitted.distanceTo(actual[j]) > tolerance
+            }
+            if (off) knots.spanOf(x) else null
+        }
+        if (split.isEmpty()) return FittedSections(full.toList(), sites.indices.map { i -> columns.map { it[i] } })
+        knots = knots.halved(split) ?: return null
+    }
+}
+
 /** How the unit square maps onto a face in its surface's parameters, and the surface over it. */
 private abstract class Domain(val surface: Surface) {
     /** Whether the square's s = 0 and s = 1 edges map to the same place. */
@@ -382,15 +411,20 @@ private class Knots(val values: List<Double>) {
     val checks: List<Double> get() = sites.zipWithNext { a, b -> (a + b) / 2 }
 
     /** The span [x] lies in. */
-    fun spanOf(x: Double): Int = (1 until values.size).first { x <= values[it] } - 1
+    fun spanOf(x: Double): Int = values.binarySearch(x).let { (if (it < 0) -it - 1 else it).coerceAtLeast(1) - 1 }
 
-    /** These knots with each span in [halved] halved; [what] names the face if a span would become too small to halve. */
-    fun split(halved: Set<Int>, what: String): Knots = Knots(
+    /** These knots with each span in [marked] halved; [what] names the face if a span would become too small to halve. */
+    fun split(marked: Set<Int>, what: String): Knots = halved(marked, SMALLEST_SPAN)
+        ?: throw StepException("$what does not settle to a B-spline: its surface is too rough there")
+
+    fun halved(spans: Set<Int>, minimum: Double = 0.0): Knots? = Knots(
         values.flatMapIndexed { k, value ->
-            if (k in halved) {
-                val width = values[k + 1] - value
-                if (width < SMALLEST_SPAN) throw StepException("$what does not settle to a B-spline: its surface is too rough there")
-                listOf(value, value + width / 2)
+            if (k in spans) {
+                val next = values[k + 1]
+                val width = next - value
+                val middle = value + width / 2
+                if (width < minimum || middle == value || middle == next) return null
+                listOf(value, middle)
             } else {
                 listOf(value)
             }

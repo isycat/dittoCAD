@@ -445,6 +445,8 @@ private val OWN_MODEL_CHECKS: Map<String, UiRun.() -> String> = mapOf(
     SPACE_SKETCH_CHECK to UiRun::spaceSketch,
     SKETCH_TYPING_CHECK to UiRun::sketchTyping,
     CHAMFER_ANGLE_CHECK to UiRun::chamferAngle,
+    CORNER_CHOICE_CHECK to UiRun::cornerChoice,
+    MADE_TYPING_CHECK to UiRun::madeTyping,
     HOLD_LIST_CHECK to UiRun::holdList,
     MENUS_FIT_CHECK to UiRun::menusFit,
     CODE_NAMES_CHECK to UiRun::codeNames,

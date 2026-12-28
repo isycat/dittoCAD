@@ -82,15 +82,29 @@ internal class ChainStep(private val body: Body, private val between: Face, priv
     private fun way(use: Coedge, at: Vec3): Vec3 = use.edge.curve.derivative(use.edge.parameterOf(at)) * (if (use.forward) 1.0 else -1.0)
 
     /** The body with both rounds; null where the step is not such a ring. */
-    fun made(): Body? {
+    fun made(holdOutside: Boolean = false): Body? {
+        val made = if (holdOutside) {
+            val turn = ReversedStep(body, between)
+            val parts = pieces.map { Piece(it.root, turn[it.inner], it.rim, turn[it.outer]) }
+            val reversed = How(how.sizes.reversed(), how.name, tolerance, how.refuse)
+            val other = ChainStep(turn.patch, turn[between], parts, reversed)
+            turn.restored(other.panels() ?: return null)
+        } else {
+            Body(panels() ?: return null, body.motion)
+        }
+        if (BodyCheck.newFindings(made, listOf(body), tolerance.over(body)).isNotEmpty()) how.refuse()
+        return made
+    }
+
+    private fun panels(): List<Face>? {
         val roots = loopOf(pieces.map { it.root })
         val rims = loopOf(pieces.map { it.rim })
         val ringed = between.loops.size == 2
         if (roots == null || rims == null || !ringed) return null
-        return made(roots, rims)
+        return panels(roots, rims)
     }
 
-    private fun made(roots: List<Coedge>, rims: List<Coedge>): Body? {
+    private fun panels(roots: List<Coedge>, rims: List<Coedge>): List<Face>? {
         // The convex edges in the order and the sense the concave ones run in: the two loops of a ring run opposite ways.
         val beside = roots.first().edge.midpoint.let { at ->
             rims.minBy { it.edge.distanceTo(at) }.let {
@@ -104,9 +118,7 @@ internal class ChainStep(private val body: Body, private val between: Face, priv
         val ring = Ring(roots, if (beside) rims else rims.reversed().map { Coedge(it.edge, !it.forward) })
         val whole = (ring.outerSeams + ring.innerSeams).none { it == null } && ring.parts.isNotEmpty()
         val laid = Walk(ring).takeIf { whole }?.laid() ?: return null
-        val made = Body(ChainStepFaces(body, between, ring, how.name).of(laid), body.motion)
-        if (BodyCheck.newFindings(made, listOf(body), tolerance.over(body)).isNotEmpty()) how.refuse()
-        return made
+        return ChainStepFaces(body, between, ring, how.name).of(laid)
     }
 
     /** The ring's edges as it runs, [roots] the concave ones and [rims] the convex, with the balls that roll along them. */

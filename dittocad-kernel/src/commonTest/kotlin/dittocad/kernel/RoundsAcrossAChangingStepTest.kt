@@ -17,6 +17,7 @@ import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import kotlin.math.abs
+import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -230,6 +231,31 @@ class RoundsAcrossAChangingStepTest {
         // Of 1 and 1.5 the inner round rests on the shoulder where it is wide; of 2 and more it rests on the outer edge all round.
         listOf(1.0, 1.5, 2.0, 4.0).forEach { radius ->
             assertRunTogether(Blends.filletMade(offCentre, onStep(offCentre), radius, "fillet").orThrow(), "$radius")
+        }
+    }
+
+    @Test
+    fun anOutsideRoundOnAnOffCentreShoulderKeepsItsContactWhenTheInsideIsRounded() {
+        val (outer, inner) = onStep(offCentre).sortedByDescending { it.bounds.maxX - it.bounds.minX }
+        listOf(2.0, 4.0).forEach { radius ->
+            val first = Blends.filletMade(offCentre, listOf(outer), radius, "fillet").orThrow()
+            val alone = first.faces.single { it.surface is Pipe }
+            assertEquals(emptyList(), BodyCheck.findings(first))
+            assertTrue(abs(meshVolume(first) / first.properties.volume - 1) < MESHED, "the outside round meshes on its own")
+            assertTrue(alone.edges.any { it === inner }, "the outside round ends on the original inside edge")
+            val radii = mapOf(outer to radius, inner to radius)
+            val both = Blends.filletEach(offCentre, radii, "fillet", outsideFirst = setOf(outer)).orThrow()
+            assertRunTogether(both, "outside first at $radius")
+            val held = both.faces.single { it.name == alone.name }
+            listOf(alone, held).forEach { face ->
+                val spine = (face.surface as Pipe).spine
+                listOf(-1.0, 1.0).forEach { sign ->
+                    val width = 5.0 - 3.55 - sign * 0.5
+                    val height = STEP - sqrt(width * (2 * radius - width))
+                    val centre = Vec3(sign * (5.0 - radius), 0.0, height)
+                    assertEquals(0.0, spine.point(spine.parameter(centre)).distanceTo(centre), ON)
+                }
+            }
         }
     }
 

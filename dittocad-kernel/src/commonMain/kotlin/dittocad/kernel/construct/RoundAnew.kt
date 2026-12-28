@@ -523,7 +523,9 @@ internal class RolledRound(
                 notBuilt("a round made anew beside ${beside.name}, which it ran smoothly into, is not built yet")
             }
             val ran = edge.curve.derivative((edge.start + edge.end) / 2)
-            val backward = { curve: Curve -> (curve.derivative(curve.parameter(edge.midpoint)) dot ran) < 0.0 }
+            // Asked where the edge goes: across a small closed line from where it was the line runs the other way.
+            val near = edge.midpoint + gone(edge.midpoint)
+            val backward = { curve: Curve -> (curve.derivative(curve.parameter(near)) dot ran) < 0.0 }
             return when (spine) {
                 is Line -> Line(foot, spine.direction).let { if (backward(it)) Line(foot, spine.direction * -1.0) else it }
                 is Circle -> {

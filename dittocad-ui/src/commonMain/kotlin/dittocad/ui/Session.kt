@@ -602,6 +602,9 @@ class Session(
     var loading: Loading? by mutableStateOf(null)
         internal set
 
+    /** The edges just imported that are nearly Fillets, until the user says what becomes of them; no part of the document. */
+    var nearFillets: NearFillets? by mutableStateOf(null)
+
     /** What counts [loading] across all the parts as they mesh, while the document opens. */
     internal var openCount: OpenCount? = null
 

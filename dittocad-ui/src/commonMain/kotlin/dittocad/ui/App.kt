@@ -259,9 +259,9 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
         UnanchoredHoldMenu(workspace, Modifier.align(Alignment.TopCenter).padding(top = HEADS_UP_TOP + anchoredAt(null, true)))
         // Over the model at the bottom's middle, above what stands there and the status, so nothing moves for it.
         val foot = maxOf(anchoredAt(null, false), FLOATING_STATUS + PANEL_GAP)
-        NoticeBanner(
+        PartNotices(
             workspace,
-            Tab.Part(session),
+            session,
             Modifier.align(Alignment.BottomCenter).padding(bottom = PANEL_GAP + foot).padding(horizontal = NOTICE_MARGIN),
         )
         menuAt?.let { at -> ContextMenu(workspace, at) { menu(null) } }

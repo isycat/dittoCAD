@@ -27,7 +27,9 @@ internal sealed interface Section {
     val noun: String
 
     /** A ball of [radius] at an edge's start, growing or shrinking linearly to [endRadius] at its end. */
-    data class Round(val radius: Double, val endRadius: Double = radius) : Section {
+    data class Round(val radius: Double, val endRadius: Double, val corner: BlendCorner?) : Section {
+        constructor(radius: Double, endRadius: Double = radius) : this(radius, endRadius, null)
+
         override val size get() = maxOf(radius, endRadius)
 
         /** Whether the radius changes along the edge. */
@@ -39,7 +41,12 @@ internal sealed interface Section {
      * A cut [distance] back along the faces named [along] and [second] back along the other face at an edge; where an
      * edge lies between no face named, along the one whose name sorts first. Which face takes which never follows the order they were picked.
      */
-    data class Flat(val distance: Double, val second: Double = distance, val along: Set<FaceName> = emptySet()) : Section {
+    data class Flat(
+        val distance: Double,
+        val second: Double = distance,
+        val along: Set<FaceName> = emptySet(),
+        val corner: BlendCorner = BlendCorner.TOOL_ACCURATE,
+    ) : Section {
         override val size get() = maxOf(distance, second)
         override val noun get() = "distance"
 
@@ -57,7 +64,7 @@ internal sealed interface Section {
         }
 
         /** This chamfer with [face] named as the one that takes its first distance, as it does beside [other]: so whatever the blend runs on beside [face]. */
-        fun facing(face: Face, other: Face): Flat = Flat(on(face, other), on(other, face), setOf(face.name))
+        fun facing(face: Face, other: Face): Flat = Flat(on(face, other), on(other, face), setOf(face.name), corner)
     }
 }
 

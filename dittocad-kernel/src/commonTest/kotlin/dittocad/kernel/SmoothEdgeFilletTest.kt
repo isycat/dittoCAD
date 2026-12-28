@@ -83,6 +83,6 @@ class SmoothEdgeFilletTest {
         const val HEIGHT = 15.0
 
         // The balls rolled making the corner's round anew at the fillet's radius and the floor's round back round it.
-        const val REMADE_BALLS = 12L
+        const val REMADE_BALLS = 5L
     }
 }

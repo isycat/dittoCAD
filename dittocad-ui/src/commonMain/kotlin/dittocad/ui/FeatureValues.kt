@@ -2,6 +2,7 @@ package dittocad.ui
 
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
+import dittocad.kernel.blend.BlendCorner
 import dittocad.kernel.construct.ExtrusionRoles
 import dittocad.model.document.Across
 import dittocad.model.document.Axis
@@ -60,6 +61,7 @@ fun FeatureDefinition.values(session: Session? = null, feature: FeatureId? = nul
     is BlendFeature -> listOf(
         choice(Language.spoken.shape(), BlendShape.entries, shape, ::shapeWord) { copy(shape = it) },
         ToolInput.Size(if (shape == BlendShape.FILLET) SizeField.RADIUS else SizeField.DISTANCE, size, shared = true),
+        choice(Language.spoken.corners(), BlendCorner.entries, corner, ::cornerWord) { copy(corner = it) },
     )
     is ShellFeature -> listOf(ToolInput.Size(SizeField.THICKNESS, thickness, shared = true))
     is DraftFeature -> listOf(ToolInput.Size(SizeField.ANGLE, angle, shared = true)) +
@@ -682,6 +684,11 @@ private fun runsWord(direction: Direction): String = when (direction) {
 }
 
 private fun shapeWord(shape: BlendShape) = shape.word.replaceFirstChar(Char::uppercase)
+
+private fun cornerWord(corner: BlendCorner) = when (corner) {
+    BlendCorner.TOOL_ACCURATE -> Language.spoken.toolAccurate()
+    BlendCorner.EVEN -> Language.spoken.even()
+}
 
 /** The profile an extrusion draws itself. */
 private enum class Outline(private val labelSaid: () -> String) {

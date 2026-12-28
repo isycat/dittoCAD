@@ -33,9 +33,16 @@ internal fun ShellChecks.cutPorts(body: Body, stays: List<Face>, move: OffsetMov
     hollow(body, stays, move, name)
 } catch (failed: FailureException) {
     val fit = tolerance.over(body)
+    val swept = if (failed.failure.kind == FailureKind.UNSUPPORTED_GEOMETRY) {
+        val faces = failed.failure.faces.mapNotNull(body::faceNamed)
+        SweptWalls(body, move, fit).hollow(faces, name) ?: PointedWalls(body, move, fit).hollow(faces, name)
+    } else {
+        null
+    }
     val ports = PortRounds(move, body, fit)
     val rolls = CrossingRounds(move, body, fit)
     when {
+        swept != null -> swept
         ports.concerns(failed.failure) -> hollow(body, stays, ports, name)
         rolls.concerns(failed.failure) -> hollow(body, stays, rolls, name)
         else -> throw failed

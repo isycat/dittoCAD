@@ -552,15 +552,17 @@ internal class Closing(val level: Double, val point: Vec3, val highest: Boolean?
 internal fun Surface.ends(): List<Closing> = closings().filter { it.highest != null }
 
 /**
- * The points that end the surface, a B-spline's among them: a side of the parameters of one closed in u whose points
- * are all one, as the patch a file writes a dome on closes to its tip. A loop through such a point runs along that
- * side from the u it comes by to the u it leaves by, as through a cone's apex.
+ * A loop reaching the tip of a B-spline follows the collapsed row, including when the patch spans only part of a turn.
  */
 internal fun Surface.endsDrawn(): List<Closing> = ends().ifEmpty {
-    val patch = (this as? BSplineSurface)?.takeIf { it.periodU != null } ?: return@ifEmpty emptyList()
+    if (this is Torus && major < 0.0) {
+        return@ifEmpty closings().map { Closing(it.level, it.point, ((it.point - frame.origin) dot frame.z) > 0.0) }
+    }
+    val patch = this as? BSplineSurface ?: return@ifEmpty emptyList()
     listOf(false to patch.spanV.start, true to patch.spanV.endInclusive).mapNotNull { (top, level) ->
         val row = patch.net.map { if (top) it.last() else it.first() }
-        Closing(level, row.first(), top).takeIf { row.all { it.distanceTo(row.first()) <= Tolerance.DEFAULT.linear } }
+        val clamped = (if (top) patch.knotsV.last() else patch.knotsV.first()) == level
+        Closing(level, row.first(), top).takeIf { clamped && row.all { it.distanceTo(row.first()) <= Tolerance.DEFAULT.linear } }
     }
 }
 

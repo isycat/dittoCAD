@@ -812,13 +812,15 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
 
     private suspend fun read(file: OpenedFile, asked: TimeSource.Monotonic.ValueTimeMark, reading: Tab.Reading) {
         openingName = file.name
-        val (document, place, notice, solids) = documentRead(file) ?: return
+        val opened = documentRead(file) ?: return
+        val (document, place, notice, solids) = opened
         // The new tab shows how its making and meshing go from here.
         opening = false
         openingName = null
         val session = sessionOf(document, place, file.name, OpenStart(file.name, asked, asked.elapsedNow(), workspace.opened), solids)
         workspace.replace(reading, Tab.Part(session))
         readOn(session)
+        if (opened.imported) session.askAboutNearFillets(solids)
         // How the file was read is the new tab's to tell, and nothing went wrong.
         notice?.let { workspace.notices.notify(Tab.Part(session), Notice(it, failed = false)) }
         (place ?: file.place)?.let(::remember)
@@ -834,6 +836,7 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         var notice: String? = null
         // The solids a STEP file's reading read, for the tab's evaluations to take rather than read again.
         var solids: Evaluator? = null
+        var imported = false
         val (document, place) = when (file.form) {
             FileForm.PART -> documentOf(file)
             FileForm.DXF -> {
@@ -846,6 +849,7 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
             FileForm.F3D -> {
                 val opened = readF3d(file)
                 notice = opened.notice
+                imported = true
                 // An F3D archive is imported, never written back: its volumes are saved where the user says.
                 opened.document to null
             }
@@ -860,18 +864,25 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
                 }
                 notice = opened.notice
                 solids = opened.solids
+                imported = !opened.embedded
                 // Only a document read whole from its file is saved back there; geometry alone is saved where the user says.
                 opened.document to file.place?.takeIf { opened.embedded }
             }
         }
-        return DocumentRead(document, place, notice, solids)
+        return DocumentRead(document, place, notice, solids, imported)
     }
 
     /** The document a crash copy [file] keeps, in the form it was kept in ([documentBytes]). */
     internal suspend fun keptDocument(file: OpenedFile): Document = checkNotNull(documentRead(file, asking = false)).document
 
-    /** A file's document as read ([documentRead]). */
-    private data class DocumentRead(val document: Document, val place: String?, val notice: String?, val solids: Evaluator?)
+    /** A file's document as read ([documentRead]); [imported] where it was made from another system's geometry, not read as it was saved. */
+    private data class DocumentRead(
+        val document: Document,
+        val place: String?,
+        val notice: String?,
+        val solids: Evaluator?,
+        val imported: Boolean,
+    )
 
     /**
      * The document [file] holds, in any form dittoCAD opens, a project's or a piece of one too, as a session not yet shown,
@@ -880,11 +891,13 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
      */
     internal suspend fun sessionOf(file: OpenedFile, kept: Boolean = false): Session? {
         val asked = TimeSource.Monotonic.markNow()
-        val (document, place, notice, solids) = documentRead(file, asking = !kept) ?: return null
+        val opened = documentRead(file, asking = !kept) ?: return null
+        val (document, place, notice, solids) = opened
         return sessionOf(document, place, file.name, OpenStart(file.name, asked, asked.elapsedNow(), workspace.opened), solids)
             .also { session ->
                 notice?.let { workspace.notices.notify(Tab.Part(session), Notice(it, failed = false)) }
                 if (!kept) (place ?: file.place)?.let(::remember)
+                if (!kept && opened.imported) session.askAboutNearFillets(solids)
             }
     }
 

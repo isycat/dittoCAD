@@ -1,8 +1,15 @@
 package dittocad.model.document
 
 import dittocad.code.Frontend
+import dittocad.kernel.blend.BlendCorner
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 
 /**
  * Rounds or bevels [edges] of the volumes they lie on, every edge round each of [faces], and every edge of each of
@@ -34,6 +41,7 @@ data class BlendFeature(
     val forks: List<BlendFork> = emptyList(),
     val second: String = "",
     val along: FaceReference? = null,
+    @Serializable(with = BlendCornerName::class) val corner: BlendCorner = BlendCorner.TOOL_ACCURATE,
 ) : FeatureDefinition {
 
     /** Its second distance on the half [at] bounds, where it is a chamfer's: the one on the other face, [size] where it names none. */
@@ -99,6 +107,23 @@ data class BlendFeature(
 
     override val references: List<FeatureReference>
         get() = edgesNamed.distinct().map(FeatureReference::Edge) + faces.map(FeatureReference::Face) + bodies.map(FeatureReference::Body)
+}
+
+internal object BlendCornerName : KSerializer<BlendCorner> {
+    override val descriptor = PrimitiveSerialDescriptor("dittocad.BlendCorner", PrimitiveKind.STRING)
+
+    private val BlendCorner.word: String
+        get() = when (this) {
+            BlendCorner.TOOL_ACCURATE -> "tool-accurate"
+            BlendCorner.EVEN -> "even"
+        }
+
+    override fun serialize(encoder: Encoder, value: BlendCorner) = encoder.encodeString(value.word)
+
+    override fun deserialize(decoder: Decoder): BlendCorner {
+        val word = decoder.decodeString()
+        return BlendCorner.entries.firstOrNull { it.word == word } ?: throw SerializationException("Unknown blend corner '$word'")
+    }
 }
 
 /**

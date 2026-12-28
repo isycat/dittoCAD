@@ -3,6 +3,7 @@ package dittocad.kernel
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Frame
@@ -14,7 +15,7 @@ import kotlin.test.assertEquals
 
 /**
  * An L-shaped block's top rim blended by more than the radius of its rounded uprights (regression case 376). Round the
- * five corners that turn outwards the blend keeps its size, a ball of the uprights' radius rolling on between its straight
+ * five corners that turn outwards the fillet and the chamfer each come to a point between the straight
  * runs ([dittocad.kernel.blend.UprightsUnder]). Inside the elbow the body turns round the
  * rim: the blend's path there is wider than the arc by the blend's own size, and nothing is too tight for it. Every
  * such blend was refused, 26 of 26 in the probe, in words that were false: "the radius of 3 mm is larger than the
@@ -28,8 +29,8 @@ class ElbowRimTest {
 
     /**
      * The volume with uprights rounded [r] and the rim filleted [size]: by the outline each level of the fillet stands in
-     * from, sharp at the outward corners and round the elbow an arc that widens with it, less what the ball of r takes at
-     * each outward corner, rolling up its upright and on between the fillets ([MatrixSweep.takenAtEachCorner]).
+     * from, sharp at the outward corners and round the elbow an arc that widens with it, less what the shrinking arc takes
+     * at each outward corner ([MatrixSweep.takenAtEachCorner]).
      */
     private fun filleted(r: Double, size: Double): Double {
         val area = 900.0 + r * r * (1 - PI / 4)
@@ -68,7 +69,17 @@ class ElbowRimTest {
             val what = "uprights $r, rim ${if (round) "filleted" else "chamfered"} $size"
             val expected = if (round) filleted(r, size) else chamfered(r, size)
             assertNear(expected, checkedProperties(made).volume, what = what)
-            if (round) assertEquals(1, made.faces.count { it.surface is Torus }, "$what: the elbow's fillet turns round its upright")
+            if (round) {
+                val tori = made.faces.mapNotNull { it.surface as? Torus }
+                assertEquals(OUTWARD + 1, tori.size, "$what: one torus at each upright")
+                assertNear(r + size, tori.single { it.major > 0.0 }.major, what = "$what: the elbow widens")
+                tori.filter { it.major <= 0.0 }.forEach { assertNear(r - size, it.major, what = "$what: the corner narrows") }
+            } else {
+                val cones = made.faces.mapNotNull { it.surface as? Cone }
+                assertEquals(OUTWARD + 1, cones.size, "$what: one cone at each upright")
+                val tips = cones.map { it.frame.origin - it.frame.z * (it.radius / it.slope) }
+                assertEquals(OUTWARD, tips.count { it.z > HEIGHT - size }, "$what: only the outward corners reach a tip")
+            }
         }
         assertEquals(BODIES, cases.size, "the bodies made")
     }

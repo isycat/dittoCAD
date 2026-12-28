@@ -4,6 +4,7 @@ import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -52,6 +53,38 @@ class FilletOverARoundStepTest {
     private val centre = sqrt(RADIUS * RADIUS - (RADIUS - WIDE + THIN) * (RADIUS - WIDE + THIN))
 
     private fun arc(off: Double) = sqrt(RADIUS * RADIUS - off * off)
+
+    @Test
+    fun theOutsideRoundEndsAtTheInsideEdge() {
+        listOf(shaft to WIDE, bore to THIN).forEach { (body, at) ->
+            val inner = if (body === shaft) THIN else WIDE
+            val major = if (body === shaft) WIDE - RADIUS else THIN + RADIUS
+            val edge = ring(body, at)
+            listOf(filled(body, at, "outer"), Blends.filletMade(body, listOf(edge), RADIUS, "outer").orThrow()).forEach { made ->
+                assertEquals(emptyList(), BodyCheck.findings(made))
+                val rim = ring(made, inner)
+                val torus = made.facesOn(rim).single { it.surface is Torus }.surface as Torus
+                assertEquals(major, torus.major, NEAR)
+                assertEquals(FOOT - centre, torus.frame.origin.z, NEAR)
+                val taken = ringOf { centre - arc(it - major) }
+                assertEquals(taken, body.properties.volume - made.properties.volume, CLOSE)
+            }
+        }
+    }
+
+    @Test
+    fun anOutsideRoundWhoseCentreReachesOrPassesTheAxisEndsOnTheSameRim() {
+        val width = WIDE - THIN
+        val edge = ring(shaft, WIDE)
+        listOf(WIDE, WIDE + width).forEach { radius ->
+            val made = Blends.filletMade(shaft, listOf(edge), radius, "outer").orThrow()
+            assertEquals(emptyList(), BodyCheck.findings(made))
+            val rim = ring(made, THIN)
+            val torus = made.facesOn(rim).single { it.surface is Torus }.surface as Torus
+            assertEquals(WIDE - radius, torus.major, NEAR)
+            assertEquals(FOOT - sqrt(width * (2 * radius - width)), torus.frame.origin.z, NEAR)
+        }
+    }
 
     @Test
     fun theBallRollsOverTheEdgeOfAShaftsStep() {

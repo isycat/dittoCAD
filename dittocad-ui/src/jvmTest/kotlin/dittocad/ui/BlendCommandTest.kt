@@ -3,9 +3,12 @@ package dittocad.ui
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
+import dittocad.kernel.blend.BlendCorner
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BlendFeature
@@ -60,6 +63,37 @@ class BlendCommandTest {
         assertEquals(listOf(HandleName.RADIUS), handlesShown(session)?.second.orEmpty().map { it.name }, "an arrow on its face")
         session.undo()
         assertEquals("2 mm", (session.part.features.last().definition as BlendFeature).size, "one undo, back to 2 mm")
+    }
+
+    @Test
+    fun filletCornersCanBeChosenDuringCreationAndChangedLater() = chooseCorners(Commands.FILLET)
+
+    @Test
+    fun chamferCornersCanBeChosenDuringCreationAndChangedLater() = chooseCorners(Commands.CHAMFER)
+
+    private fun chooseCorners(command: String) = uiTest {
+        pickTopEdge()
+        assertTrue(workspace.runCommand(command))
+        val row = session.part.features.last()
+        val original = row.definition as BlendFeature
+        assertEquals(BlendCorner.TOOL_ACCURATE, original.corner)
+        assertEquals(row.id, session.view.operation)
+        setContent { DittoTheme { InspectorContent(session) } }
+        onNodeWithText("Corners").assertExists()
+        onNodeWithText("Even").performClick()
+        waitForIdle()
+        val even = original.copy(corner = BlendCorner.EVEN)
+        assertEquals(even, session.definitionOf(row.id))
+        runOnIdle {
+            session.applyTool()
+            session.view.select(Selection.Feature(row.id))
+        }
+        onNodeWithText("Tool-accurate").performClick()
+        waitForIdle()
+        assertEquals(original, session.definitionOf(row.id))
+        assertEquals(2, session.part.features.size)
+        runOnIdle { session.undo() }
+        assertEquals(even, session.definitionOf(row.id))
     }
 
     @Test
