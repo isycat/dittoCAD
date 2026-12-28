@@ -10,79 +10,83 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
-import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.FaceLink
+import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.PathReference
 import dittocad.model.document.ProfileDefinition
 import kotlin.math.abs
 
-/** The path [along] names: the part's edges among [bodies] ([edgePathOf]), or a sketch's curves, as [curves] finds them. */
+/** The path [along] names: the part's [edges] ([edgePathOf]), or a sketch's curves, as [curves] finds them. */
 internal fun sweptPath(
     along: PathReference,
-    profile: Frame,
-    bodies: Map<BodyId, Body>,
+    profile: Frame?,
     linear: Double,
+    edges: (EdgeReference) -> List<PathEdge>,
     curves: (PathReference.Curves) -> SweepPath,
 ) = when (along) {
-    is PathReference.Edges -> edgePathOf(along, profile, bodies, linear)
+    is PathReference.Edges -> edgePathOf(along.edges.flatMap(edges).distinct(), profile, linear)
     is PathReference.Curves -> curves(along)
 }
 
-/**
- * The path [along]'s edges make among [bodies], for a profile drawn in [profile] to be carried along: from the end of
- * them on that plane, or, for edges closed round, from a corner of them on it. Each edge is followed as it lies now,
- * a straight one as a line and a round one round its centre; within [linear], ends meet and a point is on the plane.
- */
-private fun edgePathOf(along: PathReference.Edges, profile: Frame, bodies: Map<BodyId, Body>, linear: Double): SweepPath {
-    val edges = along.edges.flatMap { reference -> edgesOf(reference, bodies).ifEmpty { refused(MISSING) } }
-        .distinct()
+/** A sweep starts on its profile plane; a pattern starts at the first free end or the first corner of a loop. */
+private fun edgePathOf(edges: List<PathEdge>, profile: Frame?, linear: Double): SweepPath {
     if (edges.isEmpty()) refused(Problem("it runs along no edges", remedy = "pick the edges it runs along"))
     edges.firstOrNull { it.curve !is Line && it.curve !is Circle }?.let { refused(notStraightOrRound()) }
     val same = { a: Vec3, b: Vec3 -> a.distanceTo(b) <= linear }
-    val corners = edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) }
+    val corners = edges.flatMap { listOf(it.start, it.end) }
     // The path's two ends: corners only one edge reaches. Edges closed round have none, and start at any corner.
-    val ends = corners.filter { corner -> corners.count { same(it, corner) } == 1 }
-    val onPlane = { at: Vec3 -> abs((at - profile.origin) dot profile.z) <= linear }
+    val ends = corners.filter { corner ->
+        val degree = corners.count { same(it, corner) }
+        if (degree > 2) refused(unchained())
+        degree == 1
+    }
+    val onPlane = { at: Vec3 -> profile == null || abs((at - profile.origin) dot profile.z) <= linear }
     var at = (if (ends.isEmpty()) corners else ends).firstOrNull(onPlane) ?: refused(offPlane())
     val start = at
     val left = edges.toMutableList()
     val pieces = ArrayList<PathPiece>()
     while (left.isNotEmpty()) {
-        val next = left.firstOrNull { same(it.startVertex.position, at) || same(it.endVertex.position, at) }
+        val next = left.firstOrNull { same(it.start, at) || same(it.end, at) }
             ?: refused(unchained())
         left.remove(next)
-        val forward = same(next.startVertex.position, at)
-        at = if (forward) next.endVertex.position else next.startVertex.position
+        val forward = same(next.start, at)
+        at = if (forward) next.end else next.start
         pieces += pieceOf(next, at, forward)
     }
     return SweepPath(start, pieces)
 }
 
 /** [edge] as a piece of a path, run to [end], from its start where [forward], else from its end. */
-private fun pieceOf(edge: Edge, end: Vec3, forward: Boolean): PathPiece = when (val curve = edge.curve) {
+private fun pieceOf(edge: PathEdge, end: Vec3, forward: Boolean): PathPiece = when (val curve = edge.curve) {
     is Circle -> {
         // A round edge turns right-handed about its circle's normal as its parameter grows.
-        val turning = if ((edge.end > edge.start) == forward) 1.0 else -1.0
+        val turning = if (edge.increasing == forward) 1.0 else -1.0
         PathPiece.ArcTo(end, curve.frame.origin, curve.frame.z * turning)
     }
     else -> PathPiece.LineTo(end)
 }
 
-/** The edges between the two faces [reference] names, in whichever of [bodies] has them both. */
-private fun edgesOf(reference: EdgeReference, bodies: Map<BodyId, Body>): List<Edge> = bodies.values.firstNotNullOfOrNull { body ->
-    val first = body.named(reference.first.value)
-    val second = body.named(reference.second.value)
-    if (first == null || second == null) {
-        null
-    } else {
-        first.edges.filter { it in second.edges }.ifEmpty { null }?.let { between -> nearestOf(between, reference) }
-    }
-}.orEmpty()
+internal data class PathEdge(val volume: Volume, val edge: Edge) {
+    val start = volume.point(edge.startVertex.position)
+    val end = volume.point(edge.endVertex.position)
+    val curve = volume.curve(edge.curve)
+    val increasing = edge.end > edge.start
+}
 
-private fun Body.named(name: String) = faceNamed(FaceName(name))
+internal fun pathEdgesOf(reference: EdgeReference, bodies: Map<BodyId, Body>, outcomes: Map<FeatureId, FeatureOutcome>): List<PathEdge> {
+    val makers = featuresIn(reference.first) + featuresIn(reference.second)
+    val candidates = makers.flatMap { id ->
+        val made = outcomes[id] as? FeatureOutcome.Done
+        listOf(BodyId.of(id)) + made?.created.orEmpty() + made?.modified.orEmpty()
+    }
+    return candidates.distinct().firstNotNullOfOrNull { id ->
+        val volume = bodies.volumeOf(id) ?: return@firstNotNullOfOrNull null
+        edgesNamedBy(volume.solid, reference).takeIf { it.isNotEmpty() }?.map { PathEdge(volume, it) }
+    } ?: refused(MISSING)
+}
 
 private val MISSING = Problem(
     "an edge it runs along is not there any more",

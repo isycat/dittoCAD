@@ -29,14 +29,14 @@ fun circleCentre(a: Vec2, b: Vec2, c: Vec2? = null): Vec2? {
 }
 
 /**
- * A circle through [through], two points across it or three on it; each placed on a point of the sketch is held on the
- * circle. Null where three lie in one line.
+ * A circle through two or three placements, keeping each snap.
  */
 fun SketchDefinition.withCircleThrough(through: List<Placed>): SketchDefinition? {
     val centre = circleCentre(through[0].at, through[1].at, through.getOrNull(2)?.at) ?: return null
+    val radius = centre.distanceTo(through[0].at).takeIf { it > 0.0 } ?: return null
     val (withCentre, middle) = addingPoint(centre.x, centre.y)
-    val (withCircle, circle) = withCentre.addingCurve { SketchCurve.Circle(it, middle, centre.distanceTo(through[0].at)) }
-    return withCircle.heldOn(through, circle)
+    val (withCircle, circle) = withCentre.addingCurve { SketchCurve.Circle(it, middle, radius) }
+    return through.fold(withCircle) { sketch, placed -> sketch.heldOn(placed, circle) }
 }
 
 /**
@@ -54,7 +54,7 @@ fun SketchDefinition.withArcThrough(start: Placed, end: Placed, via: Placed): Sk
     val (withFirst, from) = withCentre.pointAt(first)
     val (withLast, to) = withFirst.pointAt(last)
     val (withArc, arc) = withLast.addingCurve { SketchCurve.Arc(it, middle, from, to, centre.distanceTo(start.at)) }
-    return withArc.heldOn(listOf(via), arc)
+    return withArc.heldOn(via, arc)
 }
 
 /**
@@ -73,10 +73,6 @@ fun SketchDefinition.withCentreRectangle(centre: Placed, corner: Placed): Sketch
     val (withMiddle, middle) = withDiagonal.pointAt(centre)
     return withMiddle.constrained(SketchConstraint.Midpoint(middle, diagonal))
 }
-
-/** [this] with each of [placed] that was placed on a point of the sketch held on [curve]. */
-private fun SketchDefinition.heldOn(placed: List<Placed>, curve: SketchCurveId): SketchDefinition =
-    placed.filterIsInstance<Placed.OnPoint>().fold(this) { sketch, on -> sketch.constrained(SketchConstraint.OnCurve(on.id, curve)) }
 
 private const val HALF = 0.5
 

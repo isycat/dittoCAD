@@ -24,6 +24,8 @@ data class SweepFeature(
 
     override fun namesRead(scripts: Frontend?): Set<String> = namesIn(portion)
 
+    override val pathRead: PathReference get() = path
+
     override val sketchesRead: List<FeatureId>
         get() = listOfNotNull((profile as? ProfileDefinition.Sketched)?.sketch, (path as? PathReference.Curves)?.sketch)
 }

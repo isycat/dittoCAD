@@ -9,8 +9,11 @@ import dittocad.model.document.EquationCurve
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
+import dittocad.model.document.SketchCut
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchPointId
+import dittocad.model.document.splitLine
+import dittocad.model.document.withPieces
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.SolvedSketch
 import dittocad.model.evaluation.splineOf
@@ -22,7 +25,7 @@ class SplitPlace(val curve: SketchCurveId, val place: Double, val at: Vec2)
 /** Where a split of [curve] nearest [at] parts it, as [solved] has the sketch; null where it is not there, or at its end. */
 fun splitPlace(sketch: SketchDefinition, solved: SolvedSketch, curve: SketchCurveId, at: Vec2): SplitPlace? {
     val shape = sketch.curvesById[curve]?.let { Shape.of(it, solved) } ?: return null
-    val place = shape.placeOf(at).takeIf { it in shape.inside } ?: return null
+    val place = shape.placeOf(at).takeIf { it in shape.inside }?.let(shape::halfway) ?: return null
     return SplitPlace(curve, place, shape.pointAt(place))
 }
 
@@ -34,15 +37,20 @@ fun splitPlace(sketch: SketchDefinition, solved: SolvedSketch, curve: SketchCurv
 fun SketchDefinition.split(solved: SolvedSketch, split: SplitPlace): SketchDefinition {
     val curve = curvesById[split.curve] ?: return this
     val shape = Shape.of(curve, solved) ?: return this
-    val (withPoint, point) = addingPoint(split.at.x, split.at.y)
+    val placeOf = { id: SketchPointId -> shape.placeOf(solved.geometry.points.getValue(id)) }
+    fun atSplit() = addingPoint(split.at.x, split.at.y)
     val (left, pieces) = when (curve) {
-        is SketchCurve.Line -> withPoint.lines(curve, point, point)
-        is SketchCurve.Arc -> withPoint.arcs(curve, listOf(curve.start to point, point to curve.end))
+        is SketchCurve.Line -> return splitLine(curve, split.at, split.place, placeOf)
+        is SketchCurve.Arc -> atSplit().let { (withPoint, point) ->
+            withPoint.arcs(curve, listOf(curve.start to point, point to curve.end))
+        }
         is SketchCurve.Circle -> shape.pointAt(split.place + PI).let { across ->
+            val (withPoint, point) = atSplit()
             val (withAcross, other) = withPoint.addingPoint(across.x, across.y)
             withAcross.arcs(curve, listOf(point to other, other to point))
         }
         is SketchCurve.Spline -> (shape as Shape.Bent).spline.let { whole ->
+            val (withPoint, point) = atSplit()
             withPoint.splines(
                 curve,
                 listOf(Triple(curve.start, point, whole.from to split.place), Triple(point, curve.end, split.place to whole.to)),
@@ -51,8 +59,8 @@ fun SketchDefinition.split(solved: SolvedSketch, split: SplitPlace): SketchDefin
         }
         is EquationCurve -> return this
     }
-    val kept = left.copy(curves = left.curves.filterNot { it.id == curve.id })
-    val pieceAt = { place: Double ->
+    return left.withPieces(curve, pieces, SketchCut.SPLIT) { id ->
+        val place = placeOf(id)
         if (shape is Shape.Round) {
             if (((place - split.place) % (2 * PI) + 2 * PI) % (2 * PI) < PI) pieces.first() else pieces.last()
         } else if (place <= split.place) {
@@ -61,9 +69,6 @@ fun SketchDefinition.split(solved: SolvedSketch, split: SplitPlace): SketchDefin
             pieces.last()
         }
     }
-    val carried = Carried(curve.id, pieces, shape, solved, pieceAt)
-    val inLine = pieces.takeIf { curve is SketchCurve.Line }?.let { (a, b) -> SketchConstraint.Collinear(a, b) }
-    return kept.copy(constraints = kept.constraints.flatMap(carried::of) + listOfNotNull(inLine))
 }
 
 /** What an extend of a curve does: lengthens it, or says why it cannot and what to do instead. */

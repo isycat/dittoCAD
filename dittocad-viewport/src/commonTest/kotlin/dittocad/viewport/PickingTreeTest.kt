@@ -41,14 +41,32 @@ class PickingTreeTest {
     @Test
     fun aRayFindsWhatMeasuringEveryFaceFinds() {
         val picking = Picking(scene)
+        picking.warm { true }
         val random = Random(361)
         repeat(400) {
             val origin = Vec3(random.nextDouble(-5.0, 13.0), random.nextDouble(-5.0, 17.0), random.nextDouble(4.0, 12.0))
             val target = Vec3(random.nextDouble(0.0, 8.0), random.nextDouble(0.0, 12.0), random.nextDouble(0.0, 1.5))
             val ray = Ray(origin, (target - origin).normalized())
-            val everyFace = picking.hitsAlong(ray).firstOrNull()
-            assertEquals(everyFace, picking.hitAt(ray), "the ray from $origin to $target")
+            val everyFace = scene.bodies.flatMap { body ->
+                body.mesh.faces.mapNotNull { mesh ->
+                    picking.nearestHit(ray, mesh).takeIf { it.isFinite() }?.let { FaceKey(body.id, mesh.face) to it }
+                }
+            }.sortedBy { it.second }
+            assertEquals(everyFace, picking.hitsAlong(ray), "all faces from $origin to $target")
+            assertEquals(everyFace.firstOrNull(), picking.hitAt(ray), "the ray from $origin to $target")
         }
+    }
+
+    @Test
+    fun aHeldPressSearchesOnlyTheFacesNearItsRayWithinOneMesh() {
+        val mesh = BodyMesh(scene.bodies.flatMap { it.mesh.faces }, emptyList())
+        val body = SceneBody("grid", scene.bodies.first().body, mesh, grey)
+        val picking = Picking(Scene(listOf(body)))
+        picking.warm { true }
+        val ray = Ray(Vec3(0.5, 0.5, 20.0), -Vec3.Z)
+        val before = picking.work.count
+        assertEquals(2, picking.hitsAlong(ray).size)
+        assertTrue(picking.work.count - before < mesh.faces.size, "the search does not visit every face")
     }
 
     // The same bodies moved as a part placed elsewhere is: each mesh its source's moved, as the view draws other parts.

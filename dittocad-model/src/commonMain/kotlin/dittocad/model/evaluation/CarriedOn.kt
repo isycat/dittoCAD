@@ -270,7 +270,8 @@ fun <K, V : Any> Map<K, V>.eachChangedSince(earlier: Map<K, V>, changed: (was: V
 
 // The keys this and [earlier] may differ at, where both carry on from one map: those each map on the way changed. Null
 // where they share no such map.
-private fun <K, V : Any> Map<K, V>.changedKeysSince(earlier: Map<K, V>): Set<K>? {
+internal fun <K, V : Any> Map<K, V>.changedKeysSince(earlier: Map<K, V>): Set<K>? {
+    if (this === earlier || (isEmpty() && earlier.isEmpty())) return emptySet()
     val mine = carriedChain()
     val theirs = earlier.carriedChain()
     val common = mine.firstOrNull { map -> theirs.any { it === map } } ?: return null

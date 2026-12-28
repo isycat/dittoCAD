@@ -25,6 +25,8 @@ import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.mesh.movedTo
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.PlacedSolid
+import dittocad.kernel.topology.SolidIndex
 import dittocad.kernel.topology.letGoOfReads
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
@@ -371,6 +373,9 @@ class Session(
     /** The volumes measured for what is selected, aside, kept for the bodies they were measured on. */
     val volumes = VolumeMeasures { work, done -> evaluations.runAside(work, done) }
 
+    internal val clearance = PartClearance(evaluations)
+    internal val dragOverlap = DragOverlap(this)
+
     inner class ToolEdit {
         /** Opens a tool: from here on, what changes the document is the tool's. */
         fun open() {
@@ -418,6 +423,7 @@ class Session(
     /** Takes back the drag under way, where one is, as if it had never begun; whether one was. */
     private fun dropDrag(): Boolean {
         val start = gestureStart ?: return false
+        dragOverlap.clear()
         gestureBuilt = false
         gestureStart = null
         dragDropped = true
@@ -483,6 +489,7 @@ class Session(
 
     /** Ends the drag [beginGesture] started: what it changed becomes one edit that can be undone, or part of the open tool. */
     fun endGesture() {
+        dragOverlap.clear()
         dragDropped = false
         gestureBuilt = false
         if (toolStart != null) {
@@ -1275,6 +1282,10 @@ class Session(
         /** What was found of the first of its volumes, carried on from a result before it ([carriedOn]); null where none was. */
         private val lead: Lead? = null,
     ) {
+        internal val solids by lazy {
+            SolidIndex(evaluation.bodies.values.map { PlacedSolid(it.solidRead(), it.movedBy()) })
+        }
+
         /** Whether all of it holds: no problem, and no feature failed. Found once a result. */
         internal val holds: Boolean by lazy {
             evaluation.problems.isEmpty() && evaluation.outcomes.values.none { it is FeatureOutcome.Failed }

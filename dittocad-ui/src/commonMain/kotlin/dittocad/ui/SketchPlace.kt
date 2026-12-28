@@ -120,17 +120,20 @@ class Datums(val shown: Map<FeatureId, DatumGeometry>, val reach: DatumReach)
 
 /** The planes through the origin, while a sketch is being placed: each faint, the one aimed at strong. */
 @Composable
-fun PlacingOverlay(aimed: SketchPlace?, camera: () -> Camera, width: Int, height: Int) {
+fun PlacingOverlay(aimed: SketchPlace?, camera: () -> Camera, width: Int, height: Int, half: Double? = null) {
     Canvas(Modifier.fillMaxSize()) {
         val size = placingSize(camera())
         OriginPlane.entries.forEach { plane ->
-            val corners = plane.square(size).map { camera().project(it, width, height)?.pixel ?: return@forEach }
+            val aim = (aimed as? SketchPlace.OnPlane)?.plane == plane
+            if (half != null && !aim) return@forEach
+            val corners = (half?.let(plane::corners) ?: plane.square(size)).map {
+                camera().project(it, width, height)?.pixel ?: return@forEach
+            }
             val outline = Path().apply {
                 moveTo(corners[0].x.toFloat(), corners[0].y.toFloat())
                 corners.drop(1).forEach { lineTo(it.x.toFloat(), it.y.toFloat()) }
                 close()
             }
-            val aim = (aimed as? SketchPlace.OnPlane)?.plane == plane
             drawPath(outline, plane.colour.copy(alpha = if (aim) AIMED_FILL else PLANE_FILL))
             drawPath(outline, plane.colour.copy(alpha = if (aim) 1f else PLANE_LINE), style = Stroke(OUTLINE.toPx()))
         }

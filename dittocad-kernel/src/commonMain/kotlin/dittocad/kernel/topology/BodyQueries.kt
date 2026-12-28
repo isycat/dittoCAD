@@ -169,17 +169,27 @@ internal fun Body.rayCrossings(p: Vec3, direction: Vec3, tolerance: Tolerance): 
  * often as out of it ([throughAndOut]).
  */
 private fun Body.facesCrossed(p: Vec3, direction: Vec3, tolerance: Tolerance): List<Pair<Face, Int>>? {
+    val crossed = lineHits(p, direction, tolerance) ?: return null
+    if (!throughAndOut(crossed.flatMap { it.second })) return null
+    return crossed.map { (face, hits) -> face to hits.count { it.t > 0.0 } }
+}
+
+internal fun Body.insideSpans(p: Vec3, direction: Vec3, tolerance: Tolerance): List<ClosedFloatingPointRange<Double>>? {
+    val hits = lineHits(p, direction, tolerance)?.flatMap { it.second }?.sortedBy { it.t } ?: return null
+    if (hits.size % 2 != 0 || hits.indices.any { hits[it].leaving != (it % 2 == 1) }) return null
+    return hits.chunked(2).map { (start, end) -> start.t..end.t }
+}
+
+private fun Body.lineHits(p: Vec3, direction: Vec3, tolerance: Tolerance): List<Pair<Face, List<RayHit>>>? {
     val reach = box.size.length + p.distanceTo(box.center) + 1.0
     val from = p - direction * reach
     val line = Line(from, direction)
-    val crossed = holdTree.meeting(from, direction, 2.0 * reach, tolerance.linear).map(faces::get).map { face ->
+    return holdTree.meeting(from, direction, 2.0 * reach, tolerance.linear).map(faces::get).map { face ->
         val (near, far) = face.spanNear(from, direction, 2.0 * reach, tolerance) ?: return@map face to emptyList()
         if (!face.mayMeet(from, direction, near to far, tolerance)) return@map face to emptyList()
         val hits = face.rayHits(line, curveSurfaceContact(line, near, far, face.surface, tolerance), tolerance) ?: return null
         face to hits.map { RayHit(it.t - reach, it.leaving) }
     }
-    if (!throughAndOut(crossed.flatMap { it.second })) return null
-    return crossed.map { (face, hits) -> face to hits.count { it.t > 0.0 } }
 }
 
 /**

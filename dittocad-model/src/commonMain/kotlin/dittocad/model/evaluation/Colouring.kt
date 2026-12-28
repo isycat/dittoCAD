@@ -2,50 +2,122 @@ package dittocad.model.evaluation
 
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
+import dittocad.model.document.Feature
+import dittocad.model.document.FeatureId
 import dittocad.model.document.Material
 import dittocad.model.document.Part
 
-/**
- * What a part's evaluated bodies look like: the colours files [given] them, and the materials they are [shown] as, the
- * user's over the file's. What a file gave stays underneath, so a choice taken back shows the file's again.
- */
-internal class Colouring(val shown: Map<BodyId, BodyMaterials>, val given: Map<BodyId, BodyColours>) {
-    companion object {
-        /** What [bodies] of [part] look like, where files gave [colours] to them and to bodies since gone. */
-        fun of(part: Part, bodies: Map<BodyId, Volume>, colours: Map<BodyId, BodyColours>): Colouring {
-            val given = colours.filterKeys { it in bodies }
-            val repainted = repainted(part, bodies)
-            if (given.isEmpty() && repainted.isEmpty()) return Colouring(emptyMap(), given)
-            val shown = bodies.keys.mapNotNull { id ->
-                val file = given[id]
-                val chosen = repainted[id]
-                val faces = file?.faces.orEmpty().mapValues { Material(it.value) } + chosen?.faces.orEmpty()
-                BodyMaterials(chosen?.body ?: file?.body?.let(::Material), faces).takeIf { it.isNotEmpty() }?.let { id to it }
-            }.toMap()
-            return Colouring(shown, given)
-        }
+internal class Colouring(val shown: Map<BodyId, BodyMaterials>, val given: Map<BodyId, BodyColours>)
 
-        /**
-         * The materials [part]'s features chose for [bodies], the user's alone: a feature's material for the volumes it
-         * made, and a face's material for the face of that name, or answering to it, wherever it is.
-         */
-        private fun repainted(part: Part, bodies: Map<BodyId, Volume>): Map<BodyId, BodyMaterials> {
-            val chosen = part.features.filter { it.material != null || it.faceMaterials.isNotEmpty() }
-            if (chosen.isEmpty()) return emptyMap()
-            val byFeature = chosen.mapNotNull { feature -> feature.material?.let { feature.id to it } }.toMap()
-            val byFace = chosen.flatMap { it.faceMaterials.entries }.associate { (face, material) -> FaceName(face) to material }
-            // Face names are the same where a solid stands and where it is placed.
-            return bodies.mapNotNull { (id, volume) ->
-                val faces = if (byFace.isEmpty()) {
-                    emptyMap()
-                } else {
-                    // By its name, else by a name it answers to, as a face made of two halves does to the second's.
-                    volume.solid.faces.mapNotNull { face ->
-                        (byFace[face.name] ?: face.origins.firstNotNullOfOrNull { byFace[it] })?.let { face.name to it }
-                    }.toMap()
-                }
-                BodyMaterials(byFeature[id.creator], faces).takeIf { it.isNotEmpty() }?.let { id to it }
-            }.toMap()
+// Each part keeps the last evaluation's colours and the volumes that read each choice.
+internal class ColoursKept {
+    private var bodies = emptyMap<BodyId, Volume>()
+    private var files = emptyMap<BodyId, BodyColours>()
+    private var last = Colouring(emptyMap(), emptyMap())
+    private val creators = HashMap<FeatureId, MutableSet<BodyId>>()
+    private var answering: MutableMap<FaceName, MutableSet<BodyId>>? = null
+    private val choices = HashMap<FaceName, MutableMap<FeatureId, Material>>()
+    var coloured = 0L
+        private set
+
+    fun of(part: Part, now: Map<BodyId, Volume>, colours: Map<BodyId, BodyColours>, previous: Part?, edited: FeatureId?): Colouring {
+        val changed = now.changedKeysSince(bodies)
+        val painted = colours.changedKeysSince(files)
+        val result = if (previous == null || changed == null || painted == null) {
+            whole(part, now, colours)
+        } else {
+            val replaced = changed.filter { now[it] !== bodies[it] }
+            val affected = painted.filterTo(LinkedHashSet()) { colours[it] !== files[it] }
+            affected += replaced
+            if (edited != null) revise(previous.featureOrNull(edited), part.featureOrNull(edited), affected)
+            replaced.forEach { id ->
+                bodies[id]?.let { index(id, it, adding = false) }
+                now[id]?.let { index(id, it, adding = true) }
+            }
+            val given = last.given.updating(affected) { id -> colours[id]?.takeIf { id in now } }
+            val shown = last.shown.updating(affected) { id -> now[id]?.let { material(part, id, it, given[id]) } }
+            Colouring(shown, given)
         }
+        bodies = now
+        files = colours
+        last = result
+        return result
+    }
+
+    private fun whole(part: Part, now: Map<BodyId, Volume>, colours: Map<BodyId, BodyColours>): Colouring {
+        creators.clear()
+        choices.clear()
+        part.features.forEach(::choose)
+        answering = if (choices.isEmpty()) null else HashMap()
+        val given = colours.filterKeys { it in now }
+        val shown = buildMap {
+            now.forEach { (id, volume) ->
+                index(id, volume, adding = true)
+                material(part, id, volume, given[id])?.let { put(id, it) }
+            }
+        }
+        return Colouring(shown, given)
+    }
+
+    private fun choose(feature: Feature) = feature.faceMaterials.forEach { (name, material) ->
+        choices.getOrPut(FaceName(name), ::HashMap)[feature.id] = material
+    }
+
+    private fun revise(before: Feature?, after: Feature?, affected: MutableSet<BodyId>) {
+        val id = after?.id ?: checkNotNull(before).id
+        if (before?.material != after?.material) affected += creators[id].orEmpty()
+        val old = before?.faceMaterials.orEmpty()
+        val new = after?.faceMaterials.orEmpty()
+        if (old == new) return
+        old.keys.forEach { name ->
+            val face = FaceName(name)
+            if (choices.getValue(face).apply { remove(id) }.isEmpty()) choices.remove(face)
+        }
+        after?.let(::choose)
+        val names = answering ?: HashMap<FaceName, MutableSet<BodyId>>().also { index ->
+            bodies.forEach { (body, volume) -> index.indexFaces(body, volume, adding = true) }
+            answering = index
+        }
+        (old.keys + new.keys).forEach { affected += names[FaceName(it)].orEmpty() }
+    }
+
+    private fun index(id: BodyId, volume: Volume, adding: Boolean) {
+        creators.record(id.creator, id, adding)
+        answering?.indexFaces(id, volume, adding)
+    }
+
+    private fun MutableMap<FaceName, MutableSet<BodyId>>.indexFaces(id: BodyId, volume: Volume, adding: Boolean) {
+        volume.solid.faces.forEach { face -> face.origins.forEach { record(it, id, adding) } }
+    }
+
+    private fun <K> MutableMap<K, MutableSet<BodyId>>.record(key: K, id: BodyId, adding: Boolean) {
+        if (adding) {
+            getOrPut(key, ::HashSet) += id
+        } else {
+            val ids = get(key) ?: return
+            ids -= id
+            if (ids.isEmpty()) remove(key)
+        }
+    }
+
+    private fun material(part: Part, id: BodyId, volume: Volume, file: BodyColours?): BodyMaterials? {
+        coloured++
+        val body = part.featureOrNull(id.creator)?.material ?: file?.body?.let(::Material)
+        if (body == null && file == null && choices.isEmpty()) return null
+        fun chosen(name: FaceName) = choices[name]?.maxByOrNull { part.featurePlaces.getValue(it.key) }?.value
+        val faces = buildMap {
+            file?.faces?.forEach { (name, colour) -> put(name, Material(colour)) }
+            if (choices.isNotEmpty()) {
+                volume.solid.faces.forEach { face ->
+                    (chosen(face.name) ?: face.origins.firstNotNullOfOrNull(::chosen))?.let { put(face.name, it) }
+                }
+            }
+        }
+        return BodyMaterials(body, faces).takeIf { it.isNotEmpty() }
+    }
+
+    private fun <V : Any> Map<BodyId, V>.updating(ids: Set<BodyId>, value: (BodyId) -> V?): Map<BodyId, V> {
+        val changes = ids.associateWith(value).filter { (id, now) -> this[id] != now }
+        return if (changes.isEmpty()) this else edited(changes)
     }
 }

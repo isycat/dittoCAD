@@ -141,14 +141,13 @@ internal class SketchPath private constructor(private val pieces: List<Piece>, v
     companion object {
         /**
          * The path [curves] of a sketch make, read from its [points] and [radii] as solved: its curves meeting end to end
-         * in one chain, started at the free end the first of them listed has, the other way where [reversed]; null where
+         * in one chain, started at the free end the first of them listed has; null where
          * a curve is not the sketch's, or they do not join in one chain within [linear].
          */
         fun of(
             curves: List<SketchCurve>,
             points: Map<dittocad.model.document.SketchPointId, Vec2>,
             radii: Map<SketchCurveId, Double>,
-            reversed: Boolean,
             linear: Double,
         ): SketchPath? {
             if (curves.isEmpty()) return null
@@ -156,14 +155,13 @@ internal class SketchPath private constructor(private val pieces: List<Piece>, v
                 if (only is SketchCurve.Circle) {
                     val centre = points[only.centre] ?: return null
                     val radius = radii[only.id] ?: only.radius
-                    return SketchPath(listOf(Round(centre, radius, 0.0, if (reversed) -FULL else FULL)), closed = true)
+                    return SketchPath(listOf(Round(centre, radius, 0.0, FULL)), closed = true)
                 }
             }
             val ends = curves.map { curve -> endsOf(curve, points, radii) ?: return null }
             val chain = chained(ends, linear) ?: return null
-            val ordered = if (reversed) chain.reversed().map { it.flipped() } else chain
-            val closed = (ordered.first().startPoint - ordered.last().endPoint).length <= linear && ordered.size > 1
-            return SketchPath(ordered.map { it.piece }, closed)
+            val closed = (chain.first().startPoint - chain.last().endPoint).length <= linear && chain.size > 1
+            return SketchPath(chain.map { it.piece }, closed)
         }
 
         /** The curves, each run one way, run so each starts where the one before ends; null where they do not make one chain. */
@@ -249,12 +247,12 @@ internal fun sweepPath(path: SketchPath, drawn: Frame, profile: Frame, region: P
 internal fun freePathOf(
     sketch: SketchDefinition,
     along: PathReference.Curves,
-    profile: Frame,
+    profile: Frame?,
     linear: Double = Tolerance.DEFAULT.linear,
     at: (SketchPointId) -> Vec3?,
 ): SweepPath? {
     val lines = along.curves.mapNotNull { sketch.curvesById[it] as? SketchCurve.Line }.takeIf { it.size == along.curves.size }
-    val onPlane = { id: SketchPointId -> at(id)?.let { abs((it - profile.origin) dot profile.z) <= linear } == true }
+    val onPlane = { id: SketchPointId -> profile == null || at(id)?.let { abs((it - profile.origin) dot profile.z) <= linear } == true }
     val places = lines?.let { chainOf(it, onPlane) }?.map(at)?.takeIf { places -> places.none { it == null } }?.filterNotNull()
         ?: return null
     return SweepPath(places.first(), places.drop(1).map { PathPiece.LineTo(it) })
@@ -265,8 +263,10 @@ internal fun freePathOf(
  * where none is, or they do not meet end to end from there.
  */
 private fun chainOf(lines: List<SketchCurve.Line>, onPlane: (SketchPointId) -> Boolean): List<SketchPointId>? {
-    val ends = lines.flatMap { listOf(it.start, it.end) }.groupingBy { it }.eachCount().filterValues { it == 1 }.keys
-    var from = ends.firstOrNull(onPlane) ?: return null
+    val degrees = lines.flatMap { listOf(it.start, it.end) }.groupingBy { it }.eachCount()
+        .takeIf { counts -> counts.values.none { it > 2 } } ?: return null
+    val ends = degrees.filterValues { it == 1 }.keys
+    var from = ends.ifEmpty { degrees.keys }.firstOrNull(onPlane) ?: return null
     val left = lines.toMutableList()
     val chain = arrayListOf(from)
     while (left.isNotEmpty()) {

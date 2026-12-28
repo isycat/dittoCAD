@@ -1,5 +1,6 @@
 package dittocad.kernel.blend
 
+import dittocad.kernel.boolean.oneSurface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -28,13 +29,13 @@ internal fun tangentChains(body: Body, edges: List<Edge>, joins: (Edge) -> Boole
  * clear of a notch: in the inner corner of one a blend of it cannot end, and the run then stays at the loose joint.
  */
 internal fun looseChains(body: Body, edges: List<Edge>, joins: (Edge) -> Boolean): List<Edge> {
-    val chained = tangentChains(body, edges, joins)
+    val chained = tangentChains(body, edges, joins, picking = true) { _, _ -> SMOOTH }
     val within = { fit: Double ->
         { one: Edge, next: Edge -> maxOf(SMOOTH, fit / maxOf(one.bounds.size.length, next.bounds.size.length)) }
     }
     // What the file's edges keep to is read over the whole body, and only where a run would go on at the loosest it may be.
-    if (tangentChains(body, chained, joins, within(LOOSEST_FIT * FIT_MARGIN)).size == chained.size) return chained
-    val loose = tangentChains(body, chained, joins, within(Tolerance.DEFAULT.over(body).linear))
+    if (tangentChains(body, chained, joins, true, within(LOOSEST_FIT * FIT_MARGIN)).size == chained.size) return chained
+    val loose = tangentChains(body, chained, joins, true, within(Tolerance.DEFAULT.over(body).linear))
     return if (loose.size == chained.size || body.endsInNotch(loose.toSet())) chained else loose
 }
 
@@ -69,13 +70,19 @@ internal fun tangentChains(body: Body, edges: List<Edge>, joins: (Edge) -> Boole
     tangentChains(body, edges, joins) { _, _ -> smooth }
 
 /** The same, two edges running on into each other as nearly as [smooth] has it for them. */
-private fun tangentChains(body: Body, edges: List<Edge>, joins: (Edge) -> Boolean, smooth: (Edge, Edge) -> Double): List<Edge> {
+private fun tangentChains(
+    body: Body,
+    edges: List<Edge>,
+    joins: (Edge) -> Boolean,
+    picking: Boolean = false,
+    smooth: (Edge, Edge) -> Double,
+): List<Edge> {
     if (edges.isEmpty()) return edges
     val chained = LinkedHashSet(edges)
     val waiting = ArrayDeque(edges.filterNot(Edge::isClosed))
     while (waiting.isNotEmpty()) {
         val edge = waiting.removeFirst()
-        listOf(edge.startVertex, edge.endVertex).mapNotNull { body.continuation(edge, it, smooth) }
+        listOf(edge.startVertex, edge.endVertex).mapNotNull { body.continuation(edge, it, picking, smooth) }
             .filter { joins(it) && chained.add(it) }
             .forEach(waiting::add)
     }
@@ -85,18 +92,29 @@ private fun tangentChains(body: Body, edges: List<Edge>, joins: (Edge) -> Boolea
 /** The one edge [edge] runs on into smoothly at [vertex], as [tangentChains] says; a branch has none, whichever of its edges is asked for. */
 internal fun Body.continuation(edge: Edge, vertex: Vertex, smooth: Double): Edge? = continuation(edge, vertex) { _, _ -> smooth }
 
-private fun Body.continuation(edge: Edge, vertex: Vertex, smooth: (Edge, Edge) -> Double): Edge? {
+private fun Body.continuation(edge: Edge, vertex: Vertex, picking: Boolean = false, smooth: (Edge, Edge) -> Double): Edge? {
     val out = leaving(edge, vertex)
     val sides = facesOn(edge)
-    return edgesEnding(vertex).filter {
+    return edgesEnding(vertex).singleOrNull {
+        if (it === edge || it.isClosed) return@singleOrNull false
         val on = leaving(it, vertex)
-        val smoothly = runsOn(out, on, smooth(edge, it)) && continues(sides, facesOn(it), vertex, smooth(edge, it))
-        it !== edge && !it.isClosed && (smoothly || ((out dot on) < 0.0 && splitAt(edge, it, vertex)))
-    }.singleOrNull()
+        if ((out dot on) >= 0.0) return@singleOrNull false
+        val next = facesOn(it)
+        val limit = smooth(edge, it)
+        ((out cross on).length <= limit && continues(sides, next, vertex, limit)) ||
+            splitAt(edge, it, vertex) || (picking && splitSurface(sides, next, vertex))
+    }
 }
 
-/** Whether an edge leaving a vertex [out] runs on into one leaving it [other]: they leave it in opposite directions. */
-private fun runsOn(out: Vec3, other: Vec3, smooth: Double): Boolean = (out dot other) < 0.0 && (out cross other).length <= smooth
+// Where two surfaces cross, their intersection fixes the tangent even if a file fits the two curves separately.
+private fun splitSurface(sides: List<Face>, next: List<Face>, vertex: Vertex): Boolean {
+    if (sides.size != 2 || next.size != 2) return false
+    val shared = sides.singleOrNull { it in next } ?: return false
+    val before = sides.first { it !== shared }
+    val after = next.first { it !== shared }
+    return before.forward == after.forward && oneSurface(before.surface, after.surface) &&
+        (shared.normalAt(vertex.position) cross before.normalAt(vertex.position)).length > SMOOTH
+}
 
 /** Whether the faces beside one edge, [sides], go on as [next]'s at [vertex]: two each, paired off the same or tangent there. */
 private fun continues(sides: List<Face>, next: List<Face>, vertex: Vertex, smooth: Double): Boolean {

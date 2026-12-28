@@ -19,10 +19,14 @@ import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.LoftFeature
 import dittocad.model.document.Part
+import dittocad.model.document.PathReference
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.RevolveFeature
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchFeature
+import dittocad.model.document.SketchPlane
+import dittocad.model.document.SweepFeature
 import dittocad.model.evaluation.FeatureOutcome
 import dittocad.viewport.Camera
 import kotlin.math.PI
@@ -65,7 +69,8 @@ class ProfilePickingTest {
         val block = ExtrudeFeature(ProfileDefinition.Rectangle("50 mm", "30 mm"), "5 mm", origin = listOf("-5 mm", "-5 mm", "5 mm"))
         val (four, _) = three.adding("block", block)
         val (five, tower) = four.adding("tower", ExtrudeFeature(ProfileDefinition.Sketched(foot), "10 mm"))
-        five to listOf(base, top, foot, tower)
+        val (six, inside) = five.adding("inside", SketchFeature(disc(80.0, 5)))
+        six to listOf(base, top, foot, tower, inside)
     }
     private val session = Session(made.first, "profiles")
     private val workspace = Workspace(session, modelDrawing = testModelDrawing())
@@ -73,6 +78,8 @@ class ProfilePickingTest {
     private val top = made.second[1]
     private val foot = made.second[2]
     private val tower = made.second[3]
+    private val inside = made.second[4]
+    private val image = 800 to 600
 
     init {
         session.view.camera = Camera(Vec3(40.0, 10.0, 0.0), 220.0, -PI / 2, PI / 2)
@@ -86,6 +93,15 @@ class ProfilePickingTest {
     private val hub = region(base, 10.0, 10.0)
     private val right = region(base, 30.0, 10.0)
     private val high = region(top, 60.0, 10.0)
+    private val low = Input.Region(foot, region(foot, 80.0, 10.0))
+    private val middle = Input.Region(inside, region(inside, 80.0, 10.0))
+
+    private fun shown() = session.sketchesShown(session.view.camera, image)
+
+    private fun Session.atTower(): Offset {
+        val at = assertNotNull(view.camera.project(Vec3(80.0, 10.0, 5.0), image.first, image.second)).pixel
+        return Offset(at.x.toFloat(), at.y.toFloat())
+    }
 
     private fun ComposeUiTest.pixel(x: Double, y: Double, z: Double = 0.0): Offset {
         val size = onNodeWithContentDescription("model view").fetchSemanticsNode().size
@@ -150,8 +166,8 @@ class ProfilePickingTest {
         val wanted = listOf(ProfileDefinition.Sketched(base, listOf(right)), ProfileDefinition.Sketched(top, listOf(high)))
         assertEquals(wanted, loft.profiles, "two are enough: the loft runs through those two regions")
         assertIs<FeatureOutcome.Done>(session.evaluation.outcomes[id])
-        assertEquals(2, loftOrder(session, id).size, "each numbered in its order")
-        assertTrue(loftOrder(session, id).all { it.isNotEmpty() })
+        assertEquals(wanted, session.profileOrder())
+        assertTrue(session.profileOutlines(wanted).all { it.isNotEmpty() })
     }
 
     @Test
@@ -187,14 +203,126 @@ class ProfilePickingTest {
         clicks(30.0, 10.0)
         val extrude = assertIs<ExtrudeFeature>(session.part.features.last().definition)
         assertEquals(ProfileDefinition.Sketched(base, listOf(right)), extrude.profile)
+        assertTrue(regionsShown(session))
+        assertEquals(listOf(extrude.profile), session.profileOrder())
+        clicks(80.0, 10.0, 5.0)
+        assertEquals(listOf(ProfileDefinition.Sketched(inside, listOf(middle.region))), session.profileOrder())
     }
 
     @Test
-    fun aFlatFaceCoversTheSketchItWasMadeFromAlone() = uiTest {
+    fun aClickPicksTheSketchThatMadeTheVolumeAndAHoldStillOffersItsFace() = uiTest {
+        session.view.setHidden(Showing(sketches = setOf(inside)), true)
         starts(SketchCommands.LOFT)
+        holds(80.0, 10.0, 10.0)
+        assertTrue("Region of foot" in listed())
+        assertTrue(session.view.through?.picks.orEmpty().filterIsInstance<Pick.OnFace>().any { it.key.name.value == "${tower.value}.top" })
+        onNodeWithTag("$HELD_ROW:0").performClick()
+        waitForIdle()
+        assertEquals(Selection.Regions(foot, listOf(low.region)), session.view.selection)
         clicks(80.0, 10.0, 10.0)
-        val face = assertIs<Selection.Faces>(session.view.selection).faces.single()
-        assertEquals("${tower.value}.top", face.name.value, "the tower's top, not the disc under it")
+        assertEquals(Selection.Empty, session.view.selection)
+    }
+
+    @Test
+    fun startingWithAHiddenSketchSelectedWaitsForAVisibleProfile() {
+        session.view.setHidden(Showing(sketches = setOf(foot)), true)
+        session.view.select(Selection.Feature(foot))
+        assertTrue(workspace.runCommand(SketchCommands.EXTRUDE))
+        assertTrue(session.awaitsSketches)
+        assertEquals(Selection.Empty, session.view.selection)
+    }
+
+    @Test
+    fun everyProfileCommandPicksThroughTheTowerInDepthOrderAndHonoursBothEyes() {
+        SketchCommands.SWEEPS.forEach { command ->
+            assertTrue(workspace.runCommand(command))
+            assertTrue(regionsShown(session), command)
+            assertTrue(curvesShown(session), command)
+            val camera = session.view.camera
+            val at = session.atTower()
+            fun pick() = waitingRegionUnder(session, camera, image, at, null)
+            assertTrue(shown().containsAll(listOf(inside, foot)))
+            assertEquals(listOf(middle, low), regionsUnder(session, camera, image, at))
+            assertEquals(middle, pick(), command)
+            session.view.setHidden(Showing(sketches = setOf(inside)), true)
+            assertFalse(inside in shown())
+            assertEquals(low, pick(), command)
+            session.view.setHidden(Showing(sketches = setOf(foot)), true)
+            assertFalse(foot in shown())
+            assertNull(pick(), command)
+            session.view.select(Selection.Feature(foot))
+            assertEquals(Selection.Empty, session.view.selection)
+            session.cancelWaiting()
+            session.view.setHidden(Showing(sketches = setOf(inside, foot)), false)
+        }
+    }
+
+    @Test
+    fun editingEachToolPicksAnotherSketchWithoutCarryingOverTheOldRegionNames() {
+        val start = ProfileDefinition.Sketched(top, listOf(high))
+        val path = lines(listOf(0.0 to 0.0, 0.0 to 40.0)).copy(plane = SketchPlane.XZ)
+        val (part, along) = made.first.adding("path", SketchFeature(path))
+        val tools = listOf(
+            ExtrudeFeature(start, "5 mm"),
+            RevolveFeature(start),
+            SweepFeature(start, PathReference.Curves(along, path.curves.map { it.id })),
+            LoftFeature(listOf(start, ProfileDefinition.Sketched(base, listOf(hub)))),
+        )
+        tools.forEach { tool ->
+            val (drawing, feature) = part.adding("edited", tool)
+            val edit = Session(drawing, "editing")
+            edit.view.enter(null, feature)
+            edit.view.camera = session.view.camera
+            val camera = edit.view.camera
+            val at = edit.atTower()
+            fun pick() = regionUnder(edit, feature, camera, image, at)
+            assertTrue(regionsShown(edit) && curvesShown(edit))
+            assertTrue(edit.sketchesShown(camera, image).containsAll(listOf(inside, foot)))
+            assertEquals(middle, pick())
+            edit.view.setHidden(Showing(sketches = setOf(inside)), true)
+            assertEquals(low, pick())
+            val input = assertNotNull(edit.inputAt(feature, Under(null, region = pick())))
+            edit.toggleInput(feature, input)
+            val expected = ProfileDefinition.Sketched(foot, listOf(low.region))
+            val order = edit.profileOrder()
+            if (tool is LoftFeature) assertTrue(expected in order) else assertEquals(listOf(expected), order)
+            edit.view.setHidden(Showing(sketches = setOf(foot)), true)
+            assertFalse(foot in edit.sketchesShown(camera, image))
+            assertNull(pick())
+            assertNull(edit.inputAt(feature, Under(null, region = low)))
+            assertEquals(order, edit.profileOrder())
+            assertTrue(edit.profileOutlines(order)[order.indexOf(expected)].isEmpty())
+        }
+    }
+
+    @Test
+    fun profilesSeenOneBehindAnotherHaveSeparateNumbersEvenWithAHiddenProfileBetweenThem() {
+        val at = session.atTower()
+        val diameter = 22
+        val labels = badgesApart(listOf(at, null, at), diameter)
+        assertEquals(at, labels.first())
+        assertNull(labels[1])
+        assertTrue((assertNotNull(labels.last()) - at).getDistance() >= diameter)
+    }
+
+    @Test
+    fun hidingAndRestoringAProfileKeepsTheEditedOrderAndItsNumbers() {
+        assertTrue(workspace.runCommand(SketchCommands.LOFT))
+        session.pickWaitingRegion(low)
+        val first = ProfileDefinition.Sketched(foot, listOf(low.region))
+        assertEquals(listOf(first), session.profileOrder())
+        session.pickWaitingRegion(middle)
+        val (id, loft) = loft()
+        val reversed = loft.profiles.reversed()
+        session.update(id) { it.copy(definition = loft.copy(profiles = reversed)) }
+        val eye = Showing(sketches = setOf(inside))
+        session.view.setHidden(eye, true)
+        assertEquals(reversed, session.profileOrder())
+        val outlines = session.profileOutlines(session.profileOrder())
+        assertTrue(outlines.first().isEmpty())
+        assertEquals(0.0, outlines.last().first().z)
+        session.view.setHidden(eye, false)
+        assertEquals(listOf(5.0, 0.0), session.profileOutlines(session.profileOrder()).map { it.first().z })
     }
 
     @Test
@@ -203,13 +331,13 @@ class ProfilePickingTest {
         val row = hasAnyAncestor(hasTestTag(VOLUME_ROW) and hasAnyDescendant(hasText("shared")))
         onNode(hasContentDescription("Hide") and row, useUnmergedTree = true).performClick()
         waitForIdle()
-        assertFalse(base in session.sketchesShown)
-        assertTrue(top in session.sketchesShown)
+        assertFalse(base in shown())
+        assertTrue(top in shown())
         clicks(30.0, 10.0)
         assertTrue(regionsPicked(session.view.selection).isEmpty(), "${session.view.selection}")
         onNode(hasContentDescription("Show") and row, useUnmergedTree = true).performClick()
         waitForIdle()
-        assertTrue(base in session.sketchesShown, "shown again")
+        assertTrue(base in shown(), "shown again")
     }
 
     @Test

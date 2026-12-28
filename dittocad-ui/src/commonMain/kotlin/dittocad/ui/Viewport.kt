@@ -198,7 +198,8 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         }
         // Construction geometry is picked as the model is, but not while a sketch is open.
         val datums = if (sketching == null) datumsShown else emptyMap()
-        val current by rememberUpdatedState(Picture(aimNow, reach, pickables, reaches, datums to datumReach))
+        val datumIndex = remember(datums, datumReach) { DatumIndex(datums, datumReach) }
+        val current by rememberUpdatedState(Picture(aimNow, reach, pickables, reaches, datumIndex))
         val reachPx = with(density) { SKETCH_REACH.toPx() }
         val sketchPointer by rememberUpdatedState(
             sketching?.let {
@@ -255,7 +256,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
                 session.view.turnedDraws++
                 session.view.lastDrawnCamera = framing.camera
             }
-            val grid = if (session.view.grid) {
+            val grid = if (session.view.gridVisible) {
                 grids.of(
                     Framing(session.view.worldCamera, w, h),
                     gridStyle,
@@ -295,12 +296,16 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         SketchOverlay(session, cameraNow, width, height)
         SpaceSketchOverlay(session, cameraNow, width, height)
         // While a tool waits for a profile, every sketch is drawn to click, those picked marked region by region.
-        if (!session.awaitsSketches && sketchesDrawn(session).isNotEmpty()) SelectedSketchesOverlay(session, cameraNow, width, height)
+        if (!regionsShown(session) && sketchesDrawn(session).isNotEmpty()) SelectedSketchesOverlay(session, cameraNow, width, height)
         if (datumsShown.isNotEmpty()) DatumsOverlay(session, cameraNow, width, height, (hovered as? Pick.OnDatum)?.feature, seenNow)
         if (curvesShown(session)) CurvesOverlay(session, cameraNow, width, height)
         if (regionsShown(session)) RegionsOverlay(session, cameraNow, width, height)
         ConstraintMarks(session, cameraNow, width, height)
-        if (session.view.sketch.placing) PlacingOverlay(session.view.sketch.aimed, cameraNow, width, height)
+        if (session.view.sketch.placing) {
+            PlacingOverlay(session.view.sketch.aimed, cameraNow, width, height)
+        } else {
+            session.view.through?.plane?.let { PlacingOverlay(SketchPlace.OnPlane(it), cameraNow, width, height, aimNow().planesHalf) }
+        }
         SizesAndHandles(session, aimNow, cameraNow, width to height, menu, grips, gestures::clickOnHandle)
         session.view.through?.let { ThroughList(session, it) }
         if (session.failing.isNotEmpty()) FailureOverlay(session, cameraNow, width, height)
@@ -395,6 +400,8 @@ private fun SizesAndHandles(
         width,
         height,
         live = drawingSizes(session) + dragSize(session, driven),
+        liveEditing = session.view.sketch.drawingInput?.dimensionIndex,
+        liveField = { DrawingSizeField(session) },
         driven = driven,
         check = { size ->
             size.drive?.let(session::driveCheck)
@@ -474,12 +481,12 @@ private val nothingAlike = object : SnapshotMutationPolicy<Following?> {
  * near a corner a pointer must be, in pixels, to bring a size to it, the edges and vertices it may pick, how near a
  * vertex and an edge it must be, in pixels, to pick one, and the construction geometry it may pick, where it shows.
  */
-private class Picture(
+internal class Picture(
     private val aimOf: () -> Aim,
     val reach: (FaceKey) -> Boolean,
     val pickables: Pickables,
     val reaches: Pair<Float, Float>,
-    val datums: Pair<Map<FeatureId, DatumGeometry>, DatumReach>,
+    val datums: DatumIndex,
 ) {
     /** The view as it is when the pointer asks. */
     val aim: Aim get() = aimOf()
@@ -493,8 +500,9 @@ private class Picture(
      */
     fun pickAt(at: Offset, hovering: Boolean = false): Pick? {
         val model = pickables.pickAt(at, aim, reach, reaches.first, reaches.second, builtOnly = hovering)
-        val datum = datumAt(datums.first, datums.second, aim, at, reaches.second)
-        val point = datum != null && datums.first[datum.feature] is DatumGeometry.Point
+        val near = datums.near(aim, at, reaches.second)
+        val datum = datumAt(near, datums.reach, aim, at, reaches.second)
+        val point = datum != null && near[datum.feature] is DatumGeometry.Point
         return when {
             datum == null -> model
             point -> Pick.OnDatum(datum.feature)
@@ -509,7 +517,9 @@ private class Picture(
         aim.picking.hitAt(aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second), warmOnly)?.second
             ?: Double.POSITIVE_INFINITY
 
-    fun placeAt(at: Offset): SketchPlace? = placeAt(aim, at, Datums(datums.first, datums.second), reach)
+    fun planesAt(at: Offset) = Datums(datums.near(aim, at, 0f), datums.reach)
+
+    fun placeAt(at: Offset): SketchPlace? = placeAt(aim, at, planesAt(at), reach)
 
     fun faceAt(at: Offset): FaceKey? {
         val ray = aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second)
@@ -545,7 +555,8 @@ private class Picture(
         val hiddenVertices = pickables.verticesNear(at, aim, reach, reaches.first, hidden = true) - vertices.toSet()
         val hiddenEdges = pickables.edgesNear(at, aim, reach, reaches.second, hidden = true) - edges.toSet()
         return vertices.map(Pick::OnVertex) + edges.map(Pick::OnEdge) +
-            datumsAt(datums.first, datums.second, aim, at, reaches.second, hidden = true).map { Pick.OnDatum(it.feature) } +
+            datumsAt(datums.near(aim, at, reaches.second), datums.reach, aim, at, reaches.second, hidden = true)
+                .map { Pick.OnDatum(it.feature) } +
             facesThrough(at).map(Pick::OnFace) + hiddenVertices.map(Pick::OnVertex) + hiddenEdges.map(Pick::OnEdge)
     }
 
@@ -612,39 +623,6 @@ private class ViewportActions(
     /** Whether a 3D mouse's cap is pushed. */
     val flying: () -> Boolean,
 )
-
-/**
- * A press held still at a place: the list of everything under it that the open tool can take, or that can be picked, to
- * pick one through the others, a round face picked listing its rims after it; where something waits for a place, on a
- * round face, the places on it to snap to instead.
- */
-private fun Session.listThrough(picture: Picture, at: Offset) {
-    if (waitsForPlace) {
-        // Waiting for a place, the list offers places to snap to, never things to pick (owner, 2026-11-26): on a round
-        // face its rims and centres, elsewhere everything under the press; the planes through the origin where they show.
-        val places = planePlaces(picture.aim, at) + picture.placesAt(this, at).ifEmpty { picture.placesThrough(this, at) }
-        view.through = places.takeIf { it.isNotEmpty() }?.let { Through(at, emptyList(), places = it) }
-        return
-    }
-    if (view.sketch.placing) {
-        val places = placesUnder(picture.aim, at, Datums(picture.datums.first, picture.datums.second), picture.reach)
-        view.through = places.takeIf { it.size > 1 }?.let { Through(at, emptyList(), listed = it.map(::listed), chooses = true) }
-        return
-    }
-    val found = picture.everythingAt(at)
-    val picks = rimsPicked(found) { body -> picture.pickables.edgesOf(body).map { it.key } }?.let { (face, rims) ->
-        found.flatMap { pick -> if (pick == Pick.OnFace(face)) listOf(pick) + rims.map(Pick::OnEdge) else listOf(pick) }
-    } ?: found
-    val curve = curveAt(this, picture.aim.camera, picture.aim.size, at, picture.reaches.second)?.sketch
-    view.through = heldList(at, picks, curve) { sketches -> regionsUnder(this, sketches, picture.aim.camera, picture.aim.size, at) }
-}
-
-/** The flat face under [at] that the tool open takes as well as a sketch's region ([Covering]); null where there is none. */
-private fun coveringAt(session: Session, picture: Picture, at: Offset): Covering? {
-    val aim = picture.aim
-    val (key, depth) = aim.picking.hitAt(aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second)) ?: return null
-    return Covering(depth, session.sketchesBehind(key)).takeIf { it.made.isNotEmpty() }
-}
 
 /** A press held still in the open sketch at [at]: a round there, picked or wanted by a constraint, listed with its centre. */
 private fun Session.listInSketch(sketch: SketchPointer, at: Offset): Boolean {
@@ -989,7 +967,7 @@ private class ViewportGestures(private val session: Session, private val picture
     private fun underAt(at: Offset): Under {
         val picture = picture()
         val feature = session.view.inContext?.feature
-        val region = feature?.let { regionUnder(session, it, picture.aim.camera, picture.aim.size, at, coveringAt(session, picture, at)) }
+        val region = feature?.let { regionUnder(session, it, picture.aim.camera, picture.aim.size, at) }
         return Under(picture.pickAt(at), curveUnder(at), region)
     }
 
@@ -1047,7 +1025,7 @@ private class ViewportGestures(private val session: Session, private val picture
             }
             view.pickingForParts != null -> {
                 if (primary) session.partRepeatPicked(checkNotNull(view.pickingForParts), picture().pickAt(at))
-                view.pickingForParts = null
+                view.pickingPattern = null
             }
             view.pickingCurves != null -> pickedForPath(checkNotNull(view.pickingCurves).feature, primary, at, adding, double)
             view.sketch.placing -> if (primary) picture().placeAt(at)?.let(session::newSketchAt) else view.sketch.place(false)
@@ -1065,10 +1043,17 @@ private class ViewportGestures(private val session: Session, private val picture
     private fun pickedForPath(feature: FeatureId, primary: Boolean, at: Offset, adding: Boolean, double: Boolean) {
         val curve = curveUnder(at).takeIf { primary }
         val edge = (picture().pickAt(at) as? Pick.OnEdge)?.key?.takeIf { primary && curve == null && session.takesEdges(feature) }
-            ?.let(::edgeReferenceOf)
+            ?.let(session::pickedEdgeReference)
+        val region = if (primary && curve == null && edge == null) {
+            picture().aim.let { regionUnder(session, feature, it.camera, it.size, at) }
+                ?.let { session.inputAt(feature, Under(null, region = it)) }
+        } else {
+            null
+        }
         when {
             curve != null -> session.pickCurve(curve, adding, double)
             edge != null -> session.pickEdge(feature, edge, adding)
+            region != null -> session.toggleInput(feature, region)
             else -> session.stopPickingCurves()
         }
     }
@@ -1135,7 +1120,7 @@ private class ViewportGestures(private val session: Session, private val picture
     /** The region a click at [at] picks for a tool waiting for a sketch ([waitingRegionUnder]); null where none waits. */
     private fun waitingRegionAt(at: Offset): Input.Region? {
         if (!session.awaitsSketches) return null
-        return picture().let { waitingRegionUnder(session, it.aim.camera, it.aim.size, at, curveUnder(at), coveringAt(session, it, at)) }
+        return picture().let { waitingRegionUnder(session, it.aim.camera, it.aim.size, at, curveUnder(at)) }
     }
 
     /** Has the open cut tool cut with the sketch's curve, the plane or the flat face clicked at [at]; false where it is none. */
@@ -1700,10 +1685,26 @@ private fun originHandles(session: Session, feature: FeatureId): List<Handle> {
 }
 
 /** The sizes of what the open sketch's tool would draw next, live as the pointer moves, in the sketch's plane. */
-private fun drawingSizes(session: Session): List<Annotation> {
-    val frame = session.view.sketch.feature?.let { session.evaluation.sketches[it] }?.frame ?: return emptyList()
-    return liveSizes(session.view.sketch).map { size ->
-        if (size.radius) {
+internal fun drawingSizes(session: Session): List<Annotation> {
+    val mode = session.view.sketch
+    val solved = mode.feature?.let { session.evaluation.sketches[it] } ?: return emptyList()
+    if (typesInSpace(session) && mode.drawingInput != null) {
+        val start = inModel(solved, checkNotNull(mode.chainedFrom))
+        val aim = mode.spaceAim
+        val end = mode.drawingInput?.first?.let { aim?.atLength(start, it.value)?.at } ?: aim?.at ?: start
+        return listOf(Annotation.Span(start, end, null, Units.onModel.length(start.distanceTo(end))))
+    }
+    val frame = solved.frame
+    return liveSizes(mode).map { size ->
+        if (size.angle) {
+            val vertex = lifted(frame, size.from)
+            val arm = lifted(frame, size.to) - vertex
+            if (arm.length == 0.0) {
+                Annotation.Note(vertex, size.text)
+            } else {
+                Annotation.Angle(vertex, frame.x, arm.normalized(), arm.length * HALF, size.text)
+            }
+        } else if (size.radius) {
             Annotation.Radius(lifted(frame, size.from), lifted(frame, size.to), size.text)
         } else {
             val away = size.away?.let { lifted(frame, size.from + it) - lifted(frame, size.from) }

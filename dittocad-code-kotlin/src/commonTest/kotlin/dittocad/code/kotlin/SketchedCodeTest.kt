@@ -87,6 +87,32 @@ class SketchedCodeTest {
     private fun volumeOf(evaluation: Evaluation): Double = evaluation.solids.values.sumOf { MassProperties.of(it).volume }
 
     @Test
+    fun aScriptPatternsAlongOneSideAndRebuildsWhenThatSideChanges() {
+        val side = outline().curves.first().id.value
+        val text = "val outline by sketch()\nval plate by volume(box(2.mm, 2.mm, 2.mm).pattern(3, path(outline, \"$side\")))\n"
+        val part = scripted(CodeFeature(text, sketches = mapOf("outline" to sketch)))
+        val evaluator = Evaluator(scripts = scripts)
+        val result = evaluated(part, evaluator)
+        assertNear(24.0, volumeOf(result))
+        assertNear(42.0, result.solids.getValue(BodyId("F2/plate")).bounds.maxX)
+        val wider = evaluated(part.withParameter("width", "60 mm"), evaluator)
+        assertNear(62.0, wider.solids.getValue(BodyId("F2/plate")).bounds.maxX)
+    }
+
+    @Test
+    fun aScriptPathNeedsNoClosedRegion() {
+        val (first, start) = SketchDefinition().addingPoint(0.0, 0.0)
+        val (second, end) = first.addingPoint(0.0, 30.0)
+        val line = second.addingCurve { SketchCurve.Line(it, start, end) }.first
+        val text = "val guide by sketch()\nval row by volume(box(2.mm, 2.mm, 2.mm).pattern(4, path(guide)))\n"
+        val code = CodeFeature(text, sketches = mapOf("guide" to sketch))
+        val part = Part().adding("guide", SketchFeature(line)).first.adding("row", code).first
+        val result = evaluated(part)
+        assertNear(32.0, volumeOf(result))
+        assertNear(32.0, result.solids.getValue(BodyId("F2/row")).bounds.maxY)
+    }
+
+    @Test
     fun aScriptExtrudesTheRegionsOfTheSketchItIsBoundTo() {
         val evaluation = evaluated(scripted())
         assertNear(40.0 * 20.0 * 10.0 - PI * 25.0 * 10.0, volumeOf(evaluation))

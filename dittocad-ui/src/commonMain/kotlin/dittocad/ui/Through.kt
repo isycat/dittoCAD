@@ -32,7 +32,7 @@ import kotlin.math.sqrt
 
 /**
  * What a press held still on the model reaches: everything under it that may be picked, listed at [at] on the screen,
- * then the [wholes] the nearest of them is in, and the one the list points at. [listed] is what else is there, a
+ * then the [wholes] they are in, and the one the list points at. [listed] is what else is there, a
  * sketch's regions, a sketch or a place for a new one, ahead of the picks where the list [chooses].
  */
 class Through(
@@ -45,6 +45,7 @@ class Through(
     chooses: Boolean = false,
 ) {
     var pointed: Pick? by mutableStateOf(null)
+    var plane: OriginPlane? by mutableStateOf(null)
 
     /** The sketch the list points at, or at a region of, drawn while it does. */
     var sketch: FeatureId? by mutableStateOf(null)
@@ -56,21 +57,16 @@ class Through(
     val chooses: Boolean = chooses || places.isNotEmpty() || items.isNotEmpty()
 }
 
-/**
- * What the nearest face, edge or vertex of [picks] is in, as the list under a held press offers it after them (owner
- * reports 512 and 514): looking at the document whole, its part; in a part, the volume as the elements panel lists it,
- * its row, once (never a volume and an element of one name, regression case 698), then each element that holds it,
- * innermost first.
- */
-internal fun Session.wholesOf(picks: List<Pick>): List<Selection> {
-    val body = picks.firstNotNullOfOrNull { pick ->
-        when (pick) {
-            is Pick.OnFace -> pick.key.body
-            is Pick.OnEdge -> pick.key.body
-            is Pick.OnVertex -> pick.key.body
-            is Pick.OnDatum -> null
-        }
-    } ?: return emptyList()
+internal fun Session.wholesOf(picks: List<Pick>): List<Selection> = picks.mapNotNull { pick ->
+    when (pick) {
+        is Pick.OnFace -> pick.key.body
+        is Pick.OnEdge -> pick.key.body
+        is Pick.OnVertex -> pick.key.body
+        is Pick.OnDatum -> null
+    }
+}.distinct().flatMap { wholeRows(it) }.distinct()
+
+private fun Session.wholeRows(body: String): List<Selection> {
     if (!view.inPart) return listOf(Selection.Part(view.drawing.partOf(body)))
     val id = BodyId(body)
     val maker = part.featureOrNull(id.creator)
@@ -81,7 +77,7 @@ internal fun Session.wholesOf(picks: List<Pick>): List<Selection> {
 /**
  * Everything under a press held still (owner reports 286, 512 and 514), listed where it was held: vertices and edges
  * seen within reach, construction geometry, every face, nearest first, then the vertices and edges hidden behind the
- * model, each named so no two rows read the same; then what the nearest is in ([wholesOf]): its volume and element, or
+ * model, each named so no two rows read the same; then what each is in ([wholesOf]): its volume and element, or
  * its part. Pointing at one lights
  * it on the model, over whatever is in front of it; a click picks it, Shift adding it; Escape or a click elsewhere
  * closes the list.
@@ -204,6 +200,11 @@ private fun Modifier.lighting(session: Session, shows: Selection): Modifier = po
  * in: a face chosen while the document is looked at whole is that face, where a click on it picks its part.
  */
 internal fun Session.pickThrough(pick: Pick, adding: Boolean) {
+    if (view.waitsForField) return pickField(pick)
+    view.pickingCurves?.let { path ->
+        val edge = (pick as? Pick.OnEdge)?.key?.let(::pickedEdgeReference) ?: return
+        return pickEdge(path.feature, edge, adding)
+    }
     val feature = view.inContext?.takeIf { view.sketch.feature == null }?.feature
     val input = feature?.let { inputAt(it, Under(pick)) }
     val face = (pick as? Pick.OnFace)?.key?.takeIf { !view.inPart }

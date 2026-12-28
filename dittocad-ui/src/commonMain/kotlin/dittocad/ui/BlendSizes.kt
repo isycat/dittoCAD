@@ -21,7 +21,6 @@ import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.evaluation.evaluateExpression
 import dittocad.model.evaluation.makerOf
 import dittocad.viewport.Annotation
@@ -56,9 +55,13 @@ internal fun blendSizes(
     // the view's, so a turn of the view ranks the places again and finds none.
     val places = placesOf(feature, blend, scene, parameters, held).filter { onFace?.invoke(it.place.at) != false }
     if (places.isEmpty()) return unturned(emptyList())
-    val field = if (blend.shape == BlendShape.FILLET) SizeField.RADIUS else SizeField.DISTANCE
+    val groups = places.groupBy { it.field }.entries.sortedBy { it.key }
+    return groups.map { (field, candidates) -> blendSlot(field, candidates) }.each()
+}
+
+private fun blendSlot(field: SizeField, places: List<BlendPlace>): ByView<DrivenSize?> {
     // The size drawn at each place, its arrows read either way: made once, however often the view turns back to it.
-    val drawn = Answers<Pair<BlendPlace, Annotation>, List<DrivenSize>>()
+    val drawn = Answers<Pair<BlendPlace, Annotation>, DrivenSize>()
     return ByView { view ->
         val camera = view.camera
         // What each place is drawn over and whether it is seen are rays cast through the model: asked only of the places
@@ -74,13 +77,13 @@ internal fun blendSizes(
                 (place.out dot camera.up) * UPWARDS - place.offMiddle * MIDDLE
         }?.let { best ->
             val seen = best.place.seenBy(camera)
-            drawn.of(best to seen) { listOf(DrivenSize(field.label, blend.sizeAt(best.half), seen, half = best.half)) }
-        }.orEmpty()
+            drawn.of(best to seen) { DrivenSize(field.label, best.written, seen, half = best.half) }
+        }
     }
 }
 
 /** A place a blend's size could go, on the half [half] of it a cut divided and the user unlinked, where it is on one. */
-private data class BlendPlace(val place: Place, val half: FaceReference?)
+private data class BlendPlace(val place: Place, val half: FaceReference?, val field: SizeField, val written: String)
 
 /** How many times a blend's places were found, since the start: once a scene and blend, however the view turns. */
 internal val blendPlacesFound = Work()
@@ -106,12 +109,21 @@ private fun placesOf(
         val written = blend.sizeAt(half)
         val value = evaluateExpression(written, parameters).valueOrNull()?.takeIf { it.dimension == Dimension.LENGTH }
             ?: return@flatMap emptyList()
-        val label = sizeLabel(written, value)
-        // Worked out where the face's solid stands, and drawn where its key is.
-        when (blend.shape) {
-            BlendShape.FILLET -> filletPlaces(face, "R $label")
-            BlendShape.CHAMFER -> chamferPlaces(face, sides, value.value, label)
-        }.map { BlendPlace(it.drawnWith(face.key), half) }
+        if (blend.shape == BlendShape.FILLET) {
+            val label = sizeLabel(written, value)
+            return@flatMap filletPlaces(face, "R $label").map { BlendPlace(it.drawnWith(face.key), half, SizeField.RADIUS, written) }
+        }
+        val named = sidesOf(face.face.name.value.removePrefix("${feature.id.value}["))?.toSet() ?: sides
+        val first = blend.along?.value?.takeIf { it in named } ?: named.minOrNull()
+        val second = blend.otherDistance(half)
+        val other = second.takeIf { it.isNotBlank() }?.let { quantityOf(it, parameters, Dimension.LENGTH) }
+        chamferPlaces(face, named) { side ->
+            if (side != first && other != null) {
+                ChamferSide(SizeField.SECOND_DISTANCE, second, other)
+            } else {
+                ChamferSide(SizeField.DISTANCE, written, value)
+            }
+        }.map { (place, side) -> BlendPlace(place.drawnWith(face.key), half, side.field, side.written) }
     }
 }
 
@@ -190,16 +202,16 @@ private fun centreOf(surface: Surface, on: Vec3): Vec3? = when (surface) {
     else -> null
 }
 
-/**
- * A chamfer's distance on [made]: at the middle of each of its edges along a face it cut back, one of those [sides]
- * names, from that edge square across the face, the way the chamfer leans, [distance] to where the bevelled edge was,
- * set off out of that face; written [text].
- */
-private fun chamferPlaces(made: Made, sides: Set<String>, distance: Double, text: String): List<Place> =
+private class ChamferSide(val field: SizeField, val written: String, val value: Quantity)
+
+private fun chamferPlaces(made: Made, sides: Set<String>, size: (String) -> ChamferSide): List<Pair<Place, ChamferSide>> =
     made.face.edges.distinct().mapNotNull { edge ->
-        val beside = made.body.faces.firstOrNull { face ->
-            face !== made.face && face.name.value in sides && face.edges.any { it === edge }
+        val beside = made.body.facesOn(edge).firstOrNull { face ->
+            face !== made.face && face.name.value in sides
         } ?: return@mapNotNull null
+        val side = size(beside.name.value)
+        val distance = side.value.value
+        val text = sizeLabel(side.written, side.value)
         val middle = edge.midpoint
         val along = edge.curve.derivative((edge.start + edge.end) / 2).normalized()
         val out = beside.normalAt(middle)
@@ -214,7 +226,7 @@ private fun chamferPlaces(made: Made, sides: Set<String>, distance: Double, text
             (middle + corner) * HALF + out * distance,
             middle.distanceTo(made.middle) / made.reach,
             along,
-        )
+        ) to side
     }
 
 // A place is scored as a size's place on an extrusion is: what it is drawn over first, then whether it is seen, then

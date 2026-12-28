@@ -1,20 +1,20 @@
 package dittocad.ui
 
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.MovedCopies
 import dittocad.model.document.Document
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Part
 import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
+import dittocad.viewport.Ray
+import kotlin.math.PI
 import kotlin.math.hypot
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
-/**
- * Two parts' clearance reads the two parts' faces alone, looked up by their bodies, never every face of the scene: the
- * same two parts among 2 others and among 200 read as many faces, ask no body whose part it is, measure as many pairs and
- * find the same clearance. Counted, never timed.
- */
 class PartClearanceWorkTest {
     /** A 40 x 40 x 10 plate, a pin of radius 5 standing apart from it, and [others] blocks far from both. */
     private fun session(others: Int): Session {
@@ -40,26 +40,33 @@ class PartClearanceWorkTest {
         }
     }
 
-    private data class Work(val distance: Double, val faces: Int, val measured: Int, val bodiesAsked: Long)
+    private data class Work(val distance: Double, val measured: Int, val bodiesAsked: Long, val overlaps: Int)
 
     private fun clearance(others: Int): Work {
         val session = session(others)
-        val faces = PartClearance.facesRead
-        val measured = PartClearance.measured
         val asked = Drawing.bodiesAsked
-        val found = assertNotNull(PartClearance.of(session.view.shown, PartId("P1"), PartId("P2"), session.view.drawing::bodiesOf))
-        return Work(found.distance, PartClearance.facesRead - faces, PartClearance.measured - measured, Drawing.bodiesAsked - asked)
+        val found = assertNotNull(session.partClearance())
+        val bodiesAsked = Drawing.bodiesAsked - asked
+        val pin = PartId("P2")
+        session.view.select(Selection.Part(pin))
+        val drag = PartDrag(pin, Vec3(100.0, 50.0, 0.0), Vec3.ZERO, Vec3.Z, 0.0)
+        val copies = MovedCopies.bodies
+        session.dragPart(drag, Ray(Vec3(30.0, 30.0, 100.0), -Vec3.Z), through = true)
+        val note = assertNotNull(session.view.partDragSays).second
+        assertTrue(Units.shown.volume(PI * 250.0) in note, note)
+        assertEquals(copies, MovedCopies.bodies)
+        return Work(found.distance, session.clearance.measured, bodiesAsked, session.dragOverlap.compared)
     }
 
     @Test
     fun twoPartsClearanceReadsTheirFacesAloneAmongFewPartsAndMany() {
-        val few = clearance(2)
-        val many = clearance(200)
+        val few = clearance(10)
+        val many = clearance(1_000)
         // The pin's axis at (100, 50), radius 5; the plate's nearest corner at (40, 40).
-        assertEquals(hypot(60.0, 10.0) - 5.0, few.distance, Session.CHORD_TOLERANCE * 2)
-        assertEquals(few.distance, many.distance, "the same clearance among 2 other parts and 200")
-        assertEquals(few.faces, many.faces, "faces read among 2 other parts and 200")
-        assertEquals(few.measured, many.measured, "pairs measured among 2 other parts and 200")
+        assertEquals(hypot(60.0, 10.0) - 5.0, few.distance, 1e-7)
+        assertTrue(few.measured > 0)
+        assertEquals(1, few.overlaps)
+        assertEquals(few, many)
         assertEquals(0L, many.bodiesAsked, "no body of the scene asked whose part it is")
     }
 

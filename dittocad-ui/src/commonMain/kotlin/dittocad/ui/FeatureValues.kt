@@ -35,7 +35,6 @@ import dittocad.model.document.RevolveAxis
 import dittocad.model.document.RevolveFeature
 import dittocad.model.document.RotationAxis
 import dittocad.model.document.ShellFeature
-import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDirection
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPlane
@@ -334,13 +333,15 @@ private fun SweepFeature.pathValue(session: Session?): ToolInput.Reference {
 
 /** A pattern's values: what its copies do, how many there are, how each is placed on from the last, its rows. */
 private fun PatternFeature.patternValues(session: Session?): List<ToolInput> {
-    val sketches = session?.part?.features?.filter { it.definition is SketchFeature }.orEmpty().map { it.id }
-    val spreads = listOf(Spread.ALONG, Spread.AROUND) + if (sketches.isEmpty()) emptyList() else listOf(Spread.PATH)
-    val placed = choice(Language.spoken.placed(), spreads, spreadOf(placement), Spread::label) { chosen ->
+    val sketches = session?.evaluation?.sketches?.keys.orEmpty().toList()
+    val placed = choice(Language.spoken.placed(), Spread.entries, spreadOf(placement), Spread::label) { chosen ->
         when (chosen) {
             Spread.ALONG -> copy(placement = Placement.Along())
             Spread.AROUND -> copy(placement = Placement.Around())
-            Spread.PATH -> session?.let { copy(placement = pathAlong(it, sketches.first())) }
+            Spread.PATH -> {
+                val path = sketches.firstNotNullOfOrNull { session?.pathIn(it) } ?: PathReference.Edges(emptyList())
+                copy(placement = Placement.Path(path))
+            }
         }
     }
     val set = { next: Placement -> copy(placement = next) }
@@ -373,17 +374,16 @@ private fun PatternFeature.pathValues(
     set: (Placement) -> FeatureDefinition,
 ): List<ToolInput> = listOfNotNull(
     ToolInput.Reference(
-        "sketch",
-        Language.spoken.sketch(),
+        "path",
+        Language.spoken.path(),
         sketches.map {
             it.value
         },
-        spread.sketch.value,
+        (spread.path as? PathReference.Curves)?.sketch?.value.orEmpty(),
         featureNamed(session),
         OnModel.PATH,
     ) { chosen ->
-        val path = session?.let { pathAlong(it, FeatureId(chosen)) }
-        path?.let { set(it.copy(distance = spread.distance, reversed = spread.reversed, follows = spread.follows)) } ?: this
+        session?.pathIn(FeatureId(chosen))?.let { set(spread.copy(path = it)) } ?: this
     },
     choice(Language.spoken.over(), listOf(false, true), spread.distance != null, {
         if (it) Language.spoken.distance() else Language.spoken.wholePath()
@@ -659,12 +659,6 @@ private fun planeNamed(session: Session?, planes: List<FeatureId>): (String) -> 
 
 /** What a feature, by id, is called in [session]. */
 private fun featureNamed(session: Session?): (String) -> String = { option -> session?.nameOf(FeatureId(option)) ?: option }
-
-/** Along the path sketch [sketch] draws: its lines and arcs meeting end to end, or its circle where it draws only circles. */
-internal fun pathAlong(session: Session, sketch: FeatureId): Placement.Path {
-    val curves = (session.part.feature(sketch).definition as SketchFeature).sketch.curves
-    return Placement.Path(sketch, curves.filterNot { it is SketchCurve.Circle }.ifEmpty { curves.take(1) }.map { it.id })
-}
 
 /** What a line or plane through places on the model is called. */
 private fun throughHeading(datum: Datum.Through): String = when {

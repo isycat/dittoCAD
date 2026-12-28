@@ -672,6 +672,16 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
     private fun picks(list: RuntimeValue): List<String> =
         ((list as KotlinValueHolder<*>).value as List<*>).map { (it as StringValue).value }
 
+    private fun alongPath(): CustomFunctionDefinition = global(
+        "path",
+        ScriptType.PLACEMENT.written,
+        listOf("sketch" to ScriptType.SKETCH.written, "curves" to "String"),
+        vararg = true,
+    ) { i, args ->
+        val input = (args[0] as KotlinValueHolder<*>).value as SketchInput
+        placement(Solid.Pattern.Step.Path(input.name, picks(args[1])), i)
+    }
+
     /**
      * A solid and its copies, `solid.pattern(4, along(X, 15.mm))` or `pattern(6, around(Z, 360.deg).at(...))`, and a solid
      * reflected, `solid.mirror(YZ)` or `mirror(YZ, 20.mm)`.
@@ -694,6 +704,7 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
                 val spacing = measure(args[1]).also { run.role(it, "along.spacing") }
                 placement(Solid.Pattern.Step.Along(axisOf(args[0]), spacing.expression), i)
             },
+            alongPath(),
             global("around", ScriptType.PLACEMENT.written, listOf("axis" to ScriptType.AXIS.written, "angle" to a)) { i, args ->
                 val angle = measure(args[1]).also { run.role(it, "around.angle") }
                 placement(Solid.Pattern.Step.Around(axisOf(args[0]), angle.expression), i)

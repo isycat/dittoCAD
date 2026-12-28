@@ -122,6 +122,8 @@ sealed interface Solid {
              * turn, or over less from the source to the last copy, [angle] in all.
              */
             data class Around(val axis: Axis, val angle: Expression, val origin: Point = Point.ORIGIN) : Step
+
+            data class Path(val input: String, val curves: List<String> = emptyList()) : Step
         }
 
         companion object {
@@ -216,6 +218,7 @@ val Solid.expressions: List<Expression>
         is Solid.Pattern -> listOf(count) + when (step) {
             is Solid.Pattern.Step.Along -> listOf(step.spacing)
             is Solid.Pattern.Step.Around -> listOf(step.angle) + step.origin.coordinates
+            is Solid.Pattern.Step.Path -> emptyList()
         }
         is Solid.Mirrored -> listOf(offset)
         is Solid.CutByPlane -> listOf(offset)
@@ -248,6 +251,9 @@ fun Solid.outlinesRead(): Set<String> = when (this) {
     is Solid.Revolution -> setOfNotNull(profile.outlineInput)
     else -> parts.flatMapTo(HashSet()) { it.outlinesRead() }
 }
+
+fun Solid.pathsRead(): Set<Solid.Pattern.Step.Path> =
+    parts.flatMapTo(mutableSetOf()) { it.pathsRead() } + listOfNotNull((this as? Solid.Pattern)?.step as? Solid.Pattern.Step.Path)
 
 /** Every extrusion in the instruction, in the order a reader meets them. */
 val Solid.extrusions: List<Solid.Extrusion>

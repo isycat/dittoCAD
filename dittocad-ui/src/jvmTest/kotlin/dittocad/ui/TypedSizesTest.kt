@@ -3,8 +3,11 @@ package dittocad.ui
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -146,11 +149,10 @@ class TypedSizesTest {
         started("L", Vec2(50.0, 10.0))
         setContent { DittoScreen(workspace) }
         waitForIdle()
-        onRoot().performKeyInput {
-            pressKey(Key.Four)
-            pressKey(Key.Zero)
-            pressKey(Key.Enter)
-        }
+        onRoot().performKeyInput { pressKey(Key.Four) }
+        val field = onNodeWithTag(SIZE_EDITOR).assertIsFocused()
+        field.performTextInput("0")
+        field.performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals("40 mm", definition().constraints.filterIsInstance<SketchConstraint.Distance>().single().value)
     }

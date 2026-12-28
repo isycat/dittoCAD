@@ -20,7 +20,7 @@ internal class LaterStep(
     /** Each volume it touched as it stood just before it applied; none for a volume it made new. */
     val before: Map<BodyId, StoodAs?> = emptyMap(),
 ) {
-    val touched: Set<BodyId> get() = made + removed
+    val touched: Set<BodyId> get() = if (removed.isEmpty()) made else made + removed
 
     /** The element it took in, where it took one in. */
     val element: ElementId? get() = if (takingIn) ElementId(feature.value) else null
@@ -120,7 +120,8 @@ internal class Later {
         neededBy: (FeatureId) -> List<FeatureId>,
         holding: StillHolds,
         again: (LaterStep, Set<BodyId>, Aabb?) -> LaterStep?,
-    ): Boolean = TakingUp(changed, neededBy, holding, again).allOf(edited)
+        within: (ElementId) -> Set<BodyId>? = { null },
+    ): Boolean = TakingUp(changed, neededBy, holding, again, within).allOf(edited)
 
     /** The steps taken up so far for [Later.takeUp], those waiting in their order, and the volumes [changed] so far. */
     private inner class TakingUp(
@@ -128,6 +129,7 @@ internal class Later {
         private val neededBy: (FeatureId) -> List<FeatureId>,
         private val holding: StillHolds,
         private val again: (LaterStep, Set<BodyId>, Aabb?) -> LaterStep?,
+        private val within: (ElementId) -> Set<BodyId>? = { null },
     ) {
         private val pending = Heap<Int>(naturalOrder())
         private val queued = LinkedHashSet<Int>()
@@ -164,6 +166,10 @@ internal class Later {
             val reach = if (measured.isEmpty()) null else boxIn(measured, at) ?: return false
             val box = reach?.most
             if (!reaches(step, at)) return true
+            return (editedWithin(step, at) || takenAnew(step, at, box, reach)) && need(step.feature)
+        }
+
+        private fun takenAnew(step: LaterStep, at: Int, box: Aabb?, reach: Between?): Boolean {
             if (holding.putsBack) putBack(step, at)
             val applied = if (takesUp(step, at, step)) again(step, changed, box) else null
             val taken = applied != null && step.writesAs(applied) && takesUp(applied, at, step, reach)
@@ -171,7 +177,16 @@ internal class Later {
                 changed += applied.touched
                 wrote(applied.touched, at)
             }
-            return taken && need(step.feature)
+            return taken
+        }
+
+        // An element read by nothing outside it, taken up by its own steps alone.
+        private fun editedWithin(step: LaterStep, at: Int): Boolean {
+            val alone = !step.troubled && step.seen.isEmpty() && changed.isEmpty()
+            val written = step.element?.takeIf { alone && at in needed }?.let(within) ?: return false
+            changed += written
+            wrote(written, at)
+            return true
         }
 
         /**

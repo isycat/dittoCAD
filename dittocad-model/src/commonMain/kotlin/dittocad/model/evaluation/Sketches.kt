@@ -672,7 +672,7 @@ private class Setup(
         is SketchConstraint.Collinear -> {
             val (a, b) = line(constraint.a, index)
             val (c, d) = line(constraint.b, index)
-            listOf(SketchRelation.OnLine(c, a, b), SketchRelation.OnLine(d, a, b))
+            listOf(c, d).filterNot { it == a || it == b }.map { SketchRelation.OnLine(it, a, b) }
         }
         is SketchConstraint.Perpendicular -> {
             val (a, b) = line(constraint.a, index)

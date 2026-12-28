@@ -55,6 +55,7 @@ enum class SizeField(private val labelSaid: () -> String, val dimension: Dimensi
     HEIGHT({ Language.spoken.height() }),
     RADIUS({ Language.spoken.radius() }),
     DISTANCE({ Language.spoken.distance() }),
+    SECOND_DISTANCE({ Language.spoken.secondDistance() }),
     ANGLE({ Language.spoken.angle() }, Dimension.ANGLE),
     SPACING({ Language.spoken.spacing() }),
     COUNT({ Language.spoken.count() }, Dimension.NONE),
@@ -619,6 +620,6 @@ fun ExtrudeFeature.withSize(field: SizeField, expression: String): ExtrudeFeatur
     SizeField.RADIUS -> copy(profile = withRadius(profile, expression))
     SizeField.SIDES -> (profile as? ProfileDefinition.Polygon)?.let { copy(profile = it.copy(sides = expression)) } ?: this
     SizeField.ANGLE -> (profile as? ProfileDefinition.Polygon)?.let { copy(profile = it.copy(angle = expression)) } ?: this
-    SizeField.SPACING, SizeField.COUNT, SizeField.THICKNESS, SizeField.PORTION, SizeField.DIAMETER,
+    SizeField.SECOND_DISTANCE, SizeField.SPACING, SizeField.COUNT, SizeField.THICKNESS, SizeField.PORTION, SizeField.DIAMETER,
     -> this
 }

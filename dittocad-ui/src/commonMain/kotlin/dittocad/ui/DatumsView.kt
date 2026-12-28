@@ -64,9 +64,9 @@ fun shownDatums(session: Session): Map<FeatureId, DatumGeometry> {
     // Hidden, it is drawn still while it is selected or pointed at (PartView.revealed).
     val revealed = view.revealed().datums
     return session.evaluation.datums.filterKeys { id ->
-        (id !in view.hiddenDatums || id in revealed) && part.features.any { feature ->
-            feature.id == id && !feature.suppressed && feature.element in around && (id in selected || !session.cuts(id))
-        }
+        (id !in view.hiddenDatums || id in revealed) && part.featureOrNull(id)?.let { feature ->
+            !feature.suppressed && feature.element in around && (id in selected || !session.cuts(id))
+        } == true
     }
 }
 

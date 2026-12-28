@@ -4,6 +4,7 @@
 
 package dittocad.ui
 
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,6 +27,7 @@ import dittocad.model.document.Joint
 import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Part
 import dittocad.model.document.PartId
+import dittocad.model.document.PartPattern
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.RotationAxis
 import dittocad.model.document.SketchDefinition
@@ -648,7 +650,8 @@ class PartView(internal val session: Session) {
      * waits in [pickingFace]: a flat face to mirror in or repeat square to, a round face to repeat round, a straight
      * edge to repeat along.
      */
-    var pickingForParts: String? by mutableStateOf(null)
+    internal var pickingPattern: PartPattern? by mutableStateOf(null)
+    val pickingForParts: String? get() = pickingPattern?.name
 
     /**
      * The face, gone, that the feature waiting for a face reads, to be replaced by the face clicked; null otherwise. Set
@@ -888,8 +891,12 @@ class PartView(internal val session: Session) {
     /** How the model's picture is smoothed. */
     var smoothing: Smoothing by mutableStateOf(Smoothing.FAST)
 
-    /** Whether the grid on the XY plane shows. */
+    /** Whether the grid on the XY plane is enabled. */
     var grid: Boolean by mutableStateOf(true)
+
+    // Views share the preference and check their own projection only when drawing.
+    internal var gridOnlyInOrtho: State<Boolean>? by mutableStateOf(null)
+    internal val gridVisible: Boolean get() = grid && (gridOnlyInOrtho?.value != true || camera.orthographic)
 
     /** Whether what glows spreads its light round it (bloom). */
     var bloom: Boolean by mutableStateOf(true)
@@ -1045,7 +1052,7 @@ class PartView(internal val session: Session) {
         faceAxis = null
         jointOffer = null
         parametersShown = false
-        selection = picked
+        selection = if (session.awaitsSketches) session.visiblePicks(picked) else picked
         session.retargetTool()
         session.measurePicked()
     }
@@ -1088,7 +1095,10 @@ class PartView(internal val session: Session) {
         } else {
             hiding.copy(bodies = hidden - shown.bodies, datums = hiddenDatums - shown.placed)
         }
-        if (hide) selection = selection.without(shown)
+        if (hide) {
+            val kept = selection.without(shown)
+            selection = if (session.awaitsSketches) session.visiblePicks(kept) else kept
+        }
     }
 
     /**

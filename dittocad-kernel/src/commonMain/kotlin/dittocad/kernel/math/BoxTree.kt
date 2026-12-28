@@ -30,7 +30,7 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
     }
 
     /** A leaf of boxes [indices] names, their corners read into [corners] in the same order, least then most, number by number. */
-    private class Leaf(override val box: Aabb, val indices: IntArray, override val most: Double, val corners: DoubleArray) : Node {
+    internal class Leaf(override val box: Aabb, val indices: IntArray, override val most: Double, val corners: DoubleArray) : Node {
         override fun anyOverlapping(box: Aabb, margin: Double): Boolean {
             if (!this.box.overlaps(box, margin)) return false
             for (k in indices.indices) {
@@ -38,6 +38,8 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
             }
             return false
         }
+
+        fun boxOf(k: Int): Aabb = boxAt(corners, k)
 
         /** How many of its boxes the segment [BoxTree.countMeeting] asks about meets, whose index [counted] holds for. */
         fun count(origin: Vec3, direction: Vec3, length: Double, counted: IndexTest): Int {
@@ -71,7 +73,7 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
         }
     }
 
-    private class Split(override val box: Aabb, val low: Node, val high: Node) : Node {
+    internal class Split(override val box: Aabb, val low: Node, val high: Node) : Node {
         override val most: Double = maxOf(low.most, high.most)
 
         override fun anyOverlapping(box: Aabb, margin: Double): Boolean =
@@ -643,6 +645,13 @@ fun interface IndexTest {
 /** A pair of indices, one of each of two trees' boxes, handed on with nothing boxed: true where no more are wanted. */
 fun interface IndexPair {
     fun of(first: Int, second: Int): Boolean
+}
+
+internal fun Aabb.distanceTo(other: Aabb): Double {
+    val x = maxOf(0.0, other.minX - maxX, minX - other.maxX)
+    val y = maxOf(0.0, other.minY - maxY, minY - other.maxY)
+    val z = maxOf(0.0, other.minZ - maxZ, minZ - other.maxZ)
+    return sqrt(x * x + y * y + z * z)
 }
 
 /**

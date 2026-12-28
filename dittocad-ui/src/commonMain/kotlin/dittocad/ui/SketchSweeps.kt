@@ -1,11 +1,9 @@
 package dittocad.ui
 
 import dittocad.kernel.geometry.Tolerance
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.PathReference
 import dittocad.model.document.SketchCurve
-import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.lifted
 import kotlin.math.abs
 
@@ -25,7 +23,8 @@ fun Session.pathIn(sketch: FeatureId): PathReference.Curves? {
  * any. The sweep's inspector chooses another.
  */
 fun Session.pathFor(profile: FeatureId): PathReference.Curves? {
-    val others = part.features.filter { it.id != profile && it.definition is SketchFeature }.mapNotNull { pathIn(it.id) }
+    val others = evaluation.sketches.keys.filter { it != profile && sketchShown(it) }
+        .sortedBy { part.featurePlaces[it] }.mapNotNull(::pathIn)
     val plane = evaluation.sketches[profile]?.frame ?: return others.firstOrNull()
     return others.firstOrNull { path ->
         val solved = evaluation.sketches[path.sketch] ?: return@firstOrNull false

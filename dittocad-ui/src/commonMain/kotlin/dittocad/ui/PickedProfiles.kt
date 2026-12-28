@@ -75,16 +75,17 @@ internal fun Session.profilesPicked(): PickedProfiles? {
     val rows = view.selection.rows
     val picks = rows.filter { it.picks.each().isNotEmpty() }.map { it.picks }
     val others = rows.filter { !isProfileRow(it) && it.picks.each().isEmpty() }
-    if (others.isNotEmpty() || picks.any { it.vertices.isNotEmpty() || it.datums.isNotEmpty() }) return null
-    val faces =
-        picks.flatMap { it.faces }.takeIf { faces -> faces.all { it.isOn(Plane::class) && toolOf(it.body) == null } } ?: return null
+    val faces = picks.flatMap { it.faces }
+    val fit = picks.none { it.vertices.isNotEmpty() || it.datums.isNotEmpty() } &&
+        faces.all { it.isOn(Plane::class) && toolOf(it.body) == null }
+    if (others.isNotEmpty() || !fit) return null
     val sketches = rows.mapNotNull { row ->
         when (row) {
             is Selection.Regions -> row.sketch to row.regions
             is Selection.Feature -> row.id.takeIf { isProfileRow(row) }?.let { it to null }
             else -> null
         }
-    }
+    }.takeIf { found -> found.all { sketchShown(it.first) } } ?: return null
     val edges = picks.flatMap { it.edges }.mapNotNull(::edgeReferenceOf).takeIf { it.size == picks.sumOf { pick -> pick.edges.size } }
     return edges?.let { PickedProfiles(sketches, faces, it) }?.takeIf { it.count > 0 }
 }

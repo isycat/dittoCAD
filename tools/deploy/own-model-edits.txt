@@ -79,6 +79,7 @@ plane-split
 mate-distance
 sketch-freedom
 space-sketch
+sketch-typing
 two-faces-picked
 tap-type
 locked-arrow
@@ -98,3 +99,5 @@ numbers-unlinked
 numbers-scaled
 numbers-palette
 numbers-reopened
+chamfer-angle
+hold-list

@@ -10,12 +10,16 @@ import dittocad.model.document.EquationCurve
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
+import dittocad.model.document.SketchCut
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchPointId
+import dittocad.model.document.linePieces
+import dittocad.model.document.withPieces
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.SolvedSketch
 import dittocad.model.evaluation.splineOf
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -73,7 +77,7 @@ fun SketchDefinition.trimmed(solved: SolvedSketch, piece: TrimPiece): SketchDefi
     val (withFrom, fromPoint) = endAt(piece.from)
     val (withTo, toPoint) = withFrom.endAt(piece.to)
     val (left, pieces) = when (curve) {
-        is SketchCurve.Line -> withTo.lines(curve, fromPoint, toPoint)
+        is SketchCurve.Line -> withTo.linePieces(curve, fromPoint, toPoint)
         is SketchCurve.Arc -> withTo.arcs(curve, listOf(curve.start to fromPoint, toPoint to curve.end))
         is SketchCurve.Circle -> withTo.arcs(curve, listOf(toPoint to fromPoint))
         is SketchCurve.Spline -> (shape as Shape.Bent).spline.let { whole ->
@@ -89,11 +93,9 @@ fun SketchDefinition.trimmed(solved: SolvedSketch, piece: TrimPiece): SketchDefi
         // A curve a formula draws has no shape to trim yet: Shape.of has none for it, so it never comes here.
         is EquationCurve -> return this
     }
-    val kept = left.copy(curves = left.curves.filterNot { it.id == curve.id })
-    val carried = Carried(curve.id, pieces, shape, solved) { onPiece(it, shape, piece, pieces) }
-    // The two pieces left of a line cut in its middle stay on one straight line, as the line was.
-    val inLine = pieces.takeIf { curve is SketchCurve.Line && it.size == 2 }?.let { (a, b) -> SketchConstraint.Collinear(a, b) }
-    return kept.copy(constraints = kept.constraints.flatMap(carried::of) + listOfNotNull(inLine)).withoutUnused()
+    return left.withPieces(curve, pieces, SketchCut.TRIM) { id ->
+        solved.geometry.points[id]?.let { onPiece(shape.placeOf(it), shape, piece, pieces) }
+    }.withoutUnused()
 }
 
 /** The point a trimmed curve now ends at, at [cut]: the point there, or a new one held on the curve that cut it. */
@@ -103,16 +105,6 @@ private fun SketchDefinition.endAt(cut: Cut?): Pair<SketchDefinition, SketchPoin
     val (next, point) = addingPoint(cut.at.x, cut.at.y)
     return (cut.by?.let { next.constrained(SketchConstraint.OnCurve(point, it)) } ?: next) to point
 }
-
-/** The line [line] kept from its start to [cutFrom] and from [cutTo] to its end, each where there is such a cut. */
-internal fun SketchDefinition.lines(
-    line: SketchCurve.Line,
-    cutFrom: SketchPointId?,
-    cutTo: SketchPointId?,
-): Pair<SketchDefinition, List<SketchCurveId>> =
-    listOfNotNull(cutFrom?.let { line.start to it }, cutTo?.let { it to line.end }).fold(this to emptyList()) { (sketch, made), (a, b) ->
-        sketch.addingCurve { SketchCurve.Line(it, a, b, line.construction) }.let { (next, id) -> next to made + id }
-    }
 
 /**
  * The pieces of [spline], as solved [shape], from the first to the second point of each of [ends] over the stretch of
@@ -145,101 +137,6 @@ internal fun SketchDefinition.arcs(
         sketch.addingCurve { SketchCurve.Arc(it, round.centre, a, b, round.radius, round.construction) }
             .let { (next, id) -> next to made + id }
     }
-
-/**
- * A trim or a split of [curve], from [shape] as it was, into [pieces], as [solved] had it: what becomes of each
- * constraint on it, a point held on it kept on the piece [pieceAt] its place along it, if any.
- */
-internal class Carried(
-    val curve: SketchCurveId,
-    val pieces: List<SketchCurveId>,
-    val shape: Shape,
-    val solved: SolvedSketch,
-    val pieceAt: (Double) -> SketchCurveId?,
-) {
-    /**
-     * [constraint] after the trim: one on the curve alone, level, upright, a radius, kept on each piece; one tying it
-     * to another curve kept on each piece where it still means the same, parallel or square to it, else dropped; a
-     * point held on it kept on the piece it lies on, and dropped with the piece taken away.
-     */
-    fun of(constraint: SketchConstraint): List<SketchConstraint> = when (constraint) {
-        is SketchConstraint.Horizontal -> if (constraint.line ==
-            curve
-        ) {
-            pieces.map { SketchConstraint.Horizontal(it) }
-        } else {
-            listOf(constraint)
-        }
-        is SketchConstraint.Vertical -> if (constraint.line == curve) pieces.map { SketchConstraint.Vertical(it) } else listOf(constraint)
-        is SketchConstraint.Radius -> if (constraint.curve == curve) pieces.map { constraint.copy(curve = it) } else listOf(constraint)
-        is SketchConstraint.Parallel -> tied(constraint.a, constraint.b, constraint) { a, b -> SketchConstraint.Parallel(a, b) }
-        is SketchConstraint.Collinear -> tied(constraint.a, constraint.b, constraint) { a, b -> SketchConstraint.Collinear(a, b) }
-        // A spline trimmed off an edge it uses keeps each piece on it.
-        is SketchConstraint.UsesEdge -> if (constraint.curve == curve) pieces.map { constraint.copy(curve = it) } else listOf(constraint)
-        // An offset from a curve trimmed holds against its first piece left; one of a curve trimmed, on each piece.
-        is SketchConstraint.Offset -> when (curve) {
-            constraint.from -> pieces.take(1).map { constraint.copy(from = it) }
-            constraint.curve -> pieces.map { constraint.copy(curve = it) }
-            else -> listOf(constraint)
-        }
-        // Mirrored about a piece of the line, as about the line: the pieces left lie on it.
-        is SketchConstraint.Symmetric -> if (constraint.line ==
-            curve
-        ) {
-            pieces.take(1).map { constraint.copy(line = it) }
-        } else {
-            listOf(constraint)
-        }
-        is SketchConstraint.Perpendicular -> tied(constraint.a, constraint.b, constraint) { a, b -> SketchConstraint.Perpendicular(a, b) }
-        is SketchConstraint.Concentric -> tied(constraint.a, constraint.b, constraint) { a, b -> SketchConstraint.Concentric(a, b) }
-        is SketchConstraint.Equal, is SketchConstraint.Tangent -> keptWhereItHolds(constraint)
-        // Halfway along or touching a curve trimmed holds for no piece of it.
-        is SketchConstraint.Midpoint, is SketchConstraint.RoundsTouching, is SketchConstraint.PointGap, is SketchConstraint.CurveGap ->
-            dropped(constraint)
-        is SketchConstraint.OnCurve -> if (constraint.curve != curve) {
-            listOf(constraint)
-        } else {
-            val place = solved.geometry.points[constraint.point]?.let(shape::placeOf)
-            listOfNotNull(place?.let(pieceAt)?.let { SketchConstraint.OnCurve(constraint.point, it) })
-        }
-        else -> listOf(constraint)
-    }
-
-    /**
-     * [constraint], an equal or a touching one, kept on the piece it still means the same for: a round's pieces share
-     * its circle, so as round as another is the first piece's to hold; touching where a line ends, the piece there, gone
-     * with the piece taken; touching anywhere, the first piece.
-     */
-    private fun keptWhereItHolds(constraint: SketchConstraint): List<SketchConstraint> = when (constraint) {
-        is SketchConstraint.Equal -> if (shape is Shape.Turning) {
-            tied(constraint.a, constraint.b, constraint) { a, b -> SketchConstraint.Equal(a, b) }.take(1)
-        } else {
-            dropped(constraint)
-        }
-        is SketchConstraint.Tangent -> if (curve != constraint.line && curve != constraint.curve) {
-            listOf(constraint)
-        } else {
-            val piece = constraint.at?.let { solved.geometry.points[it] }?.let { pieceAt(shape.placeOf(it)) }
-                ?: pieces.firstOrNull().takeIf { constraint.at == null }
-            listOfNotNull(piece?.let { if (curve == constraint.line) constraint.copy(line = it) else constraint.copy(curve = it) })
-        }
-        else -> listOf(constraint)
-    }
-
-    private fun dropped(constraint: SketchConstraint) = if (curve in heldBy(constraint)) emptyList() else listOf(constraint)
-
-    /** A constraint between curves [a] and [b], the curve among them, made again with each piece in its place. */
-    private fun tied(
-        a: SketchCurveId,
-        b: SketchCurveId,
-        constraint: SketchConstraint,
-        make: (SketchCurveId, SketchCurveId) -> SketchConstraint,
-    ): List<SketchConstraint> = when (curve) {
-        a -> pieces.map { make(it, b) }
-        b -> pieces.map { make(a, it) }
-        else -> listOf(constraint)
-    }
-}
 
 /** Which of [pieces], kept either side of the [piece] taken from [shape], lies at [place] along it; null in the piece taken. */
 private fun onPiece(place: Double, shape: Shape, piece: TrimPiece, pieces: List<SketchCurveId>): SketchCurveId? {
@@ -412,19 +309,11 @@ private const val TURN = 2 * PI
 private const val EDGE = 1e-6
 private const val NEAR = 1e-6
 
+/** [place], or exactly half of the way where it is the middle of a line but for rounding. */
+internal fun Shape.halfway(place: Double): Double = if (this is Shape.Straight && abs(place + place - 1.0) <= NEAR) 1.0 / 2 else place
+
 // How finely the piece a trim would take is shown.
 private const val STEPS = 48
-
-/** The curves an equal, a halfway or a touching constraint holds to. */
-private fun heldBy(constraint: SketchConstraint): List<SketchCurveId> = when (constraint) {
-    is SketchConstraint.Equal -> listOf(constraint.a, constraint.b)
-    is SketchConstraint.Midpoint -> listOf(constraint.line)
-    is SketchConstraint.Tangent -> listOf(constraint.line, constraint.curve)
-    is SketchConstraint.RoundsTouching -> listOf(constraint.a, constraint.b)
-    is SketchConstraint.PointGap -> listOf(constraint.curve)
-    is SketchConstraint.CurveGap -> listOf(constraint.a, constraint.b)
-    else -> emptyList()
-}
 
 /** A drag with the trim tool, come to [last] on the screen, having trimmed [trimmed] pieces; [moved] once it has moved. */
 data class TrimSweep(val last: Offset, val trimmed: Int = 0, val moved: Boolean = false)

@@ -13,6 +13,7 @@ import dittocad.viewport.Scene
 import dittocad.viewport.SceneBodies
 import dittocad.viewport.SceneBody
 import dittocad.viewport.Weak
+import dittocad.viewport.anewSince
 
 /** The faces marked over their shading: those picked, those pointed at, and those failures name. */
 internal class Highlights(val picked: List<FaceKey>, val pointed: List<FaceKey>, val failed: Set<FaceName>, val whole: Boolean)
@@ -55,6 +56,10 @@ internal class MarksKept {
     private var bodies: SceneBodies? = null
     private var made: RunMarks? = null
     private var key: List<Any?>? = null
+    private var answers: List<Any?>? = null
+
+    var afterChecked = 0L
+        private set
 
     // How each body was marked whole, by its place: see-through, of the last good result, and reached or not.
     private var ways = ByteArray(0)
@@ -110,10 +115,14 @@ internal class MarksKept {
     fun marksOf(after: SceneBodies, ownFaces: Int, marking: Marking): RunMarks {
         val key = marking.key
         val last = made
-        val same = after === bodies && key == this.key
-        if (last != null && same && markedAsBefore(after, marking)) return last
+        if (last != null && key == this.key && unchanged(bodies, after, marking)) {
+            bodies = after
+            return last
+        }
         madeAgain++
-        ways = ByteArray(after.bodies.size) { marking.wayOf(after.bodies[it].id) }
+        answers = marking.ownKey
+        ways = if (answers == null) ByteArray(after.bodies.size) { marking.wayOf(after.bodies[it].id) } else ByteArray(0)
+        afterChecked += after.bodies.size
         this.key = key
         bodies = after
         val making = RunMarks.Making(after.faceCount)
@@ -121,13 +130,16 @@ internal class MarksKept {
         return making.made().also { made = it }
     }
 
-    // Whether each of [after]'s bodies is marked whole as it was: asked of each, nothing made.
-    private fun markedAsBefore(after: SceneBodies, marking: Marking): Boolean {
-        if (ways.size != after.bodies.size) return false
-        for (at in after.bodies.indices) {
-            if (ways[at] != marking.wayOf(after.bodies[at].id)) return false
+    private fun unchanged(before: SceneBodies?, after: SceneBodies, marking: Marking): Boolean = when {
+        before == null || answers != marking.ownKey -> false
+        answers == null -> before === after && after.bodies.indices.all { at ->
+            afterChecked++
+            ways[at] == marking.wayOf(after.bodies[at].id)
         }
-        return true
+        else -> before === after || after.anewSince(before)?.all {
+            afterChecked++
+            marking.independentOfFaces(it.id)
+        } == true
     }
 }
 
@@ -226,7 +238,13 @@ internal class Marking(
      * What marks a face of the scene's own bodies that is not lit: [key], what is reached and what is seen through; null
      * where either is not known by what it answers from.
      */
-    val ownKey: List<Any?>? = (seeThrough as? SeenThrough)?.let { through -> reach.answers?.let { key + it + through.ids } }
+    val ownKey: List<Any?>? = (seeThrough as? SeenThrough)?.let { through -> reach.answers?.let { listOf(key, it, through.ids) } }
+
+    fun independentOfFaces(body: String): Boolean = when (reach.ofBody(body)) {
+        false -> true
+        true -> highlights.failed.isEmpty()
+        null -> false
+    }
 
     /** This with nothing lit. */
     fun unlit() = Marking(scene, Highlights(emptyList(), emptyList(), highlights.failed, highlights.whole), colors, reach, seeThrough)

@@ -2,14 +2,17 @@ package dittocad.model
 
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
+import dittocad.kernel.geometry.Circle
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.EdgeReference
 import dittocad.model.document.ExtrudeFeature
-import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
+import dittocad.model.document.PathReference
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
 import dittocad.model.document.ProfileDefinition
@@ -20,7 +23,10 @@ import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.FeatureOutcome
+import dittocad.model.evaluation.LaidOut
+import dittocad.model.evaluation.buildsOn
 import dittocad.model.evaluation.copiesOf
+import dittocad.model.evaluation.edgeReferenceOn
 import dittocad.model.evaluation.unlinkingCopy
 import kotlin.math.PI
 import kotlin.math.abs
@@ -32,7 +38,6 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-/** Copies spread along a sketch's curves joined end to end: where each lands, and turned with the path where asked. */
 class PathPatternTest {
     /** A 4 mm cube with a corner at the origin, the volume repeated. */
     private val cube = ExtrudeFeature(ProfileDefinition.Rectangle("4 mm", "4 mm"), "4 mm")
@@ -59,6 +64,108 @@ class PathPatternTest {
 
     private fun assertNear(expected: Double, actual: Double, what: String) =
         assertTrue(abs(expected - actual) <= 1e-9 * maxOf(1.0, abs(expected)), "$what: expected $expected, got $actual")
+
+    @Test
+    fun pickedSidesIgnoreOtherCurvesAndClosingThePathSharesTheLastSide() {
+        var sketch = SketchDefinition()
+        val corners = listOf(0.0 to 0.0, 20.0 to 0.0, 20.0 to 20.0, 0.0 to 20.0).map { (x, y) ->
+            sketch.addingPoint(x, y).also { sketch = it.first }.second
+        }
+        val sides = corners.mapIndexed { index, point ->
+            sketch.addingCurve { SketchCurve.Line(it, point, corners[(index + 1) % corners.size]) }.also { sketch = it.first }.second
+        }
+        sketch = sketch.addingCurve { SketchCurve.Line(it, corners.first(), corners[2]) }.first
+        fun last(picks: List<SketchCurveId>) = evaluate(
+            patterned(sketch, { Placement.Path(PathReference.Curves(it, picks)) }, "4").first,
+        ).bodies.getValue(BodyId("F3/4")).bounds
+        val open = last(sides.take(2))
+        assertNear(20.0, open.minX, "open end x")
+        assertNear(20.0, open.minY, "open end y")
+        val closed = last(sides)
+        assertNear(0.0, closed.minX, "last corner x")
+        assertNear(20.0, closed.minY, "last corner y")
+    }
+
+    private val upright = EdgeReference(FaceReference("F2.side0"), FaceReference("F2.side1"))
+
+    @Test
+    fun aPickedLineLeavingTheSketchPlaneKeepsItsHeight() {
+        val (first, start) = SketchDefinition().addingPoint(0.0, 0.0)
+        val (second, end) = first.addingPoint(12.0, 0.0, 16.0)
+        val (sketch, line) = second.addingCurve { SketchCurve.Line(it, start, end) }
+        val result = evaluate(patterned(sketch, { Placement.Path(it, listOf(line)) }).first)
+        val middle = result.bodies.getValue(BodyId("F3/2")).bounds
+        assertNear(6.0, middle.minX, "halfway across")
+        assertNear(8.0, middle.minZ, "halfway up")
+    }
+
+    private fun onEdges(guide: ExtrudeFeature, edges: List<EdgeReference>, reversed: Boolean = false): Part {
+        val placement = Placement.Path(PathReference.Edges(edges), reversed = reversed)
+        return Part().adding("cube", cube).first.adding("guide", guide).first
+            .adding("pattern", PatternFeature(FeatureId("F1"), placement, "4")).first
+    }
+
+    @Test
+    fun anUprightEdgeRunsEitherWayAndFollowsTheHeightOfItsBody() {
+        val guide = cube.copy(distance = "30 mm")
+        val part = onEdges(guide, listOf(upright))
+        val evaluator = Evaluator()
+        assertTrue(part.buildsOn(FeatureId("F3"), FeatureId("F2"), evaluator.evaluate(part)))
+        fun rise(input: Part) = evaluator.evaluate(input).bodies.getValue(BodyId("F3/4")).bounds.minZ
+        val height = rise(part)
+        assertNear(30.0, abs(height), "whole edge")
+        assertNear(-height, rise(onEdges(guide, listOf(upright), reversed = true)), "other direction")
+        val taller = part.updating(FeatureId("F2")) { it.copy(definition = guide.copy(distance = "60 mm")) }
+        assertNear(2 * height, rise(taller), "changed edge")
+        assertEquals(part, DocumentFormat.decode(DocumentFormat.encode(Document.of(part))).parts.single())
+    }
+
+    @Test
+    fun disconnectedEdgesDoNotMakeAPartialPattern() {
+        val opposite = EdgeReference(FaceReference("F2.side2"), FaceReference("F2.side3"))
+        val result = Evaluator().evaluate(onEdges(cube, listOf(upright, opposite)))
+        val problem = assertIs<FeatureOutcome.Failed>(result.outcomes[FeatureId("F3")]).problem
+        assertTrue("do not meet end to end" in problem.message, problem.message)
+        assertEquals(2, result.bodies.size)
+    }
+
+    @Test
+    fun aRoundEdgeSharesItsCircumferenceWithoutRepeatingTheStart() {
+        val guide = ExtrudeFeature(ProfileDefinition.Circle("20 mm"), "10 mm")
+        val body = evaluate(Part().adding("cube", cube).first.adding("guide", guide).first).solids.getValue(BodyId("F2"))
+        val rim = body.edges.first { it.curve is Circle && it.startVertex.position.z > 0.0 }
+        val result = evaluate(onEdges(guide, listOf(assertNotNull(edgeReferenceOn(body, rim)))))
+        val opposite = result.bodies.getValue(BodyId("F3/3")).bounds
+        assertNear(-2 * rim.startVertex.position.x, opposite.minX, "diameter")
+        val second = result.bodies.getValue(BodyId("F3/2")).bounds
+        val last = result.bodies.getValue(BodyId("F3/4")).bounds
+        assertNear(20.0, abs(second.minY), "quarter")
+        assertNear(-second.minY, last.minY, "three quarters")
+    }
+
+    @Test
+    fun changingTheCountOnlyPlacesTheSourceEvenAmongUnrelatedVolumes() {
+        fun work(size: Int): Int {
+            val base = onEdges(cube, listOf(upright))
+            val part = base.adding("other volumes", PatternFeature(FeatureId("F1"), Placement.Along(), size.toString())).first
+            val evaluator = Evaluator()
+            val pattern = FeatureId("F3")
+            val before = evaluator.evaluate(part)
+            assertEquals(emptyList(), before.problems)
+            val calls = LaidOut.count
+            val computed = evaluator.computations
+            val changed = part.updating(pattern) { it.copy(definition = (it.definition as PatternFeature).copy(count = "6")) }
+            val result = evaluator.evaluate(changed)
+            assertEquals(emptyList(), result.problems)
+            val source = result.bodies.getValue(BodyId("F1")).solid
+            val copies = (2..6).map { result.bodies.getValue(BodyId.of(pattern, it.toString())).solid }
+            assertEquals(0, copies.count { it.motion?.source !== (source.motion?.source ?: source) })
+            assertEquals(0L, LaidOut.count - calls)
+            return evaluator.computations - computed
+        }
+        assertEquals(1, work(10))
+        assertEquals(1, work(1000))
+    }
 
     @Test
     fun copiesAreSpreadEvenlyAlongALineAndAnArcJoinedEndToEnd() {

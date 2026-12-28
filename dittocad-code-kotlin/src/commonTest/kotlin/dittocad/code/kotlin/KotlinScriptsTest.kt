@@ -479,6 +479,15 @@ class KotlinScriptsTest {
     }
 
     @Test
+    fun aPatternKeepsThePickedCurvesInOrderWhenWrittenBack() {
+        val source = "val guide by sketch()\nval row by volume(box(2.mm, 2.mm, 2.mm).pattern(3, path(guide, \"C5\", \"C4\")))\n"
+        val script = accepted(scripts.run(source, emptyMap()))
+        val pattern = assertIs<Solid.Pattern>(script.declarations.bodies.single().solid)
+        assertEquals(Solid.Pattern.Step.Path("guide", listOf("C5", "C4")), pattern.step)
+        assertEquals(source, kotlinOf(script.declarations))
+    }
+
+    @Test
     fun aSolidIsPatternedAlongOrRoundAnAxisAndMirroredInAPlaneAndReadsBackAsWritten() {
         val source = "val row by volume(box(10.mm, 10.mm, 10.mm).pattern(4, along(X, 15.mm)))\n" +
             "val ring by volume(cylinder(2.mm, 5.mm).move(20.mm, 0.mm, 0.mm).pattern(6, around(Z, 90.deg).at(1.mm, 2.mm, 0.mm)))\n" +

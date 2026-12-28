@@ -1,5 +1,6 @@
 package dittocad.kernel
 
+import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.Axis2
@@ -10,11 +11,14 @@ import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.hermiteThrough
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Vertex
 import kotlin.math.PI
 import kotlin.math.cos
@@ -65,6 +69,50 @@ class ChamferedNutTest {
         )
         val cone = Solids.revolve(profile, Frame(Vec3.ZERO, Vec3.X, Vec3.Z), Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0)), 2 * PI, "k").orThrow()
         return Booleans.intersect(prism, cone).orThrow()
+    }
+
+    private fun halves(body: Body): List<Edge> {
+        val flat = body.faces.first { it.normalAt(it.bounds.center).distanceTo(Vec3.Y) < TOUCH }
+        return flat.edges.filter { edge -> body.facesOn(edge).any { it.surface is Cone } }
+    }
+
+    @Test
+    fun separatelyFittedHalvesContinueAcrossTheTouchButNotOntoTheRim() {
+        val body = nut(HIGH)
+        val edge = halves(body).first()
+        val turns = 2 * PI / (edge.end - edge.start)
+        val bow = LOOSEST_FIT / 2
+        val curve = hermiteThrough(
+            { t -> edge.curve.point(t) + Vec3.Z * (bow * sin(turns * (t - edge.start))) },
+            { t -> edge.curve.derivative(t) + Vec3.Z * (bow * turns * cos(turns * (t - edge.start))) },
+            edge.start,
+            edge.end,
+            Tolerance.DEFAULT.linear,
+        )
+        val fitted = Edge(curve, edge.start, edge.end, edge.startVertex, edge.endVertex)
+        val filed = body.refiled { listOf(if (it === edge) fitted else it) }
+        val pieces = halves(filed)
+        assertEquals(2, pieces.size)
+        val split = listOf(edge.startVertex, edge.endVertex).single { filed.edgesEnding(it).size == 4 }
+        assertTrue(pieces.all { it in filed.edgesEnding(split) })
+        pieces.forEach { piece ->
+            assertEquals(pieces.toSet(), Blends.tangentEdges(filed, listOf(piece)).toSet())
+        }
+    }
+
+    @Test
+    fun onlyTheSelectedHalvesAreBlendedAcrossTheTouch() {
+        val body = nut(HIGH)
+        val pieces = halves(body)
+        fun checkBlend(blend: (List<Edge>) -> Body) {
+            val half = blend(pieces.take(1))
+            val whole = blend(pieces)
+            assertTrue(checkedProperties(whole).volume < checkedProperties(half).volume)
+            assertTrue(half.edges.any { it.distanceTo(pieces.last().midpoint) <= Tolerance.DEFAULT.linear })
+            assertTrue(pieces.none { piece -> whole.edges.any { it.distanceTo(piece.midpoint) <= Tolerance.DEFAULT.linear } })
+        }
+        checkBlend { Blends.chamfer(body, it, 0.3, "chamfer").orThrow() }
+        checkBlend { Blends.filletMade(body, it, 0.3, "fillet").orThrow() }
     }
 
     private fun assertTopMoved(by: Double) {

@@ -38,13 +38,14 @@ fun HeadsUp(session: Session, modifier: Modifier, told: (Notice) -> Unit = {}) {
     val dragging = view.dragging
     val reaching = view.reaching
     when {
+        view.sketch.drawingInput != null -> Unit
         view.sketch.typed != null -> Readout(checkNotNull(view.sketch.typed), null, modifier)
         view.sketch.placing -> Readout(placingText(view.sketch.aimed, session::nameOf), null, modifier)
         view.sketch.arming != null -> Readout(checkNotNull(view.sketch.arming).title, null, modifier)
         view.pickingCurves != null -> Readout(PICK_PATH, null, modifier)
         // A pattern or a mirror of parts waits for its line or plane as one of a part's features does.
         view.pickingForParts != null -> {
-            val mirror = session.document.patterns.firstOrNull { it.name == view.pickingForParts }?.way is PatternWay.Mirror
+            val mirror = view.pickingPattern?.way is PatternWay.Mirror
             Readout(if (mirror) MIRROR_IN_FACE else ROUND_TO_REPEAT_ROUND, null, modifier)
         }
         view.pickingFace != null -> {

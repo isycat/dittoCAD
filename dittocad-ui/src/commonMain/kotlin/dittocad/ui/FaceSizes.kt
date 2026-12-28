@@ -18,7 +18,7 @@ import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.model.document.BlendFeature
-import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.BlendShape
 import dittocad.model.document.FeatureId
 import dittocad.model.evaluation.filletRunOf
 import dittocad.model.evaluation.heldBy
@@ -283,6 +283,16 @@ internal fun Session.setDrivenSize(feature: FeatureId, size: DrivenSize, express
         drivenSetting(drive, expression)?.let { setControl(feature, drive.control.id, it) }
         return
     }
+    val blend = part.featureOrNull(feature)?.definition as? BlendFeature
+    if (blend != null && blend.shape == BlendShape.CHAMFER) {
+        val distances = ChamferDistances(blend, size.half, evaluation.parameters.inScope)
+        val changes = if (size.label == SizeField.SECOND_DISTANCE.label) {
+            listOf(distances.edit(SizeField.SECOND_DISTANCE, expression))
+        } else {
+            distances.firstChanges(expression, SizeField.SECOND_DISTANCE)
+        }
+        return dragTo(feature, changes)
+    }
     val parameters = part.parameters.map { it.name }.toSet()
     val followed = parseMaths(size.expression).valueOrNull()?.readNames().orEmpty().filter { it in parameters }
     val plain = parseMaths(expression).valueOrNull()?.readNames()?.isEmpty() == true
@@ -290,7 +300,7 @@ internal fun Session.setDrivenSize(feature: FeatureId, size: DrivenSize, express
     val run = on?.takeIf { size.half == null }?.let { evaluation.filletRunOf(it.face) }
     if (run != null) return dragTo(feature, listOf(Change(Target.Run(run), expression)))
     update(feature) {
-        val target = size.half?.let(Target::Half) ?: HandleName.ORIGIN.indexOf(size.label).takeIf { it >= 0 }?.let(Target::Origin)
+        val target = size.half?.let { Target.Half(it) } ?: HandleName.ORIGIN.indexOf(size.label).takeIf { it >= 0 }?.let(Target::Origin)
             ?: Target.Size(SizeField.entries.first { field -> field.label == size.label })
         it.copy(definition = it.definition.withNumber(target, if (size.negated) negating(expression) else expression))
     }

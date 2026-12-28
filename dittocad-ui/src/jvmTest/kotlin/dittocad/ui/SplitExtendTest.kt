@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import androidx.compose.ui.geometry.Offset
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -10,6 +11,8 @@ import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPointId
 import dittocad.model.evaluation.splineOf
+import dittocad.viewport.Camera
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -106,6 +109,27 @@ class SplitExtendTest {
         assertEquals(a.end, b.start, "they meet at one point")
         assertTrue(point(a.end).distanceTo(Vec2(30.0, 20.0)) < 1e-9, "where it was clicked, on the line: ${point(a.end)}")
         assertTrue(definition().constraints.any { it is SketchConstraint.Collinear }, "held in one line")
+    }
+
+    @Test
+    fun aClickNearALinesHeldMiddleSplitsItAtThatPoint() {
+        part.newSketch()
+        part.editSketch(sketch()) { empty ->
+            val (withStart, start) = empty.addingPoint(-10.0, 3.0)
+            val (withEnd, end) = withStart.addingPoint(23.0, 14.0)
+            val (withLine, line) = withEnd.addingCurve { SketchCurve.Line(it, start, end) }
+            val (withMiddle, middle) = withLine.addingPoint(6.5, 8.5)
+            withMiddle.constrained(SketchConstraint.Midpoint(middle, line))
+        }
+        val held = definition().constraints.filterIsInstance<SketchConstraint.Midpoint>().single().point
+        val camera = Camera(Vec3.ZERO, 200.0, -PI / 2, PI / 2)
+        val at = camera.project(Vec3(6.9, 8.7, 0.0), 800, 600)!!.pixel
+        part.view.sketch.use(SketchTool.SPLIT)
+        SketchPointer(part, sketch(), camera, 800 to 600, reach = 8f).click(Offset(at.x.toFloat(), at.y.toFloat()), adding = false)
+        val (a, b) = curves().filterIsInstance<SketchCurve.Line>().also { assertEquals(2, it.size, "two pieces") }
+        assertEquals(listOf(held, held), listOf(a.end, b.start), "they meet at the point held in the middle")
+        assertTrue(SketchConstraint.Equal(a.id, b.id) in definition().constraints, "equal: ${definition().constraints}")
+        assertEquals(emptySet(), solved().conflicting)
     }
 
     @Test

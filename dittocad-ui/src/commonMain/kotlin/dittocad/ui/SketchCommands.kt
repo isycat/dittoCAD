@@ -199,7 +199,7 @@ object SketchCommands {
             is Selection.SketchedPoints -> selection.sketch
             else -> null
         }
-        selected?.takeIf { sketchOf(session, it) != null }?.let { session to it }
+        selected?.takeIf { session.sketchShown(it) && sketchOf(session, it) != null }?.let { session to it }
     }
 
     /** Where the selection would put a new sketch: on the flat face picked, or on the construction plane selected. */

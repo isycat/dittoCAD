@@ -5,7 +5,6 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.FaceReference
-import dittocad.model.document.FeatureId
 import dittocad.model.document.LoftFeature
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.inOnePlane
@@ -55,23 +54,26 @@ private fun Session.frameOf(profile: ProfileDefinition): Frame? = when (profile)
     else -> null
 }
 
-/**
- * The outline of each profile loft [feature] runs through, in its order, as points in the model's space: none for one
- * that is not there; nothing at all where [feature] is no loft.
- */
-internal fun loftOrder(session: Session, feature: FeatureId): List<List<Vec3>> {
-    val loft = session.definitionOf(feature) as? LoftFeature ?: return emptyList()
-    val faces = session.contextFaces()
-    return loft.profiles.map { profile ->
-        when (profile) {
-            is ProfileDefinition.Sketched -> session.evaluation.sketches[profile.sketch]?.let { solved ->
-                val run = session.regionsIn(profile)
-                regionsOf(solved).filter { it.name in run }.flatMap { loopPoints(it.profile.outer) }.map { lifted(solved.frame, it) }
-            }.orEmpty()
-            is ProfileDefinition.Face -> profile.link.let { link ->
-                faces.firstOrNull { it.body == link.body.value && FaceName(link.made) in it.origins }
-            }?.let { session.view.shown.meshOf(it)?.positions }.orEmpty()
-            else -> emptyList()
-        }
+internal fun Session.profileOrder(): List<ProfileDefinition> {
+    if (awaitsSketches) return profilesPicked()?.let(::profilesOf).orEmpty()
+    val definition = profileTool?.let(::definitionOf) ?: return emptyList()
+    if (definition is LoftFeature) return definition.profiles
+    val profile = profileOf(definition) ?: return emptyList()
+    if (profile !is ProfileDefinition.Sketched || profile.regions == null) return listOf(profile)
+    return regionsIn(profile).map { profile.copy(regions = listOf(it)) }
+}
+
+/** A hidden profile keeps its place without drawing a number. */
+internal fun Session.profileOutlines(profiles: List<ProfileDefinition>): List<List<Vec3>> = profiles.map { profile ->
+    when (profile) {
+        is ProfileDefinition.Sketched -> evaluation.sketches[profile.sketch]?.takeIf { sketchShown(profile.sketch) }?.let { solved ->
+            val run = regionsIn(profile)
+            regionsOf(solved).filter { it.name in run }.flatMap { loopPoints(it.profile.outer) }.map { lifted(solved.frame, it) }
+        }.orEmpty()
+        is ProfileDefinition.Face -> profile.link.let { link ->
+            view.shown.keyNamed(link.body.value, FaceName(link.made))
+                ?: contextFaces().firstOrNull { it.body == link.body.value && FaceName(link.made) in it.origins }
+        }?.let { view.shown.meshOf(it)?.positions }.orEmpty()
+        else -> emptyList()
     }
 }

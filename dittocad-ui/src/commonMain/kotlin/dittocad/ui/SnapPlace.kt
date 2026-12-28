@@ -33,9 +33,13 @@ class SnapPlace(
 /** The planes through the origin a press held still at [at] offers to snap to, while a handle waiting for its target shows them. */
 internal fun Session.planePlaces(aim: Aim, at: Offset): List<SnapPlace> {
     if (view.reaching?.planes != true) return emptyList()
-    val ray = aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second)
-    return originPlanesAt(ray) { plane, point -> plane.holds(point, aim.planesHalf) }.sortedBy { it.third }
+    return aim.planesUnder(at)
         .map { (plane, point, _) -> SnapPlace(plane.words, point, Snapped.PLANE, null, Selection.Empty, plane) }
+}
+
+internal fun Aim.planesUnder(at: Offset): List<Triple<OriginPlane, Vec3, Double>> {
+    val ray = camera.ray(at.x.toDouble(), at.y.toDouble(), size.first, size.second)
+    return originPlanesAt(ray) { plane, point -> plane.holds(point, planesHalf) }.sortedBy { it.third }
 }
 
 /** This plane through the origin in words, as a list names it: "The XY plane". */

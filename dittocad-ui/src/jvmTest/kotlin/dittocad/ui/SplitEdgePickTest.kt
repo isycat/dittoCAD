@@ -5,10 +5,12 @@ import dittocad.exchange.step.StepPart
 import dittocad.exchange.step.StepSolid
 import dittocad.exchange.step.StepSplit
 import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.Axis2
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -18,10 +20,14 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.over
 import dittocad.model.document.BlendFeature
+import dittocad.model.document.EdgeReference
 import dittocad.model.evaluation.edgeReferenceOn
 import dittocad.model.exchange.StepDocuments
 import dittocad.viewport.EdgeKey
+import dittocad.viewport.Scene
+import dittocad.viewport.SceneBody
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -77,23 +83,44 @@ class SplitEdgePickTest {
             val session = opened(body)
             val (name, volume) = session.evaluation.solids.entries.single().let { it.key.value to it.value.properties.volume }
             val shown = session.view.shown.body(name)!!.body
-            val piece = shown.edges.first { shown.onFirstFlat(it) }
+            val halves = shown.edges.filter { shown.onFirstFlat(it) }
+            assertEquals(2, halves.size)
             assertTrue(Workspace(session).runCommand(tool), "$tool opens, waiting for its picks")
             session.view.selectTangentEdges = pieces == 2
-            val key = EdgeKey(name, piece, shown.facesOn(piece).map { it.name }.toSet())
-            val lit = session.edgesUnder(key).map { it.edge }
-            assertEquals(pieces, lit.size, "$tool: what the pointer lights")
-            assertTrue(piece in lit && lit.all { shown.onFirstFlat(it) }, "$tool: pieces of the one edge")
-            session.view.select(Pick.OnEdge(key))
+            val keys = halves.map { EdgeKey(name, it, shown.facesOn(it).map { face -> face.name }.toSet()) }
+            keys.forEach { key ->
+                val expected = if (pieces == 2) keys.toSet() else setOf(key)
+                assertEquals(expected, session.edgesUnder(key).toSet(), "$tool: what the pointer lights")
+            }
+            session.view.select(Pick.OnEdge(keys.first()))
             val made = session.part.features.last()
             val blend = made.definition as BlendFeature
-            assertEquals(lit.mapNotNull { edgeReferenceOn(shown, it) }, blend.edgesNamed, "$tool: what is stored")
+            val expected = halves.take(pieces).map { checkNotNull(edgeReferenceOn(shown, it)) }
+            assertEquals(expected, blend.edgesNamed, "$tool: what is stored")
             val small = made.copy(definition = blend.copy(size = "0.3 mm"))
             session.change(session.part.copy(features = session.part.features.dropLast(1) + small))
             assertEquals(emptyList(), session.evaluation.problems, "$tool of $pieces")
-            volume - session.evaluation.solids.values.single().properties.volume
+            val result = session.evaluation.solids.values.single()
+            assertEquals(emptyList(), BodyCheck.findings(result, Tolerance.DEFAULT.over(result)), "$tool: a sound blend")
+            session.view.enter(null, made.id)
+            session.assertSelected(expected)
+            volume - result.properties.volume
         }
         assertTrue(removed[0] > 0.0 && removed[1] > removed[0], "$tool: both pieces take away more than one: $removed")
+    }
+
+    private fun Session.assertSelected(expected: List<EdgeReference>) {
+        view.peeking = true
+        val under = view.shown.bodies.single()
+        fun work(count: Int): Long {
+            val others = List(count) { SceneBody("other$it", under.body, under.mesh, under.color) }
+            val pickables = Pickables(Scene(others + under))
+            val selected = underToolEdges(pickables)
+            assertTrue(selected.all { it.body == under.id && pickables.drawn(it) != null })
+            assertEquals(expected.toSet(), selected.map { pickedEdgeReference(it) }.toSet(), "lit after picking")
+            return pickables.work.count
+        }
+        assertEquals(work(10), work(1000))
     }
 
     /** Whether [edge] is where the nut's first flat meets the cone, or a piece of it. */

@@ -233,12 +233,43 @@ class JoinTest {
         // The pin's axis at (100, 50), radius 5; the plate's nearest corner at (40, 40).
         val expected = kotlin.math.hypot(60.0, 10.0) - 5.0
         val found = assertNotNull(session.partClearance())
-        assertEquals(expected, found.distance, Session.CHORD_TOLERANCE * 2)
+        assertTrue(found.exact)
+        assertEquals(expected, found.distance, 1e-7)
         assertTrue(assertNotNull(session.partClearanceText()).isNotEmpty())
-        val before = PartClearance.measured
+        val before = session.clearance.measured
         session.partClearance()
-        assertEquals(before, PartClearance.measured, "asked again of the same scene, nothing is measured anew")
+        assertEquals(before, session.clearance.measured, "asked again of the same scene, nothing is measured anew")
         assertTrue(before <= 20, "faces far apart measured only where their boxes are near: $before pairs")
+    }
+
+    @Test
+    fun onlyTheLatestDragStepCanShowAnOverlapAndNoneAfterRelease() {
+        val waiting = ArrayDeque<() -> Unit>()
+        val engine = object : Evaluations by EvaluateNow {
+            override fun <T : Any> runAside(work: () -> T, done: (T) -> Unit) {
+                waiting.addLast { done(work()) }
+            }
+        }
+        val moving = Session(session.document, "moving", evaluations = engine)
+        moving.view.enterPart(null)
+        moving.view.select(Selection.Part(p2))
+        val drag = PartDrag(p2, Vec3(100.0, 50.0, 0.0), Vec3.ZERO, Vec3.Z, 0.0)
+        fun move(x: Double) = moving.dragPart(drag, Ray(Vec3(x, 30.0, 100.0), -Vec3.Z), through = true)
+        fun finish() {
+            while (waiting.isNotEmpty()) waiting.removeFirst()()
+        }
+        move(30.0)
+        assertEquals(0, moving.dragOverlap.compared)
+        move(60.0)
+        finish()
+        assertEquals("Passing through parts", moving.view.partDragSays?.second)
+        move(30.0)
+        finish()
+        assertTrue(Units.shown.volume(PI * 250.0) in assertNotNull(moving.view.partDragSays).second)
+        move(31.0)
+        moving.endGesture()
+        finish()
+        assertEquals(1, moving.dragOverlap.compared)
     }
 
     @Test
@@ -358,8 +389,11 @@ class JoinTest {
         // Alt held, it passes, while held.
         session.dragPart(drag, at(30.0, 31.0), through = true)
         assertEquals(30.0, axisNow().x, 1e-6)
-        assertEquals("Passing through parts: in Part 1", session.view.partDragSays?.second, "the parts it is in named as it goes")
+        val note = assertNotNull(session.view.partDragSays).second
+        assertTrue(note.startsWith("Passing through parts: in Part 1"))
+        assertTrue(Units.shown.volume(PI * 5.0 * 5.0 * 10.0) in note, note)
         session.dragPart(drag, at(60.0, 30.0))
+        assertTrue(Units.shown.volume(PI * 5.0 * 5.0 * 10.0) !in assertNotNull(session.view.partDragSays).second)
         session.dragPart(drag, at(30.0, 32.0))
         assertEquals(60.0, axisNow().x, 1e-6, "let go of Alt, it stops again")
         // Let through by the palette's toggle, it goes.

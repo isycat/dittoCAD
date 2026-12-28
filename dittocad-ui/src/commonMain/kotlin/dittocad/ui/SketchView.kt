@@ -184,7 +184,7 @@ private fun tangentArcPreview(mode: SketchMode, sketch: SketchDefinition, solved
     if (mode.tool != SketchTool.TANGENT_ARC && mode.arcing == null) return null
     val from = mode.placed.lastOrNull() as? Placed.OnPoint ?: return null
     val start = tangentStart(sketch, solved, from.id) ?: return null
-    return mode.pointer?.let { tangentArcPoints(start, it, CIRCLE_STEPS) }
+    return mode.previewPoint()?.let { tangentArcPoints(start, it, CIRCLE_STEPS) }
 }
 
 /** A double-headed arrow through the free point [at] along [way], one of the ways it can go, in [colour]. */
@@ -207,8 +207,8 @@ private fun DrawScope.wayArrow(at: Vec2, way: Vec2, screen: (Vec2) -> Offset?, c
 
 /** Where the drawing tool's next curve would go, from the points clicked so far to the pointer. */
 private fun DrawScope.preview(mode: SketchMode, screen: (Vec2) -> Offset?, colour: Color) {
-    snapMark(mode.snap, screen, colour)
-    val pointer = mode.pointer ?: return
+    val pointer = mode.previewPoint() ?: return
+    if (pointer == mode.pointer) snapMark(mode.snap, screen, colour)
     val placed = mode.placed.map { it.at }
     val width = STROKE.toPx()
     when (mode.tool) {
@@ -231,7 +231,7 @@ private fun DrawScope.preview(mode: SketchMode, screen: (Vec2) -> Offset?, colou
         }
         SketchTool.CENTRE_RECTANGLE, SketchTool.POLYGON, SketchTool.CIRCLE_2_POINTS, SketchTool.CIRCLE_3_POINTS,
         SketchTool.ARC_3_POINTS,
-        -> otherWayPreview(mode, screen, colour, width)
+        -> otherWayPreview(mode, pointer, screen, colour, width)
         SketchTool.SLOT -> when (placed.size) {
             1 -> drawLineOrNothing(screen(placed[0]), screen(pointer), colour, width, dashed = true)
             2 -> polyline(slotOutline(placed[0], placed[1], pointer).mapNotNull(screen), colour, width, dashed = true)
@@ -258,8 +258,7 @@ private fun DrawScope.preview(mode: SketchMode, screen: (Vec2) -> Offset?, colou
 }
 
 /** What a tool's other way (report 503) would draw next, from what [mode] placed so far to its pointer. */
-private fun DrawScope.otherWayPreview(mode: SketchMode, screen: (Vec2) -> Offset?, colour: Color, width: Float) {
-    val pointer = mode.pointer ?: return
+private fun DrawScope.otherWayPreview(mode: SketchMode, pointer: Vec2, screen: (Vec2) -> Offset?, colour: Color, width: Float) {
     val placed = mode.placed.map { it.at }
     when (mode.tool) {
         SketchTool.CENTRE_RECTANGLE -> placed.firstOrNull()?.let { centre ->
@@ -272,7 +271,7 @@ private fun DrawScope.otherWayPreview(mode: SketchMode, screen: (Vec2) -> Offset
             )
         }
         SketchTool.POLYGON -> placed.firstOrNull()?.let { centre ->
-            polyline(polygonCorners(centre, pointer, mode.sides).mapNotNull(screen), colour, width, dashed = true)
+            polyline(polygonCorners(centre, pointer, mode.previewSides).mapNotNull(screen), colour, width, dashed = true)
         }
         SketchTool.CIRCLE_2_POINTS, SketchTool.CIRCLE_3_POINTS, SketchTool.ARC_3_POINTS -> {
             val through = placed + pointer
@@ -659,6 +658,17 @@ class SketchPointer(
         mode.arming?.let { return armedClick(it, at) }
         if (mode.tool in PICKING) return pickOrOffset(at, adding)
         val placed = placedAt(at) ?: return
+        if (mode.drawingInput?.blank == true) mode.typed = null
+        if (mode.drawingInput == null) {
+            placeNext(at, placed)
+        } else {
+            mode.pointer = placed.at
+            session.placeTyped()
+        }
+    }
+
+    /** The tool's next point [placed] where the click at [at] landed. */
+    private fun placeNext(at: Offset, placed: Placed) {
         val before = mode.placed
         when (mode.tool) {
             SketchTool.SELECT, SketchTool.OFFSET, SketchTool.USE_EDGE -> Unit
@@ -671,7 +681,11 @@ class SketchPointer(
                     it.withRectangle(first, placed, placedNear(Vec2(placed.at.x, first.at.y)), placedNear(Vec2(first.at.x, placed.at.y)))
                 }
             }
-            SketchTool.CIRCLE -> if (before.isEmpty()) mode.placed = listOf(placed) else draw { it.withCircle(before.first(), placed.at) }
+            SketchTool.CIRCLE -> if (before.isEmpty()) {
+                mode.placed = listOf(placed)
+            } else if (before.first().at != placed.at) {
+                draw { it.withCircle(before.first(), placed) }
+            }
             SketchTool.ARC -> if (before.size < 2) {
                 mode.placed = before + placed
             } else {
@@ -679,7 +693,12 @@ class SketchPointer(
             }
             SketchTool.FILLET, SketchTool.CHAMFER, SketchTool.TRIM, SketchTool.SPLIT, SketchTool.EXTEND -> reshape(at)
             SketchTool.TEXT -> write(placed)
-            SketchTool.SLOT -> if (before.size < 2) mode.placed = before + placed else draw { it.withSlot(before[0], before[1], placed.at) }
+            SketchTool.SLOT -> if (before.size < 2) {
+                mode.placed = before + placed
+            } else {
+                draw { it.withSlot(before[0], before[1], placed, mode.slotLength) }
+                mode.slotLength = null
+            }
             SketchTool.CENTRE_RECTANGLE, SketchTool.POLYGON, SketchTool.CIRCLE_2_POINTS, SketchTool.CIRCLE_3_POINTS,
             SketchTool.ARC_3_POINTS,
             -> otherWay(before, placed)
@@ -784,7 +803,9 @@ class SketchPointer(
         } else if (mode.tool == SketchTool.TRIM) {
             trimClicked(at, solved)
         } else {
-            onPlane(at)?.let { on -> lengthenOrPart(sketch, solved, curveAt(at), on) }
+            // A split near a line's middle parts it there, on the point held in it where there is one.
+            val middle = if (mode.tool == SketchTool.SPLIT) middleAt(at, emptySet()) else null
+            (middle?.at ?: onPlane(at))?.let { on -> lengthenOrPart(sketch, solved, middle?.line ?: curveAt(at), on) }
         }
     }
 

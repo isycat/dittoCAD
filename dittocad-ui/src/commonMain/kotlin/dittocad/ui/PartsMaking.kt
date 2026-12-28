@@ -50,6 +50,7 @@ import dittocad.model.evaluation.TargetChange
 import dittocad.model.evaluation.TargetsBefore
 import dittocad.model.evaluation.Volume
 import dittocad.model.evaluation.buildsOn
+import dittocad.model.evaluation.changedFrom
 import dittocad.model.evaluation.elementMaking
 import dittocad.model.evaluation.followingInstances
 import dittocad.model.evaluation.isMirrorImage
@@ -420,7 +421,7 @@ private fun movedMeshOf(body: Body, kept: (Body) -> BodyMesh?, sources: MutableM
  * Where [evaluated] shares its first volumes with [previous]'s evaluation ([leadSharedWith]), as an edit of a later
  * step leaves them: what [previous] found of those, carried on, and the volumes after them, which alone are meshed
  * and painted anew. So an edit of the last of many volumes costs what that one does. Null where they share none, or
- * where what is found of a volume is not its own alone: a material given otherwise than before, the palette or a mirror image.
+ * where the palette or a mirror image changes how they are drawn.
  */
 private fun carriedOn(
     evaluated: Evaluation,
@@ -430,12 +431,17 @@ private fun carriedOn(
     reflected: Boolean,
 ): VolumesCarried? {
     if (previous == null || reflected || previous.reflected) return null
-    // What was found of a volume holds while it is given the material it was: where any volume's is another, all are found anew.
-    if (previous.colours != colours || evaluated.materials != previous.evaluation.materials) return null
+    if (previous.colours != colours) return null
+    val painted = if (evaluated.materials.isEmpty() && previous.evaluation.materials.isEmpty()) {
+        emptySet()
+    } else {
+        evaluated.materials.changedFrom(previous.evaluation.materials) ?: return null
+    }
     val shared = evaluated.bodies.leadSharedWith(previous.evaluation.bodies)?.takeIf { it.count > 0 }
     return shared?.let { previous.leadOf(it.count) }?.takeIf { dragging || !it.passing }?.let { lead ->
-        val replaced = checkNotNull(shared).replaced.associateWithTo(LinkedHashMap()) { evaluated.bodies.getValue(it) }
-        val was = shared.replaced.map { previous.evaluation.bodies.getValue(it) }
+        val changed = checkNotNull(shared).replaced + painted.filter { it in evaluated.bodies && it !in shared.after }
+        val replaced = changed.associateWithTo(LinkedHashMap()) { evaluated.bodies.getValue(it) }
+        val was = changed.map { previous.evaluation.bodies.getValue(it) }
         VolumesCarried(lead, shared.after, HashMap(previous.meshes.sources), replaced, was)
     }
 }

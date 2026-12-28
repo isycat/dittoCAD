@@ -53,6 +53,15 @@ class Viewing(private val preferences: Preferences) {
     var grid: Boolean by mutableStateOf(preferences[GRID] != "off")
         private set
 
+    private val orthoGrid = mutableStateOf(preferences[ORTHO_GRID] == "on")
+
+    var gridOnlyInOrtho: Boolean
+        get() = orthoGrid.value
+        set(only) {
+            orthoGrid.value = only
+            preferences[ORTHO_GRID] = if (only) "on" else "off"
+        }
+
     /** Whether what glows spreads its light round it (bloom); on at first; kept between runs as it is set. */
     var bloom: Boolean
         get() = bloomOn
@@ -223,6 +232,7 @@ class Viewing(private val preferences: Preferences) {
         session.view.faceSizes = faceSizes
         session.view.orbitAbout = orbitAbout
         session.view.grid = grid
+        session.view.gridOnlyInOrtho = orthoGrid
         session.view.bloom = bloom
         session.view.blackLevel = blackLevel
         session.view.selectionThrough = selectionThrough
@@ -237,6 +247,7 @@ class Viewing(private val preferences: Preferences) {
         const val FACE_SIZES = "view.face-sizes"
         const val ORBIT = "view.orbit"
         const val GRID = "view.grid"
+        const val ORTHO_GRID = "view.grid-only-in-ortho"
         const val BLOOM = "view.bloom"
         const val FPS = "view.fps"
         const val BLACK_LEVEL_KEY = "view.black-level"
@@ -325,6 +336,10 @@ fun ViewMenu(workspace: Workspace, modifier: Modifier = Modifier) {
                 workspace.viewing.showGrid(!workspace.viewing.grid, workspace.documents)
                 open = false
             }
+            Choice(Language.spoken.gridOnlyInOrtho(), workspace.viewing.gridOnlyInOrtho, ORTHO_GRID_CHOICE) {
+                workspace.viewing.gridOnlyInOrtho = !workspace.viewing.gridOnlyInOrtho
+                open = false
+            }
             Choice(BLOOM_TITLE, workspace.viewing.bloom, BLOOM_CHOICE) {
                 workspace.viewing.showBloom(!workspace.viewing.bloom, workspace.documents)
                 open = false
@@ -406,6 +421,7 @@ internal val ORBITS get() = listOf(
 )
 private const val RESET = "RESET"
 private const val GRID_CHOICE = "GRID"
+internal const val ORTHO_GRID_CHOICE = "GRID_ONLY_IN_ORTHO"
 private const val BLOOM_CHOICE = "BLOOM"
 
 /** Has what glows spread its light round it, or not, in every one of [parts] and the parts opened after. */

@@ -53,6 +53,9 @@ internal fun ColumnScope.ViewSettings(workspace: Workspace) {
         viewing.showSelectionThrough(it, parts)
     }
     SwitchRow(Language.spoken.grid(), viewing.grid, "$VIEW_SETTING:GRID") { viewing.showGrid(it, parts) }
+    SwitchRow(Language.spoken.gridOnlyInOrtho(), viewing.gridOnlyInOrtho, "$VIEW_SETTING:$ORTHO_GRID_CHOICE") {
+        viewing.gridOnlyInOrtho = it
+    }
     SwitchRow(BLOOM_TITLE, viewing.bloom, "$VIEW_SETTING:BLOOM") { viewing.showBloom(it, parts) }
     SwitchRow(FPS_TITLE, viewing.fps, "$VIEW_SETTING:FPS") { viewing.fps = it }
     // Set live as it is dragged or typed, every part's view with it.

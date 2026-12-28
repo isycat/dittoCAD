@@ -31,7 +31,7 @@ data class PatternFeature(
         is Placement.Path -> placement.distance?.let(::namesIn).orEmpty()
     } + across?.let { namesIn(it.spacing) + namesIn(it.count) }.orEmpty()
 
-    override val sketchesRead: List<FeatureId> get() = listOfNotNull((placement as? Placement.Path)?.sketch)
+    override val pathRead: PathReference? get() = (placement as? Placement.Path)?.path
 
     override val repeatedBody: BodyId? get() = body
 

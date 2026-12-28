@@ -25,6 +25,34 @@ class EditStepWorkTest {
         ExtrudeFeature(ProfileDefinition.Rectangle("$width mm", "10 mm"), "10 mm", origin = listOf("$x mm", "0 mm", "0 mm"))
 
     @Test
+    fun aStepChecksOnlyTheMarksOfTheInstanceThatFollows() {
+        fun checked(count: Int): Long {
+            val (part, element) = Part().addingElement("blocks", joined = false)
+            val source = part.adding("block", box(20), element = element).first
+            val others = (2..count).map { i -> Part(id = PartId("P$i"), name = "Part $i").adding("block", box(20 * i)).first }
+            val copy = Part(id = PartId("C1"), name = "Copy", link = PartLink(source.id))
+            val session = Session(Document(parts = listOf(source) + others + copy, nextPart = count + 1), "blocks")
+            session.view.enterPart(source.id)
+            session.view.enter(element)
+            val kept = MarksKept()
+            val lit = Highlights(emptyList(), emptyList(), emptySet(), whole = false)
+            fun marks(cache: MarksKept?) = with(session.view) { marksOf(shown, lit, reacher(), DittoColorScheme, seesThrough(), cache) }
+            fun width() = session.resultOf(copy.id).evaluation.bodies.values.single().bounds.max.x
+            marks(kept)
+            val before = kept.afterChecked
+            assertTrue(before >= count)
+            val was = width()
+            session.update(FeatureId("F1")) { it.copy(definition = box(20, 12)) }
+            assertTrue(width() > was)
+            assertEquals(marks(null).toList(), marks(kept).toList())
+            return kept.afterChecked - before
+        }
+        val few = checked(10)
+        assertTrue(few <= 1, "$few other bodies checked for one instance")
+        assertEquals(few, checked(1_000))
+    }
+
+    @Test
     fun anEditStepFindsTheEdgesPickedInTheViewportsOwnPicks() {
         val session = Session(Part().adding("a", box(0)).first.adding("b", box(40)).first, "two boxes")
         val edge = session.view.picks.pickablesOf(session.view.shown).edges.map { it.key }.first { it.body == "F1" }

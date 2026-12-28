@@ -43,6 +43,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -1265,10 +1266,12 @@ private fun FaceSizeRows(session: Session, maker: Feature, face: FaceKey, adjust
         }
     }
     val (driven, own) = rows.partition { it.size != null }
-    val numbers = driven.distinctBy { it.label }.filterNot { it.label == DISTANCE }
+    val chamfer = (maker.definition as? BlendFeature)?.takeIf { it.shape == BlendShape.CHAMFER }
+    val numbers = driven.distinctBy { it.label }.filterNot { it.label == DISTANCE || it.label == SizeField.SECOND_DISTANCE.label }
     val extrusion = maker.definition as? ExtrudeFeature
     val farEnd = extrusion != null && isFarEnd(face)
-    if (farEnd || numbers.isNotEmpty()) Heading(maker.name)
+    if (farEnd || numbers.isNotEmpty() || chamfer != null) Heading(maker.name)
+    if (chamfer != null) ChamferFields(session, maker.id, chamfer, driven.firstOrNull()?.size?.half)
     numbers.forEach { row ->
         val size = checkNotNull(row.size)
         NumberField(row.label, row.text, expressionCheck(parametersInScope(session), size.dimension), {
@@ -1280,6 +1283,35 @@ private fun FaceSizeRows(session: Session, maker: Feature, face: FaceKey, adjust
     Heading(Language.spoken.face())
     FaceMaterialRow(session, face)
     own.forEach { ReadOnlyRow(it.label, it.text) }
+}
+
+@Composable
+internal fun ChamferFields(session: Session, id: FeatureId, blend: BlendFeature, half: FaceReference?) {
+    val scope = parametersInScope(session)
+    val sizes = ChamferDistances(blend, half, scope)
+    var mode by remember(session, id, half) { mutableStateOf(SizeField.SECOND_DISTANCE) }
+    val length = expressionCheck(scope, Dimension.LENGTH)
+    val shown = if (sizes.angle == null) SizeField.SECOND_DISTANCE else mode
+    NumberField(DISTANCE, sizes.first, length, { written ->
+        val set = { text: String -> session.dragTo(id, sizes.firstChanges(text, shown)) }
+        if (half == null && shown == SizeField.SECOND_DISTANCE && sizes.first.trim() in scope) {
+            session.writeSize(sizes.first, written, set)
+        } else {
+            set(written)
+        }
+    })
+    if (sizes.angle != null) {
+        Choice(Language.spoken.size(), listOf(SizeField.SECOND_DISTANCE, SizeField.ANGLE), shown, { it.label }) { mode = it }
+    }
+    key(shown) {
+        val angle = shown == SizeField.ANGLE
+        NumberField(
+            shown.label,
+            if (angle) checkNotNull(sizes.angle) else sizes.second,
+            if (angle) sizes::checkAngle else length,
+            { session.dragTo(id, listOf(sizes.edit(shown, it))) },
+        )
+    }
 }
 
 private val DISTANCE: String get() = Language.spoken.distance()
@@ -1421,7 +1453,7 @@ private fun PartPatternSection(session: Session, pattern: PartPattern) {
     }
     // Its plane or line taken from a click on the model, as a pattern or a mirror of a part's volumes takes its own.
     val picking = session.view.pickingForParts == pattern.name
-    TextButton(onClick = { session.view.pickingForParts = if (picking) null else pattern.name }) {
+    TextButton(onClick = { session.view.pickingPattern = if (picking) null else pattern }) {
         Text(
             when {
                 picking -> Language.spoken.picking()

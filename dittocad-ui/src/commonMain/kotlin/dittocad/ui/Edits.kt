@@ -196,8 +196,7 @@ private fun FeatureDefinition.withWall(index: Int, expression: String): FeatureD
 /** [this] definition with its size [field] written as [expression]; one without that size stays as it is. */
 private fun FeatureDefinition.withVolumeSize(field: SizeField, expression: String): FeatureDefinition = when (this) {
     is ExtrudeFeature -> withSize(field, expression)
-    // A blend has one size, a fillet's radius or a chamfer's distance, whichever its size is drawn as.
-    is BlendFeature -> copy(size = expression)
+    is BlendFeature -> if (field == SizeField.SECOND_DISTANCE) copy(second = expression) else copy(size = expression)
     // A solid made as a sphere has one size, its radius; one read from a file has none.
     is ImportedFeature -> if (field == SizeField.RADIUS && sphere != null) copy(shape = SolidShape.Sphere(expression)) else this
     is RevolveFeature -> if (field == SizeField.ANGLE) copy(angle = expression) else this
@@ -244,7 +243,15 @@ internal fun FeatureDefinition.withNumber(target: Target, expression: String): F
         } ?: this
         // A half of a blend a cut divided has a size of its own once unlinked, kept on the blend (owner, 2026-11-19).
         is Target.Half -> (this as? BlendFeature)?.let { blend ->
-            blend.copy(forks = blend.forks.map { if (it.at == target.at) it.copy(size = expression) else it })
+            blend.copy(
+                forks = blend.forks.map {
+                    when {
+                        it.at != target.at -> it
+                        target.field == SizeField.SECOND_DISTANCE -> it.copy(second = expression)
+                        else -> it.copy(size = expression)
+                    }
+                },
+            )
         } ?: this
         is Target.Along, is Target.Spin, is Target.Location, is Target.Rotation, is Target.Grow, is Target.FaceSpin,
         is Target.Parameter, is Target.Control, is Target.Of, is Target.FaceMove, is Target.Run,

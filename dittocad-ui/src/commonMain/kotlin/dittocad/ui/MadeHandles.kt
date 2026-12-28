@@ -14,6 +14,7 @@ import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
+import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -35,6 +36,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sign
@@ -327,27 +329,45 @@ private class Making(private val feature: Feature, private val scene: Scene) {
                     ?: return@mapNotNull null
                 val (n1, n2) = first.first.normalAt(first.second) to second.first.normalAt(second.second)
                 val half = (PI - acos((n1 dot n2).coerceIn(-1.0, 1.0))) / 2
+                val (other, distance) = otherSize(definition, forked, size, parameters) ?: return@mapNotNull null
                 val share = when (definition.shape) {
                     BlendShape.FILLET -> 1 / sin(half) - 1
-                    BlendShape.CHAMFER -> cos(half)
+                    BlendShape.CHAMFER -> chamferShare(half, size, distance)
                 }.takeIf { it > Tolerance.DEFAULT.angular } ?: return@mapNotNull null
                 // Below the plane of a face it meets, the edge stood out: the size shrinks as the face comes out.
                 val rate = if ((at - first.second) dot n1 > 0.0) share else -share
-                val term =
-                    numberTermOf(forked?.let(Target::Half) ?: Target.Size(field), written, parameters, 1 / rate, Dimension.LENGTH)
-                        ?: return@mapNotNull null
+                val target = field.targetAt(forked)
+                val terms = if (other == null) {
+                    listOf(numberTermOf(target, written, parameters, 1 / rate, Dimension.LENGTH) ?: return@mapNotNull null)
+                } else {
+                    listOf(
+                        distanceTerm(target, written, size, 1 / rate),
+                        distanceTerm(SizeField.SECOND_DISTANCE.targetAt(forked), other, distance, distance / size / rate),
+                    )
+                }
                 val (drawnAt, drawnOut) = drawnOn(body, made.face.name, at, normal)
                 Handle(
                     name,
                     drawnAt,
                     drawnOut,
                     size * rate,
-                    Moves.Numbers(listOf(term)),
+                    Moves.Numbers(terms),
                     reach = onFrom(ANGLE_STEP * rate),
                     says = { length -> startingSize(length / rate) },
                     sized = { typed -> typed * rate },
                 )
             }
+    }
+
+    // A chamfer's second distance as written, where it has one, with its value; else the first's value.
+    private fun otherSize(
+        blend: BlendFeature,
+        half: FaceReference?,
+        size: Double,
+        parameters: Map<String, Quantity>,
+    ): Pair<String?, Double>? {
+        val written = blend.otherDistance(half).takeIf { blend.shape == BlendShape.CHAMFER && it.isNotBlank() } ?: return null to size
+        return quantityOf(written, parameters, Dimension.LENGTH)?.let { written to it.value }
     }
 
     /** [at] and [out], worked out where [body]'s solid stands, where the scene draws its face [face]. */
@@ -359,7 +379,7 @@ private class Making(private val feature: Feature, private val scene: Scene) {
  * The names of the two faces a blend's face lies between, from its name after the blend's id and its opening bracket:
  * `first|second]`, either of which may hold brackets of its own; null where it is not named so.
  */
-private fun sidesOf(named: String): List<String>? {
+internal fun sidesOf(named: String): List<String>? {
     var depth = 0
     var bar = -1
     named.forEachIndexed { index, char ->
@@ -372,6 +392,13 @@ private fun sidesOf(named: String): List<String>? {
     }
     return null
 }
+
+// The altitude of the bevel triangle divided by its first distance.
+private fun chamferShare(half: Double, first: Double, second: Double): Double =
+    if (first == second) cos(half) else second * sin(2 * half) / hypot((first - second) * cos(half), (first + second) * sin(half))
+
+private fun distanceTerm(target: Target, written: String, value: Double, rate: Double): Term =
+    Term(target, value, rate, writing = { wanted -> scaledDistance(written, wanted / value) })
 
 /** A pattern's copies: its count as [written] and as it is, and the points of its first copy and of its last. */
 private class CopiesMade(val written: String, val count: Int, val first: List<Vec3>, val last: List<Vec3>)

@@ -12,10 +12,12 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import dittocad.kernel.math.Vec3
-import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.PathReference
+import dittocad.model.document.PatternFeature
+import dittocad.model.document.Placement
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
@@ -88,6 +90,22 @@ class CurvePickingTest {
         waitForIdle()
         view.performMouseInput { if (double) doubleClick(at) else click(at) }
         waitForIdle()
+    }
+
+    @Test
+    fun aPatternTakesIndividualSidesOfAClosedSketchAndKeepsItsPlacementOptions() {
+        val (solid, source) = part.adding("cube", ExtrudeFeature(ProfileDefinition.Rectangle("1 mm", "1 mm"), "1 mm"))
+        val placement = Placement.Path(PathReference.Edges(emptyList()), reversed = true, follows = true)
+        val (made, pattern) = solid.adding("pattern", PatternFeature(source, placement, "4"))
+        val picking = Session(made, "pattern")
+        picking.pickOnModel(pattern, OnModel.PATH)
+        val sides = square.curves.map { it.id }
+        sides.forEachIndexed { index, side ->
+            picking.pickCurve(SketchCurveKey(profile, side), adding = index > 0, joined = false)
+            val selected = PathReference.Curves(profile, sides.take(index + 1))
+            assertEquals(placement.copy(path = selected), (picking.part.feature(pattern).definition as PatternFeature).placement)
+            assertEquals(emptyList(), picking.evaluation.problems)
+        }
     }
 
     @Test

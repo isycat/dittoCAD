@@ -18,6 +18,7 @@ import dittocad.code.Span
 import dittocad.code.evaluate
 import dittocad.code.exactly
 import dittocad.code.parseMaths
+import dittocad.code.pathsRead
 import dittocad.code.readNames
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
@@ -77,6 +78,7 @@ import dittocad.model.document.Direction
 import dittocad.model.document.Document
 import dittocad.model.document.DraftFeature
 import dittocad.model.document.EdgeChain
+import dittocad.model.document.EdgeReference
 import dittocad.model.document.Element
 import dittocad.model.document.ElementId
 import dittocad.model.document.Extent
@@ -108,6 +110,7 @@ import dittocad.model.document.RevolveFeature
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
+import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchDirection
 import dittocad.model.document.SketchFeature
@@ -214,6 +217,9 @@ class Evaluator(
      * the step edited on, none before it ([Carried]).
      */
     val stepsTaken: Int get() = parts.values.sumOf { it.did.stepsTaken }
+
+    internal val elementWrites: Long get() = parts.values.sumOf { it.elementWrites }
+    internal val volumesColoured: Long get() = parts.values.sumOf { it.colours.coloured }
 
     /** How many states told what changed between two others walked through, over the evaluator's life ([Steps.between]). */
     val statesWalked: Int get() = parts.values.sumOf { it.statesWalked }
@@ -483,6 +489,9 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
 
     /** What this one did rather than kept, counted over its life. */
     val did = Did()
+    val colours = ColoursKept()
+    var elementWrites = 0L
+        private set
     private val orders = Orders(did)
     private val steps = Steps()
 
@@ -574,9 +583,9 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         since.made(ledger.met)
         // What changed since the last evaluation that came to an end: what the maps it handed out are carried on from.
         val handed = handedPart?.let { soleChange(it, part) } ?: Change.More
-        handedPart = part
         keepAfter(run, end, handed)
-        val colouring = Colouring.of(part, end.bodies, end.colours)
+        val colouring = colours.of(part, end.bodies, end.colours, handedPart?.takeUnless { handed == Change.More }, handed.feature)
+        handedPart = part
         return Evaluation(
             end.order,
             end.bodies,
@@ -616,7 +625,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         linksOrdered = run.links
         val resumed = carried?.takeIf { it.standsFor(run, ordered, begun) }
         // Else the features edited since the last evaluation that went through every step, with what reads them, alone.
-        wholeTaken(run, ordered, begun, resumed)?.let { return it }
+        wholeTaken(run, ordered, begun, resumed, edited)?.let { return it }
         // The solve of a sketch edited is kept under a key of its own.
         val ledger = resumed?.ledger(Lineage(steps))?.also { it.used += begun.used } ?: Ledger(Lineage(steps)).also { ledger ->
             carried = null
@@ -641,18 +650,19 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
      * The scope's ledger of [run] taken from the last evaluation that went through every step ([Skips.fromWhole]); null
      * where not, or where one is [resumed] instead.
      */
-    private fun wholeTaken(run: Run, ordered: ScopeOrder, begun: Begun, resumed: Carried?): Ledger? = if (resumed != null) {
-        null
-    } else {
-        skips.fromWhole(run, ordered, begun, lender != null) { taken, step -> taken.again(step, run) }?.let { (ledger, added) ->
-            carried = null
-            // Those made since go last, on what the others left ([Orders]).
-            if (added > 0) ledger.scope(null, run, top = Top(ordered, ordered.steps.size - added, null, begun))
-            // Steps taken up that found what to place or make anew end the run, to be made again with it all.
-            run.solver.placedAnew(null)
-            ledger
+    private fun wholeTaken(run: Run, ordered: ScopeOrder, begun: Begun, resumed: Carried?, edited: Pair<Part, FeatureId>?): Ledger? =
+        if (resumed != null) {
+            null
+        } else {
+            skips.fromWhole(run, ordered, begun, lender != null, Replaying(run, edited))?.let { (ledger, added) ->
+                carried = null
+                // Those made since go last, on what the others left ([Orders]).
+                if (added > 0) ledger.scope(null, run, top = Top(ordered, ordered.steps.size - added, null, begun))
+                // Steps taken up that found what to place or make anew end the run, to be made again with it all.
+                run.solver.placedAnew(null)
+                ledger
+            }
         }
-    }
 
     /**
      * The problem of each sketch of [run], [placed] among [bodies], whose curves use edges that are not there or that its
@@ -1006,11 +1016,8 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             listOf(sketches[sketch]?.key, frameOf(sketch, bodies), uses.usedOf(sketch, bodies)?.places.orEmpty())
         }
 
-        /**
-         * The path [along]'s curves make, as its sketch is solved and within [linear], run the other way where
-         * [reversed], and the plane the sketch lies in.
-         */
-        fun pathOf(along: PathReference.Curves, reversed: Boolean, bodies: Map<BodyId, Body>, linear: Double): Pair<SketchPath, Frame> {
+        /** The path of the picked curves as solved, and the plane the sketch lies in. */
+        fun pathOf(along: PathReference.Curves, bodies: Map<BodyId, Body>, linear: Double): Pair<SketchPath, Frame> {
             val sketch = along.sketch
             val drawn = (part.featureOrNull(sketch)?.definition as? SketchFeature)?.sketch
             val geometry = uses.solveOf(sketch, bodies)?.geometry
@@ -1025,7 +1032,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             }
             val curves = along.curves.map { id -> drawn.curvesById[id] }
             val path = curves.takeIf { null !in it }
-                ?.let { SketchPath.of(it.filterNotNull(), geometry.points, geometry.radii, reversed, linear) }
+                ?.let { SketchPath.of(it.filterNotNull(), geometry.points, geometry.radii, linear) }
                 ?: throw FeatureFailure(
                     Problem(
                         "the curves of ${Names.quoted(part, "the sketch", sketch)} it runs along do not meet end to end in one path",
@@ -1181,6 +1188,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         // Sketches make no bodies; they are solved before any feature applies.
         val ordered = top?.ordered ?: orders.of(run.part, element, run::faceMakersOf) { run.solver.shapesReadOf(it.id) }
         val steps = ordered.steps
+        recordWithin(element, outside, run)
         val from = top?.from ?: 0
         // What a loop of steps makes was recorded before the first step, and is carried on with what came after it.
         if (from == 0) loopsOf(ordered, run)
@@ -1203,7 +1211,10 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         }
         run.solver.ending(element)
         waiting.settle()
-        element?.let { addingAll(run.part.element(it), run.part, tolerance) }
+        element?.let {
+            addingAll(run.part.element(it), run.part, tolerance)
+            keepWithin(ordered, run)
+        }
     }
 
     /** Element [step] [made] taken into this scope, and noted with what it read and touched where later steps are noted. */
@@ -1231,8 +1242,38 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
      */
     private fun Ledger.again(step: LaterStep, run: Run) {
         did.stepsTaken++
+        applyAgain(step, run)
+    }
+
+    private fun Ledger.applyAgain(step: LaterStep, run: Run) {
         val element = step.element
         if (element == null) again(step.feature, run) else takenInAgain(element, step, run)
+    }
+
+    // An uncombined element writes only what changed inside it, in each volume's original place.
+    private inner class Replaying(private val run: Run, private val edited: Pair<Part, FeatureId>?) : Replay {
+        override fun again(ledger: Ledger, step: LaterStep) = ledger.again(step, run)
+
+        override fun within(ledger: Ledger, element: ElementId, ids: List<FeatureId>): Set<BodyId>? {
+            val saved = run.made[element]?.inside
+                ?.takeIf { run.keepsChildren(element) && ids.all { run.part.feature(it).canReplayIn(element, run) } } ?: return null
+            val ordered = orders.of(run.part, element, run::faceMakersOf, edited) { run.solver.shapesReadOf(it.id) }
+            if (ordered !== saved.order || ledger.elementBodies[element] !== saved.ledger.bodies) return null
+            val taken = Ledger(Lineage(steps), saved.ledger, lineageKnown = false).apply { wroteIn(emptySet()) { ++states } }
+            val holding = holdingIn(taken, saved.ledger, tolerance) { ++states }
+            val again = againIn(taken) { inner, step -> inner.applyAgain(step, run) }
+            val applied = saved.later.takeUpEdited(ids, LinkedHashSet(), saved::neededBy, holding, again)
+            val written = taken.bodiesWritten()
+            if (!applied || written.any { it !in saved.ledger.bodies || it !in taken.bodies }) return null
+            taken.lineage.held()
+            taken.replayOnto(ledger)
+            ledger.wroteIn(written) { ++states }
+            ledger.elementBodies[element] = taken.bodies
+            run.made[element] = taken.made()
+            elementWrites += written.size
+            did.stepsTaken++
+            return written
+        }
     }
 
     /**
@@ -1379,6 +1420,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             val operation = run.part.element(step.element).operation
             if (operation != Operation.NewBody && made.bodies.isNotEmpty()) acting(step, made, operation, run)?.let { return it }
             val before = stoodAs(made.bodies.keys)
+            elementWrites += made.bodies.size
             include(step.element, made)
             left(step, made.leads, { made.bodies.keys }) { ++states }
             return Took(emptyList(), made.bodies.keys, before)
@@ -1510,7 +1552,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             ?: lent(given, names, this)
         return known ?: watching(tolerance.linear).let { watched ->
             did.computations++
-            val computed = Computation(feature, run, watched, ::volumesOf, outside.bodies).result().let {
+            val computed = Computation(feature, run, watched, ::volumesOf, outside.bodies, outcomes).result().let {
                 if (feature.apart) it.apart(feature.id, bodies.laidOutView(), tolerance) else it
             }.namingAmong(bodies)
             val said = if (computed.saysNothing) "" else "|$names"
@@ -1545,8 +1587,9 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         private val feature: Feature,
         private val run: Run,
         private val bodies: Watched,
-        private val volumesOf: (FeatureId) -> List<Volume> = { emptyList() },
-        private val outside: Map<BodyId, Volume> = emptyMap(),
+        private val volumesOf: (FeatureId) -> List<Volume>,
+        private val outside: Map<BodyId, Volume>,
+        private val outcomes: Map<FeatureId, FeatureOutcome>,
     ) : Measures {
         private val turning get() = Turning(run.part, run.datums, place, this)
 
@@ -1646,8 +1689,11 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             }
             val sketches = outlinesOf(definition, at)
             val made = script.declarations.bodies.associate { body ->
+                val paths = body.solid.pathsRead().associateWith { step ->
+                    run.scriptPath(definition, step, linkable, tolerance.linear, at)
+                }
                 BodyId.of(feature.id, body.name) to
-                    build("$named/", body.solid, body.span, sketches) { declared[it] ?: coordinates[it] ?: parameters[it] }
+                    build("$named/", body.solid, body.span, sketches, paths) { declared[it] ?: coordinates[it] ?: parameters[it] }
                         .placedAt(at)
             }
             val applied = when (val operation = definition.operation) {
@@ -1689,9 +1735,10 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             solid: Solid,
             span: Span?,
             sketches: (String) -> SketchShape = NO_SKETCHES,
+            paths: Map<Solid.Pattern.Step.Path, SweepPath> = emptyMap(),
             values: (String) -> Quantity?,
         ): Body = try {
-            instructions.build(scope, solid, values, sketches)
+            instructions.build(scope, solid, values, sketches, paths)
         } catch (failure: InstructionFailure) {
             val kernel = failure.failure
             throw FeatureFailure(
@@ -1926,7 +1973,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
          */
         private fun pattern(definition: PatternFeature): Computed {
             val volume = definition.body?.let { bodies.volume(it) ?: Volume.of(wholeBody(it)) } ?: repeated(definition.source)
-            val count = copiesOf(definition.count)
+            val count = copiesOf(definition.count, parameters)
             val grid = Repeats.grid(steps(definition.placement, count), definition.across, count, this)
             val copies = grid.mapIndexed { index, step -> index + 2 to step }.filter { (place, _) -> place !in definition.unlinked }
                 .map { (place, step) ->
@@ -1980,19 +2027,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         /** [first] and [second] added together. */
         private fun union(first: Body, second: Body): Body = kernel(Booleans.union(first, second, tolerance))
 
-        /** How many a pattern holds with its source: a whole number from 2 to [Repeats.MAX_COPIES]. */
-        private fun copiesOf(expression: String): Int {
-            val count = measured(expression, "count", Dimension.NONE, parameters)
-            if (!Repeats.isCount(count)) {
-                throw FeatureFailure(
-                    Problem(
-                        "the count '$expression' is not a whole number from 2 to ${Repeats.MAX_COPIES}",
-                        remedy = "count the source and its copies, 2 or more",
-                    ),
-                )
-            }
-            return count.toInt()
-        }
+        private fun edgesAt(edge: EdgeReference) = pathEdgesOf(edge, linkable, outcomes)
 
         /** The motion of each copy from the source, the first copy's first. */
         private fun steps(placement: Placement, count: Int): List<Transform> = when (placement) {
@@ -2009,7 +2044,8 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 Repeats.around(line.direction, line.origin, angle(placement.angle, "angle"), count, tolerance.angular)
             }
             is Placement.Path -> pathSteps(
-                run.pathOf(PathReference.Curves(placement.sketch, placement.curves), placement.reversed, bodies, tolerance.linear),
+                sweptPath(placement.path, null, tolerance.linear, ::edgesAt) { run.patternPath(it, linkable, tolerance.linear) }
+                    .let { if (placement.reversed) it.reversed() else it },
                 placement.distance?.let { length(it, "distance") },
                 count,
                 placement.follows,
@@ -2219,7 +2255,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         /** A sketch's regions carried along a path of another sketch's curves or the part's edges, from where it meets their plane. */
         private fun sweep(definition: SweepFeature): Computed {
             val (regions, frame) = regionsIn(definition.profile, "a sweep carries", "carry")
-            val whole = sweptPath(definition.path, frame, linkable, tolerance.linear) { curves ->
+            val whole = sweptPath(definition.path, frame, tolerance.linear, ::edgesAt) { curves ->
                 run.freePath(curves, frame, linkable, tolerance.linear)
                     ?: sweepPathOf(curves, frame, regions.first(), run, linkable)
             }
@@ -2388,7 +2424,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
      * [profile]'s plane, along: from where it meets that plane, or a problem where it does not.
      */
     private fun sweepPathOf(along: PathReference.Curves, profile: Frame, region: Profile, run: Run, bodies: Map<BodyId, Body>): SweepPath {
-        val (path, drawn) = run.pathOf(along, false, bodies, tolerance.linear)
+        val (path, drawn) = run.pathOf(along, bodies, tolerance.linear)
         return sweepPath(path, drawn, profile, region, tolerance.linear) ?: throw FeatureFailure(
             Problem(
                 "the path does not meet the plane its profile is drawn on at an end, or where it closes round",
@@ -2631,17 +2667,10 @@ internal fun problemOf(failure: Failure) =
     Problem(failure.said, at = failure.at, faces = failure.faces, fix = failure.fix, fault = failure.trace, short = failure.short)
 
 /**
- * The moves of copies 2 to [count] along [path] in its plane, over [distance] of it or all of it where that is null,
+ * The moves of copies 2 to [count] along [along], over [distance] of it or all of it where that is null,
  * turned with it where it [follows]; a distance beyond the path within [tolerance], or of nothing, is a problem.
  */
-private fun pathSteps(
-    path: Pair<SketchPath, Frame>,
-    distance: Double?,
-    count: Int,
-    follows: Boolean,
-    tolerance: Tolerance,
-): List<Transform> {
-    val (along, frame) = path
+private fun pathSteps(along: SweepPath, distance: Double?, count: Int, follows: Boolean, tolerance: Tolerance): List<Transform> {
     if (distance != null && (distance <= tolerance.linear || distance > along.length + tolerance.linear)) {
         val said = if (distance > 0.0) {
             Message.say("the distance {} is longer than the path, {}", Message.Size.Length(distance), Message.Size.Length(along.length))
@@ -2650,7 +2679,7 @@ private fun pathSteps(
         }
         throw FeatureFailure(Problem(said, fix = Message.of("spread them over the whole path, or less of it")))
     }
-    return Repeats.alongPath(along, frame, distance?.coerceAtMost(along.length), count, follows)
+    return Repeats.alongPath(along, distance?.coerceAtMost(along.length), count, follows, tolerance.linear)
 }
 
 /**
@@ -3226,6 +3255,13 @@ private class Carried(
     }
 }
 
+/** How a later step, or the edited steps inside one element, are applied again to the ledger given. */
+private interface Replay {
+    fun again(ledger: Ledger, step: LaterStep)
+
+    fun within(ledger: Ledger, element: ElementId, ids: List<FeatureId>): Set<BodyId>?
+}
+
 /**
  * What went through the steps after the one edited last of a part's own scope, kept so that the next evaluation that
  * edits that step again may take those steps as they stand ([Through]).
@@ -3258,17 +3294,11 @@ private class Skips(private val tolerance: Tolerance, private val steps: Steps, 
 
     /**
      * The scope's ledger of [run] taken from the last evaluation that went through every step ([Whole]), where the part
-     * is that one's but for features edited in place: each applied anew by [again] as in its turn, with every later step
+     * is that one's but for features edited in place: each applied anew by [replay] as in its turn, with every later step
      * that reads what one changed, the rest as they stand; and how many steps of [ordered] made since are still to go,
      * after all of those. Null where it cannot be, the run given nothing.
      */
-    fun fromWhole(
-        run: PartEvaluator.Run,
-        ordered: ScopeOrder,
-        begun: Begun,
-        lent: Boolean,
-        again: (Ledger, LaterStep) -> Unit,
-    ): Pair<Ledger, Int>? {
+    fun fromWhole(run: PartEvaluator.Run, ordered: ScopeOrder, begun: Begun, lent: Boolean, replay: Replay): Pair<Ledger, Int>? {
         val whole = whole ?: return null
         // None edited since, as an edit put back, takes it all as it stands.
         val (edited, added) = whole.editedIn(run, ordered, begun, lent) ?: return null
@@ -3279,7 +3309,16 @@ private class Skips(private val tolerance: Tolerance, private val steps: Steps, 
         // the volumes the whole run changed since its first step are as many as there are.
         val taken = Ledger(Lineage(steps), whole.ledger, lineageKnown = false).apply { wroteIn(emptySet(), fresh) }
         val holding = holdingIn(taken, whole.ledger, tolerance, fresh.takeIf { !run.passing })
-        if (whole.later.takeUpEdited(edited, LinkedHashSet(), whole::neededBy, holding, againIn(taken, again))) {
+        val applied = whole.later.takeUpEdited(
+            edited.steps,
+            LinkedHashSet(),
+            whole::neededBy,
+            holding,
+            againIn(taken, replay::again),
+        ) { element ->
+            edited.inside?.let { replay.within(taken, element, it) }
+        }
+        if (applied) {
             // The solves of sketches edited are kept under keys of their own.
             taken.used += begun.used
             taken.lineage.held()
@@ -3439,6 +3478,8 @@ private class Whole(
         }
     }
 
+    class Edits(val steps: List<FeatureId>, val inside: List<FeatureId>?)
+
     /**
      * The steps to take up for the features of [run]'s part edited in place since, where it is otherwise the part this
      * went through, ordered as [ordered], begun as [begun]: each edited step whose steps before read it only by what it
@@ -3446,7 +3487,7 @@ private class Whole(
      * ([madeFrom]). With them, how many features were made since, each going after every step this went through and read
      * by none. Null where any cannot be taken up so.
      */
-    fun editedIn(run: PartEvaluator.Run, ordered: ScopeOrder, begun: Begun, lent: Boolean): Pair<List<FeatureId>, Int>? {
+    fun editedIn(run: PartEvaluator.Run, ordered: ScopeOrder, begun: Begun, lent: Boolean): Pair<Edits, Int>? {
         val made = ordered.stepsAfter(order)?.takeIf { run.part.features.size == part.features.size + it } ?: return null
         // They change nothing gone through before them, so an evaluator lent what another keeps takes that as it stands too.
         if (run.part.features.takeLast(made).any { !carries(run, it.id, lent = false) }) return null
@@ -3455,10 +3496,10 @@ private class Whole(
     }
 
     // The steps to take up for what [lead], [run]'s part less the features made since, changed ([editedIn]).
-    private fun editedAmong(run: PartEvaluator.Run, lead: Part, begun: Begun, lent: Boolean): List<FeatureId>? {
+    private fun editedAmong(run: PartEvaluator.Run, lead: Part, begun: Begun, lent: Boolean): Edits? {
         val ordering = solving.solvesAs(run.solving) && run.parameters == parameters && run.links == links
         val moved = movedSince(part, run.part)?.takeIf { ordering } ?: return null
-        val edited = editedSince(part, if (moved.isEmpty()) lead else lead.copy(elements = part.elements)) ?: return null
+        val edited = edits.since(if (moved.isEmpty()) lead else lead.copy(elements = part.elements)) ?: return null
         // Sketches and constructions placed before any step within an element moved stand otherwise with it.
         val firsts = edited.filter { part.feature(it).solvedFirstHere } + firstsWithin(run.part, moved)
         // A sketch's content edited changes only the key its solve is kept under among what the scope begins with.
@@ -3469,7 +3510,10 @@ private class Whole(
         // However many are edited, each step is taken up at most once: never more than going through every step.
         return steps.takeIf { beginning && null !in it }?.flatMap { it.orEmpty() }?.map { stepOf(run.part, it) }?.distinct()
             ?.takeIf { taken -> taken.all { carries(run, it, lent) || takenInAlone(run, it, lent) } }
+            ?.let { Edits(it, edited.takeIf { moved.size + firsts.size == 0 && lead === run.part }) }
     }
+
+    private val edits = FeatureEdits(part)
 
     /**
      * The steps made from [first], a sketch or a construction placed before any step, of [run]'s part, edited since:
@@ -3534,22 +3578,26 @@ private fun movedSince(was: Part, now: Part): List<ElementId>? {
     return moved
 }
 
-/**
- * The features [now] changed of [was] in their places, nothing else changed, compared by place, the very same one first;
- * null where anything else changed.
- */
-private fun editedSince(was: Part, now: Part): List<FeatureId>? {
-    if (was === now) return emptyList()
-    if (was.features.size != now.features.size || !was.alikeButFeatures(now)) return null
-    val edited = ArrayList<FeatureId>()
-    for (place in now.features.indices) {
-        val before = was.features[place]
-        val after = now.features[place]
-        if (before === after || before == after) continue
-        if (before.id != after.id) return null
-        edited += after.id
+// Each edit compares the places it set and those still different from the last whole evaluation.
+private class FeatureEdits(private val was: Part) {
+    private var last = was.features
+    private var places = emptySet<Int>()
+
+    fun since(now: Part): List<FeatureId>? {
+        if (was === now) return emptyList()
+        if (was.features.size != now.features.size || !was.alikeButFeatures(now)) return null
+        val features = now.features
+        val changed = (features as? EditedList)?.changedSince(last)
+        val check = if (changed == null) features.indices else places + changed
+        places = check.filterTo(LinkedHashSet()) { at ->
+            val before = was.features[at]
+            val after = features[at]
+            if (before.id != after.id) return null
+            before !== after && before != after
+        }
+        last = features
+        return places.map { features[it].id }
     }
-    return edited
 }
 
 /**
@@ -3766,7 +3814,7 @@ private fun soleChange(was: Part, now: Part): Change = when {
 // What [now], with as many features as [was], changed of them ([soleChange]).
 private fun changedInPlace(was: Part, now: Part): Change {
     var changed: FeatureId? = null
-    for (place in now.features.indices) {
+    for (place in (now.features as? EditedList)?.changedSince(was.features) ?: now.features.indices) {
         val before = was.features[place]
         val after = now.features[place]
         if (before === after || before == after) continue
@@ -3961,7 +4009,37 @@ private data class Model(
     val joins: Map<ElementId, Map<BodyId, Set<BodyId>>> = emptyMap(),
     /** By composite element that acted with its volume, what it did ([Evaluation.acted]). */
     val acted: Map<ElementId, FeatureOutcome> = emptyMap(),
+    val inside: Inside? = null,
 )
+
+// The steps of an element keeping its children are noted, for one edited inside it to be applied again alone.
+private fun Ledger.recordWithin(element: ElementId?, outside: Outside, run: PartEvaluator.Run) {
+    if (element != null && outside === Outside.NONE && run.keepsChildren(element)) later = Later()
+}
+
+private fun Ledger.keepWithin(ordered: ScopeOrder, run: PartEvaluator.Run) {
+    if (inOrder && problems.isEmpty()) later?.let { inside = Inside(this, ordered, it, run) }
+}
+
+private fun PartEvaluator.Run.keepsChildren(id: ElementId): Boolean {
+    val element = part.element(id)
+    val apart = !element.joined && element.operation == Operation.NewBody
+    if (!apart || element.parent != null || element.link != null) return false
+    if (solving.inert && solving.sketched.isEmpty()) return true
+    val inside = part.within(id)
+    fun held(feature: FeatureId) = part.featureOrNull(feature)?.element in inside
+    return solving.elements.keys.none { it in inside } && solving.placed.keys.none { it in inside } &&
+        solving.links.keys.none(::held) && solving.anew.keys.none(::held) && solving.sketched.keys.none(::held)
+}
+
+private fun Feature.canReplayIn(scope: ElementId, run: PartEvaluator.Run) =
+    element == scope && !solvedFirstHere && (!joinable(this) || id !in run.meeting)
+
+private class Inside(val ledger: Ledger, val order: ScopeOrder, val later: Later, run: PartEvaluator.Run) {
+    private val needing = order.neededBy(order.steps, run)
+
+    fun neededBy(feature: FeatureId): List<FeatureId> = needing[feature].orEmpty()
+}
 
 /**
  * What the features applied so far in one scope of one evaluation have made, recorded in place, so applying a feature
@@ -4002,6 +4080,7 @@ private class Ledger(val lineage: Lineage, from: Ledger? = null, copying: Boolea
 
     /** What the steps applied from here on saw and touched, where that is noted ([Going]). */
     var later: Later? = null
+    var inside: Inside? = null
 
     // Every map carried on from the ledger this began from, in one order.
     val maps: List<MutableMap<*, *>>
@@ -4165,6 +4244,7 @@ private class Ledger(val lineage: Lineage, from: Ledger? = null, copying: Boolea
         inOrder,
         joins = joins,
         acted = acted,
+        inside = inside,
     )
 }
 
@@ -4853,7 +4933,13 @@ private fun Ledger.replayOnto(target: Ledger) {
  * leaves the sketch's plane: end to end from an end on the profile's plane, through each point where it is solved, free
  * points at their heights. Null where every point of them is flat, for the sketch's own path to make.
  */
-private fun PartEvaluator.Run.freePath(curves: PathReference.Curves, frame: Frame, bodies: Map<BodyId, Body>, linear: Double): SweepPath? {
+private fun PartEvaluator.Run.freePath(
+    curves: PathReference.Curves,
+    frame: Frame?,
+    bodies: Map<BodyId, Body>,
+    linear: Double,
+    local: Transform = Transform.IDENTITY,
+): SweepPath? {
     val drawn = (part.featureOrNull(curves.sketch)?.definition as? SketchFeature)?.sketch
     val leaving = drawn?.let { sketch ->
         curves.curves.mapNotNull { sketch.curvesById[it] }.any { curve -> curve.points.any { sketch.pointsById[it]?.free == true } }
@@ -4861,14 +4947,57 @@ private fun PartEvaluator.Run.freePath(curves: PathReference.Curves, frame: Fram
     val geometry = if (leaving) uses.solveOf(curves.sketch, bodies)?.geometry else null
     val plane = geometry?.let { frameOf(curves.sketch, bodies) }
     if (drawn == null || geometry == null || plane == null) return null
-    return freePathOf(drawn, curves, frame, linear) { point -> geometry.at(point)?.let(plane::toWorld) }
+    return freePathOf(drawn, curves, frame, linear) { point -> geometry.at(point)?.let(plane::toWorld)?.let(local::point) }
         ?: throw FeatureFailure(
-            Problem(
-                "the lines it runs along do not meet end to end in one path from the profile's plane",
-                remedy = "run it along straight lines that meet end to end, one end on the plane its profile is drawn on",
-            ),
+            if (frame == null) {
+                Problem("the lines it runs along do not meet end to end in one path", remedy = "pick lines that meet end to end")
+            } else {
+                Problem(
+                    "the lines it runs along do not meet end to end in one path from the profile's plane",
+                    remedy = "run it along straight lines that meet end to end, one end on the plane its profile is drawn on",
+                )
+            },
         )
 }
+
+/** How many a pattern holds with its source: a whole number from 2 to [Repeats.MAX_COPIES]. */
+private fun copiesOf(expression: String, parameters: Map<String, Quantity>): Int {
+    val count = measured(expression, "count", Dimension.NONE, parameters)
+    if (!Repeats.isCount(count)) {
+        throw FeatureFailure(
+            Problem(
+                "the count '$expression' is not a whole number from 2 to ${Repeats.MAX_COPIES}",
+                remedy = "count the source and its copies, 2 or more",
+            ),
+        )
+    }
+    return count.toInt()
+}
+
+/** The path of the curves [step] of [code] names, of its sketch's drawn curves where it names none, from [at], the script's zero. */
+private fun PartEvaluator.Run.scriptPath(
+    code: CodeFeature,
+    step: Solid.Pattern.Step.Path,
+    bodies: Map<BodyId, Body>,
+    linear: Double,
+    at: Transform,
+): SweepPath {
+    val sketch = code.sketches[step.input]
+        ?: throw FeatureFailure(Problem("no sketch is picked for '${step.input}': pick one in the inspector"))
+    val curves = step.curves.map(::SketchCurveId).ifEmpty {
+        val drawn = (part.featureOrNull(sketch)?.definition as? SketchFeature)?.sketch
+        drawn?.curves.orEmpty().filterNot { it.construction }.map { it.id }
+    }
+    return patternPath(PathReference.Curves(sketch, curves), bodies, linear, at.inverse())
+}
+
+private fun PartEvaluator.Run.patternPath(
+    curves: PathReference.Curves,
+    bodies: Map<BodyId, Body>,
+    linear: Double,
+    local: Transform = Transform.IDENTITY,
+): SweepPath = freePath(curves, null, bodies, linear, local)
+    ?: pathOf(curves, bodies, linear).let { (path, frame) -> path.swept(frame.transformed(local)) }
 
 private const val UP_TO_GONE = "bring the face back, or run up to another"
 private const val UP_TO_FLAT = "run up to a flat face"

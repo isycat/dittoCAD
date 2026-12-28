@@ -11,12 +11,15 @@ import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.EdgeReference
 import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
+import dittocad.model.document.PathReference
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
 import dittocad.model.document.PlaneReference
@@ -114,6 +117,25 @@ class RepeatCommandTest {
             (pattern.definition as PatternFeature).copy(placement = Placement.Path(FeatureId("F2"), listOf(line))),
         )
         assertNull(sketched.view.pickingFace, "placed by the path, nothing left for a click to give it")
+    }
+
+    @Test
+    fun aPatternWithoutASketchTakesEdgesOneAtATime() = uiTest {
+        session.view.select(Selection.Body(BodyId("F1")))
+        assertTrue(workspace.runCommand(Commands.PATTERN))
+        setContent { DittoScreen(workspace) }
+        onNodeWithText("Path").performClick()
+        waitForIdle()
+        val pattern = session.part.features.last().id
+        assertEquals(pattern, session.view.pickingCurves?.feature)
+        val first = EdgeReference(FaceReference("F1.side0"), FaceReference("F1.top"))
+        val second = EdgeReference(FaceReference("F1.side1"), FaceReference("F1.top"))
+        session.pickEdge(pattern, first, adding = false)
+        session.pickEdge(pattern, second, adding = true)
+        assertEquals(PathReference.Edges(listOf(first, second)), session.pathOf(pattern))
+        assertEquals(emptyList(), session.evaluation.problems)
+        session.pickEdge(pattern, first, adding = true)
+        assertEquals(PathReference.Edges(listOf(second)), session.pathOf(pattern))
     }
 
     @Test

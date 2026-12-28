@@ -345,10 +345,6 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
     /** The edges drawn of the body [body], in the order drawn: looked up, never found among every body's. */
     fun edgesOf(body: String): List<Drawn> = keptOf(body)?.edges.orEmpty()
 
-    private val edgesByFaces: Map<Set<FaceName>, List<EdgeKey>> by lazy {
-        edges.also { work.add(it.size) }.map { it.key }.groupBy { it.faces }
-    }
-
     /** Every edge as drawn, the scene's own bodies' then the rest's, read through, never copied into one list. */
     val edges: List<Drawn> by lazy {
         val own = if (come == null) base.edges else ownByBody.flatMap { it.edges }
@@ -488,10 +484,8 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
         if (anew != null) vertices[anew.first] = anew.second else checkNotNull(named[at]).let { vertices[it.key] = it.value }
     }
 
-    // Edges and vertices of a body by the names of their faces: how an edit finds them again, in the body alone. Edges
-    // of any body, where none is named, from a map gathered once a scene.
-    internal fun edgesOf(body: String?, faces: Set<FaceName>): List<EdgeKey> =
-        if (body == null) edgesByFaces[faces].orEmpty() else keptOf(body)?.edgesBounding(faces).orEmpty()
+    // Edges and vertices of a body by the names of their faces, as an edit finds them again.
+    internal fun edgesOf(body: String, faces: Set<FaceName>): List<EdgeKey> = keptOf(body)?.edgesBounding(faces).orEmpty()
     internal fun verticesOf(body: String, faces: Set<FaceName>): List<VertexKey> = keptOf(body)?.verticesAmong(faces).orEmpty()
 
     /** [key] as it is drawn, or null where it is not in the scene. */

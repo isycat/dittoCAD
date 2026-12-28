@@ -749,6 +749,12 @@ Already built, each held by its test:
   cylinder's or a prism's centre. Each is a link (facing, aiming and location), so the solid follows the face and the
   point; a face or a point picked offers them beside the selection. With nothing picked, at the origin:
   PrimitivePlacesTest;
+- a size typed while a sketch tool draws opens a field at that size on the model, never bare text elsewhere: each
+  character drives the preview, the pointer keeps what is not typed, Tab goes on to the next size (or opens the first),
+  Enter or a click draws it, and Escape or an emptied field gives the size back to the pointer. A letter keeps its own
+  key until a field is open; in one, a parameter's name is taken: SketchTypingTest;
+- every click of a sketch tool that lands on a point, a middle or a curve holds what it draws there, the edge of a
+  circle, an arc's end and a slot's side as well as a line's end: SketchSnapTest;
 - a sketch polygon's angle is optional: typed third after its size and sides ("20, 8, 15") it holds the first
   corner that far round from the sketch's x axis, a dimension like any other; untyped, the polygon turns freely, so a
   side can be held level or parallel at once: SketchWaysTest;
@@ -956,11 +962,13 @@ Already built, each held by its test:
   sizes stay. Clicking a half's row picks its faces. BlendHalvesTest, BlendForkTest.
 
 - **A chamfer is typed as two distances or as a distance and an angle** (owner, 2026-11-25), either at any time, and
-  only the two distances are stored. Its inspector and tool show Distance, Second distance and Angle; the angle is the
-  one the cut makes with the face the first distance runs along, worked out from the two, and typing it sets the second
-  distance to the first times its tangent, a parameter the first reads still read. A second distance left alone is the
-  first. Both distances are drawn on the model, each along its own face, and the chamfer's handle drags both keeping
-  their share, so its angle stays. Which face takes the first distance is stored by its name. ChamferDistancesTest.
+  only the two distances are stored. In the tool or inspector, keep Distance and switch between Second distance and
+  Angle. Switching edits nothing, even when the angle shown is rounded. The angle is measured from the face the first
+  distance runs along. Typing an angle greater than 0° and less than 90° sets the second distance to the first times
+  its tangent. Changing Distance in Angle keeps the angle; in Second distance it leaves an independent distance alone.
+  Expressions keep reading their parameters. Until set separately the second distance follows the first and one size
+  is drawn. Separate distances are drawn along their own faces. Dragging the handle scales both together. Which face
+  takes the first distance is stored by its name. ChamferDistancesTest, BlendSizesTest.
 
 - **A parameter is locked until made drivable.** Each parameter's field shows a lock, always: closed where it is
   locked, open where it is drivable, a click turning one into the other in one undo step, its tooltip saying which and
@@ -1382,13 +1390,12 @@ and Sweep, each made of every profile in one step to undo. The tool asks for wha
 with them is the axis they revolve about and edges picked the path they sweep along; with none, each revolves about its
 own axis, and a sweep waits for the path clicked next, which every profile then takes. Held by ProfilesTogetherTest.
 
-**A tool that takes profiles shows them all.** While Extrude, Cut, Revolve, Sweep or Loft waits for a profile, and while
-a loft is edited, every sketch whose eye is on is drawn over the model, whatever covers it, whichever element it is in
-and whatever uses it already. A click inside a region picks that region alone, the one in front where several lie one
-behind another, and another click takes it out; the one under the pointer is lit first. A flat face covers only the
-sketch it was itself made from, so a volume's own face can still be clicked; any other sketch is picked through it, and
-the face behind is in the list a held press opens. A click on a sketch's outline picks the sketch whole, for Loft the
-region there. Held by ProfilePickingTest.
+**A tool that takes profiles shows them all.** When creating or editing an extrusion, cut, revolve, sweep or loft,
+every sketch whose eye is on is drawn over the model, even inside a volume or behind a face made from that sketch.
+With its eye off a sketch is neither drawn nor picked. A click inside a region picks that region alone, the one in
+front where several overlap. A held press lists the regions and faces there. A click on a sketch's outline picks
+the sketch whole while waiting for a profile, for Loft the region there. A tool with one profile switches to the
+region clicked in another sketch. Numbers show the order of the profiles picked. Held by ProfilePickingTest.
 
 **A loft runs through the profiles picked together.** Two or more sketches, regions and flat faces, with no edge beside
 them, offer Loft, which makes one volume through them all; two faces that share an edge do not, as nothing runs between

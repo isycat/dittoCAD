@@ -67,6 +67,8 @@ class KeyHandlersTest {
         "ui/ScriptEditor.kt" to 1,
         // A size's field on the model: what is typed is the value; Delete takes out what it stands for.
         "ui/Dimensions.kt" to 1,
+        // The same field while a sketch tool draws: Tab goes to the next size, Enter draws, Escape gives it back.
+        "ui/SketchDrawingInput.kt" to 1,
         // The key recorder: every key pressed is the binding being recorded.
         // The one search box: Escape empties what is typed in it, then puts it away; every other key is the search.
         "ui/SettingsSearch.kt" to 1,

@@ -1,3 +1,5 @@
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import dittocad.kernel.topology.FaceName
@@ -5,7 +7,9 @@ import dittocad.model.document.BlendFeature
 import dittocad.model.document.BodyId
 import dittocad.model.document.FeatureId
 import dittocad.model.evaluation.Volume
+import dittocad.model.evaluation.nearestOf
 import dittocad.viewport.EdgeKey
+import dittocad.viewport.InPart
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
 
@@ -26,6 +30,9 @@ internal fun Session.underOperation(feature: FeatureId, drawn: (BodyId, Volume) 
 fun Session.underToolEdges(pickables: Pickables): List<EdgeKey> {
     val feature = view.operation?.takeIf { view.peeksUnder } ?: return emptyList()
     val named = (definitionOf(feature) as? BlendFeature)?.edgesNamed.orEmpty()
-    return named.filter { it.first != it.second }
-        .flatMap { pickables.edgesOf(null, setOf(FaceName(it.first.value), FaceName(it.second.value))) }.distinct()
+    val bodies = evaluation.featureBodies[feature].orEmpty().keys
+    return named.filter { it.first != it.second }.flatMap { reference ->
+        val faces = setOf(FaceName(reference.first.value), FaceName(reference.second.value))
+        bodies.flatMap { body -> nearestOf(pickables.edgesOf(body.value, faces), reference) { it.edge } }
+    }.distinct()
 }

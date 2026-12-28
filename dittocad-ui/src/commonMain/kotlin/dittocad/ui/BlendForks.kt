@@ -34,7 +34,7 @@ fun Session.unlinkHalf(half: BlendHalf) {
     update(half.blend) { feature ->
         val blend = feature.definition as BlendFeature
         // A half linked again keeps the size it had: unlinked once more, it takes that back.
-        feature.copy(definition = blend.unlinking(half.at, half.fork?.size ?: blend.size))
+        feature.copy(definition = blend.unlinking(half.at, half.fork?.size ?: blend.size, half.fork?.second ?: blend.second))
     }
 }
 

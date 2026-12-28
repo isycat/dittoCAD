@@ -66,6 +66,7 @@ internal fun Session.waitingPicked() {
     if (!tool.ready()) return
     view.waiting = null
     tool.run()
+    if (tool.command.id in SketchCommands.SWEEPS) openMadeAsTool()
 }
 
 /** Closes the tool waiting, nothing made, and picks again what was picked as it opened. */

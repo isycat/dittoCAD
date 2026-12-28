@@ -634,8 +634,10 @@ sealed interface FeatureDefinition {
     /** Parameter names the feature's expressions read; a code feature's source is read by [scripts]. */
     fun namesRead(scripts: Frontend?): Set<String>
 
+    val pathRead: PathReference? get() = null
+
     /** The sketches the feature sweeps or runs along. */
-    val sketchesRead: List<FeatureId> get() = emptyList()
+    val sketchesRead: List<FeatureId> get() = listOfNotNull((pathRead as? PathReference.Curves)?.sketch)
 
     /** The faces the feature moves where they stand: a press-pull's face, a draft's faces. */
     val facesMoved: List<FaceReference> get() = emptyList()
@@ -645,7 +647,7 @@ sealed interface FeatureDefinition {
      * faces, the faces a draft tilts. It applies after each earlier feature that could change their bodies, unless
      * that one builds on it (owner reports 367, 374), as a feature extruding a linked face does.
      */
-    val facesRead: List<FaceReference> get() = emptyList()
+    val facesRead: List<FaceReference> get() = pathRead?.facesRead.orEmpty()
 
     /**
      * The bodies the feature changes whole as the features made before it leave them: those a blend rounds every edge
@@ -788,24 +790,22 @@ sealed interface Placement {
         val about: RotationAxis? = null,
     ) : Placement
 
-    /**
-     * Along the path [curves] of sketch [sketch] make, meeting end to end, from the free end the first listed has, or
-     * from the other end where [reversed]: spread evenly over the whole path, round a closed one sharing it, or over
-     * less from the source to the last copy, [distance] along it. Each copy moves as the path's start would to its
-     * place; where [follows], it also turns there about the sketch's normal as the path has turned from its start.
-     */
+    /** Copies share a closed path or reach the end of an open one, unless [distance] sets the span. */
     @Serializable
     @SerialName("path")
-    data class Path(
-        val sketch: FeatureId,
-        val curves: List<SketchCurveId>,
-        val distance: String? = null,
-        val reversed: Boolean = false,
-        val follows: Boolean = false,
-    ) : Placement
+    data class Path(val path: PathReference, val distance: String? = null, val reversed: Boolean = false, val follows: Boolean = false) :
+        Placement {
+        constructor(
+            sketch: FeatureId,
+            curves: List<SketchCurveId>,
+            distance: String? = null,
+            reversed: Boolean = false,
+            follows: Boolean = false,
+        ) : this(PathReference.Curves(sketch, curves), distance, reversed, follows)
+    }
 }
 
-/** What a sweep runs along: curves of a sketch, or edges of the part, meeting end to end. */
+/** What a sweep or pattern runs along: curves of a sketch, or edges of the part, meeting end to end. */
 @Serializable
 sealed interface PathReference {
     /** The path [curves] of sketch [sketch] make, meeting end to end: lines and arcs, or one circle. */
@@ -820,6 +820,12 @@ sealed interface PathReference {
     @Serializable
     @SerialName("edges")
     data class Edges(val edges: List<EdgeReference>) : PathReference
+
+    val facesRead: List<FaceReference>
+        get() = when (this) {
+            is Curves -> emptyList()
+            is Edges -> edges.flatMap { listOf(it.first, it.second) }.distinct()
+        }
 }
 
 /** The line a revolve turns its profile about: a straight line of its sketch, or the sketch's own x or y axis. */
@@ -1591,7 +1597,8 @@ data class Document(
         // Version 151 a loft, a volume through several profiles: a new kind (docs/decisions.md, 2026-11-30).
         // Version 152 a draft's neutral plane a plane reference (`plane`), as a mirror's and a cut's is: a principal
         // plane through a point, a construction plane or a flat face, followed through a link; no `origin`, no `neutral`.
-        const val VERSION = 152
+        // Version 153 a pattern along a path naming the path as a sweep does (`path`): curves of a sketch or edges of a solid.
+        const val VERSION = 153
 
         /** The overlap warning threshold a document has until it is set: every overlap is warned of. */
         const val NO_THRESHOLD = "0 mm"

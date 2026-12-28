@@ -75,8 +75,8 @@ class Under(val pick: Pick?, val curve: SketchCurveKey? = null, val region: Inpu
  */
 fun Session.inputAt(feature: FeatureId, under: Under): Input? {
     val definition = definitionOf(feature) ?: return null
-    val input = under.curve?.takeIf { pathOf(feature) != null }?.let(Input::Curve)
-        ?: under.region?.takeIf { it.sketch in regionSketchesOf(definition) }
+    val input = pathInputAt(feature, under)
+        ?: under.region?.takeIf { definition.takesProfiles && sketchShown(it.sketch) }
         ?: (definition as? BlendFeature)?.let { blendInputAt(feature, it, under.pick) }
         ?: (definition as? LoftFeature)?.let { loftFaceAt(feature, it, under.pick) }
         ?: placeInputAt(feature, definition, under.pick)
@@ -85,6 +85,11 @@ fun Session.inputAt(feature: FeatureId, under: Under): Input? {
         ?: definition.targets?.let { targetAt(under.pick) }
     return acyclic(feature, input)
 }
+
+private fun Session.pathInputAt(feature: FeatureId, under: Under): Input? =
+    under.curve?.takeIf { pathOf(feature) != null }?.let(Input::Curve)
+        ?: (under.pick as? Pick.OnEdge)?.key?.takeIf { key -> takesEdges(feature) && key.faces.none { makerOf(it) == feature } }
+            ?.let(::pickedEdgeReference)?.let(Input::Edge)
 
 /**
  * The input of [feature] a click on one of its handles adds or takes away: an edge or a face on the model right under
@@ -101,7 +106,10 @@ fun Session.inputUnderHandle(feature: FeatureId, under: Under): Input? {
 fun Session.has(feature: FeatureId, input: Input): Boolean {
     val definition = definitionOf(feature)
     return when (input) {
-        is Input.Edge -> (definition as? BlendFeature)?.edgesNamed.orEmpty().contains(input.edge)
+        is Input.Edge -> {
+            val edges = (definition?.pathRead as? PathReference.Edges)?.edges ?: (definition as? BlendFeature)?.edgesNamed.orEmpty()
+            input.edge in edges
+        }
         is Input.Edges -> (definition as? BlendFeature)?.edgesNamed.orEmpty().containsAll(input.edges)
         is Input.Face -> definition?.let(::facesOf).orEmpty().contains(input.face)
         is Input.Volume -> (definition as? BlendFeature)?.bodies.orEmpty().contains(input.body)
@@ -125,10 +133,13 @@ fun Session.has(feature: FeatureId, input: Input): Boolean {
  */
 fun Session.toggleInput(feature: FeatureId, input: Input) {
     val on = has(feature, input)
-    if (input is Input.Curve) return pickCurve(feature, input.curve, adding = true, joined = false)
-    if (input is Input.Chain) return pickCurve(feature, input.curve, adding = true, joined = true)
-    if (input is Input.Place) return placeAt(feature, input.pick)
-    update(feature) { current -> withInput(current.definition, input, on)?.let { current.copy(definition = it) } ?: current }
+    when {
+        input is Input.Curve -> pickCurve(feature, input.curve, adding = true, joined = false)
+        input is Input.Edge && takesEdges(feature) -> pickEdge(feature, input.edge, adding = true)
+        input is Input.Chain -> pickCurve(feature, input.curve, adding = true, joined = true)
+        input is Input.Place -> placeAt(feature, input.pick)
+        else -> update(feature) { current -> withInput(current.definition, input, on)?.let { current.copy(definition = it) } ?: current }
+    }
 }
 
 /**
@@ -140,7 +151,7 @@ internal fun Session.withInput(definition: FeatureDefinition, input: Input, on: 
     is Input.Face -> (definition as? BlendFeature)?.let { toggled(it, input, on) } ?: withFace(definition, input.face, on)
     is Input.Target -> definition.targets?.let { definition.withTargets(toggled(it, input.body, on)) }
     is Input.Region -> (definition as? LoftFeature)?.let { withLoftRegion(it, input.sketch, input.region) }
-        ?: profileOf(definition)?.let { profile -> withProfile(definition, toggled(profile, input.region, on)) }
+        ?: profileOf(definition)?.let { profile -> withProfile(definition, toggled(profile, input, on)) }
     is Input.Profile -> (definition as? LoftFeature)?.let { withLoftFace(it, input, on) }
     is Input.Source -> withSource(definition, input)
     is Input.Curve, is Input.Chain, is Input.Place -> null

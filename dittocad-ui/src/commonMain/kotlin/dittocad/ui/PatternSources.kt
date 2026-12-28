@@ -89,7 +89,7 @@ internal fun Session.patternParts() {
 private fun Session.takeWay(name: String, sources: PatternSources) {
     val pattern = document.patterns.firstOrNull { it.name == name } ?: return
     sources.way?.let { wayPicked(pattern, it) }?.let { changeDocument(document.settingPatternWay(name, it)) } ?: run {
-        view.pickingForParts = name
+        view.pickingPattern = pattern
     }
 }
 
@@ -116,7 +116,7 @@ internal fun Session.mirrorParts() {
  */
 internal fun Session.partRepeatPicked(name: String, pick: Pick?) {
     // One click, taken or not, ends the wait.
-    view.pickingForParts = null
+    view.pickingPattern = null
     val pattern = document.patterns.firstOrNull { it.name == name } ?: return
     val way = pick?.let { wayPicked(pattern, it) } ?: return
     changeDocument(document.settingPatternWay(name, way))

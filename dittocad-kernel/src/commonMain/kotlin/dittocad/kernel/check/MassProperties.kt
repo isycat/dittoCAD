@@ -1790,7 +1790,7 @@ private class Adding {
 private val TWO_POINT = listOf(0.5773502691896258 to 1.0)
 
 /** Nodes and weights of the 4-point rule, positive half. */
-private val FOUR_POINT = listOf(0.3399810435848563 to 0.6521451548625461, 0.8611363115940526 to 0.3478548451374538)
+internal val FOUR_POINT = listOf(0.3399810435848563 to 0.6521451548625461, 0.8611363115940526 to 0.3478548451374538)
 
 /** Nodes and weights of the 6-point rule, positive half. */
 private val SIX_POINT = listOf(
@@ -1800,7 +1800,7 @@ private val SIX_POINT = listOf(
 )
 
 /** Nodes and weights of the 8-point rule, positive half. */
-private val EIGHT_POINT = listOf(
+internal val EIGHT_POINT = listOf(
     0.1834346424956498 to 0.3626837833783620,
     0.5255324099163290 to 0.3137066458778873,
     0.7966664774136267 to 0.2223810344533745,

@@ -58,6 +58,62 @@ data class SweepPath(val start: Vec3, val pieces: List<PathPiece>) {
     /** The path's length along its lines and round its arcs. */
     val length: Double get() = pieces.zip(starts).sumOf { (piece, from) -> lengthOf(piece, from) }
 
+    fun reversed(): SweepPath = SweepPath(
+        pieces.last().end,
+        pieces.zip(starts).asReversed().map { (piece, from) ->
+            when (piece) {
+                is PathPiece.LineTo -> PathPiece.LineTo(from)
+                is PathPiece.ArcTo -> piece.copy(end = from, axis = -piece.axis)
+            }
+        },
+    )
+
+    /** Moves from the start at increasing distances, turning through each bend and corner where requested. */
+    fun motions(distances: List<Double>, follows: Boolean): List<Transform> {
+        val from = starts
+        val lengths = pieces.mapIndexed { index, piece -> lengthOf(piece, from[index]) }
+        val ends = lengths.runningFold(0.0, Double::plus)
+        var index = 0
+        var rotation = Transform.IDENTITY
+        return distances.map { distance ->
+            while (index < pieces.lastIndex && distance > ends[index + 1]) {
+                if (follows) {
+                    val piece = pieces[index]
+                    val incoming = piece.tangent(from[index], piece.end)
+                    val outgoing = pieces[index + 1].tangent(piece.end, piece.end)
+                    val corner = incoming cross outgoing
+                    val bend = piece.turn(lengths[index], from[index]) after rotation
+                    rotation = if (corner.length == 0.0) {
+                        bend
+                    } else {
+                        Transform.rotation(corner.normalized(), atan2(corner.length, incoming dot outgoing)) after bend
+                    }
+                }
+                index++
+            }
+            val piece = pieces[index]
+            val startOfPiece = from[index]
+            val along = (distance - ends[index]).coerceIn(0.0, lengths[index])
+            val turn = piece.turn(along, startOfPiece)
+            val point = when (piece) {
+                is PathPiece.LineTo -> startOfPiece + (piece.end - startOfPiece).normalized() * along
+                is PathPiece.ArcTo -> piece.centre + turn.direction(startOfPiece - piece.centre)
+            }
+            val move = Transform.translation(point - start)
+            if (follows) Transform.translation(point) after turn after rotation after Transform.translation(-start) else move
+        }
+    }
+
+    private fun PathPiece.turn(distance: Double, from: Vec3) = when (this) {
+        is PathPiece.LineTo -> Transform.IDENTITY
+        is PathPiece.ArcTo -> Transform.rotation(axis.normalized(), distance / from.distanceTo(centre))
+    }
+
+    private fun PathPiece.tangent(from: Vec3, at: Vec3) = when (this) {
+        is PathPiece.LineTo -> (end - from).normalized()
+        is PathPiece.ArcTo -> (axis cross (at - centre)).normalized()
+    }
+
     /**
      * The path from its start for [portion] of its length, 1 the whole of it: the pieces that fit whole, and the piece
      * the portion ends on cut there, a line shortened and an arc turned less far. A portion of 1 or more is the path itself.

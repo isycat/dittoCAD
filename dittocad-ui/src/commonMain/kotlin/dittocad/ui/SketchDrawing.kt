@@ -26,10 +26,15 @@ fun SketchDefinition.pointAt(placed: Placed): Pair<SketchDefinition, SketchPoint
 }
 
 /** A line from [from] to [to]; one drawn within a few degrees of level or upright is held so. Returns the sketch and its end. */
-fun SketchDefinition.withLine(from: Placed, to: Placed): Pair<SketchDefinition, SketchPointId> {
+fun SketchDefinition.withLine(from: Placed, to: Placed, angle: String? = null): Pair<SketchDefinition, SketchPointId> {
     val (withStart, start) = pointAt(from)
     val (withEnd, end) = withStart.pointAt(to)
     val (withLine, line) = withEnd.addingCurve { SketchCurve.Line(it, start, end) }
+    if (angle != null) {
+        val (withLevel, level) = withLine.addingPoint(from.at.x + from.at.distanceTo(to.at), from.at.y)
+        val (drawn, axis) = withLevel.addingCurve { SketchCurve.Line(it, start, level, construction = true) }
+        return drawn.constrained(SketchConstraint.Horizontal(axis)).constrained(SketchConstraint.Angle(axis, line, angle)) to end
+    }
     return (levelOrUpright(line, to.at - from.at)?.let(withLine::constrained) ?: withLine) to end
 }
 
@@ -62,12 +67,20 @@ fun SketchDefinition.withRectangle(
     }
 }
 
+internal fun SketchDefinition.heldOn(placed: Placed, curve: SketchCurveId): SketchDefinition {
+    if (placed is Placed.Free) return this
+    val (withPoint, point) = pointAt(placed)
+    return withPoint.constrained(SketchConstraint.OnCurve(point, curve))
+}
+
+fun SketchDefinition.withCircle(centre: Placed, rim: Vec2): SketchDefinition = withCircle(centre, Placed.Free(rim))
+
 /** A circle around [centre] through [rim]. */
-fun SketchDefinition.withCircle(centre: Placed, rim: Vec2): SketchDefinition {
+fun SketchDefinition.withCircle(centre: Placed, rim: Placed): SketchDefinition {
+    val radius = centre.at.distanceTo(rim.at).takeIf { it > 0.0 } ?: return this
     val (withCentre, middle) = centreAt(centre)
-    return withCentre.addingCurve {
-        SketchCurve.Circle(it, middle, centre.at.distanceTo(rim))
-    }.let { (next, id) -> next.heldAt(centre, id) }
+    val (withCircle, circle) = withCentre.addingCurve { SketchCurve.Circle(it, middle, radius) }
+    return withCircle.heldAt(centre, circle).heldOn(rim, circle)
 }
 
 /**
@@ -89,7 +102,7 @@ private fun SketchDefinition.heldAt(at: Placed, round: SketchCurveId): SketchDef
 fun SketchDefinition.withArc(centre: Placed, start: Placed, end: Placed): SketchDefinition {
     val radius = centre.at.distanceTo(start.at)
     val towards = end.at - centre.at
-    val onCircle = if (end is Placed.OnPoint) end else Placed.Free(centre.at + towards * (radius / towards.length))
+    val onCircle = if (end is Placed.Free) Placed.Free(centre.at + towards * (radius / towards.length)) else end
     val (withCentre, middle) = centreAt(centre)
     val (withStart, first) = withCentre.pointAt(start)
     val (withEnd, last) = withStart.pointAt(onCircle)
@@ -101,10 +114,17 @@ fun SketchDefinition.withArc(centre: Placed, start: Placed, end: Placed): Sketch
  * each side, touching both ends, the ends as round as each other, and a construction line from centre to centre, held
  * level or upright where drawn within a few degrees of it. Nothing where the centres or the width come to nothing.
  */
-fun SketchDefinition.withSlot(first: Placed, second: Placed, side: Vec2): SketchDefinition {
+fun SketchDefinition.withSlot(
+    first: Placed,
+    second: Placed,
+    side: Placed,
+    length: String? = null,
+    width: String? = null,
+): SketchDefinition {
     val along = (second.at - first.at).takeIf { it.length > 0.0 }?.let { it * (1 / it.length) } ?: return this
     val across = Vec2(-along.y, along.x)
-    val half = abs((side - first.at) dot across).takeIf { it > 0.0 } ?: return this
+    val offset = (side.at - first.at) dot across
+    val half = abs(offset).takeIf { it > 0.0 } ?: return this
     val (withNear, near) = centreAt(first)
     val (withFar, far) = withNear.centreAt(second)
     val (withCentres, centres) = withFar.addingCurve { SketchCurve.Line(it, near, far, construction = true) }
@@ -134,9 +154,14 @@ fun SketchDefinition.withSlot(first: Placed, second: Placed, side: Vec2): Sketch
             SketchConstraint.Tangent(right, farEnd, farRight),
             SketchConstraint.Tangent(right, nearEnd, nearRight),
             SketchConstraint.Equal(nearEnd, farEnd),
-        ) + listOfNotNull(level)
+        ) + listOfNotNull(
+            level,
+            length?.let { SketchConstraint.Distance(near, far, it) },
+            width?.let { SketchConstraint.Distance(nearLeft, nearRight, it) },
+        )
         ).fold(withNearEnd) { sketch, constraint -> sketch.constrained(constraint) }
         .heldAt(first, nearEnd).heldAt(second, farEnd)
+        .heldOn(side, if (offset > 0.0) left else right)
 }
 
 /**

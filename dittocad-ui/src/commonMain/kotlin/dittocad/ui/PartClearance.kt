@@ -1,111 +1,79 @@
 package dittocad.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import dittocad.kernel.geometry.Tolerance
-import dittocad.kernel.math.Aabb
-import dittocad.kernel.math.BoxTree
-import dittocad.model.document.BodyId
+import dittocad.kernel.math.Transform
+import dittocad.kernel.topology.PlacedSolid
+import dittocad.kernel.topology.SolidIndex
+import dittocad.kernel.topology.SurfaceClearance
+import dittocad.kernel.topology.SurfaceGap
 import dittocad.model.document.PartId
 import dittocad.viewport.Annotation
-import dittocad.viewport.FaceKey
+import dittocad.viewport.InPart
+import dittocad.viewport.MeshPlacing
 import dittocad.viewport.Nearest
-import dittocad.viewport.Reach
 import dittocad.viewport.Scene
-import dittocad.viewport.drawnBox
-import dittocad.viewport.movedBy
-import dittocad.viewport.nearestBetween
-import dittocad.viewport.reach
-import kotlin.math.sqrt
+import dittocad.viewport.drawnPlacement
 
-/**
- * The least clearance between the two parts picked whole while the document is looked at whole, as drawn: from the
- * nearest point of one to the nearest of the other; null where fewer or more are picked, or they touch or overlap.
- */
 internal fun Session.partClearance(): Nearest? {
     val (a, b) = partsToJoin() ?: return null
-    return PartClearance.of(view.shown, a, b, view.drawing::bodiesOf)?.takeIf { it.distance > Tolerance.DEFAULT.linear }
+    val placements = joined().placements
+    fun placed(part: PartId) = PartClearance.Part(resultOf(part), placements[part] ?: Transform.IDENTITY)
+    val visible = if (view.hidden.isEmpty()) null else PartClearance.Visible(view.shown, view.drawing, a, b)
+    return clearance.of(placed(a), placed(b), visible)?.takeIf { it.distance > Tolerance.DEFAULT.linear }
 }
 
-/** [partClearance] in words: the distance, within the meshes' tolerance where it was found on them. */
-internal fun Session.partClearanceText(): String? = partClearance()?.let { found ->
-    if (found.exact) {
-        Units.onModel.length(found.distance)
-    } else {
-        "${Units.onModel.length(found.distance)} ± ${Units.onModel.length(Session.CHORD_TOLERANCE)}"
+internal fun Session.partClearanceText(): String? = partClearance()?.let { Units.onModel.length(it.distance) }
+
+internal fun Session.partClearanceShown(): List<Annotation> = partClearance()?.let {
+    listOf(Annotation.Span(it.from, it.to, null, Units.onModel.length(it.distance)))
+}.orEmpty()
+
+internal class PartClearance(private val evaluations: Evaluations) {
+    data class Part(val result: Session.PartResult, val at: Transform)
+
+    data class Visible(val scene: Scene, val drawing: Drawing, val a: PartId, val b: PartId) {
+        @OptIn(InPart::class, MeshPlacing::class)
+        fun solids(part: PartId) = SolidIndex(
+            drawing.bodiesOf(part).mapNotNull { id ->
+                val index = scene.indexOf(id.value) ?: return@mapNotNull null
+                PlacedSolid(scene.bodies[index].body, scene.drawnPlacement(index) ?: Transform.IDENTITY)
+            },
+        )
     }
-}
 
-/** [partClearance] drawn from one part to the other. */
-internal fun Session.partClearanceShown(): List<Annotation> =
-    partClearance()?.let { found -> listOf(Annotation.Span(found.from, found.to, null, checkNotNull(partClearanceText()))) }.orEmpty()
+    private data class Request(val a: Part, val b: Part, val visible: Visible?)
 
-/**
- * The least distance between two parts' faces as a scene draws them, kept for the scene and the parts last asked about
- * (one entry, read and written on the interface thread alone). Only the two parts' faces are read, looked up by their
- * bodies, never found among the scene's. A pair of faces is measured only where their boxes lie nearer than the nearest
- * found so far, nearest boxes first, the other part's near ones found down a tree of its faces' boxes, so two parts far
- * apart measure one pair or a few. [measured] counts the pairs measured and [facesRead] the faces whose boxes were
- * read: work a test can count.
- */
-internal object PartClearance {
-    private var last: Pair<List<Any>, Nearest?>? = null
+    private class Answer(val gap: SurfaceGap?, val measured: Int)
+
+    private var asked: Request? = null
+    private var shown: Pair<Request, Answer>? by mutableStateOf(null)
 
     var measured = 0
         private set
 
-    var facesRead = 0
-        private set
-
-    /** The least distance between parts [a] and [b] as [scene] draws them, each part's bodies in it as [bodiesOf] gives them. */
-    fun of(scene: Scene, a: PartId, b: PartId, bodiesOf: (PartId) -> Set<BodyId>): Nearest? {
-        val key = listOf(scene, a, b)
-        last?.takeIf { it.first == key }?.let { return it.second }
-        val ones = boxed(scene, facesOf(scene, bodiesOf(a)))
-        val others = boxed(scene, facesOf(scene, bodiesOf(b)))
-        val best = nearest(scene, ones, others)
-        last = key to best
-        return best
-    }
-
-    // The faces [scene] draws of [bodies], each body's looked up by its id, in the scene's order.
-    private fun facesOf(scene: Scene, bodies: Set<BodyId>): List<FaceKey> = bodies.flatMap { scene.facesOf(it.value) }.sortedBy(scene::idOf)
-
-    /** The nearest points of [ones] and [others], each face with its box, nearest boxes first; null where either has none. */
-    private fun nearest(scene: Scene, ones: List<Pair<FaceKey, Aabb>>, others: List<Pair<FaceKey, Aabb>>): Nearest? {
-        val around = others.map { it.second }.reduceOrNull(Aabb::union) ?: return null
-        val tree = BoxTree(others.map { it.second })
-        var best: Nearest? = null
-        for (one in ones.sortedBy { apart(it.second, around) }) {
-            if (best != null && apart(one.second, around) >= best.distance) break
-            val limit = best?.distance ?: Double.POSITIVE_INFINITY
-            // A tree node's box holds its boxes, so it lies no farther than any of them: those it leaves out are past the limit.
-            val near = tree.where { apart(one.second, it) < limit }.map { others[it] to apart(one.second, others[it].second) }
-            for ((other, bound) in near.sortedBy { it.second }) {
-                if (best != null && bound >= best.distance) break
-                measured++
-                // Each part's faces read through where it is placed.
-                val found = nearestBetween(
-                    scene.asDrawn(one.first).reach(scene.meshOf(one.first)),
-                    scene.asDrawn(other.first).reach(scene.meshOf(other.first)),
-                    Session.CHORD_TOLERANCE,
-                )
-                if (best == null || found.distance < best.distance) best = found
+    fun of(a: Part, b: Part, visible: Visible?): Nearest? {
+        val request = Request(a, b, visible)
+        if (asked != request) {
+            asked = request
+            evaluations.runAside({ measure(request) }) { answer ->
+                measured += answer.measured
+                if (asked === request) shown = request to answer
             }
         }
-        return best
+        return shown?.takeIf { it.first == request }?.second?.gap?.let { Nearest(it.distance, it.from, it.to, exact = true) }
     }
 
-    /** Each of [faces] with the box round its mesh as [scene] draws it; a face without a mesh is left out. */
-    private fun boxed(scene: Scene, faces: List<FaceKey>): List<Pair<FaceKey, Aabb>> = faces.mapNotNull { key ->
-        facesRead++
-        scene.meshOf(key)?.box?.let { box -> key to scene.asDrawn(key).drawnBox(box) }
-    }
-
-    /** How far apart boxes [one] and [other] are at the least: nothing where they meet. */
-    private fun apart(one: Aabb, other: Aabb): Double {
-        fun gap(low: Double, high: Double, otherLow: Double, otherHigh: Double) = maxOf(0.0, otherLow - high, low - otherHigh)
-        val x = gap(one.minX, one.maxX, other.minX, other.maxX)
-        val y = gap(one.minY, one.maxY, other.minY, other.maxY)
-        val z = gap(one.minZ, one.maxZ, other.minZ, other.maxZ)
-        return sqrt(x * x + y * y + z * z)
+    private fun measure(request: Request): Answer {
+        val (a, b, visible) = request
+        val search = SurfaceClearance()
+        val best = if (visible == null) {
+            search.between(a.result.solids, b.result.solids, a.at, b.at)
+        } else {
+            search.between(visible.solids(visible.a), visible.solids(visible.b), Transform.IDENTITY, Transform.IDENTITY)
+        }
+        return Answer(best, search.measured)
     }
 }

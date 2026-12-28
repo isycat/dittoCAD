@@ -157,13 +157,18 @@ internal fun Session.datumPicked(feature: FeatureId, datum: FeatureId) {
 // [definition] with what construction geometry [datum] gives it, as [datumPicked] says; null where it gives nothing.
 private fun Session.datumGives(definition: FeatureDefinition, datum: FeatureId): FeatureDefinition? {
     val geometry = evaluation.datums[datum]
-    return when (definition) {
-        is MirrorFeature -> definition.copy(plane = PlaneReference.Construction(datum)).takeIf { geometry is DatumGeometry.Plane }
-        is PlaneCutFeature -> definition.copy(plane = PlaneReference.Construction(datum)).takeIf { geometry is DatumGeometry.Plane }
-        is DraftFeature -> definition.copy(plane = PlaneReference.Construction(datum)).takeIf { geometry is DatumGeometry.Plane }
-        is PatternFeature -> takeIf { geometry is DatumGeometry.Line }?.patternedAlong(definition, RotationAxis.Construction(datum))
+    return when {
+        geometry is DatumGeometry.Plane -> definition.planeSetter()?.invoke(PlaneReference.Construction(datum))
+        definition is PatternFeature && geometry is DatumGeometry.Line -> patternedAlong(definition, RotationAxis.Construction(datum))
         else -> null
     }
+}
+
+internal fun FeatureDefinition.planeSetter(): ((PlaneReference) -> FeatureDefinition)? = when (this) {
+    is MirrorFeature -> { plane -> copy(plane = plane) }
+    is PlaneCutFeature -> { plane -> copy(plane = plane) }
+    is DraftFeature -> { plane -> copy(plane = plane) }
+    else -> null
 }
 
 /**

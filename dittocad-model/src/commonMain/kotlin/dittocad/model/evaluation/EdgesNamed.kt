@@ -31,11 +31,14 @@ internal fun edgesNamedBy(body: Body, reference: EdgeReference, tolerance: Toler
     return listOf(nearest.first)
 }
 
-/** Of [edges], all lying between [reference]'s two faces, those it names: all of them, or the one nearest its point. */
-internal fun nearestOf(edges: List<Edge>, reference: EdgeReference): List<Edge> {
+internal fun nearestOf(edges: List<Edge>, reference: EdgeReference): List<Edge> = nearestOf(edges, reference) { it }
+
+/** Of [edges] between [reference]'s two faces, all of them or the one nearest its point in the solid's coordinates. */
+fun <T> nearestOf(edges: List<T>, reference: EdgeReference, edgeOf: (T) -> Edge): List<T> {
     val near = reference.near ?: return edges
+    if (edges.size < 2) return edges
     val at = Vec3(near[0], near[1], near[2])
-    return listOf(edges.minBy { it.distanceTo(at) })
+    return listOf(edges.minBy { edgeOf(it).distanceTo(at) })
 }
 
 /**

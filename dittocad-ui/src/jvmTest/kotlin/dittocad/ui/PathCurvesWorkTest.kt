@@ -10,6 +10,7 @@ import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPoint
 import dittocad.model.document.SketchPointId
 import dittocad.viewport.Camera
+import dittocad.viewport.Picking
 import kotlin.math.PI
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -48,6 +49,40 @@ class PathCurvesWorkTest {
 
     private fun pixelOf(point: Vec3): Offset =
         assertNotNull(camera.project(point, size.first, size.second)).pixel.let { Offset(it.x.toFloat(), it.y.toFloat()) }
+
+    @Test
+    fun regionPickingChecksOnlyTheSketchUnderThePointer() {
+        val at = pixelOf(Vec3(10.0, 10.0, 0.0))
+        listOf(10, 1_000).forEach { count ->
+            val session = session(count)
+            var checked = 0
+            val candidates = session.pathCurves().sketchesAt(camera, size, at) {
+                checked++
+                session.sketchShown(it)
+            }
+            val first = session.part.features.first().id
+            assertEquals(listOf(first), candidates)
+            assertEquals(first, regionsUnder(session, camera, size, at).single().sketch)
+            assertEquals(1, checked, "sketches checked among $count")
+        }
+    }
+
+    @Test
+    fun aHoldOnlyProjectsCurvesAndChecksRegionsNearThePointer() {
+        val at = pixelOf(Vec3(0.0, 15.0, 0.0))
+        fun work(count: Int): Pair<Long, Int> {
+            val session = session(count)
+            val aim = Aim(session.scene, Picking(session.scene), camera, size, REACH)
+            val paths = session.pathCurves()
+            val before = PathCurves.projected
+            val curves = paths.under(aim, at, REACH, session::sketchShown)
+            assertEquals("C4", curves.single().curve.value)
+            val candidates = paths.sketchesAt(camera, size, at, session::sketchShown)
+            assertEquals(curves.single().sketch, candidates.single())
+            return PathCurves.projected - before to candidates.size
+        }
+        assertEquals(work(10), work(1_000))
+    }
 
     @Test
     fun theCurveUnderThePointerProjectsAsManyCurvesAmongFewSketchesAsAmongMany() {

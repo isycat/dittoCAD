@@ -17,9 +17,12 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
+import dittocad.model.document.BlendFeature
+import dittocad.model.document.BlendShape
 import dittocad.model.document.CodeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.PathReference
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
 import dittocad.model.evaluation.made
@@ -44,8 +47,12 @@ internal fun Session.setDefinition(feature: FeatureId, definition: FeatureDefini
         // A face move is named anew for what it now is, an extension or a cut, where it kept the name it was given.
         it.made(definition).copy(apart = if (splits != (it.definition.operation?.splits == true)) splits else it.apart)
     }
-    // A pattern set along a path is placed by its curves: a face or edge clicked has nothing left to give it.
-    if (view.pickingFace == feature && (definition as? PatternFeature)?.placement is Placement.Path) view.pickingFace = null
+    if (definition is PatternFeature) {
+        val path = (definition.placement as? Placement.Path)?.path
+        if (path != null && view.pickingFace == feature) view.pickingFace = null
+        if (path is PathReference.Edges && path.edges.isEmpty()) view.pickingCurves = CurvePicking(feature)
+        if (path == null && view.pickingCurves?.feature == feature) view.pickingCurves = null
+    }
 }
 
 /**
@@ -85,7 +92,12 @@ internal fun DeclaredValues(session: Session, feature: FeatureId, definition: Fe
     val fresh = remember(session, feature, face) {
         { at: Int -> session.part.featureOrNull(feature)?.definition?.values(session, feature, face)?.getOrNull(at) }
     }
-    DeclaredFields(session, feature, values, fresh)
+    if (definition is BlendFeature && definition.shape == BlendShape.CHAMFER) {
+        DeclaredFields(session, feature, values.filterNot { it is ToolInput.Size }, fresh)
+        ChamferFields(session, feature, definition, null)
+    } else {
+        DeclaredFields(session, feature, values, fresh)
+    }
 }
 
 /** Inputs alike where every field shows the same, whatever their actions are made of ([ToolInput.shown]). */

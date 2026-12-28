@@ -847,7 +847,7 @@ internal fun Session.repeatPicks(kind: KClass<out DatumGeometry>): Pair<Repeated
 
 // Whether [pick], a face or an edge on the model, can give a repeat that asks for construction geometry of [kind] its
 // plane or line: a flat face of a volume a plane; a round or flat face, or a straight edge between two faces, a line.
-private fun Session.givesFor(kind: KClass<out DatumGeometry>, pick: Pick): Boolean {
+internal fun Session.givesFor(kind: KClass<out DatumGeometry>, pick: Pick): Boolean {
     val line = kind == DatumGeometry.Line::class
     return when (pick) {
         is Pick.OnFace -> toolOf(pick.key.body) == null &&
@@ -904,7 +904,7 @@ private fun back(session: Session) {
         session.gesturing && session.openTool() == null -> session.undo()
         view.reaching != null -> view.reaching = null
         view.pickingFace != null -> view.pickingFace = null
-        view.pickingForParts != null -> view.pickingForParts = null
+        view.pickingForParts != null -> view.pickingPattern = null
         view.pickingCurves != null -> session.stopPickingCurves()
         sketch.placing -> sketch.place(false)
         sketch.offsetting != null -> session.cancelOffset()

@@ -303,7 +303,7 @@ sealed interface Target {
     data class FaceMove(val face: FaceName, val body: BodyId? = null) : Target
 
     /** The size of the half of a blend that a cut divided, the half wall [at] of the cut bounds, unlinked from the blend's. */
-    data class Half(val at: dittocad.model.document.FaceReference) : Target
+    data class Half(val at: dittocad.model.document.FaceReference, val field: SizeField = SizeField.DISTANCE) : Target
 
     /** The size of [run], the run of a fillet a file made, end to end: a Fillet element of its own once it is set. */
     data class Run(val run: dittocad.model.evaluation.FilletRun) : Target
@@ -452,7 +452,8 @@ private class Numbers(val extrude: ExtrudeFeature, val parameters: Map<String, Q
         SizeField.WIDTH -> (extrude.profile as ProfileDefinition.Rectangle).width
         SizeField.HEIGHT -> (extrude.profile as ProfileDefinition.Rectangle).height
         SizeField.RADIUS -> radiusOf(extrude.profile)
-        SizeField.ANGLE, SizeField.SIDES, SizeField.SPACING, SizeField.COUNT, SizeField.THICKNESS, SizeField.PORTION, SizeField.DIAMETER,
+        SizeField.SECOND_DISTANCE, SizeField.ANGLE, SizeField.SIDES, SizeField.SPACING, SizeField.COUNT, SizeField.THICKNESS,
+        SizeField.PORTION, SizeField.DIAMETER,
         -> null
     }
 }

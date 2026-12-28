@@ -198,6 +198,7 @@ internal fun kotlinOf(solid: Solid): String = when (solid) {
 /** How a pattern places its copies, as a script writes it: `along(X, 15.mm)`, `around(Z, 90.deg).at(10.mm, 0.mm, 0.mm)`. */
 private fun kotlinOf(step: Solid.Pattern.Step): String = when (step) {
     is Solid.Pattern.Step.Along -> "along(${step.axis.name}, ${kotlinOf(step.spacing)})"
+    is Solid.Pattern.Step.Path -> "path(${(listOf(step.input) + step.curves.map { "\"$it\"" }).joinToString()})"
     is Solid.Pattern.Step.Around -> {
         val around = "around(${step.axis.name}, ${kotlinOf(step.angle)})"
         if (step.origin == Point.ORIGIN) around else "$around.at(${step.origin.coordinates.joinToString { kotlinOf(it) }})"

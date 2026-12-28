@@ -9,6 +9,7 @@ import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
 import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.Part
@@ -111,6 +112,27 @@ class BlendSizesTest {
         val away = span.away!!
         assertTrue(away == Vec3.Z || (away dot Vec3.Z) == 0.0, "set off out of the face it lies along")
         assertEquals(0.0, (span.to - span.from) dot away, 1e-9)
+    }
+
+    @Test
+    fun eachChamferDistanceEditsItsOwnSideAndTheHandleScalesBoth() {
+        val feature = blended(BlendShape.CHAMFER, "3 mm")
+        val blend = feature.definition as BlendFeature
+        session.setDefinition(feature.id, blend.copy(second = "2 mm", along = FaceReference("F1.top")))
+        val sizes = sizesOf(session.part.feature(feature.id))
+        assertEquals(listOf("Distance", "Second distance"), sizes.map { it.label })
+        val spans = sizes.map { assertIs<Annotation.Span>(it.annotation) }
+        assertEquals(Vec3.Z, spans.first().away)
+        assertEquals(3.0, offSharp(spans.first().from), 1e-9)
+        assertEquals(2.0, offSharp(spans.last().from), 1e-9)
+        spans.forEach { assertEquals(0.0, offSharp(it.to), 1e-9) }
+        session.setDrivenSize(feature.id, sizes.last(), "4 mm")
+        session.view.select(Selection.Feature(feature.id))
+        val handle = checkNotNull(handlesShown(session)).second.first { it.name == HandleName.DISTANCE }
+        assertEquals(-2.4, handle.length, 1e-9)
+        session.dragTo(feature.id, checkNotNull(handle.drag(handle.length / 2)))
+        assertEquals(listOf("1.5 mm", "2 mm"), sizesOf(session.part.feature(feature.id)).map { it.expression })
+        assertEquals(emptyList(), session.evaluation.problems)
     }
 
     @Test

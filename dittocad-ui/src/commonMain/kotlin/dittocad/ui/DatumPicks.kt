@@ -2,6 +2,7 @@ package dittocad.ui
 
 import androidx.compose.ui.geometry.Offset
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.FeatureId
 import dittocad.model.evaluation.DatumGeometry
@@ -69,6 +70,26 @@ data class DatumReach(val middle: Vec3, val half: Double) {
 
 /** A construction plane, line, ray or point the pointer is on: the [feature] that places it, how far along the pointer's ray. */
 class DatumHit(val feature: FeatureId, val depth: Double, val sheet: Boolean)
+
+internal class DatumIndex(val shown: Map<FeatureId, DatumGeometry>, val reach: DatumReach) {
+    private val ids = shown.keys.toList()
+    private val tree = BoxTree(
+        ids.map { id ->
+            when (val geometry = shown.getValue(id)) {
+                is DatumGeometry.Point -> Aabb(geometry.at, geometry.at)
+                is DatumGeometry.Line -> reach.spanOf(geometry).let { (from, to) ->
+                    Aabb.of(listOf(from, to).map { geometry.origin + geometry.direction * it })
+                }
+                is DatumGeometry.Plane -> Aabb.of(reach.sheetOf(geometry).corners)
+            }
+        },
+    )
+
+    fun near(aim: Aim, at: Offset, pixels: Float): Map<FeatureId, DatumGeometry> {
+        if (ids.isEmpty()) return emptyMap()
+        return tree.where { PathCurves.projectsWithin(aim.screen, it, at, pixels) }.associate { ids[it] to shown.getValue(ids[it]) }
+    }
+}
 
 /**
  * The construction geometry of [datums] the pointer at [pixel] is on, as [aim] shows it and [reach] draws it: a point,

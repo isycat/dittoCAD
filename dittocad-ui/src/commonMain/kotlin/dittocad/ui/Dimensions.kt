@@ -53,7 +53,6 @@ import androidx.compose.ui.input.key.utf16CodePoint
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -119,6 +118,8 @@ fun Dimensions(
     opened: () -> Unit = {},
     closed: (kept: Boolean) -> Unit = {},
     still: Boolean = true,
+    liveEditing: Int? = null,
+    liveField: @Composable () -> Unit = {},
     unplaced: () -> Unit = {},
 ) {
     SideEffect { PanelWork.seen(Language.spoken.dimensions()) }
@@ -152,14 +153,12 @@ fun Dimensions(
             }
         }
     }
-    val places = apart(
-        all.mapIndexed { index, annotation ->
-            val size = sizes[index]
-            LabelPlacing(placeOf(annotation, project, density, size, clear), size, fixed = labelOf(annotation) != null)
-        },
-        with(density) { APART.toPx() },
-        covered,
-    )
+    val labels = all.mapIndexed { index, annotation ->
+        val size = sizes[index]
+        LabelPlacing(placeOf(annotation, project, density, size, clear), size, fixed = labelOf(annotation) != null)
+    }
+    val places = apart(labels, with(density) { APART.toPx() }, covered)
+    val active = liveEditing?.takeIf { it in live.indices }?.plus(annotations.size)
     // The size open for typing with nowhere to stand, under a panel or seen edge on, once the view is [still]: it is
     // [unplaced], so the value is typed somewhere it shows and the keyboard never goes nowhere.
     val editingAt = driven.indexOfFirst { it.key == editing }
@@ -176,7 +175,9 @@ fun Dimensions(
         // own colour over that, so it reads on a light face, a dark one or one picked.
         val outline = OVERLAY_OUTLINE.toPx()
         listOf(styles.map { it.outlined(outline) }, styles).forEach { drawn ->
-            shown.forEachIndexed { index, annotation -> places[index]?.let { drawLabel(annotation.text, it, drawn[index]) } }
+            shown.forEachIndexed { index, annotation ->
+                if (index != active) places[index]?.let { drawLabel(annotation.text, it, drawn[index]) }
+            }
         }
     }
     // Each size is the same box by its key, wherever it stands in the list: one open for typing keeps the keyboard and
@@ -223,6 +224,16 @@ fun Dimensions(
                 }
             }
         }
+    }
+    if (active != null) {
+        val anchor = when (val size = all[active]) {
+            is Annotation.Span -> size.to
+            is Annotation.Radius -> size.to
+            is Annotation.Angle -> size.vertex
+            is Annotation.Note -> size.at
+        }
+        val at = places[active]?.centre ?: project(anchor) ?: Offset(width / 2f, height / 2f)
+        Centred(at, keepInside = true, content = liveField)
     }
 }
 
@@ -333,6 +344,14 @@ private fun dragged(key: String, move: SizeMove, camera: Camera, image: Pair<Int
 
 /** What a size's text is to be placed at: where it reads best, [size] pixels, and whether it was put there by hand. */
 private class LabelPlacing(val place: LabelPlace?, val size: IntSize, val fixed: Boolean)
+
+internal fun badgesApart(centres: List<Offset?>, diameter: Int): List<Offset?> {
+    val size = IntSize(diameter, diameter)
+    val labels = centres.map { centre ->
+        LabelPlacing(centre?.let { LabelPlace(it, 0f, gap = false) }, size, fixed = false)
+    }
+    return apart(labels, 0f, emptyList()).map { it?.centre }
+}
 
 /**
  * [placings] kept apart, so no size's text is drawn over another's or under what [covered] holds: those put by hand
@@ -453,17 +472,6 @@ private fun SizeEditor(
                     removed
                 },
         )
-    }
-}
-
-/** Places [content] with its middle at [at]. */
-@Composable
-internal fun Centred(at: Offset, content: @Composable () -> Unit) {
-    Layout(content) { measurables, constraints ->
-        val placeables = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
-        layout(constraints.maxWidth, constraints.maxHeight) {
-            placeables.forEach { it.place(IntOffset((at.x - it.width / 2f).roundToInt(), (at.y - it.height / 2f).roundToInt())) }
-        }
     }
 }
 

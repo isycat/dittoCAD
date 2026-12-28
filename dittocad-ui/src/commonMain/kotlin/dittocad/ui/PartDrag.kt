@@ -103,6 +103,7 @@ internal fun Session.dragPart(drag: PartDrag, ray: Ray, through: Boolean = false
         drag.begun = true
         beginGesture()
     }
+    dragOverlap.clear()
     // What is dragged is picked, as it would be clicked.
     val picked = drag.assembly?.let(Selection::Assembly) ?: Selection.Part(drag.part)
     if (view.selection != picked) view.select(picked)
@@ -147,8 +148,7 @@ private fun Session.dragAlone(drag: PartDrag, seen: Vec3, target: Vec3, through:
     val passing = view.dragThrough || through
     val hit = if (passing) null else runsInto(drag, next, bodies)
     drag.blocked = hit != null
-    val within = if (passing) passedThrough(drag, next, bodies) else emptyList()
-    view.partDragSays = partDragWords(drag, snap?.joint, hit, passing, within)
+    view.partDragSays = partDragWords(drag, snap?.joint, hit, passing)
     if (hit == null) {
         drag.snapped = snap?.joint
         view.partDragSnap = snap?.joint
@@ -176,7 +176,11 @@ private fun Session.dragAssembly(drag: PartDrag, seen: Vec3, pass: Boolean, turn
     val next = inside.associateWith { motion after Joining.placementOf(document, it) }
     val hit = if (pass) null else runsIntoOutside(drag, inside, next, bodies)
     drag.blocked = hit != null
-    view.partDragSays = name to (hit?.let { Language.spoken.stoppedRunsInto(document.part(it.second).name, HOLD_TO_PASS) } ?: HOLD_TO_PASS)
+    view.partDragSays = name to when {
+        pass -> PASSING
+        hit != null -> Language.spoken.stoppedRunsInto(document.part(hit.second).name, HOLD_TO_PASS)
+        else -> HOLD_TO_PASS
+    }
     if (hit == null) {
         placeDragged(drag, next)
         // Held where the pointer is, however it turned.
@@ -224,7 +228,7 @@ private fun Session.runsIntoOutside(
     val collider = colliderOf(drag, bodies)
     val already = drag.already ?: run {
         val together = inside.flatMap { one -> inside.filter { it != one }.map { setOf(one, it) } }.toSet()
-        together + collider.pairs(document, inside)
+        together + collider.pairs(gestureFrom, inside)
     }.also { drag.already = it }
     return collider.first(Joining.placing(document, next), inside, already)
 }
@@ -268,20 +272,10 @@ private fun Session.turnPart(
     return true
 }
 
-/**
- * What the heads-up place says of [drag]: what it snaps to or the part, how a key changes what it runs into, and, passing
- * through parts, the parts it is [within].
- */
-private fun Session.partDragWords(
-    drag: PartDrag,
-    snapped: Joint?,
-    hit: Pair<PartId, PartId>?,
-    passing: Boolean,
-    within: List<PartId>,
-): Pair<String, String> {
+/** What the drag snaps to and whether it passes through other parts. */
+private fun Session.partDragWords(drag: PartDrag, snapped: Joint?, hit: Pair<PartId, PartId>?, passing: Boolean): Pair<String, String> {
     val said = snapped?.let { "Snaps: ${it.holds.word}" } ?: document.part(drag.part).name
     val note = when {
-        passing && within.isNotEmpty() -> "$PASSING: in ${within.joinToString(", ") { document.part(it).name }}"
         passing -> PASSING
         hit != null -> Language.spoken.stoppedRunsInto2(document.part(hit.second).name, HOLD_TO_PASS)
         else -> Language.spoken.ctrlToTurn(HOLD_TO_PASS)
@@ -298,20 +292,8 @@ private fun Session.runsInto(
     val moving = next.filter { (part, at) -> at != Joining.placementOf(document, part) }.keys
     if (moving.isEmpty()) return null
     val collider = colliderOf(drag, bodies)
-    val already = drag.already ?: collider.pairs(document, setOf(drag.part)).also { drag.already = it }
+    val already = drag.already ?: collider.pairs(gestureFrom, setOf(drag.part)).also { drag.already = it }
     return collider.first(Joining.placing(document, next), moving, already)
-}
-
-/** The parts [drag]'s part, passing through parts, is in at [next] and was not as the drag began, in the document's order. */
-private fun Session.passedThrough(
-    drag: PartDrag,
-    next: Map<PartId, Transform>,
-    bodies: (PartId) -> Collection<dittocad.model.evaluation.Volume>,
-): List<PartId> {
-    val collider = colliderOf(drag, bodies)
-    val already = drag.already ?: collider.pairs(document, setOf(drag.part)).also { drag.already = it }
-    val found = collider.pairs(Joining.placing(document, next), setOf(drag.part)) - already
-    return collider.inOrder(found.flatMap { it - drag.part })
 }
 
 /** [drag]'s [Collider], made from the document as it is at the drag's first step. */
@@ -322,6 +304,7 @@ private fun Session.colliderOf(drag: PartDrag, bodies: (PartId) -> Collection<di
 private fun Session.placeDragged(drag: PartDrag, next: Map<PartId, Transform>) {
     drag.collider?.placing(next.keys)
     changeDocument(Joining.placing(document, next))
+    dragOverlap.request(next.keys, drag.assembly != null)
 }
 
 /**

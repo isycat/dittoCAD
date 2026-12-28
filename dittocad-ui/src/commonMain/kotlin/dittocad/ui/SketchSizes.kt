@@ -16,6 +16,7 @@ import dittocad.model.evaluation.lifted
 import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
 import kotlin.math.abs
+import kotlin.math.atan2
 
 /**
  * A size shown on an open sketch, and what setting it does: [set] is the sketch with the size made an expression. A
@@ -289,39 +290,63 @@ fun shownAt(constraint: SketchConstraint, at: ShownAt): SketchConstraint = when 
  * A size the curve being drawn has so far, from [from] to [to] in the sketch's plane, reading [text]: a [radius] from
  * its centre, or a length, set off towards [away] where that is given.
  */
-data class LiveSize(val from: Vec2, val to: Vec2, val text: String, val radius: Boolean = false, val away: Vec2? = null)
+data class LiveSize(
+    val from: Vec2,
+    val to: Vec2,
+    val text: String,
+    val radius: Boolean = false,
+    val away: Vec2? = null,
+    val angle: Boolean = false,
+)
 
 /** A polygon's radius to its corner with how many sides it has, which a count typed after a comma changes; else [size]. */
 private fun withSides(mode: SketchMode, size: LiveSize): LiveSize =
-    if (mode.tool == SketchTool.POLYGON) size.copy(text = Language.spoken.sides2(size.text, mode.sides)) else size
+    if (mode.tool == SketchTool.POLYGON) size.copy(text = Language.spoken.sides2(size.text, mode.previewSides)) else size
 
 /**
  * The sizes of what the drawing tool would draw next, as the pointer moves: a line's length, a rectangle's width and
  * height, a circle's radius, an arc's radius. None until the first point is placed.
  */
 fun liveSizes(mode: SketchMode): List<LiveSize> {
-    val pointer = mode.pointer ?: return emptyList()
+    val pointer = mode.previewPoint() ?: return emptyList()
     val placed = mode.placed.map { it.at }
-    fun length(a: Vec2, b: Vec2, away: Vec2? = null) = LiveSize(a, b, Units.onModel.length(a.distanceTo(b)), away = away)
+    fun length(a: Vec2, b: Vec2) = LiveSize(a, b, Units.onModel.length(a.distanceTo(b)))
     fun radius(centre: Vec2, rim: Vec2) = LiveSize(centre, rim, "R ${Units.onModel.length(centre.distanceTo(rim))}", radius = true)
     return when (mode.tool) {
         SketchTool.SELECT, SketchTool.TRIM, SketchTool.SPLIT, SketchTool.EXTEND, SketchTool.FILLET, SketchTool.CHAMFER,
         SketchTool.OFFSET, SketchTool.USE_EDGE,
-        SketchTool.CIRCLE_2_POINTS, SketchTool.CIRCLE_3_POINTS, SketchTool.ARC_3_POINTS, SketchTool.TEXT, SketchTool.TANGENT_ARC,
+        SketchTool.TEXT,
         -> emptyList()
-        SketchTool.LINE -> listOfNotNull(placed.lastOrNull()?.let { length(it, pointer) })
-        // A slot's length from centre to centre, then its width, square across it through the pointer.
-        SketchTool.SLOT -> when (placed.size) {
-            0 -> emptyList()
-            1 -> listOf(length(placed[0], pointer))
-            else -> listOfNotNull(slotAcross(placed[0], placed[1], pointer)?.let { (from, to) -> length(from, to) })
-        }
+        SketchTool.CIRCLE_3_POINTS, SketchTool.ARC_3_POINTS -> placed.getOrNull(1)?.let { end ->
+            val centre = circleCentre(placed.first(), end, pointer)
+            listOf(radius(centre ?: pointer, pointer))
+        }.orEmpty()
+        SketchTool.CIRCLE_2_POINTS, SketchTool.TANGENT_ARC -> listOfNotNull(placed.firstOrNull()?.let { length(it, pointer) })
+        SketchTool.LINE -> placed.lastOrNull()?.let { listOfNotNull(length(it, pointer), turnTyped(mode, it, pointer)) }.orEmpty()
+        SketchTool.SLOT -> slotSizes(placed, pointer)
         SketchTool.RECTANGLE -> placed.firstOrNull()?.let { rectangleSides(it, pointer) }.orEmpty()
         // Its whole width and height, the corner across from the pointer's as far the other side of the centre.
         SketchTool.CENTRE_RECTANGLE -> placed.firstOrNull()?.let { rectangleSides(it * 2.0 - pointer, pointer) }.orEmpty()
         SketchTool.CIRCLE, SketchTool.POLYGON -> listOfNotNull(placed.firstOrNull()?.let { withSides(mode, radius(it, pointer)) })
         SketchTool.ARC -> listOfNotNull(placed.firstOrNull()?.let { centre -> radius(centre, placed.getOrNull(1) ?: pointer) })
-    }.filter { it.from != it.to }
+    }.filter { shows(mode, it) }
+}
+
+// A size of nothing shows only where one is being typed.
+private fun shows(mode: SketchMode, size: LiveSize) = size.from != size.to || mode.drawingInput != null
+
+/** A slot's length from centre to centre, then its width, square across it through the pointer. */
+private fun slotSizes(placed: List<Vec2>, pointer: Vec2): List<LiveSize> {
+    val ends = if (placed.size < 2) placed.firstOrNull()?.let { it to pointer } else slotAcross(placed[0], placed[1], pointer)
+    return listOfNotNull(ends?.let { (from, to) -> LiveSize(from, to, Units.onModel.length(from.distanceTo(to))) })
+}
+
+/** The angle a line from [start] to [pointer] is drawn at, while it is being typed or once it is. */
+private fun turnTyped(mode: SketchMode, start: Vec2, pointer: Vec2): LiveSize? {
+    val input = mode.drawingInput ?: return null
+    if (input.active != 1 && input.angle == null) return null
+    val delta = pointer - start
+    return LiveSize(start, pointer, Units.onModel.angle(atan2(delta.y, delta.x)), angle = true)
 }
 
 /** A rectangle's width and height from [corner] to [pointer], each set off away from it, outside the shape it measures. */

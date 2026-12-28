@@ -49,7 +49,6 @@ enum class SketchTool(
         places = true,
         listed = false,
         way = Language.spoken.circleFrom2Points2(),
-        types = false,
     ),
     CIRCLE_3_POINTS(
         { Language.spoken.circleFrom3Points() },
@@ -64,8 +63,8 @@ enum class SketchTool(
     }, places = true, listed = false, way = Language.spoken.arcFrom3Points2(), types = false),
 
     /** Draws an arc on from the end of a line or an arc, touching it there, and on from each arc's end. */
-    TANGENT_ARC({ Language.spoken.tangentArc() }, places = true, listed = false, way = Language.spoken.tangentArc2(), types = false),
-    SLOT({ Language.spoken.slot() }, places = true, types = false),
+    TANGENT_ARC({ Language.spoken.tangentArc() }, places = true, listed = false, way = Language.spoken.tangentArc2()),
+    SLOT({ Language.spoken.slot() }, places = true),
     TEXT({ Language.spoken.text() }, places = true, types = false),
     TRIM({ Language.spoken.trim() }, way = "&Trim"),
 
@@ -192,7 +191,14 @@ class SketchMode(private val changed: () -> Unit = {}) {
     var pointer: Vec2? by mutableStateOf(null)
 
     /** The size being typed for the next point the tool places, while one is. */
-    var typed: String? by mutableStateOf(null)
+    private var otherText: String? by mutableStateOf(null)
+    internal var drawingInput: DrawingInput? by mutableStateOf(null)
+    var typed: String?
+        get() = drawingInput?.text ?: otherText
+        set(value) {
+            drawingInput = null
+            otherText = value
+        }
 
     /** How many sides the polygon tool draws: as last typed after its size, "20, 8", else [FIRST_SIDES]. */
     var sides: Int by mutableStateOf(FIRST_SIDES)
@@ -201,7 +207,9 @@ class SketchMode(private val changed: () -> Unit = {}) {
      * The angle typed third after the polygon's size, "20, 8, 15": its first corner held that far round from the sketch's
      * x axis, for the polygon placed next only. Null, as it is unless typed, leaves the polygon free to turn.
      */
-    var polygonAngle: String? by mutableStateOf(null)
+    val polygonAngle: String? get() = drawingInput?.angle?.written.takeIf { tool == SketchTool.POLYGON }
+
+    internal var slotLength: String? by mutableStateOf(null)
 
     /** The pattern just made, by its place among the sketch's constraints, while its count and step can be typed. */
     var patterning: Int? by mutableStateOf(null)
@@ -349,6 +357,7 @@ class SketchMode(private val changed: () -> Unit = {}) {
         if (next.places && next != SketchTool.LINE) threeD = false
         typed = null
         arcRadius = null
+        slotLength = null
         hovered = null
         trimming = null
         sweeping = null

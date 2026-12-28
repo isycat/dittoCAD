@@ -12,12 +12,15 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Material
+import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.BodyMaterials
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.exchange.StepDocuments
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertSame
 
 /** An imported file's colours reach the evaluated model, each volume's and each face's, as the file gives them (304). */
 class ImportedColoursTest {
@@ -25,6 +28,39 @@ class ImportedColoursTest {
     private val teal = Colour(0, 128, 128)
     private val block = Solids.box(Vec3(10.0, 4.0, 2.0), "block", Frame.WORLD).orThrow()
     private val base = Solids.box(Vec3(40.0, 30.0, 5.0), "base", Frame.WORLD).orThrow()
+
+    @Test
+    fun aStepKeepsTheFileColoursUnderAChosenMaterial() {
+        val solid = StepSolid("block", block, red, mapOf(block.faces.first().name to teal))
+        val text = StepExport.write("block", listOf(solid), "2026-11-11T00:00:00")
+        val file = StepDocuments.read(text, "block.step").document.parts.single()
+        val source = file.features.single().id
+        val id = BodyId.of(source)
+        fun work(count: Int): Long {
+            val blocks = (1 until count).fold(file.updating(source) { it.copy(material = Material(teal)) }) { part, at ->
+                val origin = listOf("${at * 20} mm", "0 mm", "0 mm")
+                val block = ExtrudeFeature(ProfileDefinition.Rectangle("5 mm", "5 mm"), "5 mm", origin = origin)
+                part.adding("block $at", block).first
+            }
+            val evaluator = Evaluator()
+            val initial = evaluator.evaluate(blocks)
+            val start = evaluator.volumesColoured
+            val changed = blocks.updating(blocks.features.last().id) {
+                it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = "8 mm"))
+            }
+            val taller = evaluator.evaluate(changed)
+            assertSame(initial.givenColours.getValue(id), taller.givenColours.getValue(id))
+            assertSame(initial.materials.getValue(id), taller.materials.getValue(id))
+            val cleared = changed.updating(source) { it.copy(material = null) }
+            val made = evaluator.evaluate(cleared)
+            val fresh = Evaluator().evaluate(cleared)
+            assertEquals(fresh.materials, made.materials)
+            assertEquals(fresh.givenColours, made.givenColours)
+            assertEquals(Material(red), made.materials.getValue(id).body)
+            return evaluator.volumesColoured - start
+        }
+        assertEquals(work(10), work(1_000))
+    }
 
     @Test
     fun eachVolumeHasTheColoursItsFileGivesIt() {

@@ -39,7 +39,7 @@ internal const val LOFT = "loft"
 internal fun lofts(picked: PickedProfiles): Boolean = LoftFeature.runsThrough(picked.count) && picked.edges.isEmpty()
 
 /** The profiles of a loft through what is [picked]: each region of a sketch one of its own, as each flat face is. */
-private fun profilesOf(picked: PickedProfiles): List<ProfileDefinition> = picked.sketches.flatMap { (sketch, regions) ->
+internal fun profilesOf(picked: PickedProfiles): List<ProfileDefinition> = picked.sketches.flatMap { (sketch, regions) ->
     regions?.map { ProfileDefinition.Sketched(sketch, listOf(it)) } ?: listOf(ProfileDefinition.Sketched(sketch))
 } + picked.faces.map { ProfileDefinition.Face(linkTo(BodyId(it.body), it.name)) }
 
@@ -62,9 +62,6 @@ internal fun Session.loftThrough(picked: PickedProfiles) {
     if (!part.isWithin(level, view.editing)) view.enter(level)
     made(id, from)
 }
-
-/** The sketches whose regions [loft] can take, its own and every other of the part, as its context shows them. */
-internal fun Session.loftSketches(loft: LoftFeature): List<FeatureId> = (loft.sketchesRead + sketchesShown).distinct()
 
 /** The regions of [sketch] that [loft] runs through. */
 internal fun Session.loftedRegions(loft: LoftFeature, sketch: FeatureId): List<String> =

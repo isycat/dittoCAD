@@ -315,7 +315,15 @@ class SpacePointer(
     fun click(at: Offset, adding: Boolean) {
         if (mode.tool != SketchTool.LINE) return mode.pick(itemAt(at), adding)
         if (mode.pickingPlane) return pickPlane(at)
-        aimAt(at)?.let { session.placeInSpace(feature, it) }
+        aimAt(at)?.let {
+            if (mode.drawingInput?.blank != false) {
+                mode.typed = null
+                session.placeInSpace(feature, it)
+            } else {
+                mode.spaceAim = it
+                session.placeTyped()
+            }
+        }
     }
 
     /** A click while a plane to draw on is asked for: a flat face there becomes it; anything else says what to pick. */
@@ -489,7 +497,7 @@ fun Session.placeInSpace(feature: FeatureId, aim: SpaceAim, length: Pair<String,
     val mode = view.sketch
     val solved = evaluation.sketches[feature] ?: return
     val from = mode.chainedFrom
-    val landing = landingOf(aim, from?.let { pointsInModel(solved)[it] }, length)
+    val landing = landingOf(aim, from?.let { inModel(solved, it) }, length)
     val drawn = (part.featureOrNull(feature)?.definition as? SketchFeature)?.sketch
     if (landing == null || drawn == null) return
     var sketch = settledSketch(feature, drawn)
@@ -522,10 +530,7 @@ fun Session.placeInSpace(feature: FeatureId, aim: SpaceAim, length: Pair<String,
  * depth is never guessed.
  */
 private fun Session.landingOf(aim: SpaceAim, start: Vec3?, length: Pair<String, Double>?): SpaceAim? {
-    if (length != null) {
-        val way = start?.let { aim.at - it }?.takeIf { it.length > 0.0 }?.normalized() ?: return null
-        return SpaceAim(start + way * length.second, (aim.on as? SpaceSnap.Along) ?: SpaceSnap.Free)
-    }
+    if (length != null) return aim.atLength(start, length.second)
     if (aim.on == SpaceSnap.Free) view.announce(NOTHING_GIVES_DEPTH)
     return aim.takeIf { it.on != SpaceSnap.Free }
 }
@@ -681,8 +686,9 @@ fun SpaceSketchOverlay(session: Session, camera: () -> Camera, width: Int, heigh
         }
         val banner = measurer.measure(labelText(said), TextStyle(color = colors.primary, fontSize = LABEL_SIZE))
         drawOutlinedText(banner, Offset((size.width - banner.size.width) / 2f, BANNER_TOP.toPx()))
-        val aim = mode.spaceAim ?: return@Canvas
         val from = mode.chainedFrom?.let { points[it] }
+        val raw = mode.spaceAim ?: return@Canvas
+        val aim = mode.drawingInput?.first?.let { raw.atLength(from, it.value) } ?: raw
         val landing = screen(aim.at) ?: return@Canvas
         val snap = aim.on
         val guide = if (snap is SpaceSnap.Along) colourOf(snap.axis) else colors.primary
@@ -694,7 +700,7 @@ fun SpaceSketchOverlay(session: Session, camera: () -> Camera, width: Int, heigh
         landingMark(snap, landing, guide)
         val words = listOfNotNull(
             snap.words.takeIf { it.isNotEmpty() },
-            mode.typed?.let { "$it|" } ?: from?.takeIf { snap != SpaceSnap.Free }?.let { Units.shown.length(it.distanceTo(aim.at)) },
+            from?.takeIf { snap != SpaceSnap.Free && mode.drawingInput == null }?.let { Units.shown.length(it.distanceTo(aim.at)) },
         ).joinToString("  ")
         if (words.isNotEmpty()) {
             val layout = measurer.measure(labelText(words), TextStyle(color = guide, fontSize = LABEL_SIZE))

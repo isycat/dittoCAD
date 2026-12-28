@@ -6,10 +6,12 @@ import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Part
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.SolvedSketch
 import dittocad.model.evaluation.lifted
+import dittocad.model.evaluation.loopPoints
 import dittocad.viewport.Camera
 import dittocad.viewport.Projector
 import kotlin.math.abs
@@ -30,13 +32,26 @@ internal class PathCurves private constructor(
     private class Drawn(
         val id: FeatureId,
         val definition: SketchFeature,
-        val solved: SolvedSketch?,
+        val solved: SolvedSketch,
         val curves: List<Pair<SketchCurveKey, List<Vec3>>>,
     ) {
         val boxes: List<Aabb?> = curves.map { (_, points) -> points.takeIf { it.isNotEmpty() }?.let(Aabb::of) }
         private val boxed: List<Int> = boxes.indices.filter { boxes[it] != null }
         val tree = BoxTree(boxed.map { checkNotNull(boxes[it]) })
-        val box: Aabb? = boxed.map { checkNotNull(boxes[it]) }.reduceOrNull(Aabb::union)
+
+        // Split regions need not sample a curve at the same points as its stroke.
+        private val outlines = regionsOf(solved).map { region ->
+            Aabb.of(loopPoints(region.profile.outer).map { lifted(solved.frame, it) })
+        }
+        private val points = solved.geometry.points.keys.toList()
+        private val pointBoxes = points.indices.map { position(it).let { at -> Aabb(at, at) } }
+        private val pointTree = BoxTree(pointBoxes)
+        val box: Aabb? = (boxed.map { checkNotNull(boxes[it]) } + outlines).reduceOrNull(Aabb::union)
+
+        private fun position(index: Int) = lifted(solved.frame, solved.geometry.points.getValue(points[index]))
+
+        fun pointsNear(near: (Aabb) -> Boolean, seen: (Vec3) -> Boolean) =
+            pointTree.where(near).filter { seen(position(it)) }.map { SketchPointAt(id, points[it]) }
 
         /** The places among [curves] of those whose boxes [near] holds for, in order. */
         fun near(near: (Aabb) -> Boolean): List<Int> = tree.where(near).map(boxed::get)
@@ -45,6 +60,8 @@ internal class PathCurves private constructor(
     private val boxed: List<Int> = drawn.indices.filter { drawn[it].box != null }
     private val tree = BoxTree(boxed.map { checkNotNull(drawn[it].box) })
 
+    private val byId by lazy { drawn.associateBy { it.id } }
+
     /** Whether these were found from [features] and the sketches solved as [sketches] says. */
     private fun isOf(features: List<Feature>, sketches: Map<FeatureId, SolvedSketch>) =
         features === this.features && sketches === this.sketches
@@ -52,15 +69,59 @@ internal class PathCurves private constructor(
     /** Every curve, each as the points it runs through, in the order of the sketches and their curves. */
     val all: List<Pair<SketchCurveKey, List<Vec3>>> get() = drawn.flatMap { it.curves }
 
+    fun sketchesAt(camera: Camera, size: Pair<Int, Int>, at: Offset, shown: (FeatureId) -> Boolean): List<FeatureId> {
+        val projector = Projector(camera, size.first, size.second)
+        return tree.where { projectsWithin(projector, it, at, 0f) }.map { drawn[boxed[it]].id }.filter(shown)
+    }
+
+    private fun inView(camera: Camera, size: Pair<Int, Int>, shown: (FeatureId) -> Boolean): List<Drawn> {
+        val projector = Projector(camera, size.first, size.second)
+        val centre = Offset(size.first / 2f, size.second / 2f)
+        return tree.where { projectsWithin(projector, it, centre, centre.getDistance()) }.map { drawn[boxed[it]] }.filter { shown(it.id) }
+    }
+
+    fun sketchesIn(camera: Camera, size: Pair<Int, Int>, shown: (FeatureId) -> Boolean): List<FeatureId> =
+        inView(camera, size, shown).map { it.id }
+
+    fun curvesIn(camera: Camera, size: Pair<Int, Int>, shown: (FeatureId) -> Boolean): List<Pair<SketchCurveKey, List<Vec3>>> =
+        inView(camera, size, shown).flatMap { it.curves }
+
     /**
      * The curve drawn within [reach] pixels of [at], the nearest, as [camera] shows the view [size] pixels; the first of
      * those as near. Only the curves whose boxes project within reach are projected, and [projected] counts them;
      * only those of the sketches [shown].
      */
     fun at(camera: Camera, size: Pair<Int, Int>, at: Offset, reach: Float, shown: (FeatureId) -> Boolean = { true }): SketchCurveKey? {
-        val projector = Projector(camera, size.first, size.second)
-        val near = { box: Aabb -> projectsWithin(projector, box, at, reach) }
         var best: Pair<SketchCurveKey, Float>? = null
+        hits(Projector(camera, size.first, size.second), at, reach, shown) { key, distance ->
+            if (distance < (best?.second ?: Float.POSITIVE_INFINITY)) best = key to distance
+        }
+        return best?.first
+    }
+
+    fun under(aim: Aim, at: Offset, reach: Float, shown: (FeatureId) -> Boolean): List<SketchCurveKey> =
+        buildList<Pair<SketchCurveKey, Float>> {
+            hits(aim.screen, at, reach, shown) { key, distance -> add(key to distance) }
+        }.sortedBy { it.second }.map { it.first }
+
+    fun pointsUnder(aim: Aim, at: Offset, reach: Float, selected: Set<FeatureId>): List<SketchPointAt> {
+        val projector = aim.screen
+        val near = { box: Aabb -> projectsWithin(projector, box, at, reach) }
+        return selected.mapNotNull(byId::get).flatMap { sketch ->
+            sketch.pointsNear(near) { point ->
+                projector.project(point)?.pixel?.let { (Offset(it.x.toFloat(), it.y.toFloat()) - at).getDistance() <= reach } == true
+            }
+        }
+    }
+
+    private fun hits(
+        projector: Projector,
+        at: Offset,
+        reach: Float,
+        shown: (FeatureId) -> Boolean,
+        found: (SketchCurveKey, Float) -> Unit,
+    ) {
+        val near = { box: Aabb -> projectsWithin(projector, box, at, reach) }
         for (sketch in tree.where(near).map(boxed::get).filter { shown(drawn[it].id) }) {
             val curves = drawn[sketch]
             for (curve in curves.near(near)) {
@@ -68,10 +129,9 @@ internal class PathCurves private constructor(
                 projected++
                 val screen = points.mapNotNull { point -> projector.project(point)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) } }
                 val distance = screen.zipWithNext().minOfOrNull { (a, b) -> distanceToSegment(at, a, b) } ?: continue
-                if (distance <= reach && (best == null || distance < best.second)) best = key to distance
+                if (distance <= reach) found(key, distance)
             }
         }
-        return best?.first
     }
 
     companion object {
@@ -80,19 +140,20 @@ internal class PathCurves private constructor(
             private set
 
         /**
-         * The curves of [features], solved as [sketches] says: [before] where it was found from those very
+         * The curves of [part], solved as [sketches] says: [before] where it was found from those very
          * ones, else found again, each sketch [before] found from the same definition solved the same carried on.
          */
-        fun of(features: List<Feature>, sketches: Map<FeatureId, SolvedSketch>, before: PathCurves?): PathCurves {
-            if (before != null && before.isOf(features, sketches)) return before
+        fun of(part: Part, sketches: Map<FeatureId, SolvedSketch>, before: PathCurves?): PathCurves {
+            if (before != null && before.isOf(part.features, sketches)) return before
             val kept = before?.drawn?.associateBy { it.id }.orEmpty()
-            val drawn = features.filter { !it.suppressed && it.definition is SketchFeature }.mapNotNull { feature ->
-                val definition = feature.definition as SketchFeature
-                val solved = sketches[feature.id] ?: return@mapNotNull null
-                kept[feature.id]?.takeIf { it.definition === definition && it.solved === solved }
-                    ?: Drawn(feature.id, definition, solved, curvesOf(feature.id, definition, solved))
+            val drawn = sketches.keys.sortedBy { part.featurePlaces[it] }.mapNotNull { id ->
+                val feature = part.featureOrNull(id)?.takeUnless { it.suppressed } ?: return@mapNotNull null
+                val definition = feature.definition as? SketchFeature ?: return@mapNotNull null
+                val solved = sketches.getValue(id)
+                kept[id]?.takeIf { it.definition === definition && it.solved === solved }
+                    ?: Drawn(id, definition, solved, curvesOf(id, definition, solved))
             }
-            return PathCurves(features, sketches, drawn)
+            return PathCurves(part.features, sketches, drawn)
         }
 
         // The curves of sketch [id], [definition] solved as [solved], each with the points it runs through in the model:
@@ -114,7 +175,7 @@ internal class PathCurves private constructor(
          * Whether [box] may hold a point projecting within [reach] of [at]: its corners project to a rectangle within reach,
          * widened by the rounding of pixels to floats; a box reaching behind the eye may.
          */
-        private fun projectsWithin(projector: Projector, box: Aabb, at: Offset, reach: Float): Boolean {
+        fun projectsWithin(projector: Projector, box: Aabb, at: Offset, reach: Float): Boolean {
             val corners = box.corners.map { projector.project(it)?.pixel ?: return true }
             val (left, right) = corners.minOf { it.x } to corners.maxOf { it.x }
             val (top, bottom) = corners.minOf { it.y } to corners.maxOf { it.y }
@@ -140,5 +201,4 @@ private fun distanceToSegment(point: Offset, a: Offset, b: Offset): Float {
 }
 
 /** The curves of every sketch of the part edited that can be a path, kept from the last time they were asked for. */
-internal fun Session.pathCurves(): PathCurves =
-    PathCurves.of(part.features, evaluation.sketches, keptPathCurves).also { keptPathCurves = it }
+internal fun Session.pathCurves(): PathCurves = PathCurves.of(part, evaluation.sketches, keptPathCurves).also { keptPathCurves = it }

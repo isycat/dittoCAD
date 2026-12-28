@@ -129,6 +129,7 @@ internal fun Feature.buildsWorkedOut(): List<Pair<Builds, Collection<FeatureId>>
     definition.faceLinksRead.takeIf { it.isNotEmpty() }?.let { links ->
         Builds.READS_FACE to links.flatMap { featuresIn(FaceReference(it.made)) + it.body.creator }
     },
+    definition.pathRead?.facesRead?.takeIf { it.isNotEmpty() }?.let { Builds.READS_FACE to it.flatMap(::featuresIn) },
     definition.repeated?.let { Builds.COPIES to listOf(it) },
     ((definition as? ExtrudeFeature)?.extent as? Extent.UpTo)?.let { Builds.RUNS_UP_TO to listOf(it.plane) },
     planeBuilds(),

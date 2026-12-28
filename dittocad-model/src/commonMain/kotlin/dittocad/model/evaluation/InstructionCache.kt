@@ -9,6 +9,7 @@ import dittocad.code.Solid
 import dittocad.code.evaluate
 import dittocad.code.outlinesRead
 import dittocad.code.parts
+import dittocad.code.pathsRead
 import dittocad.code.readNames
 import dittocad.code.toMaths
 import dittocad.code.units.Dimension
@@ -24,6 +25,7 @@ import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.construct.SweepPath
 import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.TWO_PI
@@ -51,6 +53,7 @@ private data class InstructionKey(
     val solid: Solid,
     val values: Map<String, Quantity?>,
     val sketches: Map<String, SketchShape> = emptyMap(),
+    val paths: Map<Solid.Pattern.Step.Path, SweepPath>,
 )
 
 /**
@@ -85,10 +88,17 @@ internal class InstructionCache(private val tolerance: Tolerance) {
      * The solid [solid] makes, its faces named under [scope], reading names from [values] and the sketches its sketch
      * inputs are bound to from [sketches].
      */
-    fun build(scope: String, solid: Solid, values: (String) -> Quantity?, sketches: (String) -> SketchShape = NO_SKETCHES): Body {
-        val key = InstructionKey(scope, solid, solid.readNames().associateWith(values), solid.outlinesRead().associateWith(sketches))
+    fun build(
+        scope: String,
+        solid: Solid,
+        values: (String) -> Quantity?,
+        sketches: (String) -> SketchShape = NO_SKETCHES,
+        paths: Map<Solid.Pattern.Step.Path, SweepPath> = emptyMap(),
+    ): Body {
+        val read = if (paths.isEmpty()) emptyMap() else solid.pathsRead().associateWith(paths::getValue)
+        val key = InstructionKey(scope, solid, solid.readNames().associateWith(values), solid.outlinesRead().associateWith(sketches), read)
         usedThisRun += key
-        return built[key] ?: make(scope, solid, values, sketches).also {
+        return built[key] ?: make(key, values, sketches).also {
             builds++
             built[key] = it
         }
@@ -107,8 +117,9 @@ internal class InstructionCache(private val tolerance: Tolerance) {
         usedThisRun = LinkedHashSet()
     }
 
-    private fun make(scope: String, solid: Solid, values: (String) -> Quantity?, sketches: (String) -> SketchShape): Body {
-        fun part(of: Solid) = build(scope, of, values, sketches)
+    private fun make(key: InstructionKey, values: (String) -> Quantity?, sketches: (String) -> SketchShape): Body {
+        val (scope, solid) = key
+        fun part(of: Solid) = build(scope, of, values, sketches, key.paths)
         fun length(expression: Expression, what: String) = measure(expression, Dimension.LENGTH, what, values)
         return when (solid) {
             is Solid.Extrusion -> when (val profile = solid.profile) {
@@ -127,7 +138,7 @@ internal class InstructionCache(private val tolerance: Tolerance) {
             is Solid.Rotated -> part(solid.solid).transformed(
                 Transform.rotation(axisOf(solid.axis), measure(solid.angle, Dimension.ANGLE, "angle", values)),
             )
-            is Solid.Pattern -> pattern(scope, solid, part(solid.solid), values)
+            is Solid.Pattern -> pattern(scope, solid, part(solid.solid), values, key.paths)
             is Solid.Mirrored -> part(solid.solid).transformed(reflectionIn(solid.plane, length(solid.offset, "offset")))
                 .renamed { named(scope, solid.name, it) }
             is Solid.CutByPlane -> cutByPlane(scope, solid, part(solid.solid), length(solid.offset, "offset"))
@@ -325,7 +336,13 @@ internal class InstructionCache(private val tolerance: Tolerance) {
      * [source] and its copies by [solid]'s steps, added into one volume in pairs: each copy's faces named after the
      * pattern, its place from 2 on, then the source's own names.
      */
-    private fun pattern(scope: String, solid: Solid.Pattern, source: Body, values: (String) -> Quantity?): Body {
+    private fun pattern(
+        scope: String,
+        solid: Solid.Pattern,
+        source: Body,
+        values: (String) -> Quantity?,
+        paths: Map<Solid.Pattern.Step.Path, SweepPath>,
+    ): Body {
         val count = measure(solid.count, Dimension.NONE, "count", values)
         if (!Repeats.isCount(count)) {
             throw InstructionFailure("count '${solid.count.toMaths()}' is not a whole number from 2 to ${Repeats.MAX_COPIES}")
@@ -333,6 +350,7 @@ internal class InstructionCache(private val tolerance: Tolerance) {
         fun length(expression: Expression, what: String) = measure(expression, Dimension.LENGTH, what, values)
         val steps = when (val step = solid.step) {
             is Solid.Pattern.Step.Along -> Repeats.along(axisOf(step.axis), length(step.spacing, "spacing"), count.toInt())
+            is Solid.Pattern.Step.Path -> Repeats.alongPath(paths.getValue(step), null, count.toInt(), false, tolerance.linear)
             is Solid.Pattern.Step.Around -> {
                 val (x, y, z) = step.origin.coordinates.zip(listOf("x", "y", "z")) { expression, what -> length(expression, what) }
                 val turn = measure(step.angle, Dimension.ANGLE, "angle", values)
