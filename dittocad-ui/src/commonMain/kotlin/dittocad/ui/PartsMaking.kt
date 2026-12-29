@@ -389,7 +389,7 @@ private fun Session.PartResult.keptFor(
     across: Map<SnapLink, SnapLink> = emptyMap(),
 ): Session.PartResult? {
     val part = placed.value
-    if (!standsFor(next, part, dragging, across)) return null
+    if (evaluation.provisional || !standsFor(next, part, dragging, across)) return null
     val colour = colourOf(part.id)
     return if ((this.part === part || this.part == part) && colours == colour) this else reshown(this, part, colour)
 }

@@ -294,6 +294,8 @@ class Evaluation(
      * changed and its targets, told as a feature's are ([Element.operation]).
      */
     val acted: Map<ElementId, FeatureOutcome> = emptyMap(),
+    /** This evaluation includes a refit or a result made from one and may only be shown during a drag. */
+    val provisional: Boolean = false,
 ) {
     /**
      * Each feature a link made by snapping holds that the evaluation solved, as it was applied: its numbers written as
@@ -317,7 +319,7 @@ class Evaluation(
         Evaluation(
             order, bodies, parameters, outcomes, tools, problems + more, elementBodies, sketches, scripts, featureBodies, datums,
             scriptHandles, derived, frames, reads, materials, givenColours, faceMakers, placed, orders, inOrder, joins,
-            links, acted,
+            links, acted, provisional,
         )
     }
 
@@ -328,7 +330,8 @@ class Evaluation(
         Evaluation(
             order, bodies, parameters, outcomes, tools, problems, elementBodies, sketches, scripts, featureBodies, datums,
             scriptHandles, derived, frames, reads, materials, givenColours, faceMakers, placed, orders, inOrder, joins,
-            LinksSolved(links.features, links.held.mapTo(LinkedHashSet()) { written[it] ?: it }, links.elements, links.parameters), acted,
+            LinksSolved(links.features, links.held.mapTo(LinkedHashSet()) { written[it] ?: it }, links.elements, links.parameters),
+            acted, provisional,
         )
     }
 
@@ -347,7 +350,7 @@ class Evaluation(
             order, bodies.moved(), parameters, outcomes, tools.mapValues { it.value.transformed(transform) }, problems,
             elementBodies.mapValues { it.value.moved() }, movedSketches, scripts, featureBodies.mapValues { it.value.moved() },
             datums.mapValues { it.value.transformedBy(transform) }, scriptHandles, derived, frames, reads, materials, givenColours,
-            faceMakers, placed, orders, inOrder, joins, links, acted,
+            faceMakers, placed, orders, inOrder, joins, links, acted, provisional,
         )
     }
 
@@ -361,6 +364,7 @@ class Evaluation(
         joins = joins,
         links = links,
         acted = acted,
+        provisional = provisional || sketched.provisional,
     )
 
     /**

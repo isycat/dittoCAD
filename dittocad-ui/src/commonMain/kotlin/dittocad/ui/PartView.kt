@@ -247,9 +247,9 @@ class PartView(internal val session: Session) {
             hidden,
             session.active,
             session.seenAs,
-            session.scene,
+            session.drawnResult.scene,
             // Every part's result, as one: each step of an edit makes it anew, a pick or a view placed anew leaves it.
-            session.evaluated.parts,
+            session.forDrawing.parts,
             // Which parts there are, in order: an edit of a part's features makes the document's list anew, not this.
             partsListed(session.document.parts),
             session.joined().placements,
@@ -336,7 +336,7 @@ class PartView(internal val session: Session) {
         // Listed straight into lists of their size: a list of every part made on the way to each was made again.
         val seenAs = session.seenAs
         val document = session.document
-        val others = othersNow(OthersKept.Source(document.parts, seenAs, session.evaluated, placements, document.partsById))
+        val others = othersNow(OthersKept.Source(document.parts, seenAs, session.forDrawing, placements, document.partsById))
         val after = others.bodies
         val aside = others.asideOf(seenAs)
         // With the document looked at whole, a tool stands where its part does, and where parts collide is drawn see-through
@@ -439,7 +439,7 @@ class PartView(internal val session: Session) {
      * left placed them all again, PERF-67).
      */
     private fun theirBodiesOf(part: PartId, placements: Map<PartId, Transform>): TheirBodies {
-        val result = session.resultOf(part)
+        val result = session.forDrawing.resultOf(part) ?: session.unevaluated
         val drawn = theirsDrawn[part.value]?.takeIf { it.scene === result.scene }
         // Where its joints place it, as last found while the joints were placed so: looked up by its id, boxed, only
         // where they were placed again.
@@ -486,13 +486,14 @@ class PartView(internal val session: Session) {
 
     // The part opened's volumes, [bodies] of [drawn], looked at whole and placed at [placed].
     private fun ownPlacedAt(drawn: Scene, bodies: List<SceneBody>, placed: Transform): SceneBodies {
+        val result = session.drawnResult
         val unmoved = placed == Transform.IDENTITY
         // Drawn as they are where each already is in the part's own colour: listed again only where one is not.
-        if (unmoved && bodies.none { session.painting.outsideContext(it) !== it }) {
+        if (unmoved && bodies.none { result.painting.outsideContext(it) !== it }) {
             return if (bodies === drawn.found.bodies) drawn.found else SceneBodies(bodies)
         }
-        val place = { body: SceneBody -> session.painting.outsideContext(body).let { if (unmoved) it else it.movedBy(placed) } }
-        return if (drawn === session.scene) ownPlacedAgain(drawn, placed, place) else SceneBodies(bodies.map(place))
+        val place = { body: SceneBody -> result.painting.outsideContext(body).let { if (unmoved) it else it.movedBy(placed) } }
+        return if (drawn === result.scene) ownPlacedAgain(drawn, placed, place) else SceneBodies(bodies.map(place))
     }
 
     // The part opened's scene [drawn] placed by [place] at [placed]: by the engine with the evaluation, else here, only
@@ -505,11 +506,10 @@ class PartView(internal val session: Session) {
         return made.also { ownDrawn = it }.found
     }
 
-    /** The scene as the viewport draws it: every part, the element being edited in its place, and every body not hidden. */
     val shown: Scene get() = ghosted
 
     /** What the viewport paints: [shown], and beside a failure what of the last good result it changed, faded. */
-    val painted: Scene by derivedStateOf(referentialEqualityPolicy()) { session.withLastGood(ghosted) }
+    val painted: Scene by derivedStateOf(referentialEqualityPolicy()) { session.withLastGood(shown) }
 
     /**
      * What is hidden and yet selected or pointed at ([revealed]), drawn see-through while it is (owner, 2026-11-18): over

@@ -17,6 +17,7 @@ import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.facesCalledAny
 import dittocad.kernel.topology.over
+import dittocad.kernel.topology.withFaces
 
 /**
  * A fillet a later face cut along its side: a run of its pieces rounds one face along one rail, the face it rounded on
@@ -336,8 +337,8 @@ internal object CutRuns {
  * writes such an edge where a face it cut along ran out to nothing, as the door stop's pocket fillet does where the
  * slope crosses the top of its side wall, and a cut through that place has no edge there to part. Those [except] holds to stay.
  */
-internal fun Body.withoutPointEdges(point: Double, except: (Edge) -> Boolean = { false }): Body {
-    val points = edges.filter { !it.isClosed && it.bounds.size.length <= point && !except(it) }
+internal fun Body.withoutPointEdges(point: Double, among: Collection<Edge>? = null, except: (Edge) -> Boolean = { false }): Body {
+    val points = (among ?: edges).filter { !it.isClosed && it.bounds.size.length <= point && !except(it) }
     if (points.isEmpty()) return this
     val one = LinkedHashMap<Vertex, Vertex>()
     fun Vertex.kept(): Vertex = one[this]?.kept() ?: this
@@ -359,13 +360,13 @@ internal fun Body.withoutPointEdges(point: Double, except: (Edge) -> Boolean = {
             Edge(curve, start, end, startVertex.kept(), endVertex.kept())
         }
     }
-    return Body(
-        faces.map { face ->
-            val loops = face.loops.map { loop ->
-                Loop(loop.coedges.filter { it.edge !in gone }.map { Coedge(it.edge.kept(), it.forward) })
-            }
-            Face(face.surface, face.forward, loops, face.name, face.origins)
-        },
-        motion,
-    )
+    val moved = one.keys.flatMapTo(LinkedHashSet()) { facesAt[it].orEmpty() }
+    points.flatMapTo(moved, ::facesOn)
+    val changed = moved.associateWith { face ->
+        val loops = face.loops.map { loop ->
+            Loop(loop.coedges.filter { it.edge !in gone }.map { Coedge(it.edge.kept(), it.forward) })
+        }
+        listOf(Face(face.surface, face.forward, loops, face.name, face.origins))
+    }
+    return withFaces(changed)
 }

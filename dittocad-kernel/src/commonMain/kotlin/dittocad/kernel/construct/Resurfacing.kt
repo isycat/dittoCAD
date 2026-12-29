@@ -83,6 +83,8 @@ import dittocad.kernel.geometry.CROSSING as FOLLOWED_ALONE
  * smooth edge's curve moved with its two faces.
  */
 internal interface SurfaceMove {
+    val followOnly: Boolean get() = false
+
     val railEnds: Map<Vertex, Vec3> get() = emptyMap()
 
     fun surfaceOf(face: Face): Surface
@@ -1051,7 +1053,8 @@ internal class Resurfacing(
             }
         }
         val parts = { (move as? ShiftMove)?.parts(edge, a, b, edge in anew) == true }
-        val searching = Searching(region, tolerance, going, ::reachOf, followed.on(first, second, listOf(a, b).all(::stays)), parts)
+        val branches = followed.on(first, second, listOf(a, b).all(::stays))
+        val searching = Searching(region, tolerance, going, ::reachOf, branches, parts, move.followOnly)
         val (curves, byEnds) = meetingIn(edge, first to second, Triple(start, end, middle), searching) { reaches(it, emptySet()) }
         val reached = curves.filter { reaches(it, byEnds) }.ifEmpty {
             // No search reaches a corner the two touch at: their branch is followed out of it.
@@ -1959,9 +1962,10 @@ private class Searching(
     val reach: (Vertex) -> Double,
     val followed: Branches = mutableListOf<Curve>().let { Branches({ it }, it::add) },
     val parts: () -> Boolean = { false },
+    val followOnly: Boolean = false,
 ) {
     /** The same search where the two surfaces are held to part so. */
-    fun parting(): Searching = Searching(region, tolerance, going, reach, followed, parts = { true })
+    fun parting(): Searching = Searching(region, tolerance, going, reach, followed, parts = { true }, followOnly = followOnly)
 }
 
 /**
@@ -2030,7 +2034,8 @@ private fun meetingIn(
         ?: emptyList<Curve>().takeIf { cornerOff(edge, surfaces, start to end, within) }
         ?: towardShallowCorner(edge, surfaces, start to end, within)?.takeIf { it.all(alone) }
     if (followed != null) return followed to emptySet()
-    val meeting = intersect(first, second, within.tolerance, within.region, going = within.going) as? SurfaceIntersection.Curves
+    val region = within.region.takeUnless { within.followOnly }
+    val meeting = intersect(first, second, within.tolerance, region, going = within.going) as? SurfaceIntersection.Curves
     return meeting?.curves.orEmpty() to meeting?.touching.orEmpty().toSet()
 }
 

@@ -4,11 +4,16 @@ import dittocad.kernel.diagnostics.KERNEL_STOPPED
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.diagnostics.stillWanted
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.carriedBody
+import dittocad.kernel.topology.over
 
 /** The tries kept for the fillet edit running on this thread ([withRoundTries]): null outside one. */
 internal expect fun ambientRoundTries(): RoundTries?
@@ -24,7 +29,7 @@ internal inline fun <T> withRoundTries(block: (RoundTries) -> T): T {
     val own = RoundTries()
     setAmbientRoundTries(own)
     return try {
-        block(own)
+        block(own).also { own.keepClosings() }
     } finally {
         setAmbientRoundTries(null)
     }
@@ -43,16 +48,16 @@ internal fun Round.key(): RoundKey = RoundKey(face, setOf(sides.first, sides.sec
 
 /**
  * Per-edit memoization of fillet removal, closing, wedge, put-back and in-place resize tries, failures included (except
- * stack run-outs), discarded when the edit ends.
+ * stack run-outs). Only the closings pass to the next value of the edit.
  */
 internal class RoundTries {
     data class ClosingKey(
         val body: Body,
-        val rounds: List<FaceName>,
         val closing: Set<FaceName>,
         val rails: Set<Edge>,
         val tips: Map<Set<FaceName>, Vec3>,
-        val worked: Tolerance,
+        val wider: Map<Face, BSplineSurface>,
+        val tolerance: Tolerance,
     )
 
     data class UnroundingKey(
@@ -129,7 +134,7 @@ internal class RoundTries {
     )
 
     private val partedRails = LinkedHashMap<Pair<Body, Set<FaceName>>, Body>()
-    private val closings = LinkedHashMap<ClosingKey, Outcome<Body>>()
+    private val closings = LinkedHashMap<Body, MutableMap<ClosingKey, Outcome<Body>>>()
     private val bodies = LinkedHashMap<Any, Outcome<Body>>()
     private val optionalBodies = LinkedHashMap<Any, Outcome<Body?>>()
     private val inPlaces = LinkedHashMap<InPlaceKey, InPlaceResult>()
@@ -137,19 +142,26 @@ internal class RoundTries {
 
     fun parted(body: Body, closing: Set<FaceName>, compute: () -> Body): Body = partedRails.getOrPut(body to closing, compute)
 
-    fun closing(key: ClosingKey, wider: Body, compute: () -> Outcome<Body>): Outcome<Body> {
-        closings[key]?.let { return it }
-        val plain = if (wider === key.body) UnroundingKey(wider, key.closing, key.rails, key.tips, key.worked) else null
-        plain?.let { bodies[it] }?.let { kept ->
-            closings[key] = kept
-            return kept
+    fun closing(key: ClosingKey, compute: () -> Outcome<Body>): Outcome<Body> {
+        stillWanted()
+        val current = closings.getOrPut(key.body) { LinkedHashMap() }
+        current[key]?.let { return it }
+        val plain = if (key.wider.isEmpty()) {
+            UnroundingKey(key.body, key.closing, key.rails, key.tips, key.tolerance.over(key.body))
+        } else {
+            null
         }
-        return compute().also { made ->
-            if (cacheable(made)) {
-                closings[key] = made
-                if (plain != null) bodies[plain] = made
-            }
+        val made = plain?.let { bodies[it] } ?: key.body.roundClosings[key] ?: compute()
+        if (cacheable(made)) {
+            current[key] = made
+            if (plain != null) bodies[plain] = made
         }
+        return made
+    }
+
+    // Only the keys visited in this completed edit survive, including those answered by the last one.
+    fun keepClosings() {
+        closings.forEach { (body, answers) -> body.roundClosings = answers.toMap() }
     }
 
     fun body(key: Any, compute: () -> Outcome<Body>): Outcome<Body> =
@@ -172,7 +184,21 @@ internal class RoundTries {
         if (cacheable(result.outcome)) resurfaced[key] = result
     }
 
-    private fun cacheable(outcome: Outcome<*>): Boolean = (outcome as? Outcome.Failed)?.failure?.message != KERNEL_STOPPED
+    private fun cacheable(outcome: Outcome<*>): Boolean = (outcome as? Outcome.Failed)?.failure?.message?.startsWith(KERNEL_STOPPED) != true
+}
+
+internal fun Body.withWiderFaces(wider: Map<Face, BSplineSurface>): Body = if (wider.isEmpty()) {
+    this
+} else {
+    val changed = wider.mapValues { (face, surface) -> listOf(Face(surface, face.forward, face.loops, face.name, face.origins)) }
+    carriedBody(this, changed, emptyList())
+}
+
+internal fun RoundTries.ClosingKey.closedOver(): Outcome<Body> = withRoundTries { tries ->
+    tries.closing(this) {
+        RoundWork.closings++
+        outcomeOf { Resurfacing(body.withWiderFaces(wider), Unrounding(closing, rails, tips), tolerance).result() }
+    }
 }
 
 internal fun Wedges.removedRemembered(body: Body, rounds: List<Round>, tolerance: Tolerance): Body {

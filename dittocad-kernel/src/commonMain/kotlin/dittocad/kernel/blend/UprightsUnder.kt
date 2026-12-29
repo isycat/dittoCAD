@@ -24,6 +24,7 @@ import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.edgesAround
 import dittocad.kernel.topology.facesCalledAny
 import dittocad.kernel.topology.facesSince
+import dittocad.kernel.topology.over
 import dittocad.kernel.topology.withFaces
 
 /**
@@ -105,7 +106,15 @@ internal class UprightsUnder(
                 val own = sides.flatMap { (faces, edge) ->
                     Blends.edgesBetween(bare, faces.first(), faces.last()).filter { it.distanceTo(edge.midpoint) <= tolerance.linear }
                 }.distinct()
-                val sizes = taken.groupBy(Round::radius).entries.sortedByDescending { it.key }
+                val within = tolerance.over(body).linear
+                val sizes = taken.sortedByDescending(Round::radius).fold(emptyList<Pair<Double, List<Round>>>()) { groups, round ->
+                    val last = groups.lastOrNull()
+                    if (last != null && last.first - round.radius <= within) {
+                        groups.dropLast(1) + (last.first to (last.second + round))
+                    } else {
+                        groups + (round.radius to listOf(round))
+                    }
+                }
                 sizes.fold(larger(bare, own).orFail()) { made, (radius, back) -> back(bare, made, radius, back, corner) }
             }
         }.orNull()

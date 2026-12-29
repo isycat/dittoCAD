@@ -132,8 +132,9 @@ private const val SQUARE = 1e-6
  * ([Session.TOOL]), as [toolBody] draws it; null where it has none. Made once for each result of the part.
  */
 internal fun Session.toolDrawn(feature: FeatureId): SceneBody? {
-    val tools = resultOf(active).tools
+    val result = drawnResult
+    val tools = result.tools
     tools[feature]?.let { return it }
-    val body = evaluation.tools[feature] ?: return null
+    val body = result.evaluation.tools[feature] ?: return null
     return toolBody(feature, body, meshOf(body).first).also { tools[feature] = it }
 }

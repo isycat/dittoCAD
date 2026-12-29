@@ -358,16 +358,22 @@ internal class RollingBall(
         val half = (piece.start + piece.end) / 2
         val at = piece.curve.point(half)
         val (normalA, normalB) = first.normalAt(at) to second.normalAt(at)
-        // Into [first] across the edge: its coedge runs with the face on its left, seen along the face's normal.
-        val forward = first.loops.flatMap(Loop::coedges).firstOrNull { it.edge === piece }?.forward ?: return null
-        val inward = (normalA cross piece.curve.derivative(half).normalized()) * (if (forward) 1.0 else -1.0)
-        val centreIn = { into: Double -> Across(into, ballOnFirst(at + inward * into)) }
+        val onFirst = first.loops.flatMap(Loop::coedges).firstOrNull { it.edge === piece }
+        val onSecond = if (onFirst == null) second.loops.flatMap(Loop::coedges).firstOrNull { it.edge === piece } else null
+        val side = when {
+            onFirst != null -> SeedSide(first, normalA, secondOffset, onFirst.forward)
+            onSecond != null -> SeedSide(second, normalB, firstOffset, onSecond.forward)
+            else -> return null
+        }
+        // Into [side.face] across the edge: its coedge runs with the face on its left, seen along the face's normal.
+        val inward = (side.normal cross piece.curve.derivative(half).normalized()) * (if (side.forward) 1.0 else -1.0)
+        val centreIn = { into: Double -> Across(into, ballOn(side.face, at + inward * into), side.otherOffset) }
         val atEdge = centreIn(0.0)
         // Out from the edge, twice as far each time from where the tangent planes place the contact, to the first ball
-        // past the second's offset from the side the edge's is on, while the contact still moves over the face, and no
+        // past the other's offset from the side the edge's is on, while the contact still moves over the face, and no
         // further out than the face reaches: a cone's surface runs on without end, and its normal at its apex is none.
         val planed = size * (normalA cross normalB).length / (1.0 + (normalA dot normalB))
-        val farthest = first.bounds.size.length + size
+        val farthest = side.face.bounds.size.length + size
         // Faces that all but touch along the edge place it past them: the ball then rests where they bend apart.
         val found = generateSequence(centreIn(planed.takeIf { it <= farthest } ?: size)) { last ->
             (last.into * 2).takeIf { it <= farthest }?.let(centreIn)?.takeIf { it.centre != last.centre }
@@ -377,6 +383,9 @@ internal class RollingBall(
         return Meeting(firstOffset, secondOffset).nearestOnSheets(found.centre, sheet(firstOffset), sheet(secondOffset))
             ?.takeIf { seed -> onBoth(seed.point) && listOf(firstOffset, secondOffset).all { it.beyond(seed.point) <= 0.0 } }
     }
+
+    /** Which of the two faces owns the edge to step across, its normal there, the other's offset, and the edge's orientation on it. */
+    private class SeedSide(val face: Face, val normal: Vec3, val otherOffset: Surface, val forward: Boolean)
 
     /**
      * The ball between [inner] and [outer], on either side of the second's offset, whose centre lies on it: steps of
@@ -404,14 +413,14 @@ internal class RollingBall(
         }
     }
 
-    /** The centre of the ball touching [first] at its point nearest [near]: the radius off it, on the ball's side. */
-    private fun ballOnFirst(near: Vec3): Vec3 = first.surface.parameters(near).let { uv ->
-        first.surface.point(uv) + first.surface.normal(uv) * offsetBy(first)
+    /** The centre of the ball touching [face] at its point nearest [near]: the radius off it, on the ball's side. */
+    private fun ballOn(face: Face, near: Vec3): Vec3 = face.surface.parameters(near).let { uv ->
+        face.surface.point(uv) + face.surface.normal(uv) * offsetBy(face)
     }
 
-    /** A ball touching [first] [into] in from the edge across it: its [centre], and how far that lies off [second]'s offset. */
-    private inner class Across(val into: Double, val centre: Vec3) {
-        val gap: Double = secondOffset.signedDistance(centre)
+    /** A ball touching one face [into] in from the edge across it: its [centre], and how far that lies off [otherOffset]. */
+    private class Across(val into: Double, val centre: Vec3, otherOffset: Surface) {
+        val gap: Double = otherOffset.signedDistance(centre)
     }
 
     /**

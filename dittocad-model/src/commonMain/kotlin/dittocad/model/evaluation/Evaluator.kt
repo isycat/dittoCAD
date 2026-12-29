@@ -159,14 +159,20 @@ class Evaluator(
     private val scripts: Frontend? = null,
     private val tasks: Tasks = Tasks.ONE_BY_ONE,
     private val traces: Tasks = Tasks.ONE_BY_ONE,
+    private val previews: PreviewRefits? = null,
 ) {
+    /** Release the current drag's refits, including when a drag is cancelled. */
+    fun endPreview() {
+        previews?.endGesture()
+    }
+
     private val parts = LinkedHashMap<PartId, PartEvaluator>()
     private var computedByGoneParts = 0
     private var aheadByGoneParts = 0
     private var builtByGoneParts = 0
     private var readByGoneParts = 0
 
-    /** Cached feature and element results: never more than the last two evaluations of each part used, so a long session stays bounded. */
+    /** Cached feature and element results. Previews leave the recent full evaluations available for undo. */
     val cachedResults: Int get() = parts.values.sumOf { it.cachedResults }
 
     /** Features computed rather than taken from the cache, over this evaluator's lifetime. */
@@ -254,8 +260,20 @@ class Evaluator(
         passing: Boolean = false,
         solving: Solving = Solving.NONE,
         superseded: () -> Boolean,
-    ): Evaluation? = evaluatorOf(part.id).let {
-        traces.sharingTraces { it.evaluate(part, shared, links, passing, superseded, solving = solving.reading(part, it::referencedNames)) }
+    ): Evaluation? = Request(passing, superseded).evaluate(part, shared, links, solving)
+
+    // A link solved against a preview can place another element and restart the evaluation of this part.
+    private inner class Request(private val passing: Boolean, private val superseded: () -> Boolean) {
+        private val preview = if (passing && previews != null) PreviewRun(previews) else null
+
+        fun evaluate(part: Part, shared: List<Parameter>, links: Map<FeatureId, Set<FeatureId>>, solving: Solving): Evaluation? {
+            val evaluator = evaluatorOf(part.id)
+            return traces.sharingTraces {
+                val reading = solving.reading(part, evaluator::referencedNames)
+                val refits = preview?.takeUnless { solving.needsConstruction(part) }
+                evaluator.evaluate(part, shared, links, passing, superseded, solving = reading, preview = refits)
+            }
+        }
     }
 
     /** The solids of the STEP files parts hold, as this reads them: [Files]. */
@@ -393,9 +411,10 @@ class Evaluator(
             .associateWith { document.measured(across[it] ?: it) }.filter { (written, measured) -> written != measured }
         val reading = if (read.isEmpty()) document else document.copy(snapLinks = document.snapLinks.map { read[it] ?: it })
         val solving = Solving.of(reading, made, writes)
+        val request = Request(passing, superseded)
         return placedSolved(document.part(made), solving) { part, placing ->
             runs.incrementAndFetch()
-            evaluate(part, document.parametersAbove(made), reading.linkReads(made), passing, placing, superseded)
+            request.evaluate(part, document.parametersAbove(made), reading.linkReads(made), placing)
         }?.heldAsWritten(read.entries.associate { (written, fixed) -> fixed to written })
     }
 
@@ -474,6 +493,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
 
     /** The part of the last evaluation that came to an end, not superseded: what it handed out is carried on from it. */
     private var handedPart: Part? = null
+    private var paintedPart: Part? = null
 
     /**
      * The parameter names each feature's definition reads: a script as its front end found them, an extrusion's
@@ -516,6 +536,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         superseded: () -> Boolean,
         around: (FeatureId) -> Aabb? = { null },
         solving: Solving = Solving.NONE,
+        preview: PreviewRun? = null,
     ): Evaluation? {
         // A linked copy is made as its source is, acting on its own volumes (report 451).
         val part = given.withLinksMade()
@@ -530,7 +551,8 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         val sketches = ready.sketches
         val consulted = sketches.values.mapTo(LinkedHashSet()) { it.key }
         val run = { holds: Boolean ->
-            Run(part, parameters, datums, sketches, placements, Asked(superseded, passing, holds, consulted), solving).also {
+            val asked = Asked(superseded, passing, holds, consulted)
+            Run(part, parameters, datums, sketches, placements, asked, solving, preview?.attempt()).also {
                 it.links = links
                 it.around = around
                 it.usedSolves = usedSolves
@@ -560,7 +582,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             }
         } catch (expected: DroppedException) {
             upkeep.keepAlso(consulted)
-            instructions.stopRun()
+            instructions.stopRun(preview?.provisional == true)
             null
         }
     }
@@ -572,7 +594,9 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         // A sketch on a face is shown where its face ended up; one whose face is gone says so.
         val placed = run.sketches.mapNotNull { (id, sketch) ->
             run.uses.solveOf(id, ledger.bodies.laidOutView())?.let { solve ->
-                run.frameOf(id, ledger.bodies.laidOutView())?.let { id to sketch.placing.shown(solve, it) { did.sketchesDrawn++ } }
+                run.frameOf(id, ledger.bodies.laidOutView())?.let {
+                    id to sketch.placing.shown(solve, it, keep = !run.provisional) { did.sketchesDrawn++ }
+                }
             }
         }.toMap()
         val faceless = faceless(run, placed.keys)
@@ -585,11 +609,11 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         ledger.problems += edgeless.values
         ledger.used += run.uses.usedKeys
         val end = ledger.made()
-        since.made(ledger.met)
+        if (!run.provisional) since.made(ledger.met)
         // What changed since the last evaluation that came to an end: what the maps it handed out are carried on from.
         val handed = handedPart?.let { soleChange(it, part) } ?: Change.More
         keepAfter(run, end, handed)
-        val colouring = colours.of(part, end.bodies, end.colours, handedPart?.takeUnless { handed == Change.More }, handed.feature)
+        val colouring = coloured(part, end, run.provisional, handed)
         handedPart = part
         return Evaluation(
             end.order,
@@ -616,7 +640,16 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             end.joins,
             run.solver.heldAmong(end.bodies.laidOutView(), end.outcomes, part),
             end.acted,
+            run.provisional,
         )
+    }
+
+    private fun coloured(part: Part, end: Model, provisional: Boolean, handed: Change): Colouring {
+        val change = if (paintedPart === handedPart) handed else paintedPart?.let { soleChange(it, part) } ?: Change.More
+        val before = paintedPart?.takeUnless { change == Change.More }
+        if (provisional) return colours.preview(part, end.bodies, end.colours, before, change.feature)
+        paintedPart = part
+        return colours.of(part, end.bodies, end.colours, before, change.feature)
     }
 
     /**
@@ -693,16 +726,22 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
 
     /** Keeps what the last few evaluations used, what [run] used to make [end] the latest, and forgets the rest. */
     private fun keepAfter(run: Run, end: Model, change: Change) {
-        // What a passing evaluation read on the way to what it used is read again by the next step of the drag.
-        upkeep.used(if (run.passing) listOf(end.used, run.consulted) else listOf(end.used), settling = !run.passing)
-        if (!run.passing) settled = end.givens
+        when {
+            // A prefix built before the refit can grow the cache, but a preview never takes a place in the undo history.
+            run.provisional -> upkeep.keepAlso(run.consulted, end.used)
+            run.passing -> upkeep.used(listOf(end.used, run.consulted), settling = false)
+            else -> {
+                upkeep.used(listOf(end.used), settling = true)
+                settled = end.givens
+            }
+        }
         // Where no feature came or went, none is forgotten: an edit of one feature among many walks none of the others.
         if (change == Change.More || change is Change.Removed) {
             fronts.keepFor(run.part)
             stepFiles.keepFor(run.part)
         }
         steps.keepFor(run.part)
-        instructions.endRun()
+        if (run.provisional) instructions.discardPreview() else instructions.endRun()
     }
 
     private val preparing = Preparing()
@@ -735,8 +774,9 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             keepOnly(::usedLately)
         }
 
-        /** An evaluation stopped early, having read cache keys [consulted]. */
-        fun keepAlso(consulted: Set<String>) = keepOnly { key -> key in consulted || usedLately(key) }
+        /** A preview or interrupted run keeps its current inputs without ageing completed evaluations. */
+        fun keepAlso(consulted: Set<String>, carried: Set<String> = emptySet()) =
+            keepOnly { key -> key in consulted || key in carried || usedLately(key) }
 
         private fun usedLately(key: String): Boolean = key in settledUsed || usedOfLate.any { used -> used.any { key in it } }
 
@@ -814,10 +854,13 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         val placements: Placements,
         private val asked: Asked,
         val solving: Solving = Solving.NONE,
+        val preview: PreviewRun? = null,
     ) {
         val consulted: MutableSet<String> get() = asked.consulted
 
         val passing: Boolean get() = asked.passing
+
+        val provisional: Boolean get() = preview?.provisional == true
 
         val holds: Boolean get() = asked.holds
 
@@ -915,7 +958,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 computed.plane ?: when {
                     computed.parent != null -> computed.parent.takeIf { it !in seen }?.let { frameOf(it, bodies, seen + sketch) }
                     computed.onLater != null -> (datums[computed.onLater] as? DatumGeometry.Plane)?.frame
-                    computed.faceLink != null -> computed.placing.planeOn(computed.faceLink, bodies)
+                    computed.faceLink != null -> computed.placing.planeOn(computed.faceLink, bodies, keep = !provisional)
                     else -> computed.face?.let { planeAmong(it, bodies) }
                 }?.let { frame -> frame.copy(origin = frame.toWorld(computed.offset)) }
             }
@@ -965,9 +1008,10 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 if (used.isEmpty() && holds.isEmpty) return solve
                 val key = "${computed.key}|used $used|held $holds"
                 usedKeys += key
-                return usedSolves.remembered(key) {
-                    drawnOf(sketch)?.let { runCatching { solveSketch(it, parameters, used, holds = holds) }.getOrNull() }
+                fun again() = drawnOf(sketch)?.let {
+                    runCatching { solveSketch(it, parameters, used, holds = holds) }.getOrNull()
                 }
+                return if (provisional) again() else usedSolves.remembered(key) { again() }
             }
 
             /**
@@ -1223,6 +1267,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
     private fun Ledger.reached(top: Top, index: Int, step: OrderStep, run: Run, waiting: Waiting) {
         did.stepsTaken++
         val carrying = step is OrderStep.Apply && step.feature == top.carrying
+        if (run.provisional) return
         if (carrying && waiting.idle && run.solver.settled) {
             carried = Carried(run, top, index, step.feature, this, top.changed ?: step.feature)
         }
@@ -1428,7 +1473,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             val element = step.element
             val given = "acts $element|$operation|" + made.bodies.keys.sorted().joinToString(",") { "$it=${made.identities[it]}" }
             run.checkWanted()
-            val results = cache.getOrPut(given, ::ArrayList)
+            val results = cache[given].orEmpty()
             val result = known(results, tolerance.linear) { did.resultsChecked++ } ?: watching(tolerance.linear).let { watched ->
                 did.computations++
                 val computed = runCatching {
@@ -1442,7 +1487,9 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                     val said = Message.of("the composite element \"${run.part.element(element).name}\" could not act with its volume: ")
                     Computed(emptyMap(), emptyList(), FeatureOutcome.Failed(problem.copy(said = said + problem.said)))
                 }
-                Remembered("$given|${watched.seen.joinToString()}", watched.seen.toList(), computed).also(results::add)
+                Remembered("$given|${watched.seen.joinToString()}", watched.seen.toList(), computed).also {
+                    if (!run.provisional) cache.getOrPut(given, ::ArrayList).add(it)
+                }
             }
             run.consulted += result.key
             used += result.key
@@ -1465,7 +1512,8 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
     /** What [element] makes on its own, from the cache when nothing it is composed of, nor any value its features read, changed. */
     private fun elementResult(element: ElementId, run: Run, outside: Outside): Model = (
         run.part.element(element).link?.let { link ->
-            linkedResult(element, run.part, run.made[link.source], run.placements, elementResults).also { run.consulted += it.used }
+            val results = if (run.provisional) LinkedHashMap<String, Pair<List<Any?>, Model>>() else elementResults
+            linkedResult(element, run.part, run.made[link.source], run.placements, results).also { run.consulted += it.used }
         } ?: ownResult(element, run, outside)
         )
         .also { run.made[element] = it }
@@ -1490,7 +1538,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             ?.takeIf { (said, made) -> made.problems.isEmpty() || said == named }?.second
             ?: Ledger(Lineage(steps)).also { it.scope(element, run, outside) }.made().also {
                 // What a drag under way made out of order is made in order once the drag ends.
-                if (it.inOrder) elementResults[key] = named to it
+                if (it.inOrder && !run.provisional) elementResults[key] = named to it
             }
         return result.copy(used = result.used + key)
     }
@@ -1538,7 +1586,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         val names = fronts.namesOf(run.part, feature)
         around = run.around(feature.id)
         run.checkWanted()
-        val results = cache.getOrPut(given, ::ArrayList)
+        val results = cache[given].orEmpty()
         // The names of what it reads decide only what it says: a result that says nothing stands through a rename.
         val known = known(results.filter { it.made.saysNothing || it.named == names }, tolerance.linear) { did.resultsChecked++ }
             ?: lent(given, names, this)
@@ -1548,7 +1596,10 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 if (feature.apart) it.apart(feature.id, bodies.laidOutView(), tolerance) else it
             }.namingAmong(bodies)
             val said = if (computed.saysNothing) "" else "|$names"
-            Remembered("$given|${watched.seen.joinToString()}$said", watched.seen.toList(), computed, names).also(results::add)
+            Remembered("$given|${watched.seen.joinToString()}$said", watched.seen.toList(), computed, names).also {
+                // A refit and everything made after it belong only to this run, even if it is superseded.
+                if (!run.provisional) cache.getOrPut(given, ::ArrayList).add(it)
+            }
         }
     }
 
@@ -1558,7 +1609,8 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         result.made.datum?.let { run.datums[feature.id] = it }
         did.targetsTold += (result.made.outcome as? FeatureOutcome.Done)?.targets?.decisions?.size ?: 0
         val before = if (later != null) stoodAs(result.made.bodies.keys + result.made.removed) else emptyMap()
-        record(feature.id, result.made.among(bodies.keys, feature), "${result.key.hashCode()}")
+        val key = result.key.hashCode().toString()
+        record(feature.id, result.made.among(bodies.keys, feature), if (run.provisional) "preview $key" else key)
         run.solver.madeAmong(feature, bodies.laidOutView(), result.made.bodies.keys)
         left(OrderStep.Apply(feature.id), result.leads, { result.made.bodies.keys + result.made.removed }) { ++states }
         later?.saw(feature.id, result.seen + linksSeen(run, feature.id, identities), result.made, before)
@@ -1584,6 +1636,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         private val outcomes: Map<FeatureId, FeatureOutcome>,
     ) : Measures {
         private val turning get() = Turning(run.part, run.datums, place, this)
+        private val preview get() = run.preview?.step(feature.id, tolerance)
 
         // The targets its volume acts on, found as any volume's are, a composite element's too.
         private val targeting by lazy { Targeting(bodies, feature.id, run.part, tolerance) }
@@ -1638,7 +1691,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             is SketchFeature -> error("a sketch is solved before features apply, never as one")
             // Faces moved, deleted, held or hollowed where each solid stands: what a size decides no rigid motion changes.
             is FaceMoveFeature -> modifiedVolumes(
-                bodies.facesMoved(run.part, definition, length(definition.distance, "distance"), turning, tolerance),
+                bodies.facesMoved(run.part, definition, length(definition.distance, "distance"), turning, tolerance, preview),
             )
                 .goingAs(definition, bodies.standing, tolerance)
             is FaceConstraintFeature -> modifiedVolumes(
@@ -1653,7 +1706,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 modifiedVolumes(bodies.carrying(run.part.deletedFaces(definition, bodies.standing, tolerance) { throw FeatureFailure(it) }))
             is BlendFeature -> blend(definition)
             is ShellFeature -> shelled(definition, bodies, named, parameters)
-            is DraftFeature -> drafted(definition, bodies, parameters, turning.neutralOf(definition, linkable))
+            is DraftFeature -> drafted(definition, bodies, parameters, turning.neutralOf(definition, linkable), preview)
             is RevolveFeature -> revolve(definition)
             is SweepFeature -> sweep(definition)
             is LoftFeature -> loft(definition)
@@ -1730,13 +1783,10 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             paths: Map<Solid.Pattern.Step.Path, SweepPath> = emptyMap(),
             values: (String) -> Quantity?,
         ): Body = try {
-            instructions.build(scope, solid, values, sketches, paths)
+            val builds = if (run.provisional) InstructionCache(tolerance) else instructions
+            builds.build(scope, solid, values, sketches, paths)
         } catch (failure: InstructionFailure) {
-            val kernel = failure.failure
-            throw FeatureFailure(
-                Problem(failure.said, at = kernel?.at.orEmpty(), faces = kernel?.faces.orEmpty(), source = span, fix = kernel?.fix),
-                failure,
-            )
+            throw failure.at(span)
         }
 
         private fun extrude(definition: ExtrudeFeature): Computed {
@@ -2187,15 +2237,13 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 is Extent.ThroughAll -> reachOf(frame, extent.direction).let { (from, along) -> from to along.toDouble() }
                 is Extent.UpTo, is Extent.UpToFace, is Extent.UpToFixed -> 0L to checkNotNull(reach).distance
             }
-            val drawn = swept(named, regions, frame.copy(origin = frame.origin + frame.z * offset.toDouble()), distance)
+            val draw = if (run.provisional) Sweeps(tolerance) else sweeps
+            fun swept(from: Double, length: Double) = draw.swept(named, regions, frame.copy(origin = frame.origin + frame.z * from), length)
+            val drawn = swept(offset.toDouble(), distance)
             val behind = bodies.openedBehind(definition, drawn, frame, distance, tolerance)
             val from = if (distance < 0.0) behind else -behind
-            return cutBeyond(
-                if (behind == 0.0) drawn else swept(named, regions, frame.copy(origin = frame.origin + frame.z * from), distance - from),
-                reach,
-                named,
-                tolerance,
-            )
+            val tool = if (behind == 0.0) drawn else swept(from, distance - from)
+            return cutBeyond(tool, reach, named, tolerance)
         }
 
         private fun regionsOf(sketch: FeatureId) = regionsOf(sketch, run, linkable)
@@ -2432,8 +2480,8 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             .let { solids -> unitedApart(solids, tolerance, apart) { sum, next -> kernel(Booleans.union(sum, next, tolerance)) } }
 
     /** [profiles] drawn in [frame] swept [distance] along its normal, one solid of them all. */
-    private fun swept(name: String, profiles: List<Profile>, frame: Frame, distance: Double): Body =
-        united(name, profiles) { profile, named -> sweeps.extruded(name, profile, frame, distance, named) }.also { sweeps.done(name) }
+    private fun Sweeps.swept(name: String, profiles: List<Profile>, frame: Frame, distance: Double): Body =
+        united(name, profiles) { profile, named -> extruded(name, profile, frame, distance, named) }.also { done(name) }
 
     /** Each region's solid as the last sweep of each extrusion made it. */
     val sweeps = Sweeps(tolerance)
@@ -2473,49 +2521,6 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             }?.let { (if (own) BodyId.of(id) else BodyId.of(id, solid.name)) to it }
         }.toMap()
         return created(made, found, colours)
-    }
-
-    /**
-     * The bodies [definition] shells among [bodies], each hollowed to its walls with the faces it opens on it taken off,
-     * the hollow's faces named after [name]: those an open face lies on, and those it names.
-     */
-    private fun shelled(definition: ShellFeature, bodies: Watched, name: String, parameters: Map<String, Quantity>): Computed {
-        val thickness = measuredLength(definition.thickness, "thickness", parameters)
-        val outward = definition.wallsOutward()
-        val open = definition.open.map { FaceName(it.value) }
-        val opened = { body: Body ->
-            body.faces.filter { face -> open.any { it == face.name || it in face.origins } }.map { it.name }.toSet()
-        }
-        val chosen = bodies.havingStanding("faces opened by $definition") { id, body ->
-            id in definition.bodies || opened(body).isNotEmpty()
-        }
-        if (chosen.isEmpty()) {
-            throw FeatureFailure(NOTHING_TO_HOLLOW)
-        }
-        val results = chosen.mapValues { (_, volume) ->
-            val shell = if (outward) OutwardShells::shell else Shells::shell
-            kernel(shell(volume.solid, thickness, opened(volume.solid), name, tolerance))
-        }
-        return modifiedVolumes(results.standingAs(chosen))
-    }
-
-    /** The bodies among [bodies] that [definition]'s faces lie on, those faces drafted about [neutral], pulled along its normal. */
-    private fun drafted(definition: DraftFeature, bodies: Watched, parameters: Map<String, Quantity>, neutral: Frame): Computed {
-        val angle = measured(definition.angle, "angle", Dimension.ANGLE, parameters)
-        val named = definition.faces.map { FaceName(it.value) }
-        val drafted = { body: Body ->
-            body.faces.filter { face -> named.any { it == face.name || it in face.origins } }.map { it.name }.toSet()
-        }
-        val drafting = bodies.havingStanding("faces of $definition") { _, body -> drafted(body).isNotEmpty() }
-        if (drafting.isEmpty()) {
-            throw FeatureFailure(Problem("none of the faces it drafts is there", remedy = "pick faces the part has"))
-        }
-        // The neutral plane, read in the part, carried to where each solid stands: its pull direction carried as a
-        // direction is, so a mirror image tapers as its source does, mirrored.
-        val results = drafting.mapValues { (_, volume) ->
-            kernel(Shells.draft(volume.solid, drafted(volume.solid), angle, volume.standingPlane(neutral), tolerance))
-        }
-        return modifiedVolumes(results.standingAs(drafting))
     }
 
     /** A cutting plane splits the volumes where its links place it. */
@@ -3077,14 +3082,78 @@ private fun Map<BodyId, Body>.standingAs(standing: Map<BodyId, Volume>) =
 private fun modifiedVolumes(results: Map<BodyId, Volume>) =
     Computed(results, emptyList(), FeatureOutcome.Done(modified = results.keys.toList()))
 
-/** The volumes [definition] moves faces of, each worked where its solid stands, [turning] carrying in what it reads in the part. */
-private fun Watched.facesMoved(part: Part, definition: FaceMoveFeature, distance: Double, turning: Turning, tolerance: Tolerance) =
-    part.movedFaces(definition, distance, standing, tolerance) { throw FeatureFailure(it) }.let { moved ->
-        turning.rotated(definition.rotations, turning.located(definition.locations, moved, tolerance, ::ownOf), tolerance, ::ownOf)
-    }.mapValues { (id, solid) ->
+/**
+ * The bodies [definition] shells among [bodies], each hollowed to its walls with the faces it opens on it taken off,
+ * the hollow's faces named after [name]: those an open face lies on, and those it names.
+ */
+private fun PartEvaluator.shelled(definition: ShellFeature, bodies: Watched, name: String, parameters: Map<String, Quantity>): Computed {
+    val thickness = measuredLength(definition.thickness, "thickness", parameters)
+    val outward = definition.wallsOutward()
+    val open = definition.open.map { FaceName(it.value) }
+    val opened = { body: Body ->
+        body.facesAnsweringAny(open).map { it.name }.toSet()
+    }
+    val chosen = bodies.havingStanding("faces opened by $definition") { id, body ->
+        id in definition.bodies || opened(body).isNotEmpty()
+    }
+    if (chosen.isEmpty()) {
+        throw FeatureFailure(NOTHING_TO_HOLLOW)
+    }
+    val results = chosen.mapValues { (_, volume) ->
+        val shell = if (outward) OutwardShells::shell else Shells::shell
+        kernel(shell(volume.solid, thickness, opened(volume.solid), name, tolerance))
+    }
+    return modifiedVolumes(results.standingAs(chosen))
+}
+
+/** The bodies among [bodies] that [definition]'s faces lie on, those faces drafted about [neutral], pulled along its normal. */
+private fun PartEvaluator.drafted(
+    definition: DraftFeature,
+    bodies: Watched,
+    parameters: Map<String, Quantity>,
+    neutral: Frame,
+    preview: PreviewRun.Step?,
+): Computed {
+    val angle = measured(definition.angle, "angle", Dimension.ANGLE, parameters)
+    val named = definition.faces.map { FaceName(it.value) }
+    val drafted = { body: Body ->
+        body.facesAnsweringAny(named).map { it.name }.toSet()
+    }
+    val drafting = bodies.havingStanding("faces of $definition") { _, body -> drafted(body).isNotEmpty() }
+    if (drafting.isEmpty()) {
+        throw FeatureFailure(Problem("none of the faces it drafts is there", remedy = "pick faces the part has"))
+    }
+    // The neutral plane, read in the part, carried to where each solid stands: its pull direction carried as a
+    // direction is, so a mirror image tapers as its source does, mirrored.
+    val results = drafting.mapValues { (_, volume) ->
+        val faces = drafted(volume.solid)
+        val plane = volume.standingPlane(neutral)
+        kernel(preview?.draft(volume.solid, faces, angle, plane) ?: Shells.draft(volume.solid, faces, angle, plane, tolerance))
+    }
+    return modifiedVolumes(results.standingAs(drafting))
+}
+
+/** The volumes [definition] moves faces of, each worked where its solid stands. */
+private fun Watched.facesMoved(
+    part: Part,
+    definition: FaceMoveFeature,
+    distance: Double,
+    turning: Turning,
+    tolerance: Tolerance,
+    preview: PreviewRun.Step? = null,
+): Map<BodyId, Volume> {
+    val shifted = part.movedFaces(definition, distance, standing, tolerance, preview) { throw FeatureFailure(it) }
+    val located = turning.located(definition.locations, shifted, tolerance, ::ownOf)
+    return turning.rotated(definition.rotations, located, tolerance, ::ownOf).mapValues { (id, solid) ->
         val before = standing.getValue(id)
         Volume.of(solid, ownOf(id)).afterMove(before, definition, distance, tolerance).afterLip(before, definition, distance, tolerance)
     }
+}
+
+private fun InstructionFailure.at(span: Span?): FeatureFailure {
+    val problem = Problem(said, at = failure?.at.orEmpty(), faces = failure?.faces.orEmpty(), source = span, fix = failure?.fix)
+    return FeatureFailure(problem, this)
+}
 
 /** The volumes [definition] holds a face of [size] from another, worked where the solid with the face it moves stands. */
 private fun Watched.held(part: Part, definition: FaceConstraintFeature, size: Double, tolerance: Tolerance): Map<BodyId, Volume> {
@@ -3270,7 +3339,9 @@ private class Skips(private val tolerance: Tolerance, private val steps: Steps, 
      * nothing, none putting a feature otherwise than it is written or ending the run to place one anew.
      */
     fun keepWhole(run: PartEvaluator.Run, ordered: ScopeOrder, begun: Begun, ledger: Ledger) {
-        whole = ledger.later?.takeIf { ledger.inOrder && run.carriesLinks }?.let { Whole(run, ordered, begun, ledger, it) }
+        if (!run.provisional) {
+            whole = ledger.later?.takeIf { ledger.inOrder && run.carriesLinks }?.let { Whole(run, ordered, begun, ledger, it) }
+        }
         ledger.later = null
     }
 
@@ -3371,7 +3442,7 @@ private class Skips(private val tolerance: Tolerance, private val steps: Steps, 
             }
             val wrote = writes
             val later = ledger.later
-            through = if (wrote != null && later != null) {
+            through = if (!run.provisional && wrote != null && later != null) {
                 val after = ordered.steps.subList(minOf(carried.at + 1, ordered.steps.size), ordered.steps.size)
                 Through(
                     carried,

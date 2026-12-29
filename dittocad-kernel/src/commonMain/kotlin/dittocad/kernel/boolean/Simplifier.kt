@@ -499,9 +499,9 @@ internal class Simplifier(
 fun Body.withSplitEdgesJoined(tolerance: Tolerance): Body =
     Simplifier(tolerance).joinEdges(faces).let { joined -> if (joined === faces) this else Body(joined) }
 
-/** [withSplitEdgesJoined] at the corners of the faces that differ from [before]'s: two edges elsewhere meet as they did there. */
-internal fun Body.withSplitEdgesJoined(tolerance: Tolerance, before: Body): Body {
-    val corners = (facesSince(before) + before.facesSince(this)).flatMap { it.edges }
+/** [withSplitEdgesJoined] at the corners of the faces that differ from [before]'s and of [also]: two edges elsewhere meet as they did there. */
+internal fun Body.withSplitEdgesJoined(tolerance: Tolerance, before: Body, also: Collection<Face> = emptyList()): Body {
+    val corners = (facesSince(before) + before.facesSince(this) + also).flatMap { it.edges }
         .flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) }
     corners.retainAll(facesAt::containsKey)
     val beside = corners.flatMap(facesAt::getValue).distinct().sortedWith(inBodyOrder)

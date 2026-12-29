@@ -120,7 +120,7 @@ private fun Body.hopsAcross(
             // Sought with no failure to go by, only a ball known to touch past the face's border hops: to pass over it whole,
             // at every station.
             if (among == null && (past?.size ?: 0) < (if (sought == Sought.WHOLE) STATIONS + 1 else 1)) return@flatMap emptyList()
-            valleys.filter { (valley, _) -> past == null || past.any { it.mayCross(valley) } }.mapNotNull { (valley, onto) ->
+            valleys.filter { (valley, _) -> past.reachesValley(valley, sought) }.mapNotNull { (valley, onto) ->
                 val hop = Hop(edge, wall, left, onto, valley)
                 // Rolling the ball onto the next face is dear: not where it crosses to it nowhere.
                 if (sought == Sought.FILLING && !hop.crossesFilling(plain, size)) return@mapNotNull null
@@ -136,6 +136,13 @@ private fun Body.hopsAcross(
 /** Whether [plain], the ball of [size] between the edge's own faces, fills an inside edge and stands somewhere over the valley. */
 private fun Hop.crossesFilling(plain: RollingBall?, size: Double): Boolean =
     plain?.convex == false && crossings(size, convex = false).isNotEmpty()
+
+/** Whether [this] past-border sampling may cross [valley]: at the middle for a whole hop, or anywhere otherwise. */
+private fun List<PastBorder>?.reachesValley(valley: Edge, sought: Sought): Boolean = when {
+    this == null -> true
+    sought == Sought.WHOLE -> this[STATIONS / 2].mayCross(valley)
+    else -> any { it.mayCross(valley) }
+}
 
 // A hop has to touch the next face itself, even when the path continues past its ends.
 private fun Face.missesRollFrom(wall: Face, size: Double, tolerance: Tolerance): Boolean {
@@ -277,12 +284,22 @@ private const val BISECTIONS = 60
  */
 internal fun Body.rolledPast(edges: List<Edge>, section: Section, name: String, tolerance: Tolerance, inside: (Body) -> Boolean): Body? {
     val round = (section as? Section.Round)?.takeUnless { it.varies } ?: return null
+    if (edges.any { edge -> !mayWholeHop(edge, tolerance) }) return null
     // A run with an edge whose ball does not hop is blended as before: its fillet steps where the two kinds join.
-    val hops = wholeHopsOf(edges, round.radius, name, tolerance).takeIf { hops -> edges.all { edge -> hops.any { it.edge === edge } } }
-        ?: return null
+    val hops = edges.flatMap { edge -> wholeHopsOf(listOf(edge), round.radius, name, tolerance).ifEmpty { return null } }
     val passed = hops.map { it.left.name }.toSet()
     return outcomeOf { CarriedCut.of(this, edges, section, name, tolerance.over(this), hops = hops) }.orNull()
         ?.lessLoose(passed, shells.size)?.takeIf(inside)
+}
+
+/** Whether [edge] is open between two opposing faces with at least one smooth non-meeting valley a ball could hop across. */
+private fun Body.mayWholeHop(edge: Edge, tolerance: Tolerance): Boolean {
+    if (edge.isClosed) return false
+    val users = usesOf[edge]?.takeIf { it.size == 2 && it.count { use -> use.second.forward } == 1 } ?: return false
+    return users.any { (left, _) ->
+        val wall = users.single { it.first !== left }.first
+        valleysOf(edge, left, wall, among = null, tolerance).isNotEmpty()
+    }
 }
 
 /** This body less its lumps that faces named [passed] lie on, where it has more lumps than the [whole] it was cut from had. */

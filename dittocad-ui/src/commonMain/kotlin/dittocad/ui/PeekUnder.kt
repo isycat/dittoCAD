@@ -17,7 +17,7 @@ import dittocad.viewport.SceneBody
  * What [feature], an operation, acts on, seen under it in its edit context (report 648): the bodies it changed as they
  * stood before it, and every other body as the part has it; what it made from nothing is left out.
  */
-internal fun Session.underOperation(feature: FeatureId, drawn: (BodyId, Volume) -> SceneBody): Scene {
+internal fun Session.PartResult.underOperation(feature: FeatureId, drawn: (BodyId, Volume) -> SceneBody): Scene {
     val own = evaluation.featureBodies[feature].orEmpty()
     val earlier = evaluation.order.takeWhile { it != feature }.asReversed()
     val before = own.keys.mapNotNull { id ->

@@ -21,12 +21,13 @@ internal class SketchPlacing {
      * The plane of the flat face [link] finds among [bodies], read off the volume only when that is none of the last few
      * it was read off: a sketch is asked where it lies as each element that sweeps it applies and again as it is shown.
      */
-    fun planeOn(link: FaceLink, bodies: Map<BodyId, Body>): Frame? {
+    fun planeOn(link: FaceLink, bodies: Map<BodyId, Body>, keep: Boolean = true): Frame? {
         val volume = bodies.volumeOf(link.body) ?: return null
         val at = volumes.indexOfFirst { it == volume }
         if (at >= 0) return planes[at]
         // Read off the solid where it stands, the plane alone carried into the part.
         return planeOf(link, mapOf(link.body to volume.solid))?.let(volume::plane).also {
+            if (!keep) return@also
             volumes[next] = volume
             planes[next] = it
             next = (next + 1) % KEPT
@@ -34,10 +35,11 @@ internal class SketchPlacing {
     }
 
     /** [solve] on the plane [frame], its regions found only when either is another than last time, which [anew] is told. */
-    fun shown(solve: SketchSolve, frame: Frame, anew: () -> Unit): SolvedSketch {
+    fun shown(solve: SketchSolve, frame: Frame, keep: Boolean = true, anew: () -> Unit): SolvedSketch {
         shown?.takeIf { shownBy === solve && it.frame == frame }?.let { return it }
         anew()
         return solve.on(frame).also {
+            if (!keep) return@also
             shownBy = solve
             shown = it
         }

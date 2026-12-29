@@ -772,20 +772,20 @@ internal class CarriedCut(
             /** Where the ball leaves one of its faces smoothly for the next, it rolls on over that one of [on]. */
             private fun overHops(on: Body, past: Double): Body? {
                 val hops = on.hopsFromEnds(edge, section.radius, name, tolerance)
-                val rolled = { further: Double ->
-                    val balls = stretches(on, edge, hops).map { (piece, uses) ->
+                val balls = outcomeOf {
+                    stretches(on, edge, hops).map { (piece, uses) ->
                         RollingBall(piece, uses, section, name, tolerance, pastEnds = past)
                     }
-                    val joints = balls.drop(1).mapTo(LinkedHashSet()) { it.edge.startVertex }
-                    balls.map { CarriedCut(on, joints, it, name, tolerance, Mode.ONWARD, further) }
-                }
+                }.orNull() ?: return null
+                val joints = balls.drop(1).mapTo(LinkedHashSet()) { it.edge.startVertex }
+                val rolled = { further: Double -> balls.map { CarriedCut(on, joints, it, name, tolerance, Mode.ONWARD, further) } }
                 val standing = { further: Double -> outcomeOf { rolled(further).any(CarriedCut::endsStanding) }.orNull() == true }
                 val cut = { further: Double ->
                     stillWanted()
                     outcomeOf { foldPieces(on, rolled(further)).withoutCutOff(body, name) }.orNull()
                 }
-                val rounds = outcomeOf { rolled(0.0).map { it.restRound } }.orNull()?.filter { it > 0.0 } ?: return null
-                if (hops.isEmpty() && rounds.isEmpty()) return null
+                val rounds = outcomeOf { rolled(0.0).map { it.restRound } }.orNull()?.filter { it > 0.0 }
+                if (rounds == null || (hops.isEmpty() && rounds.isEmpty())) return null
                 // Twice as far each time round the closed paths while an end is seen to stand and the two ends of each lie apart. One
                 // cut is made, at the first length none is seen to: further on the wedge meets no more of the part's walls.
                 val round = rounds.minOrNull() ?: 0.0
@@ -920,28 +920,40 @@ internal class CarriedCut(
             return (out as? Outcome.Done)?.value?.takeIf { strictOk(ask.body, it, ask.tolerance) }
         }
 
-        private fun fallbackPipe(ask: CutAsk, uncurved: List<CarriedCut>, spline: SplineOutcome, reach: Double): Body? =
-            tryExtendedSpline(ask, uncurved, spline, reach)
-                ?: tryPlainFallback(ask, uncurved, spline, reach)
+        private fun fallbackPipe(ask: CutAsk, uncurved: List<CarriedCut>, spline: SplineOutcome, reach: Double): Body? {
+            val extended = lazy { extendedBalls(ask, uncurved, reach) }
+            return tryExtendedSpline(ask, uncurved, spline, extended)
+                ?: tryPlainFallback(ask, uncurved, spline, extended)
                 ?: tryTuckedConcave(ask, uncurved)
+        }
 
-        private fun tryExtendedSpline(ask: CutAsk, uncurved: List<CarriedCut>, spline: SplineOutcome, reach: Double): Body? {
+        private fun tryExtendedSpline(
+            ask: CutAsk,
+            uncurved: List<CarriedCut>,
+            spline: SplineOutcome,
+            extended: Lazy<List<RollingBall>?>,
+        ): Body? {
             val hasBSpline = uncurved.any { it.ball.first.surface is BSplineSurface || it.ball.second.surface is BSplineSurface }
             return if (hasBSpline && spline.relaxed == null && uncurved.any { it.clampsAtEnd() }) {
-                tryExtendedPipe(ask, uncurved, reach, Mode.SPLINE)
+                tryExtendedPipe(ask, extended.value, Mode.SPLINE)
             } else {
                 null
             }
         }
 
-        private fun tryPlainFallback(ask: CutAsk, uncurved: List<CarriedCut>, spline: SplineOutcome, reach: Double): Body? {
+        private fun tryPlainFallback(
+            ask: CutAsk,
+            uncurved: List<CarriedCut>,
+            spline: SplineOutcome,
+            extended: Lazy<List<RollingBall>?>,
+        ): Body? {
             val hasBSpline = uncurved.any { it.ball.first.surface is BSplineSurface || it.ball.second.surface is BSplineSurface }
             val bothBSpline = uncurved.any { it.ball.first.surface is BSplineSurface && it.ball.second.surface is BSplineSurface }
             val tryPlain = !hasBSpline ||
                 spline.built != null ||
                 (!bothBSpline && spline.failure != null && failedOnSupportTangency(spline.failure, uncurved))
             val plain = if (tryPlain) tryPlainPipe(ask, uncurved, spline.relaxed) else spline.relaxed
-            return if (plain != null || !hasBSpline) plain else tryExtendedPipe(ask, uncurved, reach, Mode.PLAIN)
+            return if (plain != null || !hasBSpline) plain else tryExtendedPipe(ask, extended.value, Mode.PLAIN)
         }
 
         private fun tryTuckedConcave(ask: CutAsk, uncurved: List<CarriedCut>): Body? {
@@ -949,16 +961,26 @@ internal class CarriedCut(
             return TuckedConcaveWedge(ask.body, single.ball, ask.name, single.blendName, ask.tolerance).build()
         }
 
-        private fun tryExtendedPipe(ask: CutAsk, uncurved: List<CarriedCut>, reach: Double, mode: Mode): Body? {
+        private fun extendedBalls(ask: CutAsk, uncurved: List<CarriedCut>, reach: Double): List<RollingBall>? {
             stillWanted()
-            val pieces = outcomeOf {
-                uncurved.map { piece ->
-                    val uses = rolledOn(ask, piece.edge).map { (face, use) -> runOn(face, reach, ask.tolerance) to use.coedge }
-                    val turning = turningOn(ask, piece.edge, uses)
-                    val ball = RollingBall(piece.edge, uses, ask.section, ask.name, ask.tolerance, piece.path, turning)
-                    CarriedCut(ask.body, ask.joints, ball, ask.name, ask.tolerance, mode)
+            val grown = uncurved.map { piece ->
+                val original = rolledOn(ask, piece.edge)
+                val uses = original.map { (face, use) -> runOn(face, reach, ask.tolerance) to use.coedge }
+                val extended = original.zip(uses).any { (was, now) -> now.first !== was.first }
+                Triple(piece, uses, extended)
+            }
+            if (grown.none { it.third }) return null
+            return outcomeOf {
+                grown.map { (piece, uses, _) ->
+                    RollingBall(piece.edge, uses, ask.section, ask.name, ask.tolerance, piece.path, turningOn(ask, piece.edge, uses))
                 }
-            }.orNull() ?: return null
+            }.orNull()
+        }
+
+        private fun tryExtendedPipe(ask: CutAsk, balls: List<RollingBall>?, mode: Mode): Body? {
+            val ready = balls ?: return null
+            stillWanted()
+            val pieces = ready.map { ball -> CarriedCut(ask.body, ask.joints, ball, ask.name, ask.tolerance, mode) }
             return tryPlainPipe(ask, pieces, null)
         }
 

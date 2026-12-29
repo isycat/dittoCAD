@@ -472,6 +472,7 @@ internal class SectionCut private constructor(
     /** The chains of edges whose section changes along them, each cut whole ([smoothChains]). */
     private val chains: List<List<Wedge>> = smoothChains(wedges, tolerance)
     private val limits = mutableMapOf<Wedge, List<Face>>()
+    private val openWedges = ArrayList<Triple<Wedge, Aabb, List<HeldEnd>>>()
 
     private fun limitsOf(wedge: Wedge): List<Face> = limits.getOrPut(wedge) { body.overrun(wedge, tolerance) }
 
@@ -684,15 +685,30 @@ internal class SectionCut private constructor(
      * notch it, or across a gap into the next face in line, is made again held to the faces the edge's ends stand on,
      * where the blends end as a sweep's would.
      */
-    private fun held(): Body = ownNamed(roundRims() ?: pieceByPiece()).let { cut ->
+    private fun held(): Body {
+        val rims = roundRims()
+        val cut = ownNamed(rims ?: pieceByPiece())
         val left = wallLeft(cut, runs.flatten(), ::blendName)
         // The blend of an edge that is no line or circle ends where it did however it is held: made again it is the same.
         val holding = wedges.filter { !it.concave && it.goesOn }
         val next = left == null && !heldAtEnds && onward.isNone && body.takesNext(cut, holding, ::blendName, tolerance)
-        if (next) atEnds().orNull()?.let { return it }
+        val canHold = lazy { rims == null && openWedges.any { (wedge, box, unheld) -> endsDiffer(endsWhenHeld(wedge, box), unheld) } }
+        if (next && canHold.value) atEnds().orNull()?.let { return it }
         val (wedge, wall) = left ?: return onwardFrom(cut)
-        if (heldAtEnds) notched(wedge, wall) else atEnds().orFail()
+        return if (heldAtEnds || !canHold.value) notched(wedge, wall) else atEnds().orFail()
     }
+
+    private fun endsWhenHeld(wedge: Wedge, bounds: Aabb): List<HeldEnd> {
+        val section = listOf(wedge.onFirst, wedge.onSecond).flatMap { on ->
+            stationsOf(wedge, on).flatMap { (at, contact) -> listOf(at, contact) }
+        }
+        val held = heldEnds(body, wedge, onward, tolerance)
+        val walls = held + body.conesBesideEnd(wedge, section, held, tolerance)
+        return walls + body.wallsAhead(wedge, section, bounds, walls, tolerance)
+    }
+
+    private fun endsDiffer(held: List<HeldEnd>, unheld: List<HeldEnd>): Boolean =
+        held.size != unheld.size || held.zip(unheld).any { (a, b) -> a.face !== b.face || a.front != b.front || a.curvingBack != null }
 
     /** The body cut held to the faces its edges' ends stand on. */
     private fun atEnds(): Outcome<Body> = outcomeOf { SectionCut(body, wedges, radius, name, tolerance, heldAtEnds = true).held() }
@@ -1154,15 +1170,12 @@ internal class SectionCut private constructor(
      */
     private fun within(swept: Body, wedge: Wedge, passed: Boolean = true, clipped: ((List<HeldEnd>) -> Body?)? = null): Body {
         val ends = if (heldAtEnds) {
-            val section = listOf(wedge.onFirst, wedge.onSecond).flatMap { on ->
-                stationsOf(wedge, on).flatMap { (at, contact) -> listOf(at, contact) }
-            }
-            val held = heldEnds(body, wedge, onward, tolerance)
-            val walls = held + body.conesBesideEnd(wedge, section, held, tolerance)
-            walls + body.wallsAhead(wedge, section, swept.bounds, walls, tolerance)
+            endsWhenHeld(wedge, swept.bounds)
         } else {
             // At an inside corner the blend stops at the other's wall however it is held: past it stands the body there.
-            insideCorners.mapNotNull { it.wallAhead(wedge) }.distinct().map { HeldEnd(it, front = true) }
+            insideCorners.mapNotNull { it.wallAhead(wedge) }.distinct().map { HeldEnd(it, front = true) }.also {
+                openWedges += Triple(wedge, swept.bounds, it)
+            }
         }
         val steps = limitsOf(wedge)
         if (steps.isEmpty()) clipped?.invoke(ends)?.let { return if (passed) passedOver(it, wedge) else it }

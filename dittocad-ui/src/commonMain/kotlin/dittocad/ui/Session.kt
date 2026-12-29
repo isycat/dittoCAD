@@ -17,6 +17,7 @@ import dittocad.drawing.SheetLayout
 import dittocad.exchange.sheet.SheetPicture
 import dittocad.kernel.check.areaMoments
 import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.diagnostics.whileStillWanted
 import dittocad.kernel.geometry.AtRest
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Transform
@@ -45,6 +46,7 @@ import dittocad.model.document.lockedChanged
 import dittocad.model.document.lockedPartChanged
 import dittocad.model.document.parametersAbove
 import dittocad.model.document.partFound
+import dittocad.model.evaluation.DragRefits
 import dittocad.model.evaluation.EditedList
 import dittocad.model.evaluation.EditedMap
 import dittocad.model.evaluation.Evaluation
@@ -54,6 +56,7 @@ import dittocad.model.evaluation.HeldPieces
 import dittocad.model.evaluation.MIRROR_IMAGE
 import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.PlacedPartBoxes
+import dittocad.model.evaluation.PreviewRefits
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.TargetChange
 import dittocad.model.evaluation.TargetsBefore
@@ -125,6 +128,7 @@ class Session(
     opening: OpenStart? = null,
     /** An evaluator that read the document's files as the document was read: their solids are this one's, none read again. */
     read: Evaluator? = null,
+    refits: PreviewRefits? = DragRefits(),
 ) {
     /** A document of [part] alone. */
     constructor(part: Part, title: String, place: String? = null, evaluations: Evaluations = EvaluateNow) :
@@ -145,9 +149,13 @@ class Session(
 
     /** Whether the selected feature converts, last asked: kept while what it reads stands. */
     internal val conversions = ConversionAnswers()
-    internal val evaluator = Evaluator(scripts = engineScripts, tasks = SideBySide, traces = featureTraces).also { made ->
-        read?.lendFiles(made, document)
-    }
+    private val previews = refits?.let(::GestureRefits)
+    internal val evaluator = Evaluator(
+        scripts = engineScripts,
+        tasks = SideBySide,
+        traces = featureTraces,
+        previews = previews,
+    ).also { read?.lendFiles(it, document) }
 
     // What makes each part's result, its volumes meshed, and the drawings, for an evaluation.
     private val engine = PartsMaking(this)
@@ -318,6 +326,19 @@ class Session(
 
     // The number of the latest edit: a result for an earlier one is never shown.
     private var revision = 0
+    private var gesture = 0
+
+    // A released preview feeds only the drawing until its replacement arrives.
+    private var releasedPreview: Evaluated? by mutableStateOf(null)
+    internal val forDrawing: Evaluated get() = releasedPreview ?: evaluated
+
+    internal val drawnResult: PartResult get() = forDrawing.resultOf(active) ?: unevaluated
+
+    private var beforePreview: Evaluated? = null
+    private val lastFull: Evaluated get() = beforePreview ?: evaluated
+    private val latestStep = AtomicInt(0)
+    private val startedPause = AtomicInt(0)
+    private var pause: Showing? = null
 
     // The document as it was when a drag began: everything the drag changes is one edit, undone at once. What holds
     // its answer while a drag is under way, as the action bar does, asks again when it begins and when it ends.
@@ -380,6 +401,7 @@ class Session(
         /** Opens a tool: from here on, what changes the document is the tool's. */
         fun open() {
             check(toolStart == null) { "a tool is open already" }
+            gesture++
             gestureStart = document
             toolStart = document
         }
@@ -403,6 +425,7 @@ class Session(
             toolStart = null
             dragInTool = null
             gestureStart = null
+            releasedPreview = null
             typed.forget()
             if (start != document) show(start) else settle()
             resumeBehind()
@@ -415,6 +438,8 @@ class Session(
 
     /** Starts a drag that changes the document as it goes; [endGesture] makes all it changed one edit. */
     fun beginGesture() {
+        leavePreview()
+        gesture++
         dragDropped = false
         gestureBuilt = resultOf(active).holds
         if (toolStart != null) dragInTool = document else gestureStart = document
@@ -427,8 +452,9 @@ class Session(
         gestureBuilt = false
         gestureStart = null
         dragDropped = true
+        releasedPreview = null
         view.dragging = null
-        if (start != document) show(start)
+        if (start != document) show(start) else settle()
         resumeBehind()
         return true
     }
@@ -438,7 +464,7 @@ class Session(
      * step reads where things stand, so a step past where the part builds leaves the next one nothing missing to read.
      */
     internal val madeFrom: PartResult get() {
-        val now = resultOf(active)
+        val now = lastFull.resultOf(active) ?: unevaluated
         if (!gestureBuilt || now.holds) return now
         return lastGood[active] ?: now
     }
@@ -451,7 +477,10 @@ class Session(
 
     /** Puts the document back as it was when the drag began, the drag still under way: it has come back where it started. */
     fun backToGestureStart() {
-        (if (toolStart != null) dragInTool else gestureStart)?.takeIf { it != document }?.let(::show)
+        val start = (if (toolStart != null) dragInTool else gestureStart) ?: return
+        releasedPreview = null
+        leavePreview()
+        if (start != document) show(start)
     }
 
     /** What makes several edits one step to undo ([asOneStep]). */
@@ -489,11 +518,17 @@ class Session(
 
     /** Ends the drag [beginGesture] started: what it changed becomes one edit that can be undone, or part of the open tool. */
     fun endGesture() {
+        if (beforePreview != null) releasedPreview = evaluated
+        leavePreview()
         dragOverlap.clear()
         dragDropped = false
         gestureBuilt = false
         if (toolStart != null) {
             dragInTool = null
+            if (previews != null && passing) {
+                gesture++
+                if (pause?.takenOver() != true) show(document, resting = true)
+            }
             return
         }
         val start = gestureStart ?: return
@@ -544,6 +579,7 @@ class Session(
             past = past.take(depth) + listOfNotNull(began?.takeIf { kept && start != document })
             if (kept && start != document) return
             future = redo
+            if (!kept) releasedPreview = null
             if (start != document) show(start)
         }
     }
@@ -553,7 +589,7 @@ class Session(
 
     /** Evaluates the document again where a step of a drag evaluated it last: every cut in its place, the collisions found. */
     private fun settle() {
-        if (passing) show(document)
+        if (passing && pause?.takenOver() != true) show(document)
     }
 
     val view = PartView(this).also { it.groups.load(document.groups) }
@@ -814,6 +850,7 @@ class Session(
     // What was hidden first, so the evaluation of the document lets go of what it no longer has. A handle waiting for a
     // click, and the size it opened, were the document's as it was: they go with it (report 576).
     private fun go(step: Step) {
+        releasedPreview = null
         view.reaching = null
         view.editingSize = null
         view.hiding = step.hiding
@@ -849,18 +886,21 @@ class Session(
      * on it, with every body made outside it as the part has it. Null is the part itself. With [operation], what that
      * operation changed as it left it.
      */
-    fun sceneFor(element: ElementId?, operation: FeatureId? = null, under: Boolean = false): Scene = when {
-        operation != null && under -> resultOf(active).underOperation.getOrPut(operation) { underOperation(operation, ::sceneBody) }
-        operation != null -> resultOf(active).inOperation.getOrPut(operation) { inOperation(operation) }
-        element != null -> resultOf(active).inPlace.getOrPut(element) { inPlace(element) }
-        else -> scene
+    fun sceneFor(element: ElementId?, operation: FeatureId? = null, under: Boolean = false): Scene {
+        val result = drawnResult
+        return when {
+            operation != null && under -> result.underOperation.getOrPut(operation) { result.underOperation(operation, ::sceneBody) }
+            operation != null -> result.inOperation.getOrPut(operation) { result.operationScene(operation) }
+            element != null -> result.inPlace.getOrPut(element) { inPlace(element, result) }
+            else -> result.scene
+        }
     }
 
     /**
      * What [feature], an operation, looks like in its edit context: the bodies it made or changed as it left them, and
      * every other body as the part has it.
      */
-    private fun inOperation(feature: FeatureId): Scene {
+    private fun PartResult.operationScene(feature: FeatureId): Scene {
         val own = evaluation.featureBodies[feature].orEmpty()
         val drawn = own.map { (id, volume) ->
             scene.body(id.value)?.takeIf { volume.drawnBy(it) }
@@ -877,11 +917,13 @@ class Session(
     // The element edited in place, each step of its edit drawn from the last.
     private val inPlace = InPlace(::sceneBody)
 
-    private fun inPlace(element: ElementId): Scene =
-        Scene(inPlace.of(ElementMade(element, part, scene.found, evaluation.elementBodies[element].orEmpty())), SceneBodies.NONE)
+    private fun inPlace(element: ElementId, result: PartResult): Scene {
+        val made = ElementMade(element, part, result.scene.found, result.evaluation.elementBodies[element].orEmpty())
+        return Scene(inPlace.of(made), SceneBodies.NONE)
+    }
 
     /** [volume], made with [id], as the view draws it in the part being edited: see [Painting]. */
-    private fun sceneBody(id: BodyId, volume: Volume) = painting.sceneBody(id, volume, meshOf(volume.solid).first)
+    private fun sceneBody(id: BodyId, volume: Volume) = drawnResult.painting.sceneBody(id, volume, meshOf(volume.solid).first)
 
     /** The colours the part being edited is drawn in: see [Painting]. */
     internal val painting: Painting get() = resultOf(active).painting
@@ -983,7 +1025,7 @@ class Session(
         }
 
     /** Shows [next] and evaluates it; [links] where it is what links made by snapping moved, which no step waits on. */
-    private fun show(next: Document, links: Boolean = false) {
+    private fun show(next: Document, links: Boolean = false, resting: Boolean = false) {
         document = next
         // While what links hold is evaluated, a drag's step waits for it: the part never shows a step the links lag.
         if (following && !links && gestureStart != null) {
@@ -993,37 +1035,90 @@ class Session(
         if (next.partFound(active) == null) active = next.parts.first().id
         // An instance opened that is no longer one, as unlinked, is edited as itself.
         if (next.partFound(seenAs) == null) seenAs = active else editedPart = next.sourceOf(seenAs)
-        val asked = ++revision
-        val before = evaluated
-        val dragging = gestureStart != null
-        passing = dragging
-        takingBack = false
-        evaluating = true
-        // While a drag goes on, the window waits for no evaluation: each frame's step is evaluated apart, its result
-        // shown when it comes.
-        val running: (() -> Evaluated, (Result<Evaluated>) -> Unit) -> Unit =
-            if (gestureStart == null) ownRuns::run else ownRuns::runApart
-        // What the engine needs of the window's state is read here, never by the engine.
-        val drawn = drawingsShown
-        // How sizes are written: on drawings, and the numbers the engine solves links to, as a drag here writes them.
-        val shown = Units.shown
-        // The faces picked, measured with the result that makes them anew: the inspector has their area as it shows them.
-        val picked = view.selection.picks.faces
-        // A drag in an open sketch solves the sketch here, at once, each step; what the sketch sweeps follows off this
-        // thread, the newest step each time the engine is free, never holding a frame.
-        val sketched = view.sketch.feature.takeIf { dragging }?.let { sketchedStep(next, before, it) }
-        if (sketched != null) evaluated = sketched
-        val made = next.apartIn(editedPart, shownApart)
-        // The other parts placed with it as the window will draw them, from where the view stands ([placedAhead]).
-        val seen = seenNow()
-        // A step past where the part builds shows it as it last built, the drag having begun where it did.
-        val kept = active
-        val good = lastGood[kept]?.takeIf { dragging && gestureBuilt }
-        val evaluating = { engine.evaluate(made, before, drawn, shown, dragging).keptGood(kept, good).placedFrom(seen, before) }
-        running({ evaluating().also { measurePicked(it, before, picked) } }) { ended ->
-            ended.fold({ placedForNow(it) { placed -> evaluated(next, asked, Result.success(placed), dragging) } }) {
-                evaluated(next, asked, ended, dragging)
+        Showing(next, links, resting).start()
+    }
+
+    private inner class Showing(private val next: Document, links: Boolean, private val resting: Boolean) {
+        private val asked = ++revision
+        private val before = lastFull
+        private val dragging = gestureStart != null
+        private val drag = gesture.takeIf { dragging }
+        private val needsFull = links || drawingsShown.isNotEmpty() || view.sketch.feature != null || toolOnly()
+        private var released = false
+
+        private fun toolOnly() = toolStart != null && dragInTool == null
+
+        fun takenOver(): Boolean {
+            if (next !== document || asked != revision || startedPause.load() != asked) return false
+            released = toolStart == null
+            passing = !released
+            return true
+        }
+
+        fun start() {
+            if (!dragging) leavePreview()
+            pause = if (resting) this else null
+            latestStep.store(asked)
+            passing = dragging
+            takingBack = false
+            evaluating = true
+            // While a drag goes on, the window waits for no evaluation: each frame's step is evaluated apart, its result
+            // shown when it comes.
+            val running: (() -> Evaluated, (Result<Evaluated>) -> Unit) -> Unit =
+                if (gestureStart == null) ownRuns::run else ownRuns::runApart
+            // What the engine needs of the window's state is read here, never by the engine.
+            val drawn = drawingsShown
+            // How sizes are written: on drawings, and the numbers the engine solves links to, as a drag here writes them.
+            val shown = Units.shown
+            // The faces picked, measured with the result that makes them anew: the inspector has their area as it shows them.
+            val picked = view.selection.picks.faces
+            // A drag in an open sketch solves the sketch here, at once, each step; what the sketch sweeps follows off this
+            // thread, the newest step each time the engine is free, never holding a frame.
+            val sketched = view.sketch.feature.takeIf { dragging }?.let { sketchedStep(next, before, it) }
+            if (sketched != null) evaluated = sketched
+            val made = next.apartIn(editedPart, shownApart)
+            // The other parts placed with it as the window will draw them, from where the view stands ([placedAhead]).
+            val seen = seenNow()
+            // A step past where the part builds shows it as it last built, the drag having begun where it did.
+            val kept = active
+            val good = lastGood[kept]?.takeIf { dragging && gestureBuilt && !resting }
+            val evaluating = {
+                previews?.begin(drag, made, needsFull)
+                val madeNow = engine.evaluate(made, before, drawn, shown, dragging && !resting)
+                val visible = if (madeNow.provisional) madeNow else madeNow.keptGood(kept, good)
+                visible.placedFrom(seen, before)
             }
+            val measured = { evaluating().also { measurePicked(it, before, picked) } }
+            running({ if (resting) atPause(measured) else measured() }, ::finished)
+        }
+
+        private fun atPause(work: () -> Evaluated): Evaluated {
+            startedPause.store(asked)
+            return whileStillWanted({ latestStep.load() == asked }, work)
+        }
+
+        private fun finished(ended: Result<Evaluated>) {
+            if (resting && asked != revision) return
+            ended.fold({ result ->
+                placedForNow(result) { placed ->
+                    if (placed.provisional) preview(placed) else full(Result.success(placed))
+                }
+            }) { full(ended) }
+        }
+
+        private fun full(result: Result<Evaluated>) {
+            if (pause === this) pause = null
+            if (!resting || asked == revision) evaluated(next, asked, result, dragging && !released)
+        }
+
+        // Links and the next evaluation still read the last full result.
+        private fun preview(result: Evaluated) {
+            if (asked <= solidShown || drag != gesture || gestureStart == null) return
+            solidShown = asked
+            releasedPreview = null
+            if (beforePreview == null) beforePreview = evaluated
+            evaluated = result
+            if (asked == revision && gestureStart != null) show(next, resting = true)
         }
     }
 
@@ -1105,9 +1200,12 @@ class Session(
     private fun shown(next: Document, asked: Int, result: Evaluated, dragging: Boolean) {
         follows = 0
         solidShown = asked
-        targetsBefore = targetsAfter(targetsBefore, evaluated, result)
-        // A solid of an earlier step of a sketch drag shows with the sketch as the newest step left it.
-        evaluated = if (asked == revision) result else result.sketchedAs(evaluated)
+        releasedPreview = null
+        val previous = lastFull
+        targetsBefore = targetsAfter(targetsBefore, previous, result)
+        beforePreview = null
+        // A solid of an earlier step of a sketch drag shows with the latest settled sketch.
+        evaluated = if (asked == revision) result else result.sketchedAs(previous)
         lastGood = heldGood(result.parts, lastGood, lastGoodFrom)
         lastGoodFrom = result.parts
         // An earlier step shown while a later one is asked: what is picked is found again in what it shows, as for the
@@ -1176,7 +1274,16 @@ class Session(
         return before.withParts(before.parts.edited(mapOf(active to sketched)))
     }
 
+    private fun leavePreview() {
+        beforePreview?.let {
+            evaluated = it
+            beforePreview = null
+        }
+    }
+
     private fun stopped(fault: Throwable) {
+        releasedPreview = null
+        leavePreview()
         evaluating = false
         loading = null
         val problem = Problem(Language.spoken.itCouldNotBeEvaluated((fault.message ?: fault::class.simpleName).toString()))
@@ -1260,7 +1367,7 @@ class Session(
     }
 
     /** The other parts' volumes the last evaluation placed as the window draws them ([placedAhead]). */
-    internal val placedAhead: Map<PartId, PlacedAhead> get() = evaluated.placedAhead
+    internal val placedAhead: Map<PartId, PlacedAhead> get() = forDrawing.placedAhead
 
     /**
      * What evaluating [part] with the document's parameters [shared] found, and its scene, coloured from [colours] along
@@ -1295,7 +1402,7 @@ class Session(
         }
 
         /** Whether this is the part as opening the document shows it: every step in its order, and no mesh a step of a drag patched. */
-        internal val atRest: Boolean get() = evaluation.inOrder && !meshes.passing
+        internal val atRest: Boolean get() = !evaluation.provisional && evaluation.inOrder && !meshes.passing
 
         /**
          * About all its volumes where it is made, null for a part of none: found once a result, on the engine's thread

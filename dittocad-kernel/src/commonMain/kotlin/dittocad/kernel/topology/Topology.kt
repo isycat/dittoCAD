@@ -14,6 +14,7 @@ import dittocad.kernel.construct.ChamfersRead
 import dittocad.kernel.construct.FaceWalk
 import dittocad.kernel.construct.Round
 import dittocad.kernel.construct.RoundReading
+import dittocad.kernel.construct.RoundTries
 import dittocad.kernel.construct.RoundWork
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.RoundsRead
@@ -1061,6 +1062,9 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
 
     /** Its fillets as read at a tolerance, along curved edges too or not, kept for each of the last few asked ([Rounds]). */
     internal val roundsRead = KeptAmong<RoundsRead>()
+
+    @Volatile
+    internal var roundClosings: Map<RoundTries.ClosingKey, Outcome<Body>> = emptyMap()
 
     /** Its faces each read as a chamfer alone at a tolerance, where its chamfers were read whole ([Chamfers]). */
     internal val chamfersRead = KeptAmong<ChamfersRead>()

@@ -63,6 +63,8 @@ internal class Evaluated(
         }
     } ?: parts.filterValues { !it.atRest }.keys
 
+    val provisional: Boolean = this.unsettled.any { parts[it]?.evaluation?.provisional == true }
+
     // Each part's result by its id's text: a part looked up by its id in [parts] boxes the id, once for every part of a
     // large file each time it is drawn (the RC buggy's 642 at each step of a drag, 2026-11-20). Made with the result,
     // behind the window; carried on from [previous] where only some parts changed.
@@ -178,5 +180,5 @@ private fun refusalOf(evaluation: Evaluation): List<Problem> {
 // [this] with [problems] in place of its own, all else as it is.
 private fun Evaluation.withProblemsOnly(problems: List<Problem>) = Evaluation(
     order, bodies, parameters, outcomes, tools, problems, elementBodies, sketches, scripts, featureBodies, datums,
-    scriptHandles, derived, frames, reads, materials, givenColours, faceMakers, placed, orders, inOrder, joins, links, acted,
+    scriptHandles, derived, frames, reads, materials, givenColours, faceMakers, placed, orders, inOrder, joins, links, acted, provisional,
 )

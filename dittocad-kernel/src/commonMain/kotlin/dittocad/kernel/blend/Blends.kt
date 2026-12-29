@@ -14,6 +14,7 @@ import dittocad.kernel.construct.chainedLoops
 import dittocad.kernel.construct.pairs
 import dittocad.kernel.construct.resizedApart
 import dittocad.kernel.construct.smoothAlong
+import dittocad.kernel.construct.withRoundTries
 import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.FailureException
 import dittocad.kernel.diagnostics.FailureKind
@@ -596,11 +597,11 @@ object Blends {
             rounds.firstOrNull { edge in it.rails && !FullRounds.isFull(body, it.face, tolerance) }
                 ?: smoothRefused(edge, faces, "round")
         }
-        return along.distinctBy {
-            it.chain
-        }.fold(body) { made, round ->
-            val whole = Rounds.resize(made, setOf(round.face), radius, tolerance)
-            whole.orNull() ?: Rounds.resizedApart(made, setOf(round.face), radius, tolerance) ?: whole.orFail()
+        return along.distinctBy { it.chain }.fold(body) { made, round ->
+            withRoundTries {
+                val whole = Rounds.resize(made, setOf(round.face), radius, tolerance)
+                whole.orNull() ?: Rounds.resizedApart(made, setOf(round.face), radius, tolerance) ?: whole.orFail()
+            }
         }
     }
 

@@ -82,6 +82,7 @@ internal class InstructionCache(private val tolerance: Tolerance) {
     private val built = LinkedHashMap<InstructionKey, Body>()
     private var usedThisRun = LinkedHashSet<InstructionKey>()
     private var usedLastRun = emptySet<InstructionKey>()
+    private var usedBeforeLast = emptySet<InstructionKey>()
 
     /** Instructions built rather than taken from the cache, over this cache's lifetime. */
     var builds = 0
@@ -107,15 +108,25 @@ internal class InstructionCache(private val tolerance: Tolerance) {
         }
     }
 
+    /** Forget only the additions made before a refit, whether the preview finished or was superseded. */
+    fun discardPreview() {
+        if (usedThisRun.isEmpty()) return
+        usedThisRun.forEach { if (it !in usedLastRun && it !in usedBeforeLast) built.remove(it) }
+        usedThisRun = LinkedHashSet()
+    }
+
     /** Ends an evaluation that stopped early: keeps what it and the last finished one used, and drops the rest. */
-    fun stopRun() {
+    fun stopRun(provisional: Boolean = false) {
+        if (provisional) return discardPreview()
         built.keys.retainAll(usedThisRun + usedLastRun)
+        usedBeforeLast = emptySet()
         usedThisRun = LinkedHashSet()
     }
 
     /** Ends an evaluation: keeps what this one and the one before used, and drops the rest. */
     fun endRun() {
         built.keys.retainAll(usedThisRun + usedLastRun)
+        usedBeforeLast = usedLastRun
         usedLastRun = usedThisRun
         usedThisRun = LinkedHashSet()
     }

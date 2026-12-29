@@ -44,6 +44,21 @@ internal class ColoursKept {
         return result
     }
 
+    /** Apply the same material choices without retaining provisional solids in the face index. */
+    fun preview(part: Part, now: Map<BodyId, Volume>, colours: Map<BodyId, BodyColours>, previous: Part?, edited: FeatureId?): Colouring {
+        val changed = now.changedKeysSince(bodies)
+        val painted = colours.changedKeysSince(files)
+        val before = edited?.let { previous?.featureOrNull(it) }
+        val after = edited?.let(part::featureOrNull)
+        val same = before?.material == after?.material && before?.faceMaterials == after?.faceMaterials
+        val reusable = previous != null && same
+        if (!reusable || changed == null || painted == null) return ColoursKept().of(part, now, colours, null, null)
+        val affected = (changed + painted).toSet()
+        val given = last.given.updating(affected) { id -> colours[id]?.takeIf { id in now } }
+        val shown = last.shown.updating(affected) { id -> now[id]?.let { material(part, id, it, given[id]) } }
+        return Colouring(shown, given)
+    }
+
     private fun whole(part: Part, now: Map<BodyId, Volume>, colours: Map<BodyId, BodyColours>): Colouring {
         creators.clear()
         choices.clear()

@@ -26,6 +26,7 @@ import dittocad.model.document.withParameterDrivable
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 /**
  * What a link made by snapping holds moves in the same shown result as what it is linked to (owner, 2026-11-18): with
@@ -34,10 +35,15 @@ import kotlin.test.assertNotNull
  */
 class LinkedDragTest {
     /** The engine's runs, waiting until [next] lets the oldest run. */
-    private val waiting = ArrayDeque<() -> Unit>()
+    private val waiting = ArrayDeque<() -> Boolean>()
+    private val previewSteps = mutableListOf<Int>()
     private val engine = object : Evaluations {
         override fun <T : Any> run(work: () -> T, done: (Result<T>) -> Unit) {
-            waiting.addLast { done(ended(work)) }
+            waiting.addLast {
+                val result = ended(work)
+                done(result)
+                (result.getOrNull() as? Evaluated)?.provisional == true
+            }
         }
     }
     private val session = Session(sampleWithRisingBlock(), SampleModel.TITLE, evaluations = engine)
@@ -86,7 +92,7 @@ class LinkedDragTest {
 
     /**
      * Drags the plate's thickness from 21 to 26 mm, one step at a time, each step's runs let through one by one: none
-     * shows a top of [posts] off the plate's, or [above] it. The engine runs each step took.
+     * shows a top of [posts] off the plate's, or [above] it. The full runs each step took, with any preview counted in [previewSteps].
      */
     private fun dragged(posts: List<FeatureId>, above: Double = 0.0, heldAt: (FeatureId) -> Double = ::topOf): List<Int> {
         session.beginGesture()
@@ -94,8 +100,13 @@ class LinkedDragTest {
             session.change(session.part.withParameter("thickness", "$thickness mm"))
             var ran = 0
             while (waiting.isNotEmpty()) {
-                next()
-                ran++
+                if (next()) {
+                    assertEquals(0, ran, "a preview must precede the full run")
+                    assertTrue(previewSteps.lastOrNull() != thickness, "only one preview per step")
+                    previewSteps += thickness
+                } else {
+                    ran++
+                }
                 posts.forEach {
                     assertEquals(topOf(plate) + above, heldAt(it), 1e-9, "a result shown with the plate's top at ${topOf(plate)}")
                 }
@@ -196,7 +207,8 @@ class LinkedDragTest {
         settle()
         val extension = session.add("extension", FaceMoveFeature(FaceReference("${post.value}.top"), "2 mm"))
         linkedTo(extension, Vec3(30.0, 20.0, 20.0))
-        assertEquals(List(6) { RUNS_ONE_LINK }, dragged(listOf(post)), "engine runs at each step")
+        assertEquals(List(6) { RUNS_ONE_LINK }, dragged(listOf(post)), "full runs at each step")
+        assertEquals((22..26).toList(), previewSteps, "the first step supplies the recipe for the next five")
     }
 
     @Test

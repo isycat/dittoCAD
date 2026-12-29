@@ -20,7 +20,6 @@ internal class PutBackNames(
     private val kept: (FaceName) -> Boolean,
     private val gone: () -> Map<FaceName, Set<FaceName>>,
 ) {
-    private val places = was.faces.associate { it.name to it.bounds.center }
     private val taken = LinkedHashSet<FaceName>()
     private val exact = namesBy(pieces)
     private val throughGone by lazy {
@@ -30,7 +29,7 @@ internal class PutBackNames(
     /** The nearest of [names] not yet taken to [face], taken now; one [was] did not have, a piece made since, last. */
     fun nearest(names: List<FaceName>?, face: Face): FaceName? = names.orEmpty().filter {
         it !in taken
-    }.minByOrNull { places[it]?.distanceTo(face.bounds.center) ?: Double.MAX_VALUE }?.also(taken::add)
+    }.minByOrNull { was.faceCalled(it)?.bounds?.center?.distanceTo(face.bounds.center) ?: Double.MAX_VALUE }?.also(taken::add)
 
     /**
      * The name of [face], a new blend face between the faces named [sides]; null where none of the chain rounded them.
@@ -44,7 +43,7 @@ internal class PutBackNames(
 
     /** [face] named as a further piece of the nearest of [names], which it is one more of. */
     private fun pieceOf(names: List<FaceName>?, face: Face): FaceName? =
-        names.orEmpty().minByOrNull { places.getValue(it).distanceTo(face.bounds.center) }?.let { base ->
+        names.orEmpty().minByOrNull { checkNotNull(was.faceCalled(it)).bounds.center.distanceTo(face.bounds.center) }?.let { base ->
             val index = parts.getOrPut(base) { 0 } + 1
             parts[base] = index
             FaceName("${base.value}#$index").also { partOf[it] = base }
@@ -57,10 +56,9 @@ internal class PutBackNames(
 
     /** The name each face of [whole] had in [was], by the names of the faces it rounds: a ball's, those its fillets round. */
     private fun namesBy(pieces: (FaceName) -> List<FaceName>): Map<Set<String>, List<FaceName>> {
-        val neighbours = facesOfEdges(was)
         val members = whole.associateBy { it.face }
         val balls = was.facesCalledAny(whole.first().chain).filter { it.name !in members }.associate { ball ->
-            val beside = ball.edges.flatMap { edge -> neighbours[edge].orEmpty() }.mapNotNull { members[it.name] }
+            val beside = ball.edges.flatMap(was::facesOn).mapNotNull { members[it.name] }
             beside.flatMap { it.sides.first + it.sides.second }.map { into(it).value }.toSet() to listOf(ball.name)
         }
         val fillets = whole.flatMap { round ->

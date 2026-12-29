@@ -6,6 +6,7 @@ import dittocad.kernel.diagnostics.withCause
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.facesAnsweringAny
 import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
 import dittocad.model.document.FaceMoveFeature
@@ -212,11 +213,12 @@ internal fun Part.movedFaces(
     distance: Double,
     bodies: Map<BodyId, Body>,
     tolerance: Tolerance,
+    preview: PreviewRun.Step? = null,
     refuse: (Problem) -> Nothing,
 ): Map<BodyId, Body> {
     val names = definition.faces.map { FaceName(it.value) }
     val moving = bodies.filterKeys { definition.body == null || it == definition.body }.mapValues { (_, body) ->
-        body.faces.filter { face -> names.any { it == face.name || it in face.origins } }
+        body.facesAnsweringAny(names)
     }.filterValues { it.isNotEmpty() }
     val found = moving.values.flatten().flatMap { listOf(it.name) + it.origins }.toSet()
     names.firstOrNull { it !in found }?.let { missing ->
@@ -230,7 +232,8 @@ internal fun Part.movedFaces(
     if (abs(distance) <= tolerance.linear) return moving.mapValues { (id, _) -> bodies.getValue(id) }
     return moving.mapValues { (id, faces) ->
         faces.fold(bodies.getValue(id)) { body, face ->
-            when (val moved = Shells.moveFace(body, face.name, distance, tolerance)) {
+            val moved = preview?.move(body, face.name, distance) ?: Shells.moveFace(body, face.name, distance, tolerance)
+            when (moved) {
                 is Outcome.Done -> moved.value
                 // As far as the faces round it allow: past that, the face named, and why the kernel stopped.
                 is Outcome.Failed -> refuse(
