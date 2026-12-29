@@ -1,14 +1,14 @@
 package dittocad.ui
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,19 +18,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.CenterFocusStrong
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material.icons.outlined.Widgets
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -45,38 +42,42 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import com.isycat.compose.ui.TitleBarWindow
-import com.isycat.editormodule.extension.PanelSide
-import com.isycat.editormodule.frame.OverPanelColumn
-import com.isycat.editormodule.frame.OverPanelsFloating
-import com.isycat.editormodule.host.OverPanel
+import com.isycat.compose.ditto.BarPlace
+import com.isycat.compose.ditto.Breadcrumbs
+import com.isycat.compose.ditto.Button
+import com.isycat.compose.ditto.ButtonKind
+import com.isycat.compose.ditto.Crumb
+import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.DittoIcons
+import com.isycat.compose.ditto.Edge
+import com.isycat.compose.ditto.Floating
+import com.isycat.compose.ditto.IconButton
+import com.isycat.compose.ditto.LocalParameters
+import com.isycat.compose.ditto.MenuItem
+import com.isycat.compose.ditto.PanelPlaces
+import com.isycat.compose.ditto.Parameters
+import com.isycat.compose.ditto.floating
+import dittocad.model.document.AssemblyId
+import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.ElementId
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.assembly
 import kotlin.math.roundToInt
 import kotlin.time.Duration
+import com.isycat.compose.ditto.Text as SharedText
 
 /** Marks the window's content, which has the keyboard whenever no field does. */
 const val APP_ROOT = "app-root"
@@ -134,13 +135,11 @@ private fun ColumnScope.PartScreen(workspace: Workspace, session: Session, shown
         }
         session.view.spinning = 0
     }
-    // A name in a value goes to its parameter, opening the inspector where it is folded away.
+    // A name in a value goes to its parameter, whose panel opens where it is folded away.
     val goTo = { name: String ->
-        session.goToParameter(name).also { found ->
-            if (found) workspace.panels[Panel.INSPECTOR] = workspace.panels[Panel.INSPECTOR].copy(collapsed = false)
-        }
+        session.goToParameter(name)
     }
-    val area = remember { PanelArea() }
+    val area = remember { ViewRoom() }
     // Read by value: an edit that names no parameter anew, as each step of a drag, composes none of the part again.
     val names = remember(session) {
         derivedStateOf(structuralEqualityPolicy()) { (session.part.parameters + session.document.parameters).map { it.name }.toSet() }
@@ -149,9 +148,10 @@ private fun ColumnScope.PartScreen(workspace: Workspace, session: Session, shown
     CompositionLocalProvider(
         LocalOpenFile provides { place: String -> workspace.files?.request(FileRequest.OpenAt(place)) },
         LocalPartFiles provides workspace.files,
-        LocalGoToParameter provides goTo,
-        LocalPanelArea provides area,
+        LocalViewRoom provides area,
+        LocalPanelPlaces provides workspace.layouts.of(session),
         LocalParameterNames provides names,
+        LocalParameters provides remember(names, session) { Parameters(names) { goTo(it) } },
         LocalRowMenu provides rowMenu,
         LocalValueSession provides session,
     ) {
@@ -162,7 +162,8 @@ private fun ColumnScope.PartScreen(workspace: Workspace, session: Session, shown
 /** The part's viewport with its panels, bars and status line, and the right button's menu at [menuAt], which [menu] moves or closes. */
 @Composable
 private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt: Offset?, menu: (Offset?) -> Unit) {
-    val area = LocalPanelArea.current
+    val area = LocalViewRoom.current
+    val places = workspace.layouts.of(session)
     BoxWithConstraints(
         Modifier.weight(1f).fillMaxWidth().onGloballyPositioned {
             area.origin = it.positionInWindow()
@@ -172,110 +173,124 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
         // A double click climbs one level: to what the click is on belongs to, whole, then into it (regression case 292).
         Viewport(session, menu = menu, opens = { pick, before -> climb(session, pick, before) }, modifier = Modifier.fillMaxSize())
         StartList(workspace, session, Modifier.align(Alignment.Center))
-        val (cube, bar) = workspace.places.cube to workspace.places.bar
+        val cube = workspace.places.cube
+        val barAt = workspace.places.bar.at
         // How wide what stands at the bottom's middle is, so the status at the left's foot ends before it.
-        var footMiddle by remember { mutableStateOf(0.dp) }
-        val density = LocalDensity.current
+        val footMiddle = if (barAt == BarPlace.At.Bottom) area.bar else 0.dp
         val wide = maxWidth
-        // What stands at an edge's end: the view cube and the action bar, the one the user put there at the edge.
-        val cubeFirst = workspace.places.cubeAtEdge
-        val anchored = @Composable { side: PanelSide?, top: Boolean ->
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(PANEL_GAP)) {
-                val cubeHere = cube.at(side, top)
-                if (cubeHere && cubeFirst == top) PlacedViewCube(session, workspace.places)
-                if (bar.at(side, top)) DockedActionBar(workspace, session)
-                if (cubeHere && cubeFirst != top) PlacedViewCube(session, workspace.places)
-            }
-        }
-        // The inspector stands down with nothing selected, unless the settings keep it (regression case 324) or a tool is
-        // open, which opens it where it was folded: an open tool always shows its panel.
-        // The Git panel shows only for open project directories inside a Git repository (Decision 16).
-        val shows = { panel: OverPanel ->
-            when (panel) {
-                Panel.INSPECTOR.over -> inspectorShows(workspace, session)
-                Panel.GIT.over -> workspace.git.activeFor(session) != null
-                else -> true
-            }
-        }
+        val anchored = @Composable { side: Edge?, top: Boolean -> if (cube.at(side, top)) PlacedViewCube(session, workspace.places) }
+        // A tool that opens, and what is to take the keys in the inspector, show there even where the panels are hidden or folded.
         val toolOpen = watched(session) { session.openTool() != null }
-        LaunchedEffect(toolOpen) { if (toolOpen) workspace.panels.unfold(Panel.INSPECTOR) }
-        // What is to take the keys in the inspector is shown, as an open tool's panel is.
+        LaunchedEffect(toolOpen) { if (toolOpen) places.hidden = false }
         val focusing = session.view.focusing != null
-        LaunchedEffect(focusing) { if (focusing) workspace.panels.unfold(Panel.INSPECTOR) }
-        Row(Modifier.fillMaxSize().padding(PANEL_GAP)) {
-            // A panel, the view cube or the action bar carried out of a column is drawn over the other column.
-            val carried = workspace.panels.moving?.let { workspace.panels[it].side } ?: area.anchorSlot?.from
-            PANEL_EDGES.forEach { side ->
-                if (side == PanelSide.RIGHT) Spacer(Modifier.weight(1f))
-                OverPanelColumn(
-                    side,
-                    workspace.panels,
-                    PANEL_GAP,
-                    Modifier.zIndex(if (carried == side) 1f else 0f),
-                    shows = shows,
-                    top = { anchored(side, true) },
-                    // No status bar (regression case 229): the status floats at the left's foot, the view menu at the right's.
-                    bottom = {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(PANEL_GAP)) {
-                            anchored(side, false)
-                            // Standing over the model, so what is written on it keeps clear of them as of the panels.
-                            val standing = standingOver(area, "foot:$side") { true }
-                            if (side == PanelSide.LEFT) {
-                                FloatingStatus(session, standing.widthIn(max = ((wide - footMiddle) / 2 - PANEL_GAP).coerceAtLeast(0.dp)))
-                            } else {
-                                ViewMenu(workspace, standing)
-                            }
-                        }
-                    },
-                ) { panel -> PanelFor(Panel.of(panel), workspace, session) }
-            }
+        LaunchedEffect(focusing) { if (focusing) places.show(Panel.INSPECTOR) }
+        val besideRight = places.past(Edge.Right, area.panels)
+        val eyeRoom = eyeRoom(cube.at(Edge.Right, false))
+        SideEffect { places.eyeRoom = eyeRoom }
+        // No status bar (regression case 229): the status floats at the left's foot, the eye at the right's.
+        Column(
+            Modifier.align(Alignment.BottomStart).padding(PANEL_EDGE).zIndex(if (area.anchorSlot != null) CARRIED else 0f),
+            verticalArrangement = Arrangement.spacedBy(PANEL_GAP),
+        ) {
+            anchored(Edge.Left, false)
+            // Standing over the model, so what is written on it keeps clear of it as of the panels.
+            val standing = standingOver(area, STATUS_LINE) { true }
+            FloatingStatus(session, standing.widthIn(max = ((wide - footMiddle) / 2 - PANEL_EDGE).coerceAtLeast(0.dp)))
         }
+        EyeCorner(workspace, places.eyeBeside, besideRight, if (cube.at(Edge.Right, false)) ({ anchored(Edge.Right, false) }) else null)
+        // At a top corner the cube stands beside the panels there, which begin at the edge.
+        SIDES.forEach { side ->
+            val past = places.past(side, area.panels)
+            Box(
+                Modifier.align(if (side == Edge.Left) Alignment.TopStart else Alignment.TopEnd)
+                    .padding(start = past, top = PANEL_GAP, end = past).zIndex(if (area.anchorSlot != null) CARRIED else 0f),
+            ) { anchored(side, true) }
+        }
+        // In the middle of an edge the cube stands inside the action bar there.
         listOf(true, false).forEach { top ->
-            val measured = if (top) Modifier else Modifier.onSizeChanged { footMiddle = with(density) { it.width.toDp() } }
-            Box(Modifier.align(if (top) Alignment.TopCenter else Alignment.BottomCenter).then(measured).padding(PANEL_GAP)) {
-                anchored(null, top)
-            }
+            val inside = if (barAt == (if (top) BarPlace.At.Top else BarPlace.At.Bottom)) ACTION_BAR_HEIGHT + PANEL_GAP else 0.dp
+            Box(
+                Modifier.align(if (top) Alignment.TopCenter else Alignment.BottomCenter).padding(PANEL_EDGE)
+                    .padding(top = if (top) inside else 0.dp, bottom = if (top) 0.dp else inside),
+            ) { anchored(null, top) }
         }
+        DockedActionBar(workspace, session, besidePanels(places, area.panels), Modifier.fillMaxSize())
+        // A hold menu opened by its key stands over the middle of the bar, or where the bar would be.
+        Box(Modifier.align(Alignment.BottomCenter).padding(bottom = PANEL_EDGE).height(ACTION_BAR_HEIGHT)) { KeyedHoldMenu(workspace) }
         AnchorSlotShown()
-        FrameRateShown(workspace, area, Modifier.align(Alignment.TopStart))
-        // How tall what stands at an edge's end is there: the view cube and the action bar where they stand there.
-        val anchoredAt = { side: PanelSide?, top: Boolean ->
-            (if (cube.at(side, top)) CUBE_SIZE + PANEL_GAP else 0.dp) +
-                (if (bar.at(side, top) && actionBarShows(workspace, session)) ACTION_BAR_HEIGHT + PANEL_GAP else 0.dp) +
-                (if (side != null && !top) FLOATING_STATUS + PANEL_GAP else 0.dp)
-        }
-        OverPanelsFloating(workspace.panels, maxWidth, maxHeight, PANEL_GAP, HEADER, {
-            area.origin.y
-        }, dockPreview(), anchoredAt, shows) { panel ->
-            PanelFor(Panel.of(panel), workspace, session)
-        }
+        FrameRateShown(workspace, places, area, Modifier.align(Alignment.TopStart))
+        val foot = PANEL_EDGE + FLOATING_STATUS + PANEL_GAP + if (cube.at(Edge.Left, false)) CUBE_SIZE + PANEL_GAP else 0.dp
+        PartPanels(workspace, session, places) { side -> margins(if (side == Edge.Left) foot else PANEL_EDGE + eyeRoom) }
+        LargerCode(session, maxWidth, maxHeight)
+        val overMiddle =
+            (if (cube.at(null, true)) CUBE_SIZE + PANEL_GAP else 0.dp) +
+                if (barAt == BarPlace.At.Top) ACTION_BAR_HEIGHT + PANEL_GAP else 0.dp
         // What stands at the top's middle stands under the view cube and the action bar where they are there.
-        val top = Modifier.align(Alignment.TopCenter).padding(top = PANEL_GAP + anchoredAt(null, true))
-        EditingPath(session, workspace.keymap.keysFor(Commands.BACK), top)
-        HeadsUp(session, Modifier.align(Alignment.TopCenter).padding(top = HEADS_UP_TOP + anchoredAt(null, true))) {
-            workspace.notices.notify(Tab.Part(session), it)
+        val top = Modifier.align(Alignment.TopCenter).padding(top = PATH_TOP + overMiddle)
+        EditingPath(session, top)
+        // What the tab has to tell, then the heads-up under it, over the model, so nothing moves for them.
+        Column(
+            Modifier.align(Alignment.TopCenter).padding(top = HEADS_UP_TOP + overMiddle).padding(horizontal = NOTICE_MARGIN),
+            Arrangement.spacedBy(NOTICE_GAP),
+            Alignment.CenterHorizontally,
+        ) {
+            PartNotices(workspace, session)
+            HeadsUp(session, Modifier) { workspace.notices.notify(Tab.Part(session), it) }
         }
-        // A hold menu opened by keys whose tool's button is not on the bar opens at the heads-up place.
-        UnanchoredHoldMenu(workspace, Modifier.align(Alignment.TopCenter).padding(top = HEADS_UP_TOP + anchoredAt(null, true)))
-        // Over the model at the bottom's middle, above what stands there and the status, so nothing moves for it.
-        val foot = maxOf(anchoredAt(null, false), FLOATING_STATUS + PANEL_GAP)
-        PartNotices(
-            workspace,
-            session,
-            Modifier.align(Alignment.BottomCenter).padding(bottom = PANEL_GAP + foot).padding(horizontal = NOTICE_MARGIN),
-        )
         menuAt?.let { at -> ContextMenu(workspace, at) { menu(null) } }
+    }
+}
+
+/** The room at the view's sides that its docked panels take, with a gap round them, for what docks inside of them. */
+private fun besidePanels(places: PanelPlaces, shown: Set<String>): PaddingValues {
+    val taken = { side: Edge -> PANEL_EDGE + if (places.docked(side, shown)) places.width(side) + PANEL_GAP else 0.dp }
+    return PaddingValues(taken(Edge.Left), PANEL_EDGE, taken(Edge.Right), PANEL_EDGE)
+}
+
+/** The margins the panels at one side keep, [foot] of it under them. */
+private fun margins(foot: Dp) = PaddingValues(PANEL_EDGE, PANEL_EDGE, PANEL_EDGE, foot)
+
+private val SIDES = listOf(Edge.Left, Edge.Right)
+
+// The view cube carried is drawn over all else that stands over the view.
+private const val CARRIED = 1f
+
+/** The panels over the part: its elements, what is picked with what belongs to it, and Git's where its project is in a repository. */
+@Composable
+private fun PartPanels(workspace: Workspace, session: Session, places: PanelPlaces, margins: (Edge) -> PaddingValues) {
+    PanelsKept(workspace.layouts)
+    val stack = PanelStack()
+    // Titled by what it shows: the part's name is on its tab, and where editing in place is, in the path above.
+    // One plus at the top of the hierarchy adds to what this panel lists; New drawing, which opens a sheet of its own, is
+    // in the menu (docs/ux-standards.md §13).
+    // Both made once: made anew as the inspector's panels are found, at each step of a drag, they would compose the list again.
+    val adds = remember<@Composable RowScope.() -> Unit>(session) {
+        {
+            IconButton(Icons.Outlined.Tune, PARAMETERS_BUTTON, { session.showParameters() }, modifier = Modifier.testTag(PARAMETERS_BUTTON))
+            AddMenu(session)
+        }
+    }
+    val lists = remember<@Composable ColumnScope.() -> Unit>(workspace, session) {
+        { ElementsContent(session) { workspace.openDrawing(session, it) } }
+    }
+    stack.add(Panel.ELEMENTS, Language.spoken.elements(), Icons.Outlined.AccountTree, adds, scrolls = false, content = lists)
+    // The inspector stands down with nothing selected, unless the settings keep it (regression case 324) or a tool is open.
+    if (watched(session, workspace) { inspectorShows(workspace, session) }) stack.InspectorPanels(session)
+    // The Git panel shows only for open project directories inside a Git repository (Decision 16).
+    stack.GitPanel(workspace, session)
+    CompositionLocalProvider(LocalOpening provides inspectorOpening(session)) {
+        StackShown(stack, places, LocalViewRoom.current, margins, Modifier.fillMaxSize())
     }
 }
 
 /**
  * The frame rate's readout at the viewport's top left, beside what stands docked at the top of the left edge (its panels,
- * and the view cube or the action bar where they are there) as ditto3D's stands beside its docked panels, while Show
+ * and the view cube where it is there) as ditto3D's stands beside its docked panels, while Show
  * FPS is on and the GPU counts its frames. Where they stand is read from [area] as the readout is placed, so a panel
  * resized or moved moves it without composing anything again; the status at the edge's foot is not among them.
  */
 @Composable
-private fun FrameRateShown(workspace: Workspace, area: PanelArea, modifier: Modifier) {
+private fun FrameRateShown(workspace: Workspace, places: PanelPlaces, area: ViewRoom, modifier: Modifier) {
     val rate = (workspace.modelDrawing as? ModelSurface)?.frameRate ?: return
     val shown = workspace.viewing.fps
     SideEffect { rate.shown = shown }
@@ -283,14 +298,9 @@ private fun FrameRateShown(workspace: Workspace, area: PanelArea, modifier: Modi
     FrameRateReadout(
         rate,
         modifier.offset {
-            val docked = area.over.filterKeys { key ->
-                when (key) {
-                    is Panel -> workspace.panels[key].let { it.side == PanelSide.LEFT && it.at == null && !it.bottom }
-                    Docked.CUBE -> workspace.places.cube.at(PanelSide.LEFT, true)
-                    Docked.BAR -> workspace.places.bar.at(PanelSide.LEFT, true)
-                    else -> false
-                }
-            }.values.maxOfOrNull { it.right - area.origin.x }
+            val panels = area.panels.filter { places.docked(Edge.Left, listOf(it)) }.mapNotNull(places::bounds)
+            val cube = area.over[VIEW_CUBE].takeIf { workspace.places.cube.at(Edge.Left, true) }
+            val docked = (panels + listOfNotNull(cube)).maxOfOrNull { it.right - area.origin.x }
             val inset = docked?.let { it.roundToInt() + PANEL_GAP.roundToPx() } ?: FPS_EDGE.roundToPx()
             IntOffset(inset + FPS_INSET.roundToPx(), FPS_TOP.roundToPx())
         }.testTag(FPS_READOUT),
@@ -306,161 +316,82 @@ private val FPS_INSET = 10.dp
 private val FPS_TOP = 12.dp
 
 /**
- * Where editing is, at the top of the viewport, while an element is edited in place or one part of several is: the
- * document, the part, then each element down to the one being edited, a click on any going back to it, and a button
- * that goes back up one, as [keys] do; and while isolating, that only what was isolated shows, with a button that stops it.
+ * Where editing is, from the outside in, each step going back out to it: the document of several parts or the assemblies
+ * open, the part, the elements, then the operation and the sketch open. While isolating, that is said beside it, with the way out.
  */
 @Composable
-private fun EditingPath(session: Session, keys: String?, modifier: Modifier) {
-    // Whether it shows, by value: an edit that leaves where editing is as it was composes none of it again.
-    val pathShown = watched(session) {
-        val part = session.part
-        // A sketch open is the innermost edit context, the last step of the path, as an element or an operation is.
-        val inside = session.view.editing != null || session.view.operation?.let(part::featureOrNull) != null ||
-            session.view.sketch.feature?.let(part::featureOrNull) != null
-        session.view.assembly != null || (session.view.inPart && (inside || session.document.parts.size > 1))
-    }
-    if (!pathShown && !session.view.isolated) return
-    FloatingSurface(modifier.testTag(EDITING_PATH)) {
-        Row(Modifier.padding(start = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (pathShown) Path(session, keys)
-            // While isolating, the path says so, with the way out beside it (report 362).
-            if (session.view.isolated) Isolation(session)
+private fun EditingPath(session: Session, modifier: Modifier) {
+    // By value: an edit that leaves where editing is as it was composes none of it again.
+    val steps = watched(session) { pathSteps(session) }
+    if (steps.size < 2 && !session.view.isolated) return
+    Row(modifier.testTag(EDITING_PATH), Arrangement.spacedBy(PATH_GAP), Alignment.CenterVertically) {
+        if (steps.size >
+            1
+        ) {
+            Breadcrumbs(steps.map { step -> Crumb(step.name) { session.goTo(step.place) } }, Modifier.weight(1f, fill = false))
         }
+        if (session.view.isolated) Isolation(session)
     }
 }
 
 @Composable
-private fun Isolation(session: Session) {
-    val colors = MaterialTheme.colorScheme
-    Row(
-        Modifier.testTag(ISOLATION).padding(start = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Icon(Icons.Outlined.CenterFocusStrong, null, Modifier.size(PATH_ARROW), tint = colors.primary)
-        Text(ISOLATED, style = MaterialTheme.typography.labelLarge, color = colors.onSurface)
-        TextButton(onClick = session.view::stopIsolating, modifier = Modifier.pointerTarget()) { Text(STOP_ISOLATING) }
-    }
+private fun Isolation(session: Session) = Row(
+    Modifier.floating(Floating.Bar, CircleShape).height(Ditto.sizes.control).testTag(ISOLATION).padding(start = 12.dp, end = 4.dp),
+    Arrangement.spacedBy(4.dp),
+    Alignment.CenterVertically,
+) {
+    Icon(Icons.Outlined.CenterFocusStrong, null, Modifier.size(PATH_ICON), tint = Ditto.colors.primary)
+    SharedText(ISOLATED, style = Ditto.type.small)
+    Button(STOP_ISOLATING, session.view::stopIsolating, modifier = Modifier.pointerTarget(), kind = ButtonKind.Text)
 }
 
-@Composable
-private fun Path(session: Session, keys: String?) {
+/** A step of the path to where editing is: its [name], and the [place] a press on it goes to. */
+private data class PathStep(val name: String, val place: PathPlace)
+
+/** Where a step of the path is. */
+private sealed interface PathPlace {
+    /** The whole document of several parts. */
+    data object Whole : PathPlace
+
+    data class Assembly(val id: AssemblyId) : PathPlace
+
+    /** The part, or the element [id] in it. */
+    data class Inside(val id: ElementId?) : PathPlace
+
+    /** The operation open, with no sketch open in it. */
+    data object Operation : PathPlace
+
+    data object Sketch : PathPlace
+}
+
+private fun Session.goTo(place: PathPlace) = when (place) {
+    PathPlace.Whole -> view.enterPart(null)
+    is PathPlace.Assembly -> view.enterAssembly(place.id)
+    is PathPlace.Inside -> view.enter(place.id)
+    PathPlace.Operation -> view.sketch.open(null)
+    PathPlace.Sketch -> Unit
+}
+
+private fun pathSteps(session: Session): List<PathStep> {
     val view = session.view
-    // The assemblies open, the outermost first, each a step in: the one looked at whole, or the ones holding the part.
+    // The assemblies open, the outermost first: the one looked at whole, or the ones holding the part.
     val assemblies = view.assembly?.let { open ->
         generateSequence(open) { session.document.assembly(it).parent }.toList().reversed()
     }.orEmpty()
-    assemblies.forEachIndexed { at, id ->
-        if (at > 0) PathArrow()
-        Crumb(
-            Icons.Outlined.Widgets,
-            Language.spoken.assembly(),
-            session.document.assembly(id).name,
-            current =
-            !view.inPart && id == view.assembly,
-        ) {
-            view.enterAssembly(id)
-        }
+    val whole = PathStep(session.title, PathPlace.Whole).takeIf {
+        session.document.parts.size > 1 &&
+            (view.inPart || assemblies.isNotEmpty())
     }
-    if (view.inPart) {
-        if (assemblies.isNotEmpty()) PathArrow()
-        PartPath(session, keys)
-    } else {
-        val parent = view.assembly?.let { session.document.assembly(it).parent }
-        val up = parent?.let { session.document.assembly(it).name } ?: session.title
-        PanelButton(Icons.Outlined.Close, "Back to $up" + keys?.let { " ($it)" }.orEmpty()) { view.leaveAssembly() }
-    }
-}
-
-@Composable
-private fun PartPath(session: Session, keys: String?) {
-    // Read by value: an edit that leaves every name on the path as it was composes none of it again.
-    val crumbs = watched(session) { partCrumbs(session) }
-    val (part, path, operation, sketch) = crumbs
-    val editing = path.lastOrNull()?.first
-    // No document crumb: its name is on its tab already (docs/ux-standards.md §13, no repeating context already shown);
-    // the way back out to it is the close button's, and Escape's.
-    Crumb(Icons.Outlined.ViewInAr, Language.spoken.part(), part, current = editing == null && operation == null && sketch == null) {
-        session.view.enter(null)
-    }
-    path.forEach { (id, name) ->
-        PathArrow()
-        Crumb(Icons.Outlined.Category, Language.spoken.element(), name, current = id == editing && operation == null && sketch == null) {
-            session.view.enter(id)
-        }
-    }
-    operation?.let {
-        PathArrow()
-        Crumb(it.icon, it.kind, it.name, current = sketch == null) { session.view.sketch.open(null) }
-    }
-    sketch?.let {
-        PathArrow()
-        Crumb(it.icon, it.kind, it.name, current = true) {}
-    }
-    PanelButton(Icons.Outlined.Close, "Back to ${crumbs.up}" + keys?.let { " ($it)" }.orEmpty()) {
-        when {
-            sketch != null -> session.view.sketch.open(null)
-            operation != null -> session.cancelOperation()
-            editing == null -> session.view.enterPart(null)
-            else -> session.view.enter(crumbs.parent)
-        }
-    }
-}
-
-/** What the path to where editing is in a part says: each step's name, and what its close button goes back to. */
-private data class PartCrumbs(
-    val part: String,
-    val path: List<Pair<ElementId, String>>,
-    val operation: FeatureCrumb?,
-    val sketch: FeatureCrumb?,
-    val up: String,
-    val parent: ElementId?,
-)
-
-/** A feature on the path, as it is shown there. */
-private data class FeatureCrumb(val icon: ImageVector, val kind: String, val name: String)
-
-private fun partCrumbs(session: Session): PartCrumbs {
+    val outside = listOfNotNull(whole) + assemblies.map { PathStep(session.document.assembly(it).name, PathPlace.Assembly(it)) }
+    if (!view.inPart) return outside
     val part = session.part
-    val editing = session.view.editing
-    val operation = session.view.operation?.let(part::featureOrNull)
-    val sketch = session.view.sketch.feature?.let(part::featureOrNull)
-    val parent = editing?.let { part.element(it).parent }
-    val up = when {
-        sketch != null -> operation?.name ?: editing?.let { part.element(it).name } ?: part.name
-        operation != null -> editing?.let { part.element(it).name } ?: part.name
-        editing == null -> session.view.assembly?.let { session.document.assembly(it).name } ?: session.title
-        parent == null -> part.name
-        else -> part.element(parent).name
-    }
-    return PartCrumbs(
-        part.name,
-        editing?.let { (listOf(it) + part.ancestors(it)).reversed() }.orEmpty().map { it to part.element(it).name },
-        operation?.let { FeatureCrumb(iconOf(it), kindOf(it), it.name) },
-        sketch?.let { FeatureCrumb(iconOf(it), kindOf(it), it.name) },
-        up,
-        parent,
+    val elements = view.editing?.let {
+        (listOf(it) + part.ancestors(it)).reversed()
+    }.orEmpty().map { PathStep(part.element(it).name, PathPlace.Inside(it)) }
+    return outside + PathStep(part.name, PathPlace.Inside(null)) + elements + listOfNotNull(
+        view.operation?.let(part::featureOrNull)?.let { PathStep(it.name, PathPlace.Operation) },
+        view.sketch.feature?.let(part::featureOrNull)?.let { PathStep(it.name, PathPlace.Sketch) },
     )
-}
-
-@Composable
-private fun PathArrow() =
-    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(PATH_ARROW), tint = MaterialTheme.colorScheme.outline)
-
-@Composable
-private fun Crumb(icon: ImageVector, level: String, text: String, current: Boolean, onClick: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val tint = if (current) colors.onSurface else colors.primary
-    Row(
-        Modifier.clip(MaterialTheme.shapes.small).pointerTarget().clickable(enabled = !current, onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Icon(icon, level, Modifier.size(PATH_ARROW), tint = tint)
-        Text(text, style = MaterialTheme.typography.labelLarge, color = tint)
-    }
 }
 
 /** Whether the inspector shows: something is selected, or the settings keep it for nothing selected too. */
@@ -485,21 +416,15 @@ private fun AddMenu(session: Session) {
     var open by remember { mutableStateOf(false) }
     val files = LocalPartFiles.current
     Box {
-        PanelButton(Icons.Outlined.Add, ADD, modifier = Modifier.testTag(ADD_BUTTON)) { open = true }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.testTag(ADD_MENU)) {
-            ClosesOnEscape { open = false }
-            MenuRow(ADD_PART_TITLE, onClick = {
-                open = false
-                session.addPart()
-            })
-            MenuRow(ADD_ASSEMBLY_TITLE, onClick = {
-                open = false
-                session.addAssembly()
-            })
-            MenuRow(IMPORT_FROM_FILE, onClick = {
-                open = false
-                files?.request(FileRequest.ImportDocument(session))
-            })
+        IconButton(Icons.Outlined.Add, ADD, { open = true }, modifier = Modifier.testTag(ADD_BUTTON))
+        if (open) {
+            OpenMenu({ open = false }, ADD_MENU) {
+                listOf(
+                    MenuItem(ADD_PART_TITLE, Icons.Outlined.ViewInAr) { session.addPart() },
+                    MenuItem(ADD_ASSEMBLY_TITLE, Icons.Outlined.Widgets) { session.addAssembly() },
+                    MenuItem(IMPORT_FROM_FILE, DittoIcons.FolderOpen) { files?.request(FileRequest.ImportDocument(session)) },
+                )
+            }
         }
     }
 }
@@ -524,37 +449,6 @@ const val ADD_BUTTON = "add-button"
 val ADD_PART_TITLE: String get() = Language.spoken.addPart()
 val ADD_ASSEMBLY_TITLE: String get() = Language.spoken.addAssembly()
 
-@Composable
-private fun ColumnScope.PanelFor(panel: Panel, workspace: Workspace, session: Session) {
-    val share = Modifier.weight(1f, fill = false)
-    when (panel) {
-        // Titled by what it shows: the part's name is on its tab, and where editing in place is, in the path above.
-        Panel.ELEMENTS -> FloatingPanel(
-            panel,
-            workspace.panels,
-            share,
-            // One plus at the top of the hierarchy adds to what this panel lists; New drawing, which opens a sheet of its
-            // own, is in the menu (docs/ux-standards.md §13).
-            actions = {
-                PanelButton(Icons.Outlined.Tune, PARAMETERS_BUTTON, modifier = Modifier.testTag(PARAMETERS_BUTTON)) {
-                    session.showParameters()
-                }
-                AddMenu(session)
-            },
-        ) { ElementsContent(session) { workspace.openDrawing(session, it) } }
-        Panel.INSPECTOR -> {
-            // Its title by value: an edit that leaves the title as it was composes none of the panel again from here.
-            val title by remember(session) {
-                derivedStateOf { sketchPicksTitle(session) ?: inspectorTitle(session, session.view.selection) }
-            }
-            FloatingPanel(panel, workspace.panels, share, title = title, heading = pickHeading(session)) {
-                InspectorContent(session)
-            }
-        }
-        Panel.GIT -> GitPanel(workspace, session, share)
-    }
-}
-
 /**
  * Whether the part evaluated and how long that took, or its first problem, which a click selects, and the selection in
  * words: floating over the model's foot rather than on a bar of its own (regression case 229).
@@ -563,7 +457,7 @@ private fun ColumnScope.PanelFor(panel: Panel, workspace: Workspace, session: Se
 private fun FloatingStatus(session: Session, modifier: Modifier) {
     // No surface behind it (regression case 274): a subtle indicator, read over any model by its halo.
     Box(
-        modifier.height(FLOATING_STATUS).widthIn(max = STATUS_WIDTH).padding(horizontal = 4.dp).testTag(STATUS_LINE),
+        modifier.height(FLOATING_STATUS).widthIn(max = STATUS_WIDTH).testTag(STATUS_LINE),
         contentAlignment = Alignment.CenterStart,
     ) { Status(session, Modifier) }
 }
@@ -619,18 +513,17 @@ private fun Status(session: Session, modifier: Modifier) {
  * when clicked, and the list closed.
  */
 @Composable
-private fun ProblemsList(session: Session, problems: List<Problem>, close: () -> Unit) = DropdownMenu(
-    expanded = true,
-    onDismissRequest = close,
-    modifier = Modifier.width(PROBLEMS_LIST_WIDTH).heightIn(max = PROBLEMS_LIST_HEIGHT).testTag(PROBLEMS_LIST),
+private fun ProblemsList(session: Session, problems: List<Problem>, close: () -> Unit) = OpenPopover(
+    close,
+    Modifier.width(PROBLEMS_LIST_WIDTH).heightIn(max = PROBLEMS_LIST_HEIGHT).testTag(PROBLEMS_LIST),
 ) {
     problems.forEach { problem ->
         val failure = session.failureOf(problem)
         Box(
-            Modifier.fillMaxWidth().pointerTarget().clickable {
+            Modifier.fillMaxWidth().padding(vertical = 3.dp).pointerTarget().clickable {
                 failure.feature?.let { session.view.select(Selection.Feature(it)) }
                 close()
-            }.padding(horizontal = 12.dp),
+            },
         ) { FailureCard(failure, inline = true) }
     }
 }
@@ -659,45 +552,21 @@ private fun ContextMenu(workspace: Workspace, at: Offset, close: () -> Unit) {
  * the menu is open, where it can run (docs/ux-standards.md §4). The right button's menu and the title bar's are each one.
  */
 @Composable
-internal fun LetteredMenu(workspace: Workspace, groups: List<List<Command>>, close: () -> Unit) {
-    val rows = groups.flatten()
-    val titles = rows.map { it.lookIn(workspace).title }
-    val letters = mnemonicsOf(titles)
-    val byLetter = rows.indices.mapNotNull { row -> letters[row]?.let { titles[row][it].uppercaseChar() to rows[row] } }.toMap()
-    val run = { keys: String ->
-        keys.singleOrNull()?.uppercaseChar()?.let(byLetter::get)?.takeIf { workspace.available(it.id) }?.let { command ->
-            close()
-            workspace.runCommand(command.id)
-            true
-        } == true
-    }
-    // The menu has the keyboard while open: its letters are read where it is, and through the popups otherwise.
-    // It takes the keyboard as it opens, so a letter reaches it before any row is reached with the arrows.
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(focus) { focus.requestFocus() }
-    val letterKeys = Modifier
-        .onPreviewKeyEvent { event -> event.type == KeyEventType.KeyDown && keysOf(event)?.let(run) == true }
-        .focusRequester(focus)
-        .focusable()
-    DropdownMenu(expanded = true, onDismissRequest = close, modifier = letterKeys) {
-        ClosesOnEscape(close, run)
-        var row = 0
-        groups.forEachIndexed { index, group ->
-            if (index > 0) Rule(Modifier.padding(vertical = 4.dp))
-            group.forEach { CommandMenuItem(workspace, it, letters[row++], close) }
-        }
-    }
-}
+internal fun LetteredMenu(workspace: Workspace, groups: List<List<Command>>, close: () -> Unit) =
+    OpenMenu(close, lettered = true) { menuEntriesOf(workspace, groups) }
 
 /**
- * What the right button's menu holds, by what it was opened on (report 260): on an item, only what acts on that item;
+ * What the right button's menu holds, by what it was opened on (report 260): on an item, only what acts on that item ([menuOrder]);
  * on the void, the view's commands and what can be made in the context. Nothing appears where it does not apply.
  */
 internal fun menuGroups(workspace: Workspace): List<List<Command>> {
     val view = workspace.front?.view
     val onItem = view != null && (view.selection != Selection.Empty || view.sketch.feature != null)
     val void = listOf(VOID_VIEW, VOID_CREATE).map { group -> group.mapNotNull { id -> workspace.commandsById[id] } }
-    val groups = if (onItem) listOf(workspace.selectionActions()) else void
+    val construction = workspace.front?.let {
+        (it.view.selection as? Selection.Feature)?.id?.let(it.part::featureOrNull)
+    }?.definition is ConstructionFeature
+    val groups = if (onItem) menuOrder(workspace.selectionActions(), construction) else void
     return groups.map { group -> group.filter { it.available(workspace) } }.filter { it.isNotEmpty() }
 }
 
@@ -730,12 +599,16 @@ internal fun paletteCommands(workspace: Workspace): List<Command> {
 }
 
 /** How tall the floating status stands. */
-internal val FLOATING_STATUS = 36.dp
+internal val FLOATING_STATUS = 20.dp
 private val STATUS_WIDTH = 420.dp
 
 // Where the heads-up readout sits: at the top of the viewport, under the bar there.
 private val HEADS_UP_TOP = 56.dp
-private val PATH_ARROW = 18.dp
+
+// Where the path of what is edited stands under the view's top.
+private val PATH_TOP = 14.dp
+private val PATH_ICON = 16.dp
+private val PATH_GAP = 8.dp
 
 /** How far a notice stands from the edge of what it is over. */
 internal val NOTICE_MARGIN = 16.dp

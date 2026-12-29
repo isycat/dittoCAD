@@ -37,14 +37,12 @@ internal fun marksOf(
     val after = scene.after
     val ownFaces = scene.found.faceCount
     val lastId = scene.faceCount
-    if (kept != null && scene.afterDrawn.isEmpty()) return kept.ownMarksOf(scene.found, marking)
-    if (kept == null || marking.litIn(ownFaces + 1, lastId)) {
-        return RunMarks.Making(lastId + 1).also { marking.mark(it, scene.bodies, 0, 0) }.made()
-    }
+    if (kept == null) return RunMarks.Making(lastId + 1).also { marking.mark(it, scene.bodies, 0, 0) }.made()
+    if (scene.afterDrawn.isEmpty()) return kept.ownMarksOf(scene.found, marking)
     val own = kept.ownMarksOf(scene.found, marking)
     // The faces of the bodies the scene does not draw ([Scene.aside]) marked with the rest after its own, passed by.
-    val marks = kept.marksOf(after, ownFaces, marking)
     val aside = scene.asideFaces
+    val marks = kept.afterMarksOf(after, ownFaces, aside, marking)
     return Followed(own, marks, aside)
 }
 
@@ -111,6 +109,35 @@ internal class MarksKept {
         )
     }
 
+    /** How many of the bodies after a scene's own were marked for a lit face: work, counted and never timed. */
+    var afterLitMarked = 0L
+        private set
+
+    /**
+     * The marks of [after]'s faces, by their place among its faces, drawn after a scene's own [ownFaces] faces, with
+     * [aside] not drawn: the unlit marks kept once, and only the bodies with a face lit overlaid on top.
+     */
+    fun afterMarksOf(after: SceneBodies, ownFaces: Int, aside: IntRange, marking: Marking): MarkList {
+        val base = marksOf(after, ownFaces, marking.unlit())
+        val places = marking.afterLitPlaces(after, ownFaces, aside)
+        if (places.isEmpty()) return base
+        afterLitMarked += places.size
+        val asideCount = if (aside.isEmpty()) 0 else aside.last - aside.first + 1
+        val over = RunMarks.Making(after.faceCount)
+        for (place in places) {
+            val firstAfter = after.firstAt(place)
+            val firstSceneId = ownFaces + 1 + firstAfter - if (asideCount > 0 && firstAfter > aside.last) asideCount else 0
+            marking.mark(over, listOf(after.bodies[place]), firstSceneId - 1, firstAfter - firstSceneId)
+        }
+        return LaidMarks(
+            after.faceCount,
+            base,
+            over.made(),
+            IntArray(places.size) { after.firstAt(places[it]) },
+            IntArray(places.size) { after.firstAt(places[it]) + after.bodies[places[it]].mesh.faces.size - 1 },
+        )
+    }
+
     /** The marks of [after]'s faces, by their place among its faces, drawn after a scene's own [ownFaces] faces. */
     fun marksOf(after: SceneBodies, ownFaces: Int, marking: Marking): RunMarks {
         val key = marking.key
@@ -147,7 +174,7 @@ internal class MarksKept {
  * [own]'s marks, then [kept]'s but those of the faces [aside], read through: the background's and the scene's own faces'
  * first.
  */
-private class Followed(private val own: MarkList, private val kept: RunMarks, private val aside: IntRange) :
+private class Followed(private val own: MarkList, private val kept: MarkList, private val aside: IntRange) :
     AbstractList<Mark?>(),
     MarkRuns {
     private val after: List<Mark?> = if (aside.isEmpty()) kept else Apart(kept, aside.first, aside.last - aside.first + 1)
@@ -166,7 +193,7 @@ private class Followed(private val own: MarkList, private val kept: RunMarks, pr
 
     // Whether the faces of places [first] to [last] after the scene's own are marked as [other] marks them: the same
     // marks kept, or the same runs of them, the faces [aside] passed by.
-    private fun afterMarkedAs(other: RunMarks, first: Int, last: Int): Boolean {
+    private fun afterMarkedAs(other: MarkList, first: Int, last: Int): Boolean {
         if (other === kept) return true
         if (aside.isEmpty() || last < aside.first) return kept.markedAs(other, first, last)
         if (first < aside.first) return false
@@ -247,11 +274,29 @@ internal class Marking(
     }
 
     /** This with nothing lit. */
-    fun unlit() = Marking(scene, Highlights(emptyList(), emptyList(), highlights.failed, highlights.whole), colors, reach, seeThrough)
+    fun unlit() = if (highlights.picked.isEmpty() && highlights.pointed.isEmpty()) {
+        this
+    } else {
+        Marking(scene, Highlights(emptyList(), emptyList(), highlights.failed, highlights.whole), colors, reach, seeThrough)
+    }
 
     /** The places among [own], the scene's own bodies, of those with a face picked or pointed at. */
     fun litPlaces(own: SceneBodies): Set<Int> =
         (picked.asSequence() + pointed.asSequence()).filter { it in 1..own.faceCount }.mapTo(HashSet()) { own.holding(it - 1) }
+
+    /** The places among [after], the bodies after a scene's own, of those with a face picked or pointed at. */
+    fun afterLitPlaces(after: SceneBodies, ownFaces: Int, asideFaces: IntRange): List<Int> {
+        val asideCount = if (asideFaces.isEmpty()) 0 else asideFaces.last - asideFaces.first + 1
+        return (picked.asSequence() + pointed.asSequence())
+            .filter { it > ownFaces }
+            .map { id ->
+                val drawn = id - ownFaces - 1
+                if (asideCount == 0 || drawn < asideFaces.first) drawn else drawn + asideCount
+            }
+            .filter { it in 0 until after.faceCount }
+            .mapTo(HashSet()) { after.holding(it) }
+            .sorted()
+    }
 
     // Each mark made see-through once, not once a face.
     private val seen = HashMap<Mark?, Mark>()
@@ -270,9 +315,6 @@ internal class Marking(
         }
         return (reached or (if (seeThrough(body)) SEEN_THROUGH else 0) or (if (lastGood(body)) LAST_GOOD_BODY else 0)).toByte()
     }
-
-    /** Whether any face of ids [first] to [last] is picked or pointed at. */
-    fun litIn(first: Int, last: Int): Boolean = picked.anyIn(first, last) || pointed.anyIn(first, last)
 
     /**
      * Marks [bodies]' faces into [marks], the first of them of id [before] + 1, each made at its id moved by [shift]:
@@ -377,9 +419,14 @@ internal class RunMarks private constructor(
      * True where ids [first] to [last] lie within one run here and one in [other], marked alike with one mark in both,
      * or with the very same marks face by face: a body none of whose faces is lit asked once, never a face of it.
      */
-    override fun markedAs(other: List<Mark?>, first: Int, last: Int): Boolean {
-        if (other === this) return true
-        if (other !is RunMarks || last >= size || last >= other.size) return false
+    override fun markedAs(other: List<Mark?>, first: Int, last: Int): Boolean = when {
+        other === this -> true
+        other is LaidMarks -> other.markedAs(this, first, last)
+        other !is RunMarks || last >= size || last >= other.size -> false
+        else -> markedAsRuns(other, first, last)
+    }
+
+    private fun markedAsRuns(other: RunMarks, first: Int, last: Int): Boolean {
         val run = runAt(first)
         val theirs = other.runAt(first)
         if (run < 0 || theirs < 0) return false

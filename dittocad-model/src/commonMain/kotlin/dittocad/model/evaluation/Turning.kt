@@ -39,6 +39,7 @@ internal class Turning(
     private val datums: Map<FeatureId, DatumGeometry>,
     private val place: Transform,
     private val measures: Measures,
+    private val preview: PreviewRun.Step? = null,
 ) {
     private fun length(expression: String, what: String) = measures.length(expression, what)
 
@@ -76,7 +77,9 @@ internal class Turning(
         if (by.length <= tolerance.linear) return@fold so
         so + moving.mapValues { (id, body) ->
             val face = checkNotNull(body.named(name))
-            when (val moved = Shells.shiftFace(body, face.name, own(id)?.inverse()?.direction(by) ?: by, tolerance)) {
+            val delta = own(id)?.inverse()?.direction(by) ?: by
+            val moved = preview?.shift(body, face, delta) ?: Shells.shiftFace(body, face.name, delta, tolerance)
+            when (moved) {
                 is Outcome.Done -> moved.value
                 is Outcome.Failed -> refuse(
                     Problem(

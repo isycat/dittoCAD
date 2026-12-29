@@ -38,12 +38,12 @@ class OutlineQuestionTest {
     private fun curves() = (part.part.feature(sketch()).definition as SketchFeature).sketch.curves
 
     @Test
-    fun aSketchOnAFaceAsksAndUUsesTheOutline() {
+    fun aSketchOnAFaceAsksAndEnterUsesTheOutline() {
         part.newSketch(faceLink = onTop)
         val question = assertNotNull(part.question(), "it asks")
         assertEquals(OUTLINE_QUESTION, question.tag)
-        assertEquals(listOf('U', 'N'), question.answers.map { it.letter })
-        assertTrue(workspace.answerQuestion("U"))
+        assertEquals(listOf(true, false), question.answers.map { it.escape })
+        assertTrue(workspace.answerQuestion("Enter"))
         assertEquals(4, curves().size, "a curve on each edge")
         assertNull(part.question())
     }
@@ -61,7 +61,7 @@ class OutlineQuestionTest {
     @Test
     fun theRegionTheOutlineBoundsIsPickedAsAnyOther() {
         part.newSketch(faceLink = onTop)
-        workspace.answerQuestion("U")
+        workspace.answerQuestion("Enter")
         val solved = part.evaluation.sketches.getValue(sketch())
         val corners = solved.geometry.points.values
         val low = Vec2(corners.minOf { it.x }, corners.minOf { it.y })

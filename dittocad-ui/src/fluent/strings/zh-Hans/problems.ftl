@@ -577,6 +577,7 @@ problem-the-faces-round-them-do = 它们周围的面没有封住它们留下的�
 problem-the-file-ends-inside-an = 文件在一个实体内部结束
 problem-the-fillet-would-stop-partway = 圆角{ $a1 }会在其所圆化的边中途停止，{ $a2 }与{ $a3 }在其后尖锐相接
 problem-the-fillet-is-too-large = 圆角对这条边来说太大：其球触及旁边的{ $a1 }条边
+problem-the-fillet-leaves-a-side = 圆角使其切削体的一个侧面折回紧贴实体
 problem-the-fillet-passes-over-onto = 圆角越过{ $a1 }到达{ $a2 }，这是一个更小的圆角，在其后继续
 problem-the-fillet-runs-on-into = 圆角延续进入一个{ $a1 }的圆弧面，不比圆角宽，无法在那里终止
 problem-the-fillet-s-ball-does = 圆角的球无法沿整条边放入{ $a1 }与{ $a2 }之间

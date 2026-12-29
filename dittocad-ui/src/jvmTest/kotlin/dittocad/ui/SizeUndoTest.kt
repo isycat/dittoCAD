@@ -11,7 +11,6 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import dittocad.model.document.ExtrudeFeature
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -23,7 +22,7 @@ class SizeUndoTest {
     private val sample = Session(SampleModel.document().unlocking("thickness", "hole"), SampleModel.TITLE)
 
     private fun ComposeUiTest.onModel(label: String) =
-        onNode(hasTestTag("$NUMBER_FIELD:$label") and hasAnyAncestor(hasTestTag(SIZE_EDITOR)))
+        typedIn(hasTestTag("$NUMBER_FIELD:$label") and hasAnyAncestor(hasTestTag(SIZE_EDITOR)))
 
     @Test
     fun aSizeTypedOnTheModelAndEnteredIsUndoneByOneUndo() = uiTest {

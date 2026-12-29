@@ -7,6 +7,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
@@ -18,7 +19,6 @@ import dittocad.model.document.BodyId
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceMoveFeature
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.HandleOwner
 import dittocad.model.document.ProfileDefinition
@@ -126,9 +126,9 @@ class SnapLinkTest {
         onNodeWithTag(LINK_QUESTION).assertExists()
     }
 
-    /** docs/ux-standards.md §4: a heads-up question is answered by its answers' underlined letters, and Escape says No. */
+    /** docs/ux-standards.md §4: Enter gives a question's main answer, and Escape says No. */
     @Test
-    fun theQuestionIsAnsweredByItsLettersAndEscapeSaysNo() = uiTest {
+    fun enterAnswersTheQuestionAndEscapeSaysNo() = uiTest {
         Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         snapTheHoleToTheCorner()
         onNodeWithTag(APP_ROOT).performKeyInput { pressKey(Key.Escape) }
@@ -138,29 +138,27 @@ class SnapLinkTest {
         sample.undo()
         waitForIdle()
         snapTheHoleToTheCorner()
-        onNodeWithTag(APP_ROOT).performKeyInput { pressKey(Key.Y) }
+        onNodeWithTag(APP_ROOT).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         onNodeWithTag(LINK_QUESTION).assertDoesNotExist()
-        assertEquals(1, sample.document.snapLinks.size, "Y answered Yes")
+        assertEquals(1, sample.document.snapLinks.size, "Enter answered Yes")
     }
 
     @Test
-    fun everyAnswerHasItsOwnLetterAndEnterGivesTheDefault() {
+    fun escapeGivesNoEnterGivesTheMainAnswerAndNoOtherKeyAnswers() {
         val given = mutableListOf<String>()
         val question = Question(
             "Create link?",
             LINK_QUESTION,
             LinkAnswer.entries.map { answer ->
-                Answer(answer.marked, escape = answer == LinkAnswer.NO, default = answer == LinkAnswer.YES) { given += answer.label }
+                Answer(answer.label, escape = answer == LinkAnswer.NO, default = answer == LinkAnswer.YES) { given += answer.label }
             },
         )
-        assertEquals(listOf('A', 'Y', 'N', 'V'), question.answers.map { it.letter })
-        assertEquals("Never", question.answers.last().label)
-        listOf("A", "Y", "N", "V", "Escape", "Enter").forEach { question.answerFor(it)?.give?.invoke() }
-        assertEquals(listOf("Always", "Yes", "No", "Never", "No", "Yes"), given)
-        assertNull(question.answerFor("Q"), "a letter no answer has answers nothing")
-        assertFailsWith<IllegalArgumentException>("two answers may not share a letter") {
-            Question("?", "", listOf(Answer("&Yes") {}, Answer("&Yet") {}))
+        assertEquals(listOf("Never", "No", "Always", "Yes"), question.answers.map { it.label })
+        listOf("Escape", "Enter", "A", "Y", "N", "V").forEach { question.answerFor(it)?.give?.invoke() }
+        assertEquals(listOf("No", "Yes"), given)
+        assertFailsWith<IllegalArgumentException>("each question has an answer for Escape and one for Enter") {
+            Question("?", "", listOf(Answer("Yes") {}, Answer("No") {}))
         }
     }
 
@@ -178,7 +176,7 @@ class SnapLinkTest {
         waitForIdle()
         assertEquals(0.0, holeOrigin()[0], "snapped to x = 0")
         onNodeWithTag(LINK_QUESTION).assertExists()
-        onNodeWithTag(LinkAnswer.ALWAYS.label).performClick()
+        onNodeWithText(LinkAnswer.ALWAYS.label).performClick()
         waitForIdle()
         onNodeWithTag(LINK_QUESTION).assertDoesNotExist()
         assertEquals(SnapLinking.ALWAYS, workspace.modelling.linking, "the settings say so from now on")

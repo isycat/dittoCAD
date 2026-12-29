@@ -43,8 +43,8 @@ class RenameUndoneThenPickTest {
         onRoot().performKeyInput { pressKey(Key.F2) }
         waitForIdle()
         // Typed over the name, as a keyboard types it, then Enter.
-        onNodeWithTag(ROW_RENAME).performTextInput("walked")
-        onNodeWithTag(ROW_RENAME).performKeyInput { pressKey(Key.Enter) }
+        onNode(typedInto(ROW_RENAME)).performTextInput("walked")
+        onNode(typedInto(ROW_RENAME)).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals("walked", session.document.part(p1).name)
         session.undo()
@@ -103,8 +103,8 @@ class RenameUndoneThenPickTest {
         // The name changes under the open field, as an undo changes it.
         session.renamePart(p1, "Changed")
         waitForIdle()
-        onNodeWithTag(ROW_RENAME).assertTextEquals("Changed")
-        onNodeWithTag(ROW_RENAME).performKeyInput { pressKey(Key.Enter) }
+        onNode(typedInto(ROW_RENAME)).assertTextEquals("Changed")
+        onNode(typedInto(ROW_RENAME)).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals("Changed", session.document.part(p1).name, "Enter with nothing typed renames nothing")
     }

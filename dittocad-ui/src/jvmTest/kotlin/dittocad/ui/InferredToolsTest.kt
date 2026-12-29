@@ -2,7 +2,10 @@ package dittocad.ui
 
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
@@ -288,9 +291,9 @@ class InferredToolsTest {
         waitForIdle()
         onNodeWithTag(CONSTRUCT_WAY).performClick()
         waitForIdle()
-        onNodeWithTag("$CONSTRUCT_WAY:$AUTOMATIC_WAY").assertExists()
-        HoldTools.POINT.ways.forEach { onNodeWithTag("$CONSTRUCT_WAY:${it.title}").assertExists() }
-        onNodeWithTag("$CONSTRUCT_WAY:Point at centre").performClick()
+        onAllNodesWithText(AUTOMATIC_WAY, substring = true).onFirst().assertExists()
+        HoldTools.POINT.ways.forEach { onNodeWithText(it.title).assertExists() }
+        onNodeWithText("Point at centre").performClick()
         waitForIdle()
         assertEquals("Point at centre", construct().chosen?.title)
     }

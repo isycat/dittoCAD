@@ -3,6 +3,8 @@
 
 package dittocad.desktop
 
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import dittocad.render.Offscreen
 import dittocad.render.ReadbackImage
 import dittocad.ui.DesktopFiles
@@ -16,7 +18,10 @@ import dittocad.viewport.InPart
 import dittocad.viewport.Look
 import dittocad.viewport.ModelFrame
 import dittocad.viewport.Rgb
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Image
 import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -111,7 +116,7 @@ fun renderModelThumbnailPng(inputFile: Path, size: Int = Launch.DEFAULT_THUMBNAI
     val camera = Camera.framing(bounds)
     val look = Look(List(scene.faceCount + 1) { null }, THUMBNAIL_EDGE_COLOR, THUMBNAIL_EDGE_WIDTH)
     val frame = ModelFrame(scene, emptyList(), look, Framing(camera, px, px), Backdrop(THUMBNAIL_BACKDROP, null), emptyList())
-    val image = ReadbackImage().imageOf(frame)
+    val image = ReadbackImage().pictureOf(frame)
     return image.encodeToData(EncodedImageFormat.PNG)?.bytes
 }
 
@@ -162,6 +167,13 @@ internal class ThumbnailCachingFiles(private val delegate: DesktopFiles = Deskto
             }
         }
         return saved
+    }
+
+    override suspend fun picture(place: String): ImageBitmap? = withContext(Dispatchers.IO) {
+        runCatching {
+            CadThumbnailCache.entryFor(Path.of(place))?.takeIf(Files::isRegularFile)
+                ?.let { Image.makeFromEncoded(Files.readAllBytes(it)).toComposeImageBitmap() }
+        }.getOrNull()
     }
 
     private companion object {

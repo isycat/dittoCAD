@@ -219,14 +219,18 @@ fun Session.bringTo(waiting: Reaching, reach: Reach) {
 }
 
 /**
- * Backs out of a handle's wait for a click on the model, and the size its tap opened, where one waits: Escape, a click
- * on nothing and a right click take back that innermost layer alone, never the tool it was tapped in (owner, 2026-11-26;
- * docs/ux-standards.md §8). Whether one waited.
+ * Ends what the open tool, or a tapped handle, waits for a click on the model for, and nothing else: the tool stays as it
+ * was. False where nothing waits.
  */
-fun Session.backOutOfReach(): Boolean {
-    if (view.reaching == null) return false
-    view.reaching = null
-    view.editingSize = null
+fun Session.endWait(): Boolean {
+    if (view.reaching != null) {
+        view.reaching = null
+        view.editingSize = null
+        return true
+    }
+    val tool = view.tool?.takeIf { it.waiting } ?: return false
+    tool.waitingFor = null
+    tool.from = null
     return true
 }
 

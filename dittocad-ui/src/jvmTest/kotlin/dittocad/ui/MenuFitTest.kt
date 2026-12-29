@@ -69,7 +69,9 @@ class MenuFitTest {
             it.key
         }.first { it.body == "F1" && it.edge.curve is Line && it.faces.size == 2 }
         sample.view.select(Selection.Edges(listOf(edge)))
-        assertTrue(menu().containsAll(setOf(Commands.FILLET, Commands.CHAMFER)), "an edge offers them: ${menu()}")
+        assertEquals(setOf(Commands.FILLET), menu() intersect blends, "an edge offers the one tool for both")
+        assertEquals(setOf(Commands.FILLET), bar() intersect blends)
+        assertTrue(palette().containsAll(blends), "each by its own name in the palette")
     }
 
     @Test

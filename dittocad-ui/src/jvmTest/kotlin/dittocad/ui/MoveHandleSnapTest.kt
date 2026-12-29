@@ -16,8 +16,10 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.evaluateExpression
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * The move handle brought to a corner (owner reports 191 and 192): an arrow reaches any corner along its axis, on
@@ -104,10 +106,10 @@ class MoveHandleSnapTest {
     }
 
     @Test
-    fun aRightClickWhileDraggingTakesTheDragBackAndLeavesTheTool() = uiTest {
-        // Checked in the exe: a right click while the left button still held the move left it open, moved.
+    fun aRightClickWhileDraggingChangesNothing() = uiTest {
         sample.view.select(Selection.Feature(hole))
-        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
+        val workspace = Workspace(sample)
+        setContent { DittoScreen(workspace) }
         val (before, steps) = originOf() to sample.historyLength
         val (from, corner) = pixel(Vec3(70.0, 20.0, 30.0)) to pixel(Vec3(0.0, 0.0, 20.0))
         view().performMouseInput {
@@ -116,10 +118,13 @@ class MoveHandleSnapTest {
             repeat(4) { step -> moveTo(from + (corner - from) * ((step + 1) / 8f), delayMillis = 16) }
             press(MouseButton.Secondary)
             release(MouseButton.Secondary)
+            moveBy(Offset(1f, 0f))
             release()
         }
         waitForIdle()
-        assertEquals(before, originOf(), "the drag taken back")
+        assertNotEquals(before, originOf(), "the drag went on")
+        sample.undo()
+        assertEquals(before, originOf(), "one change to undo")
         assertNull(sample.openTool(), "the tool left")
         assertEquals(steps, sample.historyLength, "nothing to undo")
     }

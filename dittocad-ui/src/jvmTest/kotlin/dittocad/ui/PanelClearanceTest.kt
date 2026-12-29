@@ -5,6 +5,9 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
 import dittocad.model.document.FeatureId
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -26,13 +29,18 @@ class PanelClearanceTest {
     @Test
     fun aSizeNeverStandsUnderAPanel() = uiTest {
         sample.view.select(Selection.Feature(FeatureId("F1")))
-        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
+        val workspace = Workspace(sample)
+        setContent { DittoScreen(workspace) }
         val framed = sample.view.camera
         // Nearer and nearer, the plate's sizes reach out under the panels at the viewport's sides.
         val under = ZOOMS.map { zoom ->
             sample.view.camera = framed.copy(distance = framed.distance * zoom)
             waitForIdle()
-            val panels = boundsTagged("$PANEL:") + boundsTagged(ACTION_BAR)
+            val panels =
+                Panel.entries.mapNotNull(workspace.panels::bounds) +
+                    onAllNodes(hasClickAction() and hasAnyAncestor(hasTestTag(SELECTION_ACTIONS))).fetchSemanticsNodes().map {
+                        it.boundsInRoot
+                    }
             assertTrue(panels.isNotEmpty(), "the panels are there")
             val sizes = boundsTagged("$DRIVEN_SIZE:")
             assertTrue(sizes.isNotEmpty(), "the plate's sizes are written")

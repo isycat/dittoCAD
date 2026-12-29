@@ -7,9 +7,8 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsFocused
-import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
@@ -19,7 +18,6 @@ import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -45,22 +43,22 @@ class ElementsSearchTest {
         onAllNodesWithText("plate").assertCountEquals(0)
         assertTrue(workspace.runKeys("Ctrl+F"), "Ctrl+F searches the elements")
         waitForIdle()
-        onNodeWithTag(ELEMENTS_SEARCH).assertIsFocused()
-        onNodeWithTag(ELEMENTS_SEARCH).performTextInput("PLA")
+        onNode(typedInto(ELEMENTS_SEARCH)).assertIsFocused()
+        onNode(typedInto(ELEMENTS_SEARCH)).performTextInput("PLA")
         waitForIdle()
         onAllNodesWithText("plate").assertCountEquals(1)
         onAllNodesWithText("left").assertCountEquals(1)
         listOf("right", "block", "loose").forEach { onAllNodesWithText(it).assertCountEquals(0) }
         assertEquals(document, session.document, "the model is as it was")
         assertTrue(session.view.folds.opened.isEmpty(), "and nothing is opened by the search")
-        onNodeWithTag(ELEMENTS_SEARCH).performKeyInput { pressKey(Key.Escape) }
+        onNode(typedInto(ELEMENTS_SEARCH)).performKeyInput { pressKey(Key.Escape) }
         waitForIdle()
         onAllNodesWithText("loose").assertCountEquals(1)
         onAllNodesWithText("plate").assertCountEquals(0)
-        onNodeWithTag(ELEMENTS_SEARCH).performKeyInput { pressKey(Key.Escape) }
+        onNode(typedInto(ELEMENTS_SEARCH)).performKeyInput { pressKey(Key.Escape) }
         waitForIdle()
-        assertNull(session.view.folds.search, "empty, Escape puts the search away")
-        onAllNodesWithTag(ELEMENTS_SEARCH).assertCountEquals(0)
+        assertEquals("", session.view.folds.search)
+        onNode(typedInto(ELEMENTS_SEARCH)).assertIsNotFocused()
     }
 
     @Test

@@ -1,17 +1,12 @@
 package dittocad.ui
 
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Remove
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.testTag
+import com.isycat.compose.ditto.Limits
+import com.isycat.compose.ditto.PropertyRow
 import dittocad.model.document.Document
+import com.isycat.compose.ditto.NumberField as SharedNumberField
 
 /**
  * How many places the document's sizes are shown to (regression case 317), one more or one fewer a click, from four, which
@@ -19,17 +14,17 @@ import dittocad.model.document.Document
  */
 @Composable
 internal fun DecimalsRow(session: Session) {
-    val places = session.document.decimals
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        // The count and its buttons stand at the row's end, as every value does.
-        FieldLabel(Language.spoken.decimals(), Modifier.weight(1f))
-        PanelButton(Icons.Outlined.Remove, Language.spoken.fewerDecimals(), enabled = places > Document.DECIMALS) {
-            session.showDecimals(places - 1)
-        }
-        Text("$places", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 8.dp))
-        PanelButton(Icons.Outlined.Add, Language.spoken.moreDecimals(), enabled = places < Document.MOST_DECIMALS) {
-            session.showDecimals(places + 1)
-        }
+    val limits = Limits(Document.DECIMALS.toDouble(), Document.MOST_DECIMALS.toDouble())
+    PropertyRow(Language.spoken.decimals()) {
+        SharedNumberField(
+            session.document.decimals.toDouble(),
+            { session.showDecimals(it.toInt()) },
+            Language.spoken.decimals(),
+            Modifier.weight(1f).testTag("$NUMBER_FIELD:${Language.spoken.decimals()}"),
+            limits = limits,
+            decimals = 0,
+            steppers = true,
+        )
     }
 }
 

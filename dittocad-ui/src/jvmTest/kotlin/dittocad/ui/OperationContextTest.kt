@@ -118,7 +118,8 @@ class OperationContextTest {
                 time += FRAME_NANOS
                 scene.render(time)
             }
-            frame()
+            // The panels stand once they have been measured, a few frames in.
+            repeat(SETTLED) { frame() }
             val row = scene.semanticsOwners.flatMap { nodesUnder(it.rootSemanticsNode) }.single { node ->
                 node.config.getOrNull(SemanticsProperties.TestTag) == VOLUME_ROW &&
                     node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { "slots" in it.text }
@@ -150,6 +151,7 @@ class OperationContextTest {
 
     private companion object {
         const val BUSY_MS = 600L
+        const val SETTLED = 5
         const val SECOND_CLICK_MS = 80L
         const val WIDTH = 1440
         const val HEIGHT = 900

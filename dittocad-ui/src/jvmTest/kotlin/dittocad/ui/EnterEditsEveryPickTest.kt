@@ -93,10 +93,10 @@ class EnterEditsEveryPickTest {
         assertNull(session.openTool(), "none of them is opened alone")
         assertNull(session.view.announced, "no message that Edit does not apply")
         // The first value both are made with, their profile's width, takes the keys; differing, it is empty and says Mixed.
-        val first = onNode(hasTestTag("$NUMBER_FIELD:Width"))
+        val first = typedIn(hasTestTag("$NUMBER_FIELD:Width"))
         first.assertIsFocused()
         assertEquals("", first.fetchSemanticsNode().config[SemanticsProperties.EditableText].text, "differing, it says Mixed")
-        val field = onNode(hasTestTag("$NUMBER_FIELD:${SizeField.DISTANCE.label}"))
+        val field = typedIn(hasTestTag("$NUMBER_FIELD:${SizeField.DISTANCE.label}"))
         field.performTextReplacement("25 mm")
         field.performKeyInput { pressKey(Key.Enter) }
         waitForIdle()

@@ -5,6 +5,8 @@ import dittocad.kernel.math.Vec3
 import dittocad.viewport.Camera
 import dittocad.viewport.Framing
 import dittocad.viewport.GridLines
+import dittocad.viewport.GroundCircle
+import dittocad.viewport.GroundField
 import kotlin.math.PI
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -19,7 +21,10 @@ class GridTest {
     private val size = 1200 to 800
     private val style = GridStyle(APART, 1f, Color.Gray, Color.Red, Color.Green)
 
-    private fun gridOf(camera: Camera, grids: Grids = Grids()): GridLines = grids.of(Framing(camera, size.first, size.second), style)
+    private val around = GroundField.of(GroundCircle(40.0, 20.0, 45.0))
+
+    private fun gridOf(camera: Camera, grids: Grids = Grids(), field: GroundField? = around): GridLines =
+        grids.of(Framing(camera, size.first, size.second), style, field)
 
     private fun stepOf(camera: Camera): Double = gridOf(camera).let { (it.reach / LINES) }
 
@@ -86,6 +91,29 @@ class GridTest {
         val near = stepOf(camera.copy(distance = 20.0))
         val far = stepOf(camera.copy(distance = 2000.0))
         assertTrue(near < stepOf(camera) && stepOf(camera) < far, "$near, ${stepOf(camera)}, $far")
+    }
+
+    /** Not round the parts, it falls with the square of how far it is from right under the camera, to nothing at its reach. */
+    @Test
+    fun withNoFieldItFallsOffFromUnderTheCamera() {
+        val grid = gridOf(Camera(Vec3(12.0, 5.0, 0.0), 300.0, yaw = 0.4, pitch = 0.7), field = null)
+        val eye = Camera(Vec3(12.0, 5.0, 0.0), 300.0, yaw = 0.4, pitch = 0.7).eye
+        assertEquals(Vec3(eye.x, eye.y, 0.0), grid.centre)
+        fun at(share: Double) = grid.shownAt(grid.centre + Vec3.X * (grid.reach * share))
+        assertEquals(1f, at(0.0))
+        assertEquals(0.75f, at(0.5), 1e-4f)
+        assertEquals(0f, at(1.0), 1e-4f)
+        assertEquals(0f, at(3.0), "nothing beyond")
+    }
+
+    /** Round a part it ends where the part's field does, however far off it is seen from. */
+    @Test
+    fun roundAPartItEndsWithItsField() {
+        for (distance in listOf(200.0, 2000.0)) {
+            val grid = gridOf(Camera(Vec3(40.0, 20.0, 0.0), distance, yaw = 0.4, pitch = 0.7))
+            assertTrue(grid.shownAt(Vec3(140.0, 20.0, 0.0)) > SHOWN, "seen from $distance")
+            assertEquals(0f, grid.shownAt(Vec3(40.0 + 45.0 * 8.1, 20.0, 0.0)), "seen from $distance")
+        }
     }
 
     /** Looking up, or level, the grid is still spaced by how far the line of sight is from the ground, and bounded. */

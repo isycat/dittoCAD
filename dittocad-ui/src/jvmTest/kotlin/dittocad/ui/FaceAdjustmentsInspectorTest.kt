@@ -1,14 +1,17 @@
 package dittocad.ui
 
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.geometry.Plane
@@ -58,9 +61,9 @@ class FaceAdjustmentsInspectorTest {
         session.view.select(Selection.Feature(FeatureId("F1")))
         Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
-        onNode(hasText(FACE_ADJUSTMENTS) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).assertExists()
+        onNodeWithTag("$INSPECTOR_SECTION:$FACE_ADJUSTMENTS").assertExists()
         assertEquals(2, onAllNodes(hasTestTag(INSPECTOR_ITEM), useUnmergedTree = true).fetchSemanticsNodes().size)
-        onAllNodes(hasTestTag(ITEM_LINK), useUnmergedTree = true)[0].performClick()
+        onAllNodes(hasTestTag(ITEM_LINK), useUnmergedTree = true)[0].performScrollTo().performClick()
         waitForIdle()
         val picked = assertNotNull(session.view.selection as? Selection.Faces, "the link picks the face")
         assertTrue(picked.faces.single().face.name.value.startsWith("F1.top"), "${picked.faces}")
@@ -95,7 +98,7 @@ class FaceAdjustmentsInspectorTest {
         val axis = Language.spoken.axis()
         onAllNodes(hasTestTag("$SELECT_FIELD:$axis"), useUnmergedTree = true).fetchSemanticsNodes().let { assertEquals(0, it.size) }
         onAllNodes(hasText("About"), useUnmergedTree = true).fetchSemanticsNodes().let { assertEquals(0, it.size, "never \"About\"") }
-        onNode(hasTestTag("$PICK_FIELD:$axis"), useUnmergedTree = true).performClick()
+        onNode(hasTestTag("$PICK_FIELD:$axis"), useUnmergedTree = true).performScrollTo().performClick()
         waitForIdle()
         assertEquals(FeatureId("F1"), session.view.pickingFace, "a click on the field waits for a pick on the model")
         assertEquals(0, session.view.pickingAxisOf)
@@ -108,14 +111,15 @@ class FaceAdjustmentsInspectorTest {
         // X, Y and Z, with no place on the model, are buttons under its label.
         waitForIdle()
         assertNull(session.view.pickingFace, "the pick ends the wait")
-        onNode(hasTestTag("$AXIS_BUTTON:Y"), useUnmergedTree = true).performClick()
+        onNode(hasText("Y") and hasAnyAncestor(hasTestTag("$CHOICE:"))).performScrollTo().performClick()
         waitForIdle()
         assertEquals(RotationAxis.Principal(Axis.Y), session.part.featureOrNull(FeatureId("F1"))!!.rotationsHeld.single().about)
         // Waiting for a pick, a click on X takes X and ends the wait.
-        onNode(hasTestTag("$PICK_FIELD:$axis"), useUnmergedTree = true).performClick()
+        onNode(hasTestTag("$PICK_FIELD:$axis"), useUnmergedTree = true).performScrollTo().performClick()
         waitForIdle()
         assertEquals(0, session.view.pickingAxisOf)
-        onNode(hasTestTag("$AXIS_BUTTON:X"), useUnmergedTree = true).performClick()
+        // Pressed by its action: the arrow that says there is more below may stand over it.
+        onNode(hasText("X") and hasAnyAncestor(hasTestTag("$CHOICE:"))).performSemanticsAction(SemanticsActions.OnClick)
         waitForIdle()
         assertEquals(Axis.X, (session.part.featureOrNull(FeatureId("F1"))!!.rotationsHeld.single().about as RotationAxis.Principal).axis)
         assertNull(session.view.pickingFace)

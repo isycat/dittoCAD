@@ -2,7 +2,6 @@ package dittocad.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -14,10 +13,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.components.SlimDialog
 import java.io.File
-import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 
 /**
  * A raised surface's shadow falls only outside it (docs/ux-standards.md, "A raised surface is one colour to its edge"):
@@ -25,26 +22,6 @@ import kotlin.test.assertTrue
  */
 @OptIn(ExperimentalTestApi::class)
 class RaisedSurfacesTest {
-    @Test
-    fun aFloatingSurfaceIsOneColourFromItsMiddleToItsEdge() = uiTestV1 {
-        setContent {
-            DittoTheme {
-                Box(Modifier.background(Color(0xFFAFAFEA)).padding(40.dp).testTag(SCENE)) {
-                    FloatingSurface { Box(Modifier.size(200.dp, 120.dp)) }
-                }
-            }
-        }
-        val pixels = onNodeWithTag(SCENE).captureToImage().toPixelMap()
-        val inset = with(density) { 40.dp.toPx() }.toInt()
-        val middle = pixels[pixels.width / 2, pixels.height / 2]
-        // Just inside the left edge, clear of the rounded corners, and just inside the bottom edge.
-        val edges = listOf(pixels[inset + 2, pixels.height / 2], pixels[pixels.width / 2, pixels.height - inset - 3])
-        edges.forEach { edge ->
-            val apart = maxOf(abs(edge.red - middle.red), abs(edge.green - middle.green), abs(edge.blue - middle.blue))
-            assertTrue(apart < 1f / 255, "the edge $edge differs from the middle $middle")
-        }
-    }
-
     /** compose-lib's own dialog keeps Material's shadow, drawn under it too, unless the app's theme turns it off. */
     @Test
     fun composeLibsDialogIsOneColourToItsEdgeInTheAppsTheme() = uiTestV1 {

@@ -31,7 +31,7 @@ class RoundFaceReadingsTest {
         setContent { DittoTheme { InspectorContent(session) } }
         waitForIdle()
         onNodeWithText("Radius").assertExists()
-        onNodeWithText(Units.shown.length(3.0)).assertExists()
+        onNodeWithText("3mm", useUnmergedTree = true).assertExists()
         listOf("Diameter", "Centre", "Axis").forEach { onNodeWithText(it).assertDoesNotExist() }
     }
 }

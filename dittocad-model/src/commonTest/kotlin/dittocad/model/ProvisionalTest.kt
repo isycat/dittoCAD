@@ -1,15 +1,21 @@
 package dittocad.model
 
+import dittocad.kernel.blend.BlendCorner
+import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.model.document.Anchor
+import dittocad.model.document.BlendFeature
+import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.Document
 import dittocad.model.document.DraftFeature
+import dittocad.model.document.EdgeChain
+import dittocad.model.document.EdgeReference
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
@@ -24,6 +30,7 @@ import dittocad.model.document.SnapLink
 import dittocad.model.document.SnappedHandle
 import dittocad.model.document.linkingSnap
 import dittocad.model.evaluation.DatumGeometry
+import dittocad.model.evaluation.DragRefits
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.PreviewEdit
@@ -190,13 +197,87 @@ class ProvisionalTest {
         assertEquals(before, evaluator.instructionsBuilt)
     }
 
+    private fun topEdge(block: FeatureId) = EdgeReference(FaceReference("${block.value}.side0"), FaceReference("${block.value}.top"))
+
+    @Test
+    fun aFilletMadeWithoutABooleanNeverTriesARefit() {
+        val (part, block) = Part().adding("plate", plate)
+        val round = BlendFeature(listOf(topEdge(block)), "1 mm")
+        val (first, blend) = part.adding("round", round)
+        val previews = DragRefits()
+        val evaluator = Evaluator(previews = previews)
+        val before = Booleans.runs
+        val volumes = (1..3).map { radius ->
+            val next = first.updating(blend) { it.copy(definition = round.copy(size = "$radius mm")) }
+            val made = evaluator.passing(next)
+            assertFalse(made.provisional)
+            made.volume(block)
+        }
+        assertTrue(volumes.zipWithNext().all { (small, large) -> small > large })
+        assertEquals(before, Booleans.runs)
+        assertEquals(0, previews.attempts)
+    }
+
+    @Test
+    fun aChainOrAnotherKindOfBlendNeverAsksForASingleEdgePreview() {
+        val (part, block) = Part().adding("plate", plate)
+        val edge = topEdge(block)
+        val round = BlendFeature(listOf(edge), "1 mm")
+        val other = EdgeReference(FaceReference("${block.value}.side2"), edge.second)
+        listOf(
+            round.copy(corner = BlendCorner.EVEN),
+            round.copy(shape = BlendShape.CHAMFER),
+            round.copy(edges = listOf(edge, other)),
+            round.copy(edges = emptyList(), chains = listOf(EdgeChain(listOf(edge), edge.second))),
+            round.copy(tangentFromOldFile = true),
+        ).forEach { definition ->
+            val (first, blend) = part.adding("round", definition)
+            val previews = Previous(blend)
+            assertFalse(Evaluator(previews = previews).passing(first).provisional)
+            assertEquals(null, previews.seen)
+        }
+    }
+
+    @Test
+    fun aFilletPreviewAndItsReleaseOnlyComputeTheEditedFeature() {
+        fun work(count: Int): Int {
+            val (part, block) = amongOtherPlates(count).adding("plate", plate)
+            val round = BlendFeature(listOf(topEdge(block)), "1 mm")
+            val (first, blend) = part.adding("round", round)
+            val previews = Previous(blend)
+            val evaluator = Evaluator(previews = previews)
+            val made = evaluator.passing(first)
+            val initial = assertIs<PreviewEdit.Fillet>(previews.seen)
+            val next = first.updating(blend) { it.copy(definition = round.copy(size = "2 mm")) }
+            val start = evaluator.computations
+            val shown = evaluator.passing(next)
+            val edit = assertIs<PreviewEdit.Fillet>(previews.seen)
+            assertSame(initial.from, edit.from)
+            assertSame(initial.edge, edit.edge)
+            assertEquals(blend.value, edit.name)
+            assertEquals(2.0, edit.radius)
+            assertTrue(shown.provisional)
+            assertEquals(made.volume(block), shown.volume(block))
+            evaluator.endPreview()
+            val settled = evaluator.evaluate(next)
+            assertFalse(settled.provisional)
+            assertEquals(emptyList(), settled.problems)
+            assertTrue(settled.volume(block) < shown.volume(block))
+            assertSame(made.bodies.getValue(BodyId("F1")), settled.bodies.getValue(BodyId("F1")))
+            return evaluator.computations - start
+        }
+        assertEquals(2, work(10))
+        assertEquals(2, work(1_000))
+    }
+
+    private fun amongOtherPlates(count: Int) = (1..count).fold(Part()) { part, index ->
+        part.adding("other $index", plate.copy(origin = listOf("${index * 50} mm", "0 mm", "0 mm"))).first
+    }
+
     @Test
     fun onlyTheChangedVolumeIsComputedAgain() {
         fun work(count: Int): Int {
-            val other = (1..count).fold(Part()) { part, index ->
-                part.adding("other $index", plate.copy(origin = listOf("${index * 50} mm", "0 mm", "0 mm"))).first
-            }
-            val (part, block) = other.adding("plate", plate)
+            val (part, block) = amongOtherPlates(count).adding("plate", plate)
             val (first, move) = part.adding("move", lift(block, 1))
             val evaluator = Evaluator(previews = Previous(move))
             val before = evaluator.passing(first)

@@ -5,8 +5,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * An on or off choice is one shared row everywhere it is offered: SwitchField in a panel or the inspector, SwitchRow in
- * the settings, so every switch sits at one height and one gap from its label. A Switch written anywhere else is a row
+ * An on or off choice is one shared row everywhere it is offered: SwitchField in a panel or the inspector, the switches of
+ * SettingRows in the settings, so every switch sits at one height and one gap from its label. A Switch written anywhere else is a row
  * of its own that drifts from the rest.
  */
 class ControlRowsTest {
@@ -36,7 +36,7 @@ class ControlRowsTest {
 
     private companion object {
         val LABEL = Regex("""Text\("[^"]*", style = MaterialTheme\.typography\.bodyMedium, modifier = Modifier\.weight\(1f\)\)""")
-        val SHARED = setOf("SwitchField.kt", "ViewSettings.kt")
+        val SHARED = setOf("OnOffRow.kt", "SettingRows.kt", "ThreeDMouseSettings.kt")
         val SWITCH = Regex("""(?<![\w.])Switch\(""")
     }
 }

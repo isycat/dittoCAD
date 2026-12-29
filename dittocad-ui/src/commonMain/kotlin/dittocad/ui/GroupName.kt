@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.InlineEdit
 
 /**
  * The name of selection group [number], selected now, at the heads-up place (docs/ux-standards.md §7): large text with
@@ -48,25 +49,17 @@ fun GroupName(session: Session, number: Int, modifier: Modifier) {
             Icon(Icons.Outlined.Edit, RENAME_GROUP, start.padding(start = 8.dp).size(20.dp), tint = colors.onSurfaceVariant)
             return@Row
         }
-        var value by remember { mutableStateOf(TextFieldValue(name, TextRange(0, name.length))) }
-        var focused by remember { mutableStateOf(false) }
-        val focus = remember { FocusRequester() }
-        fun done(take: Boolean) {
-            if (!editing) return
-            editing = false
-            if (take) session.renameGroup(number, value.text)
-            home?.requestFocus()
-        }
-        LaunchedEffect(Unit) { focus.requestFocus() }
-        Field(
-            value,
-            { value = it },
-            Modifier.width(GROUP_FIELD).focusRequester(focus).testTag(GROUP_RENAME)
-                .valueKeys(home, take = { done(take = true) }, putBack = { done(take = false) })
-                .onFocusChanged { state ->
-                    if (focused && !state.isFocused) done(take = true)
-                    focused = state.isFocused
-                },
+        InlineEdit(
+            name,
+            { typed -> session.renameGroup(number, typed) },
+            {
+                editing = false
+                home?.requestFocus()
+            },
+            Modifier.width(GROUP_FIELD).typingField { it.hasFocus }.testTag(GROUP_RENAME),
+            style = MaterialTheme.typography.headlineMedium,
+            height = GROUP_HEIGHT,
+            takesEmpty = true,
         )
     }
 }
@@ -79,3 +72,4 @@ const val GROUP_RENAME = "group-rename"
 val RENAME_GROUP: String get() = Language.spoken.renameGroup()
 
 private val GROUP_FIELD = 220.dp
+private val GROUP_HEIGHT = 40.dp

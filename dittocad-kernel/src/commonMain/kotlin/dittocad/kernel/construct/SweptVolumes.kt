@@ -4,6 +4,8 @@ import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.boolean.coincident
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.boundedArea
+import dittocad.kernel.check.inwardShell
+import dittocad.kernel.check.shellsSweptBy
 import dittocad.kernel.diagnostics.FailureException
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
@@ -27,8 +29,12 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.box
+import dittocad.kernel.topology.carriedBody
+import dittocad.kernel.topology.holds
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.over
+import dittocad.kernel.topology.reachable
 import dittocad.numbers.Message
 import kotlin.math.abs
 import kotlin.math.sign
@@ -47,6 +53,35 @@ import kotlin.math.sign
  * the face.
  */
 internal object SweptVolumes {
+    // A wall that may pass a closed pocket needs the slab cut against the pocket's own faces.
+    fun acrossPocket(body: Body, face: Face, distance: Double, tolerance: Tolerance): Body? {
+        val plane = (face.surface as? Plane)?.takeUnless { face.loops.singleOrNull()?.coedges.isNullOrEmpty() } ?: return null
+        if (!distance.isFinite() || distance >= -tolerance.linear || body.shelledHeld.value.count <= 1) return null
+        val normal = face.normalAt(plane.frame.origin)
+        val by = normal * distance
+        val end = Aabb(face.box.min + by, face.box.max + by)
+        val near = body.shellsSweptBy(face, end, tolerance)
+        val straight = near.isNotEmpty() && body.facesBeside(face).all { wall ->
+            val side = wall.surface as? Plane
+            side != null && abs(side.frame.z dot normal) <= tolerance.angular
+        }
+        return when {
+            !straight || near.none { body.inwardShell(it, tolerance) } -> null
+            near.size + 1 == body.shelledHeld.value.count -> movedOrNull(body, face.name, distance, tolerance)
+            else -> cutShells(body, face, near, distance, tolerance)
+        }
+    }
+
+    private fun cutShells(body: Body, face: Face, near: List<Face>, distance: Double, tolerance: Tolerance): Body? {
+        val affected = (near + face).flatMap { seed -> reachable(seed) { it.edges.flatMap(body.facesOf::getValue) } }
+        val local = Body(affected.sortedWith(body.inBodyOrder))
+        val moved = movedOrNull(local, face.name, distance, tolerance) ?: return null
+        val removed = affected.filterNot(moved::holds)
+        val made = moved.faces.filterNot(local::holds).groupByTo(linkedMapOf()) { it.name }
+        val replaced = removed.associateWith { made.remove(it.name).orEmpty() }
+        return carriedBody(body, replaced, made.values.flatten())
+    }
+
     /**
      * [given] with its flat face [face] moved [distance] along its outward normal by the volume it sweeps, its pieces
      * under the face's name. Refused, saying where, where the volume's sides cross before the face gets there.

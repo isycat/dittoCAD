@@ -1,20 +1,10 @@
 package dittocad.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.PropertyRow
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.topology.FaceName
@@ -33,14 +23,14 @@ fun EdgeDetails(session: Session, edge: EdgeKey) {
     val units = Units.shown
     val drawn = session.view.shown.asDrawn(edge)
     val curve = drawn.analytic
-    if (curve is Line) ReadOnlyRow(DIRECTION, axisAnglesText(drawn.endPosition - drawn.startPosition, units))
+    if (curve is Line) ReadRow(DIRECTION, axisAnglesText(drawn.endPosition - drawn.startPosition, units))
     if (curve is Circle) {
-        ReadOnlyRow(CENTRE, pointText(curve.frame.origin, units))
-        ReadOnlyRow(AXIS, axisAnglesText(curve.frame.z, units))
+        ReadRow(CENTRE, pointText(curve.frame.origin, units))
+        ReadRow(AXIS, axisAnglesText(curve.frame.z, units))
     }
     if (!edge.isClosed) {
-        ReadOnlyRow(START, pointText(drawn.startPosition, units))
-        ReadOnlyRow(END, pointText(drawn.endPosition, units))
+        ReadRow(START, pointText(drawn.startPosition, units))
+        ReadRow(END, pointText(drawn.endPosition, units))
     }
     FaceLinks(session, edge.body, edge.faces)
 }
@@ -54,8 +44,7 @@ fun VertexDetails(session: Session, vertex: VertexKey) = FaceLinks(session, vert
 private fun FaceLinks(session: Session, body: String, names: Set<FaceName>) {
     val faces = session.scene.facesOf(body).filter { it.name in names }
     if (faces.isEmpty()) return
-    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-        FieldLabel(FACES)
+    PropertyRow(FACES) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             faces.forEach { face -> FaceLink(session, face) }
         }

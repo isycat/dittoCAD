@@ -96,7 +96,7 @@ if (-not $checkOnly) {
     git -C $wt checkout -q --detach $new 2>&1 | Out-Null
     if ((git -C $wt rev-parse HEAD).Trim() -ne $new) { "CHECKOUT FAILED: the worktree is not on $new"; exit 1 }
 }
-git -C $wt -c protocol.file.allow=always submodule update -q --init kotl compose-lib kool 2>&1 | Out-Null
+git -C $wt -c protocol.file.allow=always submodule update -q --init kotl kool 2>&1 | Out-Null
 # How long each step took, printed at the end and kept one line a deploy in StateDir\timings.log.
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $times = [ordered]@{}
@@ -297,7 +297,7 @@ if (-not $checkOnly) {
     # The exe to put back where a check after the install fails: the last that passed them all. The first deploy made
     # this way keeps the one installed before it, which the deploy then installed only once every check had passed.
     $good = Join-Path $home_ 'good\dittoCAD.exe'
-    if (-not (Test-Path $good) -and (Test-Path $target) -and (Test-Path $state)) { New-Item -ItemType Directory -Force (Split-Path $good) | Out-Null; Copy-Item $target $good }
+    if (-not (Test-Path $good) -and (Test-Path $target) -and (Test-Path $state)) { New-Item -ItemType Directory -Force (Split-Path $good) | Out-Null; Copy-Item $target $good; Set-Content (Join-Path (Split-Path $good) 'commit.txt') (Get-Content $state).Trim() }
     Install-Exe $exe
     Lap 'install'
     "DEPLOYED: $target $([int]((Get-Item $target).Length / 1MB)) MB, its jar says $installed, installed after $([int]$clock.Elapsed.TotalSeconds) s ($(Times))"
@@ -348,7 +348,7 @@ foreach ($e in $runs | Where-Object { $_.Edits.Count -gt 0 }) {
 }
 # Edits made in the real window, off every screen and never focused (WindowEdits.kt): each in a process of its own,
 # on probation until it has passed on this PC, as the edits above are.
-$windowEdits = @('fillet-enter', 'menu-escape', 'bug-report', 'preferences-report', 'report-markup', 'file-pickers', 'dialog-typing', 'graphics-lost')
+$windowEdits = @('fillet-enter', 'menu-escape', 'bug-report', 'preferences-report', 'report-markup', 'file-pickers', 'dialog-typing', 'graphics-lost', 'two-documents', 'interface-fails')
 foreach ($w in $windowEdits) { $jobs += , (Edit-Job "window-edit-$w" 300 ($cp + @('--window-check', '--ui-edit', $w)) @($w) (Blocks $w)) }
 Run-Pool $jobs $width
 # Judged here, in the script's own scope: a script block kept with a job sees none of the lists above where another script
@@ -385,7 +385,7 @@ if ($blocking.Count) {
     Get-ChildItem $home_ -Filter '*-check*' -File | Copy-Item -Destination $keep
     Set-Content $failed $new
     if ($checkOnly) { "CHECK FAILED ${new}"; $blocking; exit 1 }
-    if (Test-Path $good) { Install-Exe $good; "CHECK FAILED ${new} after its install: ROLLED BACK to the last exe that passed every check ($(Get-Content $state -ErrorAction SilentlyContinue))" }
+    if (Test-Path $good) { Install-Exe $good; "CHECK FAILED ${new} after its install: ROLLED BACK to the last exe that passed every check ($(if (Test-Path (Join-Path (Split-Path $good) 'commit.txt')) { Get-Content (Join-Path (Split-Path $good) 'commit.txt') } else { 'commit not recorded' }))" }
     else { "CHECK FAILED ${new} after its install, and no exe that passed every check is kept to put back: it stays installed" }
     $blocking; Keep-Times 'check failed'; exit 1
 }
@@ -394,6 +394,7 @@ for ($i = 1; $i -le $editAt; $i++) { Get-Content (Join-Path $home_ "ui-edit-chec
 if ($checkOnly) { "CHECKS OK $new (check only: nothing trained or installed) in $([int]$clock.Elapsed.TotalSeconds) s ($(Times))"; exit 0 }
 New-Item -ItemType Directory -Force (Split-Path $good) | Out-Null
 Copy-Item -Force $exe $good
+Set-Content (Join-Path (Split-Path $good) 'commit.txt') $new
 Set-Content $state $new; Remove-Item $failed -ErrorAction SilentlyContinue
 Keep-Times 'checked'
 "CHECKED after install: every check passed, $(Times)"

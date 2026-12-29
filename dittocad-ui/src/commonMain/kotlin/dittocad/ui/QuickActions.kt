@@ -1,6 +1,9 @@
 package dittocad.ui
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,13 +29,8 @@ class QuickActions(private val preferences: Preferences) {
     /** Takes [command] out. */
     fun take(command: String) = change(commands - command)
 
-    /** Moves [command] by [steps], up for fewer, as far as the list's ends. */
-    fun move(command: String, steps: Int) {
-        val from = commands.indexOf(command)
-        if (from < 0) return
-        val to = (from + steps).coerceIn(0, commands.lastIndex)
-        change(commands.toMutableList().apply { add(to, removeAt(from)) })
-    }
+    /** Puts the commands in [order]. */
+    fun reorder(order: List<String>) = change(order)
 
     private fun change(next: List<String>) {
         preferences[KEY] = next.joinToString(SEPARATOR).ifEmpty { null }
@@ -45,19 +43,23 @@ class QuickActions(private val preferences: Preferences) {
     }
 }
 
-/** The settings' page of quick actions: each moved, taken out, or added from a search of every command and quick list. */
-@Composable
-internal fun QuickActionSettings(workspace: Workspace) = SettingsColumn { QuickActionsContent(workspace) }
+/** The settings' page of quick actions, found by the page's name or by a command among them. */
+internal fun SettingRows.quickActions(workspace: Workspace) {
+    val titles = workspace.quickActions.commands.mapNotNull { id -> workspace.commandsById[id]?.lookIn(workspace)?.title }
+    whole(QUICK_ACTIONS, titles) { QuickActionsContent(workspace) }
+}
 
-/** The quick actions to change, in whatever column holds them: their page, or the settings found by a search. */
+/** The quick actions to change: each moved, taken out, or added from a search of every command and quick list. */
 @Composable
-internal fun QuickActionsContent(workspace: Workspace) {
+private fun QuickActionsContent(workspace: Workspace) {
     val actions = workspace.quickActions
     Caption(
         Language.spoken.quickActionsStandAtTheTop(),
         Modifier.padding(bottom = 12.dp),
     )
-    EditedCommands(workspace, actions.commands, QUICK_ACTIONS, QUICK_ACTION_ADD, actions::move, actions::take, actions::add)
+    Column(Modifier.widthIn(max = LIST_WIDTH).fillMaxWidth()) {
+        EditedCommands(workspace, actions.commands, QUICK_ACTIONS, QUICK_ACTION_ADD, actions::reorder, actions::take, actions::add)
+    }
 }
 
 /** What the quick actions are called, and the tag of the search that adds one. */

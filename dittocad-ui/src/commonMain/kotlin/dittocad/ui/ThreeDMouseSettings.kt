@@ -1,79 +1,117 @@
 package dittocad.ui
 
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.Button
+import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.Limits
+import com.isycat.compose.ditto.Measure
+import com.isycat.compose.ditto.SettingsSection
+import com.isycat.compose.ditto.Switch
+import com.isycat.compose.ditto.settingWidth
+import com.isycat.compose.ditto.writtenNumber
 import dittocad.viewport.FlightMode
 import dittocad.viewport.MotionAxis
+import kotlin.math.ln
+import com.isycat.compose.ditto.NumberField as SharedNumberField
 
 /**
- * Settings, 3D mouse: the device in use, or why none can be, and on the web the button that picks one; what pushing the
- * cap moves, how fast, whether only the axis pushed furthest counts, and each motion on or off and which way it goes. Shown where
- * the platform reads six-axis controllers.
+ * Settings, 3D mouse: what pushing the cap moves, how fast, whether only the axis pushed furthest counts, and each motion
+ * on or off and which way it goes. Shown where the platform reads six-axis controllers; why none can be used stands under
+ * them, and on the web the button that picks one at the heading's end.
  */
-@Composable
-internal fun ColumnScope.ThreeDMouseSettings(workspace: Workspace, input: MotionInput) {
-    val settings = workspace.motionSettings
-    val flight = settings.flight
-    SettingRow(Language.spoken.device()) {
-        when (val connecting = input.connecting) {
-            is MotionConnecting.Unavailable -> DeviceText(connecting.reason)
-            is MotionConnecting.OnRequest -> Row(verticalAlignment = Alignment.CenterVertically) {
-                DeviceText(input.device ?: NONE)
-                OutlinedButton({ connecting.ask(input) }, Modifier.padding(start = 12.dp).testTag(MOTION_CONNECT)) { Text("Connect") }
+internal fun threeDMouseSection(workspace: Workspace, input: MotionInput): SettingsSection {
+    val connecting = input.connecting
+    return settingsUnder(
+        workspace,
+        Language.spoken.t3dMouse2(),
+        listOfNotNull((connecting as? MotionConnecting.Unavailable)?.reason),
+        action = (connecting as? MotionConnecting.OnRequest)?.let { asks ->
+            {
+                Button(input.device ?: Language.spoken.connect(), { asks.ask(input) }, Modifier.testTag(MOTION_CONNECT))
             }
-            MotionConnecting.Automatic -> DeviceText(input.device ?: NONE)
-        }
+        },
+    ) { threeDMouseSettings(workspace.motionSettings) }
+}
+
+private fun SettingRows.threeDMouseSettings(settings: MotionSettings) {
+    val flight = settings.flight
+    val first = FIRST_FLIGHT
+    choice(Language.spoken.moves(), MODES, Chosen(flight.mode, first.mode), "$MOTION_SETTING:MODE") { chosen ->
+        settings.change { it.copy(mode = chosen) }
     }
-    SettingRow(Language.spoken.moves()) {
-        Pills(MODES, flight.mode, { "$MOTION_SETTING:${it.name}" }) { chosen -> settings.change { it.copy(mode = chosen) } }
+    speed(Language.spoken.panAndZoomSpeed(), flight.panZoomSpeed, first.panZoomSpeed, "$MOTION_SETTING:PAN_ZOOM") { chosen ->
+        settings.change { it.copy(panZoomSpeed = chosen) }
     }
-    SettingRow(Language.spoken.panAndZoomSpeed()) {
-        Pills(SPEEDS, flight.panZoomSpeed, { "$MOTION_SETTING:PAN_ZOOM:$it" }) { chosen ->
-            settings.change { it.copy(panZoomSpeed = chosen) }
-        }
+    speed(Language.spoken.orbitSpeed(), flight.turnSpeed, first.turnSpeed, "$MOTION_SETTING:ORBIT") { chosen ->
+        settings.change { it.copy(turnSpeed = chosen) }
     }
-    SettingRow(Language.spoken.orbitSpeed()) {
-        Pills(SPEEDS, flight.turnSpeed, { "$MOTION_SETTING:ORBIT:$it" }) { chosen ->
-            settings.change { it.copy(turnSpeed = chosen) }
-        }
-    }
-    SwitchRow(Language.spoken.strongestAxisOnly(), flight.dominantOnly, "$MOTION_SETTING:DOMINANT") { chosen ->
+    switch(Language.spoken.strongestAxisOnly(), flight.dominantOnly, first.dominantOnly, "$MOTION_SETTING:DOMINANT") { chosen ->
         settings.change { it.copy(dominantOnly = chosen) }
     }
     // Each motion the cap makes, on or off, and turned round where it goes the wrong way, applied as they are switched.
     AXES.forEach { (axis, title) ->
         val on = axis !in flight.off
-        SwitchesRow(
+        val turned = axis in flight.reversed
+        val turn = { to: Boolean -> settings.change { it.copy(reversed = if (to) it.reversed + axis else it.reversed - axis) } }
+        val use = { to: Boolean -> settings.change { it.copy(off = if (to) it.off - axis else it.off + axis) } }
+        row(
             title,
-            RowSwitch(null, on, "$MOTION_SETTING:ON:${axis.name}") { chosen ->
-                settings.change { it.copy(off = if (chosen) it.off - axis else it.off + axis) }
+            first = Language.spoken.on().takeIf { !on || turned },
+            back = {
+                use(true)
+                turn(false)
             },
-            RowSwitch(REVERSED, axis in flight.reversed, "$MOTION_SETTING:REVERSED:${axis.name}", enabled = on) { chosen ->
-                settings.change { it.copy(reversed = if (chosen) it.reversed + axis else it.reversed - axis) }
-            },
-        )
+        ) {
+            Switch(on, use, title, Modifier.testTag("$MOTION_SETTING:ON:${axis.name}"))
+            Text(REVERSED, Modifier.padding(start = 16.dp, end = 8.dp), style = Ditto.type.body)
+            Switch(turned, turn, "$title, $REVERSED", Modifier.testTag("$MOTION_SETTING:REVERSED:${axis.name}"), enabled = on)
+        }
     }
 }
 
-@Composable
-private fun DeviceText(text: String) = Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag(MOTION_DEVICE))
+/** A speed as a multiple of the usual one, [now], from [SLOWEST] to [FASTEST]: dragged along or typed, the usual one in the middle. */
+private fun SettingRows.speed(title: String, now: Double, first: Double, tag: String, choose: (Double) -> Unit) =
+    row(title, first = "${writtenNumber(first, 2)}×".takeIf { now != first }, back = { choose(first) }) {
+        var from by remember { mutableStateOf<Double?>(null) }
+        SharedNumberField(
+            now,
+            {
+                choose(it)
+                from = null
+            },
+            title,
+            Modifier.width(settingWidth).typingField { it.hasFocus }.testTag(tag),
+            unit = Measure.Times,
+            onLive = {
+                if (from == null) from = now
+                choose(it)
+            },
+            limits = Limits(SLOWEST, FASTEST),
+            step = SPEED_STEP,
+            onBack = {
+                from?.let(choose)
+                from = null
+            },
+            fill = (ln(now / SLOWEST) / ln(FASTEST / SLOWEST)).toFloat(),
+        )
+    }
+
+private val FIRST_FLIGHT = MotionSettings(RunPreferences()).flight
+private const val SPEED_STEP = 0.05
 
 /** Marks the 3D mouse settings' controls: this, a colon and the choice. */
 const val MOTION_SETTING = "settings:motion"
 
-/** Marks the 3D mouse settings' device name and the button that picks one. */
-const val MOTION_DEVICE = "settings:motion:device"
+/** Marks the button that picks a 3D mouse. */
 const val MOTION_CONNECT = "settings:motion:connect"
-
-private val NONE: String get() = Language.spoken.none()
 
 private val REVERSED: String get() = Language.spoken.reversed()
 

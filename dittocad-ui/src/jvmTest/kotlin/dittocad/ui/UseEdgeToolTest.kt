@@ -128,7 +128,7 @@ class UseEdgeToolTest {
             (face.surface as? dittocad.kernel.geometry.Plane)?.let { kotlin.math.abs(it.frame.origin.z - 5.0) < 1e-9 } == true
         }
         part.newSketch(faceLink = dittocad.model.evaluation.linkTo(body, top.name))
-        assertTrue(workspace.answerQuestion("U"))
+        assertTrue(workspace.answerQuestion("Enter"))
         val sketch = checkNotNull(part.view.sketch.feature)
         val definition = { (part.part.feature(sketch).definition as SketchFeature).sketch }
         val solved = { part.evaluation.sketches.getValue(sketch) }
@@ -207,7 +207,7 @@ class UseEdgeToolTest {
                 (face.surface as? dittocad.kernel.geometry.Plane)?.let { kotlin.math.abs(it.frame.origin.z - 5.0) < 1e-9 } == true
             }
             part.newSketch(faceLink = dittocad.model.evaluation.linkTo(body, top.name))
-            assertTrue(workspace.answerQuestion("U"))
+            assertTrue(workspace.answerQuestion("Enter"))
             sketch = checkNotNull(part.view.sketch.feature)
             val bulging = definition().curves.single {
                 it is SketchCurve.Spline && solved().geometry.splines.getValue(it.id).point(0.5).y > 31.0

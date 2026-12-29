@@ -42,7 +42,7 @@ class LinkListTest {
     @Test
     fun aSketchOnAFaceIsListedAndUnlinkedFromItsRow() = uiTest {
         assertTrue(session.part.linksOf(sketch).isNotEmpty(), "the sketch follows the face")
-        setContent { Column { LinksSection(session, sketch) } }
+        setContent { DittoTheme { PanelsAlone { LinksSection(session, sketch) } } }
         assertEquals(1, onAllNodesWithTag(LINK_ROW).fetchSemanticsNodes().size, "its face listed")
         onAllNodesWithContentDescription(UNLINK_TITLE)[0].performClick()
         waitForIdle()
@@ -57,7 +57,7 @@ class LinkListTest {
                 snapLinks = listOf(SnapLink(SnappedHandle(session.active, HandleOwner.Feature(post), HandleNames.LOCATION), corner)),
             ),
         )
-        setContent { Column { LinksSection(session, post) } }
+        setContent { DittoTheme { PanelsAlone { LinksSection(session, post) } } }
         assertEquals(1, onAllNodesWithTag(SNAP_LINK_ROW).fetchSemanticsNodes().size, "its corner listed")
         onNodeWithText("Located at").assertExists()
         onAllNodesWithContentDescription(UNLINK_TITLE)[0].performClick()

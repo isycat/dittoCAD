@@ -54,7 +54,11 @@ class LoftRimContactTest {
 
     @Test
     fun volumeFollowsTheSeamsWithoutIntegratingEveryTraceKnot() {
+        // Each count starts with nothing kept of what was asked lately: the seams are traced again from the same state,
+        // so the two counts differ only by the distant boxes. Fillets that earlier tests of the same thread made left
+        // answers that the first rounding reused, and in the browser that made 3,821 pieces against 3,813.
         val counts = listOf(10, 1000).map { count ->
+            forgetLately()
             val part = loft(8.0)
             val boxes = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (30.0 + 2.0 * it), "far$it").faces }
             val stock = Body(part.faces + boxes)

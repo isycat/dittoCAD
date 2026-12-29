@@ -1,17 +1,18 @@
 package dittocad.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.NonRestartableComposable
 import dittocad.model.evaluation.Names
 
-/**
- * The cut tool in the inspector while it is open: its Apply, once it has something to cut with, and Cancel, named with
- * their keys, the volumes it cuts, and what it cuts them with, or that it waits for that.
- */
+/** The cut tool while it is open: the volumes it cuts, and what it cuts them with, or that it waits for that. */
 @Composable
-internal fun CutToolInspector(session: Session, tool: CutTool) {
-    ToolHead(session, OpenTool.Cut(tool))
-    ReadOnlyRow(CUTS_LABEL, tool.targets.joinToString(", ") { bodyName(session, it.value) })
-    ReadOnlyRow(WITH_LABEL, tool.cutter?.let { session.cutterName(it) } ?: PICK_CUTTER)
+@NonRestartableComposable
+internal fun PanelStack.CutToolInspector(session: Session, tool: CutTool) {
+    val open = OpenTool.Cut(tool)
+    ToolPanel(session, open, open.title, open.icon) {
+        ReadRow(CUTS_LABEL, tool.targets.joinToString(", ") { bodyName(session, it.value) })
+        ReadRow(WITH_LABEL, tool.cutter?.let { session.cutterName(it) } ?: PICK_CUTTER)
+    }
 }
 
 /** What [cutter] is, in the part's words: a plane's or a sketch's name, a face by its place on what made it. */

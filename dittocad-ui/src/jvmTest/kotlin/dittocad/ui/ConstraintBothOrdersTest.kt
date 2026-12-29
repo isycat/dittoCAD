@@ -3,14 +3,10 @@ package dittocad.ui
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.SketchConstraint
@@ -229,20 +225,6 @@ class ConstraintBothOrdersTest {
     }
 
     @Test
-    fun aRightClickStopsAWaitingConstraintOrADrawingTool() {
-        val drawing = Drawing()
-        drawing.workspace.runCommand(SketchCommands.constraintCommand(ConstraintKind.ON_CURVE))
-        drawing.click(endB)
-        assertTrue(drawing.mode.stopTool(), "a waiting constraint stops")
-        assertNull(drawing.mode.arming)
-        assertTrue(drawing.mode.picked.isEmpty())
-        drawing.workspace.runKeys("L")
-        assertTrue(drawing.mode.stopTool(), "a drawing tool stops")
-        assertEquals(SketchTool.SELECT, drawing.mode.tool)
-        assertTrue(!drawing.mode.stopTool(), "with no tool in use, the right click opens the menu")
-    }
-
-    @Test
     fun aClickOnWhatAWaitingConstraintCannotTakeSaysWhatItTakesAndWaitsOn() {
         val drawing = Drawing()
         drawing.workspace.runCommand(SketchCommands.constraintCommand(ConstraintKind.PARALLEL))
@@ -266,12 +248,12 @@ class ConstraintBothOrdersTest {
     }
 
     @Test
-    fun theBarsButtonWithNothingPickedIsOfferedAndWaitsLitWithItsNameHeadsUp() = uiTest {
+    fun theBarsButtonWithNothingPickedIsOfferedAndWaitsLit() = uiTest {
         val drawing = Drawing()
         setContent { DittoScreen(drawing.workspace) }
-        onNodeWithContentDescription("Parallel").assertIsEnabled().performClick()
+        inBar("Parallel").assertIsEnabled().performClick()
         waitForIdle()
         assertEquals(ConstraintKind.PARALLEL, drawing.mode.arming)
-        onNode(hasText("Parallel") and hasAnyAncestor(hasTestTag(HEADS_UP))).assertExists()
+        onNodeWithTag(HEADS_UP).assertDoesNotExist()
     }
 }

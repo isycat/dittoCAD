@@ -20,7 +20,6 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
-import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BlendFeature
@@ -40,6 +39,7 @@ import dittocad.ui.ModelDrawing
 import dittocad.ui.OffWindow
 import dittocad.ui.Picked
 import dittocad.ui.Placed
+import dittocad.ui.ROW_RENAME
 import dittocad.ui.Selection
 import dittocad.ui.Session
 import dittocad.ui.SketchCommands
@@ -104,10 +104,6 @@ private const val BRIGHT = 70
 
 private const val HOVERS = 24
 
-// How many frames a model's picture may take to show a sketch selected: the frame after the pick, and one more, as the
-// picture is drawn off the window's thread. Counted in frames, not time: once 5 frames on a large model, 1 in the exe now.
-private const val SKETCH_DRAWN_FRAMES = 3
-
 /** Where a hover starts and ends, as shares of the window across and down. */
 private const val HOVER_FROM = 0.3f
 private const val HOVER_TO = 0.7f
@@ -137,6 +133,7 @@ private fun apartFrames(): Int {
 private const val DRAWN_PIXELS = 40
 private const val PICKED_TOLERANCE = 0.1f
 private const val NAME = "Name"
+private const val RENAMED_SKETCH = "outline"
 
 /** What the window's key events come from: a component of no window, so no key of the system is ever pressed. */
 private val keySource = object : Component() {}
@@ -148,7 +145,7 @@ private const val SKETCH_TOOLS_CHECK = "DITTOCAD_UI_CHECK_SKETCH_TOOLS"
 private const val SECOND_RIM = 2.5
 private const val EMPTY_AWAY = 4
 private const val SUPPRESS = "Suppress"
-private const val MODEL_VIEW = "model view"
+internal const val MODEL_VIEW = "model view"
 
 /** Every this many pixels across and down of the window's middle half, one is looked at. */
 internal const val LOOK_STEP = 4
@@ -191,7 +188,12 @@ fun uiChecked(picture: String, files: List<String>, edits: List<String> = emptyL
             val run = UiRun(worker, drawing, file, behind = edits.any { it in BEHIND_EDITS }, pictures = gpu)
             val numbered = File(picture).numbered(at, files.size)
             // With edits named (--ui-edit), each file is opened and those edits made on it: see UiEdits.kt.
-            if (edits.isEmpty()) run.check(numbered) else run.edited(numbered, edits)
+            try {
+                if (edits.isEmpty()) run.check(numbered) else run.edited(numbered, edits)
+            } catch (failed: UiCheckFailed) {
+                run.keepFrame(numbered)
+                throw failed
+            }
         }
         null
     } catch (failed: UiCheckFailed) {
@@ -251,23 +253,14 @@ internal class UiRun(
     private var time = 0L
 
     /**
-     * Frames until the selected sketch shows in more than [none] picked-colour pixels, at most [SKETCH_DRAWN_FRAMES]:
-     * the picked-colour pixels then. Says how many frames and how long that took, and how the view stood meanwhile.
+     * The picked-colour pixels in the very next frame after selecting a sketch: a selected sketch draws over the model
+     * in the frame after the pick, with no extra frames waited.
      */
-    private fun sketchSelectedShown(session: Session, none: Int): Int {
+    private fun sketchSelectedShown(): Int {
         val asked = System.nanoTime()
-        var selected = pickedPixels(frame("the frame with the sketch selected"))
-        var frames = 1
-        // How the view stood at each frame the selection was not yet seen in: turning, its part evaluating.
-        val waited = mutableListOf<String>()
-        while (selected < none + DRAWN_PIXELS && frames < SKETCH_DRAWN_FRAMES) {
-            waited += step("the view as the frame waits") { "turning ${session.view.turning != null}, evaluating ${session.evaluating}" }
-            stillness.still()
-            selected = pickedPixels(frame("a later frame with the sketch selected"))
-            frames++
-        }
+        val selected = pickedPixels(frame("the frame with the sketch selected"))
         val took = (System.nanoTime() - asked) / NANOS_PER_MILLI
-        println("UI check: $name: the selected sketch showed after $frames frames, $took ms${if (waited.isEmpty()) "" else ": $waited"}")
+        println("UI check: $name: the selected sketch showed in the next frame, $took ms")
         return selected
     }
 
@@ -333,6 +326,11 @@ internal class UiRun(
 
     /** Closes the window's scene. */
     fun close() = step("closing") { scene.close() }
+
+    /** Writes the frame made last to [picture]: what the window showed as a step failed. */
+    fun keepFrame(picture: File) {
+        if (::lastFrame.isInitialized) lastFrame.encodeToData(EncodedImageFormat.PNG)?.let { picture.writeBytes(it.bytes) }
+    }
 
     fun check(picture: File) {
         val shown = open()
@@ -553,26 +551,24 @@ internal class UiRun(
         if (!settles("the line drawn") { session.evaluation.sketches[sketch]?.geometry?.points?.containsKey(end) == true }) {
             fail("$name: the line drawn in a new sketch was not solved")
         }
-        val whole = textsShown()
-        if (NAME !in whole || SUPPRESS !in whole) fail("$name: the open sketch's inspector shows no Name and Suppress: $whole")
+        openSketchRenamed(session, sketch)
         step("picking the line") { session.view.sketch.picked = listOf(SketchItem.Curve(curve)) }
         val picked = settles("the picked line's inspector") { "Length" in textsByLayer.values.flatten() }
         val shown = textsShown()
         if (!picked || "Angle" !in shown) fail("$name: a picked line's inspector shows no Length and Angle: $shown")
-        if (NAME in shown || SUPPRESS in shown) fail("$name: a picked line's inspector still shows the sketch's Name or Suppress")
+        if (NAME in shown || SUPPRESS in shown) fail("$name: a picked line's inspector still shows a Name field or the sketch's Suppress")
         val none = step("closing the sketch, nothing selected") {
             session.view.sketch.open(null)
             session.view.select(Selection.Empty)
         }.let { pickedPixels(frame("the frame with nothing selected")) }
         step("selecting the sketch") { session.view.select(Selection.Feature(sketch)) }
-        // The model's picture is drawn off the window's thread, a few frames after the pick on a large model.
-        val selected = sketchSelectedShown(session, none)
+        val selected = sketchSelectedShown()
         if (selected < none + DRAWN_PIXELS) {
             val drawn = selectedSketchCurves(session).map { it.points.first() to it.points.last() }
             val camera = session.view.camera
             fail(
-                "$name: a selected sketch is not drawn within $SKETCH_DRAWN_FRAMES frames ($selected picked-colour pixels, $none " +
-                    "before): its curves $drawn, " +
+                "$name: a selected sketch is not drawn in the next frame ($selected picked-colour pixels, $none before): " +
+                    "its curves $drawn, " +
                     "the camera at ${camera.target} from ${camera.eye} turned ${camera.turn}, in the part ${session.view.inPart}",
             )
         }
@@ -582,8 +578,34 @@ internal class UiRun(
     }
 
     /**
+     * The open [sketch]'s inspector is headed by its name and has Suppress, and no Name field: F2 renames it in its row,
+     * and the heading reads the name typed.
+     */
+    private fun openSketchRenamed(session: Session, sketch: FeatureId) {
+        fun inspected() = inspectorNodes().flatMap { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } }
+        val called = step("the sketch's name") { session.part.feature(sketch).name }
+        val whole = step("the open sketch's inspector") { inspected() }
+        if (called !in whole ||
+            SUPPRESS !in textsShown()
+        ) {
+            fail("$name: the open sketch's inspector is not headed $called or has no Suppress: $whole")
+        }
+        if (NAME in whole) fail("$name: the open sketch's inspector has a Name field: $whole")
+        key(KeyEvent.VK_F2, what = "F2 in the open sketch")
+        if (step("finding the name field") { nodesTagged(ROW_RENAME).isEmpty() }) fail("$name: F2 in the open sketch opened no name field")
+        RENAMED_SKETCH.forEach { key(KeyEvent.getExtendedKeyCodeForChar(it.code), it, "typing $it") }
+        key(KeyEvent.VK_ENTER, '\n', "Enter in the name field")
+        val now = step("the sketch's new name") { session.part.feature(sketch).name }
+        if (now != RENAMED_SKETCH) fail("$name: the open sketch was named \"$now\", not \"$RENAMED_SKETCH\" as typed")
+        if (!settles("the inspector headed by the new name") { RENAMED_SKETCH in inspected() }) {
+            fail("$name: the open sketch's inspector is not headed $RENAMED_SKETCH: ${step("its texts") { inspected() }}")
+        }
+        if (step("the sketch still open") { session.view.sketch.feature } != sketch) fail("$name: renaming the open sketch closed it")
+    }
+
+    /**
      * A sketch's tools as a user clicks them: two circles made touching with the Touching tool, which waits for more
-     * until a right click ends it; then the Offset tool on a circle, whose copy follows the pointer out until a click
+     * until Escape ends it, a right click never; then the Offset tool on a circle, whose copy follows the pointer out until a click
      * places it (owner reports 504, 538 and 540).
      */
     private fun sketchToolChecks() {
@@ -619,7 +641,13 @@ internal class UiRun(
         if (!touching) fail("$name: Touching on two circles' rims made ${sketchOf(session, sketch)?.constraints}")
         if (step("Touching waiting") { session.view.sketch.arming } == null) fail("$name: Touching stopped after one use")
         clickAt(pixel(target.x, target.y - EMPTY_AWAY * radius), "empty space, with the right button", PointerButton.Secondary)
-        if (step("Touching ended") { session.view.sketch.arming } != null) fail("$name: a right click did not end Touching")
+        if (step("Touching kept") { session.view.sketch.arming } == null) fail("$name: a right click ended Touching")
+        key(KeyEvent.VK_ESCAPE, what = "Escape, to the menu")
+        if (step("Touching still kept") { session.view.sketch.arming } == null) {
+            fail("$name: Escape for the menu ended Touching with it")
+        }
+        key(KeyEvent.VK_ESCAPE, what = "Escape")
+        if (step("Touching ended") { session.view.sketch.arming } != null) fail("$name: Escape did not end Touching")
         offsetCheck(session, sketch, ::pixel)
         step("closing the sketch") { session.view.sketch.open(null) }
     }
@@ -665,12 +693,6 @@ internal class UiRun(
             fail("$name: the offset did not follow the pointer: radius $copyRadius, the pointer $wanted from the centre")
         }
     }
-
-    fun modelViewBounds() = step("finding the model view") {
-        scene.semanticsOwners.flatMap { nodesUnder(it.unmergedRootSemanticsNode) }.firstOrNull { node ->
-            node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains(MODEL_VIEW)
-        }?.boundsInRoot
-    } ?: fail("$name: no model view")
 
     /**
      * A click at [at] on [what]; or, given [dragTo], a press there dragged to it in [DRAG_STEPS] steps, a frame each, the
@@ -903,23 +925,6 @@ internal const val QUARTER = 4
 
 internal const val PERCENT = 100
 
-/**
- * A frame of the window drawn once the model's picture it asks for is made: frames until the picture drawn is the
- * window's own, not the one made before standing in for it, each after the picture asked is made. Read once an edit is
- * evaluated, a single frame drew the picture from before the edit (the assemblies' instance, 2026-11-30).
- */
-internal fun UiRun.pictured(what: String): Image {
-    while (true) {
-        val made = stillness.picturesMade()
-        val image = frame(what)
-        if (!stillness.standingIn()) return image
-        stillness.awaitPicture()
-        // The picture asked was made and the frame still stands in: the view asked another since. One made and none
-        // asked since is drawn by the next frame.
-        if (stillness.picturesMade() == made) return image
-    }
-}
-
 private fun covered(image: Image): Double {
     val pixels = pixelsOf(image)
     val looked = middle()
@@ -967,7 +972,7 @@ private fun modelPoint(image: Image): Offset? {
         .minByOrNull { (it - centre).getDistanceSquared() }
 }
 
-private fun nodesUnder(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::nodesUnder)
+internal fun nodesUnder(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::nodesUnder)
 
 /** How many pixels of [image] are in the colour of what is picked in a sketch. */
 private fun pickedPixels(image: Image): Int {
@@ -1034,9 +1039,4 @@ internal class Stillness(private val pictures: ReadbackImage?) {
             if (drained == 1 && OffWindow.quiet && pictures?.busy != true) return ran
         }
     }
-}
-
-/** Frames until the window has nothing left to do now: all it was asked done, and drawn; its delays left pending. */
-internal fun UiRun.idle(what: String) {
-    settles(what, passingTime = false) { false }
 }

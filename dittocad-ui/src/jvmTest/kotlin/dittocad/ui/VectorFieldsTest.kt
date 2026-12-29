@@ -6,7 +6,6 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
@@ -46,8 +45,8 @@ class VectorFieldsTest {
         val draft = added(DraftFeature(listOf(FaceReference("F1.side0"))))
         session.view.select(Selection.Feature(draft))
         Workspace(session).let { made -> setContent { DittoScreen(made) } }
-        onNodeWithTag("$XYZ_FIELD:Through:z").performTextReplacement("5")
-        onNodeWithTag("$XYZ_FIELD:Through:z").performKeyInput { pressKey(Key.Enter) }
+        axisField("Through", "z").performTextReplacement("5")
+        axisField("Through", "z").performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals(PlaneReference.Principal(SketchPlane.XY, listOf("0 mm", "0 mm", "5 mm")), (definitionOf(draft) as DraftFeature).plane)
     }
@@ -57,8 +56,8 @@ class VectorFieldsTest {
         val pattern = added(PatternFeature(plate, Placement.Around()))
         session.view.select(Selection.Feature(pattern))
         Workspace(session).let { made -> setContent { DittoScreen(made) } }
-        onNodeWithTag("$XYZ_FIELD:Through:x").performTextReplacement("thickness")
-        onNodeWithTag("$XYZ_FIELD:Through:x").performKeyInput { pressKey(Key.Enter) }
+        axisField("Through", "x").performTextReplacement("thickness")
+        axisField("Through", "x").performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals("thickness", ((definitionOf(pattern) as PatternFeature).placement as Placement.Around).origin[0])
     }
@@ -68,8 +67,8 @@ class VectorFieldsTest {
         val sketch = added(SketchFeature(dittocad.model.document.SketchDefinition()))
         session.view.select(Selection.Feature(sketch))
         Workspace(session).let { made -> setContent { DittoScreen(made) } }
-        onNodeWithTag("$XYZ_FIELD:$LOCATION_ROW:y").performTextReplacement("7")
-        onNodeWithTag("$XYZ_FIELD:$LOCATION_ROW:y").performKeyInput { pressKey(Key.Enter) }
+        axisField(LOCATION_ROW, "y").performTextReplacement("7")
+        axisField(LOCATION_ROW, "y").performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals("7 mm", (definitionOf(sketch) as SketchFeature).sketch.origin[1])
     }
@@ -79,11 +78,11 @@ class VectorFieldsTest {
         val pattern = added(PatternFeature(plate, Placement.Around(origin = listOf("hole", "0 mm", "0 mm"))))
         session.view.select(Selection.Feature(pattern))
         Workspace(session).let { made -> setContent { DittoScreen(made) } }
-        onNodeWithTag("$XYZ_FIELD:Through:x").performClick()
-        onNodeWithTag("$XYZ_FIELD:Through:x").performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Enter) } }
+        axisField("Through", "x").performClick()
+        axisField("Through", "x").performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Enter) } }
         waitForIdle()
         assertEquals(Selection.Part(session.active), session.view.selection, "the part's parameters show")
-        onNodeWithTag("$NUMBER_FIELD:hole").assertIsFocused()
+        numberText("hole").assertIsFocused()
     }
 
     @Test
@@ -91,7 +90,7 @@ class VectorFieldsTest {
         val pattern = added(PatternFeature(plate, Placement.Around(origin = listOf("hole", "0 mm", "0 mm"))))
         session.view.select(Selection.Feature(pattern))
         Workspace(session).let { made -> setContent { DittoScreen(made) } }
-        val field = onNodeWithTag("$XYZ_FIELD:Through:x")
+        val field = axisField("Through", "x")
         val box = field.fetchSemanticsNode().boundsInRoot
         fun shot() = onRoot().captureToImage().toPixelMap().let { pixels ->
             (box.left.toInt() until box.right.toInt()).flatMap { x -> (box.top.toInt() until box.bottom.toInt()).map { y -> pixels[x, y] } }

@@ -57,7 +57,7 @@ class MirrorPictureTest {
     }
 
     private fun drawn(name: String, frame: ModelFrame): Pixels =
-        ReadbackImage().imageOf(frame).pixels().also { writeImage("mirror-$name", it) }
+        ReadbackImage().pictureOf(frame).pixels().also { writeImage("mirror-$name", it) }
 
     /** The pixels where [a] and [b] differ by more than rounding. */
     private fun differing(a: Pixels, b: Pixels): Int = a.argb.indices.count { i ->

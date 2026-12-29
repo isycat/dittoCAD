@@ -2,7 +2,6 @@ package dittocad.ui
 
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
@@ -37,7 +36,7 @@ class ChamferDistancesTest {
         session.view.select(Selection.Feature(id))
         setContent { DittoTheme { InspectorContent(session) } }
         fun type(label: String, text: String) {
-            val field = onNodeWithTag("$NUMBER_FIELD:$label")
+            val field = numberField(label)
             field.performClick()
             field.performTextReplacement(text)
             field.performKeyInput { pressKey(Key.Enter) }

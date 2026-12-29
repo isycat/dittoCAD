@@ -1,6 +1,8 @@
 package dittocad.ui
 
 import androidx.compose.runtime.Composable
+import com.isycat.compose.ditto.FileWork
+import com.isycat.editormodule.host.HostDialogs
 import dittocad.exchange.fileText
 import dittocad.model.document.ProjectFiles
 import dittocad.model.document.ProjectPieces
@@ -24,7 +26,7 @@ import java.nio.file.Path
 import java.nio.file.StandardWatchEventKinds
 import kotlin.time.Duration.Companion.milliseconds
 
-/** [form] as a type of file the picker offers. */
+/** [form] as a type of file the dialog offers. */
 internal fun typeOf(form: FileForm) = FileType(form.kind, listOf(form.extension))
 
 /**
@@ -40,28 +42,28 @@ internal fun savedAs(form: FileForm): FileType = when (form) {
 private const val STP = "stp"
 
 /**
- * Parts' files on the desktop: opened and saved through dittoCAD's own file picker, drawn in the window ([picker]),
+ * Parts' files on the desktop: opened and saved through the file dialog drawn in the window ([dialog]),
  * each file's place its path, and every write made whole beside the file before it replaces it. A project's save leaves every file as it was or as
  * saved ([ProjectSave]); [turns] is the file that keeps other windows out of it meanwhile ([ProjectTurn]).
  */
-class DesktopFiles(val picker: FilePicker = FilePicker(), turns: Path? = null) : PlacedFiles {
+class DesktopFiles(val dialog: FileQuestions = FileQuestions(), turns: Path? = null) : PlacedFiles {
     private val turn = ProjectTurn(turns)
 
     /** The files watched and what the system has said of them ([changes]). */
     val watch = FileWatch()
 
-    override val picking: Boolean get() = picker.showing
+    override val picking: Boolean get() = dialog.showing
 
-    override fun pickerAction(action: PickerAction) = picker.act(action)
+    override val dialogs: HostDialogs get() = dialog
 
     @Composable
-    override fun Picker() = FilePickerView(picker)
+    override fun Picker() = dialog.Shown()
 
     override suspend fun pick(): OpenedFile? =
-        picker.ask(PickerRequest(Language.spoken.pickerOpen(), PickerMode.OPEN, listOf(OPENED)))?.let { read(it.toString()) }
+        dialog.ask(FileQuestion(Language.spoken.pickerOpen(), FileWork.Open, listOf(OPENED)))?.let { read(it.path.toString()) }
 
     override suspend fun pickText(title: String, kind: String, extensions: List<String>): PickedText? {
-        val file = picker.ask(PickerRequest(title, PickerMode.OPEN, listOf(FileType(kind, extensions))))?.toFile() ?: return null
+        val file = dialog.ask(FileQuestion(title, FileWork.Open, listOf(FileType(kind, extensions))))?.path?.toFile() ?: return null
         return withContext(offWindowFiles) {
             try {
                 PickedText(file.name, fileText(file.readBytes()))
@@ -81,23 +83,24 @@ class DesktopFiles(val picker: FilePicker = FilePicker(), turns: Path? = null) :
         }
     }
 
+    override suspend fun isThere(place: String): Boolean = withContext(offWindowFiles) { File(place).isFile }
+
     override suspend fun choose(name: String, forms: List<FileForm>): SaveChoice? {
         val types = forms.map(::savedAs)
-        val chosen =
-            picker.ask(PickerRequest(Language.spoken.pickerSaveAs(), PickerMode.SAVE, types, fileNameOf(name)))?.toString() ?: return null
+        val answer = dialog.ask(FileQuestion(Language.spoken.pickerSaveAs(), FileWork.Save, types, fileNameOf(name))) ?: return null
+        val chosen = answer.path.toString()
         // A .step saved with STEP with the dittoCAD document chosen carries it, as a .stepx does.
-        val carried = picker.lastType == savedAs(FileForm.STEPX) && FileForm.of(chosen) == FileForm.STEP
+        val carried = answer.type == savedAs(FileForm.STEPX) && FileForm.of(chosen) == FileForm.STEP
         return SaveChoice(chosen, withDocument = carried)
     }
 
-    override suspend fun chooseFolder(title: String): String? = picker.ask(PickerRequest(title, PickerMode.FOLDER))?.toString()
+    override suspend fun chooseFolder(title: String): String? = dialog.ask(FileQuestion(title, FileWork.Directory))?.path?.toString()
 
     override fun placeIn(folder: String, name: String, form: FileForm): String = File(folder, "$name.${form.extension}").path
 
     override suspend fun chooseProject(title: String): ProjectChoice? {
-        val chosen = picker.ask(PickerRequest(title, PickerMode.SAVE, listOf(PROJECT), ProjectFiles.ROOT, offerGit = true))?.toString()
-            ?: return null
-        return ProjectChoice(chosen, picker.lastGitSetup)
+        val answer = dialog.ask(FileQuestion(title, FileWork.Save, listOf(PROJECT), ProjectFiles.ROOT, offerGit = true)) ?: return null
+        return ProjectChoice(answer.path.toString(), answer.git)
     }
 
     override suspend fun readProject(place: String): Map<String, String> = withContext(offWindowFiles) {
@@ -154,9 +157,9 @@ class DesktopFiles(val picker: FilePicker = FilePicker(), turns: Path? = null) :
             when (found) {
                 is ProjectFiles.Root.At -> return File(directory, found.name).path
                 // Which of several is meant is asked, never guessed (FEAT-22).
-                is ProjectFiles.Root.Choose -> return picker.ask(
-                    PickerRequest(Language.spoken.pickerOpenWhichProject(), PickerMode.OPEN, listOf(PROJECT), start = directory.toPath()),
-                )?.toString()
+                is ProjectFiles.Root.Choose -> return dialog.ask(
+                    FileQuestion(Language.spoken.pickerOpenWhichProject(), FileWork.Open, listOf(PROJECT), start = directory.toPath()),
+                )?.path?.toString()
                 ProjectFiles.Root.None -> Unit
             }
         }
@@ -165,14 +168,14 @@ class DesktopFiles(val picker: FilePicker = FilePicker(), turns: Path? = null) :
 
     override suspend fun write(bytes: ByteArray, name: String, place: String?, form: FileForm): SavedFile? {
         val file = place?.let(::File)
-            ?: picker.ask(
-                PickerRequest(
+            ?: dialog.ask(
+                FileQuestion(
                     Language.spoken.pickerExportAs(form.extension.uppercase()),
-                    PickerMode.SAVE,
+                    FileWork.Save,
                     listOf(typeOf(form)),
                     fileNameOf(name),
                 ),
-            )?.toFile()
+            )?.path?.toFile()
             ?: return null
         withContext(offWindowFiles) {
             try {

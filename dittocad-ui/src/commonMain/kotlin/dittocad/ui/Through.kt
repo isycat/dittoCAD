@@ -6,8 +6,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.ViewInAr
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
@@ -19,16 +17,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.MenuItem
 import dittocad.model.document.BodyId
 import dittocad.model.document.FeatureId
 import dittocad.viewport.HiddenLayer
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 /**
  * What a press held still on the model reaches: everything under it that may be picked, listed at [at] on the screen,
@@ -85,112 +82,66 @@ private fun Session.wholeRows(body: String): List<Selection> {
 @Composable
 fun ThroughList(session: Session, through: Through) {
     fun close() {
+        session.lightNothing(through)
         session.view.through = null
-        session.view.pointing = null
     }
     val picked = through.picks.map { describe(session, selectionOf(it)).orEmpty() }
     val all = distinct(if (through.chooses) through.listed.map { it.name } + picked else picked + through.listed.map { it.name })
     val names = if (through.chooses) all.drop(through.listed.size) else all.take(picked.size)
     val others = if (through.chooses) all.take(through.listed.size) else all.drop(picked.size)
+    val adding = LocalWindowInfo.current.keyboardModifiers.addsToSelection
+    val colors = MaterialTheme.colorScheme
     Box(Modifier.offset { IntOffset(through.at.x.roundToInt(), through.at.y.roundToInt()) }) {
-        DropdownMenu(expanded = true, onDismissRequest = ::close) {
-            ClosesOnEscape(::close)
-            if (through.chooses) HeldRows(session, through, others, ::close)
-            through.picks.forEachIndexed { index, pick ->
-                val stands = selectionOf(pick)
-                var adding by remember { mutableStateOf(false) }
-                MenuRow(
-                    names[index],
-                    onClick = {
-                        session.pickThrough(pick, adding)
-                        close()
-                    },
-                    modifier = Modifier.testTag("$THROUGH:$index").pointerPresses(pick, PointerEventPass.Initial) { step ->
-                        when (step.kind) {
-                            StepKind.ENTER -> {
-                                through.pointed = pick
-                                session.view.pointing = stands
-                            }
-                            StepKind.EXIT -> if (through.pointed == pick) {
-                                through.pointed = null
-                                session.view.pointing = null
-                            }
-                            StepKind.PRESS -> adding = step.keyboardModifiers.addsToSelection
-                            else -> Unit
-                        }
-                    },
-                )
+        OpenMenu(::close, THROUGH) {
+            val held = through.listed.mapIndexed { index, listed -> session.menuItemOf(through, listed, others[index], adding) }
+            val picks = through.picks.mapIndexed { index, pick ->
+                MenuItem(names[index], onLit = {
+                    session.lightNothing(through)
+                    through.pointed = pick
+                    session.view.pointing = selectionOf(pick)
+                }) { session.pickThrough(pick, adding) }
             }
-            through.places.forEachIndexed { index, place ->
-                MenuRow(
-                    place.name,
-                    onClick = {
-                        session.snapTo(place)
-                        close()
-                    },
-                    modifier = Modifier.testTag("$THROUGH:$index").lighting(session, place.shows),
-                )
+            val places = through.places.map { place ->
+                MenuItem(place.name, onLit = { session.view.pointing = place.shows }) { session.snapTo(place) }
             }
-            SketchItemRows(session, through, ::close)
-            if (!through.chooses) HeldRows(session, through, others, ::close)
-            through.wholes.forEachIndexed { index, whole ->
+            val wholes = through.wholes.map { whole ->
                 // Drawn as its row in the elements panel is: its icon, its name, its kind in grey (regression case 699).
                 val look = session.wholeLook(whole)
-                val tint = (whole as? Selection.Feature)?.let { session.part.featureOrNull(it.id) }
-                    ?.let { tintOf(it, session.wayOf(it)) } ?: MaterialTheme.colorScheme.primary
-                MenuRow(
-                    look.name,
-                    leading = look.icon?.let { icon -> { Icon(icon, null, Modifier.size(WHOLE_ICON), tint = tint) } },
-                    trailing = look.kind?.let { kind -> { Caption(kind) } },
-                    onClick = {
-                        session.view.select(whole)
-                        close()
-                    },
-                    modifier = Modifier.testTag("$THROUGH:${through.picks.size + index}").lighting(session, whole),
-                )
+                val tint = (whole as? Selection.Feature)?.let {
+                    session.part.featureOrNull(it.id)
+                }?.let { colors.tintOf(it, session.wayOf(it)) }
+                MenuItem(look.name, look.icon, iconColor = tint ?: colors.primary, detail = look.kind.orEmpty(), onLit = {
+                    session.lightNothing(through)
+                    session.view.pointing = whole
+                }) { session.view.select(whole) }
             }
+            val own = picks + places + session.sketchItemRows(through, adding)
+            (if (through.chooses) held + own else own + held) + wholes
         }
     }
 }
 
+/** What the list lit on the model put out again, as another row is lit or the list goes. */
+internal fun Session.lightNothing(through: Through) {
+    through.pointed = null
+    through.listed.forEach { it.light(false) }
+    view.pointing = null
+    view.sketch.hovered = null
+}
+
 /** The rows of the round of an open sketch and its centre, under a held press: one chosen is picked, Shift adding it. */
-@Composable
-private fun SketchItemRows(session: Session, through: Through, close: () -> Unit) {
-    val feature = session.view.sketch.feature ?: return
-    val sketch = sketchOf(session, feature) ?: return
-    val names = SketchNames(sketch, session.evaluation.sketches[feature])
-    through.items.forEachIndexed { index, item ->
+private fun Session.sketchItemRows(through: Through, adding: Boolean): List<MenuItem> {
+    val feature = view.sketch.feature ?: return emptyList()
+    val sketch = sketchOf(this, feature) ?: return emptyList()
+    val names = SketchNames(sketch, evaluation.sketches[feature])
+    return through.items.mapNotNull { item ->
         val name = when (item) {
             is SketchItem.Curve -> names.curve(item.id)
             is SketchItem.Point -> sketch.curves.firstOrNull { it.centre == item.id }
                 ?.let { Language.spoken.centreOf2(names.curve(it.id).replaceFirstChar(Char::lowercase)) } ?: names.point(item.id)
-            else -> return@forEachIndexed
+            else -> return@mapNotNull null
         }
-        var adding by remember { mutableStateOf(false) }
-        MenuRow(
-            name,
-            onClick = {
-                session.chooseInSketch(feature, item, adding)
-                close()
-            },
-            modifier = Modifier.testTag("$THROUGH:$index").pointerPresses(item, PointerEventPass.Initial) { step ->
-                when (step.kind) {
-                    StepKind.ENTER -> session.view.sketch.hovered = item
-                    StepKind.EXIT -> if (session.view.sketch.hovered == item) session.view.sketch.hovered = null
-                    StepKind.PRESS -> adding = step.keyboardModifiers.addsToSelection
-                    else -> Unit
-                }
-            },
-        )
-    }
-}
-
-/** Lights [shows] on the model while the pointer is over the row. */
-private fun Modifier.lighting(session: Session, shows: Selection): Modifier = pointerPresses(shows, PointerEventPass.Initial) { step ->
-    when (step.kind) {
-        StepKind.ENTER -> session.view.pointing = shows
-        StepKind.EXIT -> if (session.view.pointing == shows) session.view.pointing = null
-        else -> Unit
+        MenuItem(name, onLit = { view.sketch.hovered = item }) { chooseInSketch(feature, item, adding) }
     }
 }
 
@@ -295,4 +246,3 @@ internal fun Session.wholeLook(whole: Selection): WholeLook = when (whole) {
 } ?: WholeLook(describe(this, whole).orEmpty(), null)
 
 // A whole's icon, as large as a row's in the elements panel.
-private val WHOLE_ICON = 18.dp

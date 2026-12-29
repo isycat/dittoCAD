@@ -25,11 +25,13 @@ import dittocad.kernel.topology.withLoops
 internal fun Body.carriedCuts(edges: List<Edge>, radius: Double, name: String, tolerance: Tolerance, trimmed: Boolean): List<Body> {
     val plain = outcomeOf { CarriedCut.of(this, edges, Section.Round(radius), name, tolerance, trimmed = trimmed) }.orNull()
         ?: return emptyList()
-    if (plain.creasesSince(this).isEmpty()) return listOf(plain)
+    if (plain.creasesSince(this).isEmpty() && !plain.foldsCutter(this, name)) return listOf(plain)
     val rolledOff = rolledOffAtEnds(edges, radius, name, tolerance) ?: rolledOverPastEnds(edges, radius, name, tolerance)
         ?: return listOf(plain)
     val ends = MadeUpEnds(this, edges, radius, name, tolerance)
-    val better = ends.off(rolledOff).smootherThan(ends.off(plain), this, name)
+    val (plainClosed, rolledClosed) = ends.off(plain) to ends.off(rolledOff)
+    val (plainFolds, rolledFolds) = plainClosed.foldsCutter(this, name) to rolledClosed.foldsCutter(this, name)
+    val better = (plainFolds && !rolledFolds) || ((plainFolds || !rolledFolds) && rolledClosed.smootherThan(plainClosed, this, name))
     return if (better) listOf(rolledOff, plain) else listOf(plain, rolledOff)
 }
 
@@ -44,7 +46,8 @@ private fun Body.smootherThan(other: Body, body: Body, name: String): Boolean =
 internal fun Body.rolledOver(made: Body, edges: List<Edge>, radius: Double, name: String, tolerance: Tolerance): Body {
     if (made.creasesSince(this).isEmpty()) return made
     val over = rolledOverPastEnds(edges, radius, name, tolerance) ?: return made
-    return MadeUpEnds(this, edges, radius, name, tolerance).off(over).takeIf { it.smootherThan(made, this, name) } ?: made
+    return MadeUpEnds(this, edges, radius, name, tolerance).off(over)
+        .takeIf { !it.foldsCutter(this, name) && it.smootherThan(made, this, name) } ?: made
 }
 
 /**

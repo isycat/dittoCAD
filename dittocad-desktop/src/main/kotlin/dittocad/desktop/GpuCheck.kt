@@ -43,7 +43,7 @@ fun gpuCheck(picture: String, files: List<String>): Nothing {
         val camera = Camera.framing(scene.bodies.map { it.body.bounds }.reduce { a, b -> a.union(b) })
         val look = Look(List(scene.faceCount + 1) { null }, Rgb(30, 32, 36), 1.5)
         val frame = ModelFrame(scene, emptyList(), look, Framing(camera, WIDTH, HEIGHT), Backdrop(BACKDROP, null), emptyList())
-        val image = ReadbackImage().imageOf(frame)
+        val image = ReadbackImage().pictureOf(frame)
         File(picture).writeBytes(checkNotNull(image.encodeToData(EncodedImageFormat.PNG)) { "no PNG encoder" }.bytes)
         val pixels = Bitmap.makeFromImage(image)
         val background = (0xFF shl 24) or (BACKDROP.red shl 16) or (BACKDROP.green shl 8) or BACKDROP.blue

@@ -1,20 +1,16 @@
 package dittocad.ui
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.isycat.compose.components.outerShadow
+import com.isycat.compose.ditto.IconButton
+import com.isycat.compose.ditto.ItemList
+import com.isycat.compose.ditto.ListItem
+import com.isycat.compose.ditto.Panel
 
 /**
  * What an empty part offers to start with, in the middle of its viewport: a sketch, a box, a cylinder or an element,
@@ -24,33 +20,25 @@ import com.isycat.compose.components.outerShadow
 @Composable
 fun StartList(workspace: Workspace, session: Session, modifier: Modifier = Modifier) {
     // Read by value: an edit of a part that already has something in it composes none of this again.
-    val empty = watched(session) { session.part.features.isEmpty() && session.part.elements.isEmpty() }
-    val offered = empty && session.view.inPart
-    val view = session.view
-    val busy = view.sketch.feature != null || view.waitsForAPick()
-    if (!offered || view.startDismissed || busy) return
-    val colors = MaterialTheme.colorScheme
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = colors.surfaceContainer,
-        modifier = modifier.width(START_WIDTH).testTag(START_LIST).outerShadow(6.dp, MaterialTheme.shapes.medium),
+    if (!watched(session) { session.offersAStart() }) return
+    Panel(
+        Language.spoken.startWith(),
+        modifier.width(START_WIDTH).testTag(START_LIST),
+        actions = { IconButton(Icons.Outlined.Close, Language.spoken.dismiss(), { session.view.startDismissed = true }) },
     ) {
-        Column(Modifier.padding(bottom = 6.dp)) {
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    Language.spoken.startWith(),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = colors.primary,
-                    modifier = Modifier.weight(1f),
-                )
-                PanelButton(Icons.Outlined.Close, Language.spoken.dismiss()) { session.view.startDismissed = true }
-            }
-            STARTS.mapNotNull { id -> workspace.commandsById[id] }.forEach { command ->
-                CommandMenuItem(workspace, command) {}
-            }
-        }
+        ItemList(
+            STARTS.mapNotNull { id ->
+                workspace.commandsById[id]
+            }.map { ListItem(it.id, it.title, keysReaching(workspace, it.id).orEmpty(), it.icon) },
+            picked = null,
+            onPick = { id -> id?.let(workspace::runCommand) },
+        )
     }
 }
+
+/** Whether what an empty part starts with is offered in the middle of its view. */
+internal fun Session.offersAStart(): Boolean = part.features.isEmpty() && part.elements.isEmpty() && view.inPart &&
+    !view.startDismissed && view.sketch.feature == null && !view.waitsForAPick()
 
 /** Marks an empty part's list of first operations. */
 const val START_LIST = "start-list"

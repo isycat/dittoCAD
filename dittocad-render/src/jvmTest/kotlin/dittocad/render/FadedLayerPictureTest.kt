@@ -59,7 +59,7 @@ class FadedLayerPictureTest {
     )
 
     private fun drawn(name: String, vararg bodies: SceneBody): Pixels =
-        ReadbackImage().imageOf(frameOf(Scene(bodies.toList()))).pixels().also { writeImage("faded-$name", it) }
+        ReadbackImage().pictureOf(frameOf(Scene(bodies.toList()))).pixels().also { writeImage("faded-$name", it) }
 
     private val whole = Scene(listOf(near, far, inContext))
     private val reference: RenderedFrame = Rasterizer().render(whole, camera, WIDTH, HEIGHT, marksOf(whole))

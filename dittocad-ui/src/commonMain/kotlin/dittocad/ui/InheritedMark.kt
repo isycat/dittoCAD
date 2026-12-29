@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import com.isycat.compose.ditto.IconButton
 
 /**
  * The mark beside a control whose value comes from somewhere else: an instance's from its source, a part's from the
@@ -19,9 +20,10 @@ fun InheritedMark(
     source: Selection,
     icon: ImageVector = Icons.Outlined.SubdirectoryArrowRight,
     tooltip: String = "$SET_ON ${nameOf(session, source)}",
-) = PanelButton(
+) = IconButton(
     icon,
     tooltip,
+    { session.view.select(source) },
     modifier = Modifier.testTag(INHERITED_MARK).pointerPresses(source) { step ->
         when (step.kind) {
             StepKind.ENTER -> session.view.pointing = source
@@ -29,7 +31,7 @@ fun InheritedMark(
             else -> Unit
         }
     },
-) { session.view.select(source) }
+)
 
 /** The name of what [selection] picks, as its row in the elements panel says it; empty for what has no one name. */
 internal fun nameOf(session: Session, selection: Selection): String = when (selection) {

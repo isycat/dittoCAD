@@ -72,10 +72,10 @@ private fun UiRun.placedAlongPathTurning(session: Session) {
     // of the inspector's head, moving what is under it, and a click read from before lands on what moved there.
     var last: Any? = null
     settles("Placed: $SPREAD_PATH offered, standing still") {
-        val now = boundsOfText(INSPECTOR_PANEL, SPREAD_PATH)
+        val now = inspectorText(SPREAD_PATH)
         (now != null && now == last).also { last = now }
     }
-    val path = step("Placed: Path") { boundsOfText(INSPECTOR_PANEL, SPREAD_PATH) }
+    val path = step("Placed: Path") { inspectorText(SPREAD_PATH) }
         ?: fail("$name: the pattern offers no Placed: $SPREAD_PATH, its inspector shows ${inspectorTexts()}")
     clickAt(path.center, "Placed: $SPREAD_PATH")
     if (!settles("the wait for a line ended") { session.view.pickingFace == null }) {

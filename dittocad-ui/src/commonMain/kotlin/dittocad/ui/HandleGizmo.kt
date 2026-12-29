@@ -13,7 +13,7 @@ import kotlin.math.abs
  * the pointer finds them, are [drawnHandles]'.
  */
 internal fun Density.gizmoOf(handles: List<Handle>, seen: Seen, lit: String?, centre: Color): Gizmo? {
-    val arrows = handles.filter { it.gizmoAxis != null && !it.ring }
+    val arrows = handles.filter { it.movesOrigin }
     val first = arrows.firstOrNull() ?: return null
     val length = GIZMO_LENGTH.toPx()
     val scale = gizmoReach(first, seen.camera, seen.width, seen.height, length) ?: return null

@@ -72,6 +72,11 @@ fun Part.childOf(scope: ElementId?, feature: FeatureId): ElementId? {
 
 internal const val ELEMENT = "element"
 
+/** What a part, an assembly and a drawing are called at the right of their rows. */
+internal const val PART_KIND = "part"
+internal const val ASSEMBLY_KIND = "assembly"
+internal const val DRAWING_KIND = "drawing"
+
 /** Whether [feature] cuts, adds or intersects: an operation, which has a tool volume of its own. */
 fun Part.isOperation(feature: FeatureId): Boolean = featureOrNull(feature)?.definition?.operation.let {
     it is Operation.Cut || it is Operation.Add || it is Operation.Intersect

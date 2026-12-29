@@ -433,7 +433,7 @@ private const val BAND = 0.22f
 private val BANDS = listOf(0f to BAND, BAND to 1 - BAND, 1 - BAND to 1f)
 private val CELLS = (0..2).flatMap { column -> (0..2).map { row -> column to row } }
 
-internal val CUBE_SIZE = 120.dp
+internal val CUBE_SIZE = 84.dp
 private val EDGE = 1.dp
 
 // How much of the image the cube spans, leaving room around it for the axes and their letters.

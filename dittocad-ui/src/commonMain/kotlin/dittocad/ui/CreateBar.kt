@@ -1,79 +1,49 @@
 package dittocad.ui
 
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.Tool
 
-/** Marks the action bar's surface while it offers what can be made. */
+/** Marks the action bar while it offers what can be made. */
 const val CREATE_BAR = "create-bar"
 
 /**
- * What can be made in the part: a sketch, a box, a cylinder, a construction plane, line and point, and an element,
- * each its command's
- * icon, lit while it waits for its place. The contents alone, for whichever bar holds them.
+ * What can be made in the part: a sketch, a box, a cylinder, a construction plane, line and point, and an element, each
+ * its command's icon, lit while it waits for its place.
  */
-@Composable
-fun RowScope.CreateActions(workspace: Workspace, session: Session) {
-    CREATES.mapNotNull { id -> workspace.commandsById[id] }.forEach { command ->
+internal fun createTools(workspace: Workspace, session: Session): List<Tool> =
+    CREATES.mapNotNull { id -> workspace.commandsById[id] }.map { command ->
         val lit = command.id == SketchCommands.NEW_SKETCH && session.view.sketch.placing
-        val description = command.title + keysOf(workspace, command.id)
-        val tool = HoldTools.of(command.id)
-        if (tool == null) {
-            ToolButton(checkNotNull(command.icon), description, lit, command.available(workspace)) { workspace.runCommand(command.id) }
+        val enabled = command.available(workspace)
+        val held = HoldTools.of(command.id)
+        if (held == null) {
+            Tool(command.title, checkNotNull(command.icon), keysFor(workspace, command.id), lit, enabled) {
+                workspace.runCommand(command.id)
+            }
         } else {
-            HoldToolButton(workspace, tool, checkNotNull(command.icon), description, command.available(workspace))
+            heldTool(workspace, held, checkNotNull(command.icon), command.title, enabled = enabled)
         }
     }
-}
 
 /**
- * A bar of actions over the viewport: [content] in a row on the raised surface bars have. Wider than the room it has,
- * whatever the window and the edit context, it keeps to that room and its row scrolls along, the wheel moving it and
- * an arrow at each end with more beyond, the row fading away under it, so nothing is out of reach and nothing round it moves.
+ * The button of [tool], done more than one way (docs/ux-standards.md §3): a click taps it ([HoldTool.tool]); a right
+ * click, a held press or a click on its corner opens its ways, each with its letter. Lit while [lit], and while its key
+ * is held past the long-press time, so the hold is seen to be taken.
  */
-@Composable
-fun ActionBar(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
-    FloatingSurface(modifier) {
-        val along = rememberScrollState()
-        Box {
-            Row(
-                Modifier.fadedEnds(along, Orientation.Horizontal).scrollsWhileDragging(along, Orientation.Horizontal)
-                    .horizontalScroll(along).wheelScrollsAlong(along)
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                content = content,
-            )
-            HorizontalScrollHints(along)
-        }
-    }
-}
-
-/**
- * An icon-only tool in a bar, named by its tooltip, filled while it is the one in use: larger than a panel's buttons, a
- * comfortable size to hit and to read at a glance, as the bars of another app are.
- */
-@Composable
-fun ToolButton(icon: ImageVector, description: String, lit: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
-    // Dimmed where it cannot act, and lit while it waits, as every icon button is.
-    PanelButton(icon, description, enabled, selected = lit, size = TOOL_BUTTON, iconSize = TOOL_ICON, onClick = onClick)
-}
-
-// A bar's tools: the button, and the icon in it.
-private val TOOL_BUTTON = 36.dp
-private val TOOL_ICON = 22.dp
-
-/** A command's keys as a tooltip adds them, " (Ctrl+K)" or " (P F)", or nothing for a command no keys reach. */
-fun keysOf(workspace: Workspace, command: String): String = keysReaching(workspace, command)?.let { " ($it)" }.orEmpty()
+internal fun heldTool(
+    workspace: Workspace,
+    tool: HoldTool,
+    icon: ImageVector,
+    title: String,
+    lit: Boolean = false,
+    enabled: Boolean = true,
+) = Tool(
+    title,
+    icon,
+    if (enabled && workspace.hasHoldMenu(tool)) ({ holdMenuOf(workspace, tool) { workspace.runCommand(it.id) } }) else null,
+    keysFor(workspace, tool.tool),
+    lit || workspace.holdMenus.open == tool || workspace.heldKeys.holding(tool.tool),
+    enabled,
+) { workspace.runCommand(tool.tool) }
 
 /**
  * The keys that run [command]: its own, or for a way of a hold menu without keys of its own, its tool's keys and then

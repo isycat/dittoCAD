@@ -6,6 +6,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.graphics.ImageBitmap
+import com.isycat.editormodule.host.HostDialogs
 import dittocad.exchange.archive.ArchiveException
 import dittocad.exchange.fileText
 import dittocad.exchange.sheet.SheetDxf
@@ -15,7 +17,6 @@ import dittocad.exchange.step.StepException
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.DrawingId
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.PartId
@@ -142,16 +143,27 @@ interface DocumentFiles {
     /** Whether the platform's file picker, drawn in the window, is open now. */
     val picking: Boolean get() = false
 
-    /** Does [action] in the open file picker; nothing where none is open. */
-    fun pickerAction(action: PickerAction) = Unit
+    /** What the host asks which file to open and where to save with; null where the platform has its own. */
+    val dialogs: HostDialogs? get() = null
 
-    /** The file picker over the window while it asks; nothing where the platform asks in its own way, as a browser does. */
+    /** The file dialog over the window while it asks; nothing where the platform asks in its own way, as a browser does. */
     @Composable
     fun Picker() = Unit
 }
 
+/** What the start page shows of a file it knows by its place. */
+interface RecentPlaces {
+    /** Whether the file at [place] is still there. */
+    suspend fun isThere(place: String): Boolean = true
+
+    /** The picture kept of the document at [place] as it is now; null where none is. */
+    suspend fun picture(place: String): ImageBitmap? = null
+}
+
 /** Files the platform can find again by their place, as the desktop's are: recent files, and saving where a part came from. */
-interface PlacedFiles : DocumentFiles {
+interface PlacedFiles :
+    DocumentFiles,
+    RecentPlaces {
     suspend fun read(place: String): OpenedFile
 
     /**

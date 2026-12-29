@@ -45,7 +45,7 @@ class EdgePictureTest {
             Backdrop(Rgb(70, 74, 82), null),
             emptyList(),
         )
-        val image = ReadbackImage().imageOf(frame)
+        val image = ReadbackImage().pictureOf(frame)
         val bytes = checkNotNull(Bitmap.makeFromImage(image).readPixels())
         val rgb = IntArray(width * height) { i ->
             (bytes[4 * i + 2].toInt() and 0xff shl 16) or (bytes[4 * i + 1].toInt() and 0xff shl 8) or (bytes[4 * i].toInt() and 0xff)

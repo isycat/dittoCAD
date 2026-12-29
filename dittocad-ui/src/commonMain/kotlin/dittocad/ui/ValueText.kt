@@ -28,7 +28,7 @@ import androidx.compose.material3.Text as MaterialText
 /*
  * How every value is drawn, one way wherever it shows (owner, 2026-12-09): an angle in degrees with the degree sign
  * against its number, 90°, never "90 deg"; any other unit smaller than its number, a narrow space before it, 10 mm. The
- * app's own [Text] draws every text through [valueText], a value's box through [UnitStyling], and what is drawn on the
+ * app's own [Text] draws every text through [valueText], and what is drawn on the
  * model through [valueText] too, so no value is drawn another way (ValueTextTest checks that no file draws text past
  * them).
  */
@@ -44,8 +44,7 @@ internal fun definitionShown(definition: String): String = degreeSigned(withoutF
 
 /**
  * [text] as a value is drawn: [degreeSigned], each other unit after a number at [UNIT_SIZE] of its size, a narrow space
- * between them. [units] says which words after a number are units: in a value's box, every unit a value can be typed
- * in; anywhere else, those values are written in, so a word such as "in" after a count stays a word.
+ * between them. [units] says which words after a number are units: by default those values are written in, so a word such as "in" after a count stays a word.
  */
 fun valueText(text: String, units: Regex = SHOWN_UNITS): AnnotatedString = valueText(AnnotatedString(text), units)
 
@@ -85,10 +84,11 @@ private object Labels {
 /** [valueText] of text already styled, as a link's or a search's lit words: its styles kept, on what it adds too. */
 fun valueText(text: AnnotatedString, units: Regex = SHOWN_UNITS): AnnotatedString {
     val signed = rewritten(text, DEGREES.findAll(text.text).map { Edit(it.groups[GAP]!!.range.first, it.range.last + 1, "°") })
-    val found = units.findAll(signed.text).toList()
-    if (found.isEmpty()) return signed
+    if (!units.containsMatchIn(signed.text)) return signed
+    val grouped = rewritten(signed, units.findAll(signed.text).flatMap { thousandsIn(signed.text, it.groups[GAP]!!.range.first) })
+    val found = units.findAll(grouped.text).toList()
     val spaced = found.map { Edit(it.groups[GAP]!!.range.first, it.groups[UNIT]!!.range.first, NARROW_SPACE.toString()) }
-    return rewritten(signed, spaced.asSequence()).let { done ->
+    return rewritten(grouped, spaced.asSequence()).let { done ->
         // Each unit now stands where the edits before it moved it.
         val shifts = spaced.runningFold(0) { by, edit -> by + edit.with.length - (edit.end - edit.start) }
         AnnotatedString.Builder(done).apply {
@@ -98,6 +98,14 @@ fun valueText(text: AnnotatedString, units: Regex = SHOWN_UNITS): AnnotatedStrin
             }
         }.toAnnotatedString()
     }
+}
+
+/** A space between each three digits before the point of the number in [text] that ends at [end], as 1 482.6, in order. */
+private fun thousandsIn(text: String, end: Int): Sequence<Edit> {
+    val start = text.substring(0, end).indexOfLast { !it.isDigit() && it != '.' } + 1
+    val whole = text.substring(start, end).substringBefore('.')
+    return generateSequence(whole.length % THOUSAND) { it + THOUSAND }.takeWhile { it < whole.length }.filter { it > 0 }
+        .map { Edit(start + it, start + it, Char(NO_BREAK_SPACE).toString()) }
 }
 
 /** A stretch [start] until [end] of a text written [with] instead. */
@@ -123,51 +131,6 @@ private fun rewritten(text: AnnotatedString, edits: Sequence<Edit>): AnnotatedSt
 }
 
 /**
- * Draws a value's box's text as [valueText] draws a value, each character where it was typed so the caret keeps its
- * place: a unit smaller, the space before it narrow. Its box shows "°" itself ([degreeSigned]), never turned from "deg"
- * under the caret. [units] are those of [valueText]: every unit a value is typed in, in a value's box.
- */
-internal fun unitStyled(text: AnnotatedString, units: Regex = TYPED_UNITS): AnnotatedString {
-    val found = units.findAll(text.text).toList()
-    if (found.isEmpty()) return text
-    return AnnotatedString.Builder(text).apply {
-        found.forEach { match ->
-            val unit = match.groups[UNIT]!!.range
-            addStyle(UNIT_STYLE, unit.first, unit.last + 1)
-        }
-    }.toAnnotatedString().let { styled ->
-        // The space before each unit drawn narrow, one character for one, so every offset stays.
-        val gaps = found.mapNotNull { it.groups[GAP]!!.range.takeUnless(IntRange::isEmpty) }
-        if (gaps.isEmpty()) {
-            styled
-        } else {
-            rewritten(
-                styled,
-                gaps.asSequence().map {
-                    Edit(it.first, it.last + 1, NARROW_SPACE.toString().repeat(it.count()))
-                },
-            )
-        }
-    }
-}
-
-/** [unitStyled] over another transformation's text: the two together, its mapping kept, as each keeps the length. */
-internal class UnitStyling(private val under: VisualTransformation = VisualTransformation.None, private val units: Regex = TYPED_UNITS) :
-    VisualTransformation {
-    override fun filter(text: AnnotatedString): TransformedText {
-        val inner = under.filter(text)
-        return TransformedText(unitStyled(inner.text, units), inner.offsetMapping)
-    }
-
-    override fun equals(other: Any?) = other is UnitStyling && other.under == under && other.units == units
-
-    override fun hashCode() = under.hashCode() * 31 + units.hashCode()
-}
-
-/** [UnitStyling] for a text box that is not a value's, as a name's: only the units values are written in are units. */
-internal val WRITTEN_UNITS: Regex get() = SHOWN_UNITS
-
-/**
  * The app's text: Material's, every value in it drawn as [valueText] draws one. Every text in the app is drawn by this
  * or by [valueText] (ValueTextTest), so a unit looks the same wherever it shows.
  */
@@ -188,7 +151,8 @@ fun Text(
     softWrap: Boolean = true,
     maxLines: Int = Int.MAX_VALUE,
     minLines: Int = 1,
-    onTextLayout: (TextLayoutResult) -> Unit = {},
+    // Asked for, the text is laid out the way that costs twice the plain one.
+    onTextLayout: ((TextLayoutResult) -> Unit)? = null,
     style: TextStyle = LocalTextStyle.current,
 ) {
     // Text with no value in it is drawn as it is, the way plain text is laid out.
@@ -207,7 +171,7 @@ fun Text(
             modifier = modifier, color = color, fontSize = fontSize, fontStyle = fontStyle, fontWeight = fontWeight,
             fontFamily = fontFamily, letterSpacing = letterSpacing, textDecoration = textDecoration, textAlign = textAlign,
             lineHeight = lineHeight, overflow = overflow, softWrap = softWrap, maxLines = maxLines, minLines = minLines,
-            onTextLayout = onTextLayout, style = style,
+            onTextLayout = onTextLayout ?: {}, style = style,
         )
     }
 }
@@ -272,9 +236,9 @@ private fun unitsAfterNumber(symbols: List<String>): Regex {
     return Regex("""$NUMBER[\d…](?<$GAP>$gap)(?<$UNIT>(?:$units)[²³]?)(?![\p{L}\d_])""")
 }
 
-// Typed in a box, any unit a value can be typed in. Written by the app, the lengths and angles it writes values in; an
-// inch's "in" only where lengths are written in inches, so "3 in the list" stays words.
-private val TYPED_UNITS = unitsAfterNumber(LengthUnit.entries.map { it.symbol } + "rad")
 private val SHOWN_UNITS: Regex = unitsAfterNumber(
     LengthUnit.entries.filter { it != LengthUnit.INCH || Units.length == LengthUnit.INCH }.map { it.symbol } + "rad",
 )
+
+// A space stands between each so many digits before a number's point.
+private const val THOUSAND = 3

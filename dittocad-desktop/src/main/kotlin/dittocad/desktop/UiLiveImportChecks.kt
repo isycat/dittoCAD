@@ -1,5 +1,7 @@
 package dittocad.desktop
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import dittocad.code.kotlin.KotlinScripts
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
@@ -113,8 +115,8 @@ private fun UiRun.offered() {
     val plus = step("finding the plus") { nodesTagged(ADD_BUTTON).firstOrNull()?.boundsInRoot }
         ?: fail("$name: the hierarchy shows no plus")
     clickAt(plus.center, "the plus")
-    if (!settles("the plus's menu") { textsUnder(ADD_MENU).contains(IMPORT_FROM_FILE) }) {
-        fail("$name: the plus's menu does not list $IMPORT_FROM_FILE: ${step("its rows") { textsUnder(ADD_MENU) }}")
+    if (!settles("the plus's menu") { addMenuTexts().contains(IMPORT_FROM_FILE) }) {
+        fail("$name: the plus's menu does not list $IMPORT_FROM_FILE: ${step("its rows") { addMenuTexts() }}")
     }
     key(KeyEvent.VK_ESCAPE, what = "Escape in the plus's menu")
     val menu = Commands.MENU.flatten()
@@ -216,3 +218,8 @@ private fun UiRun.backToTheRunsModel(before: dittocad.ui.Tab) {
         fail("$name: the run's model is not drawn again once the documents opened are closed")
     }
 }
+
+/** What the plus's menu lists, to be read within a [UiRun.step]. */
+private fun UiRun.addMenuTexts(): List<String> = nodesTagged(ADD_MENU, prefix = true).flatMap(::nodesUnder).flatMap {
+    it.config.getOrNull(SemanticsProperties.Text).orEmpty()
+}.map { it.text }

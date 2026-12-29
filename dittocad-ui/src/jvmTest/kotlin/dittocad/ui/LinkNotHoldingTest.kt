@@ -36,7 +36,7 @@ class LinkNotHoldingTest {
         val link = SnapLink(SnappedHandle(part.id, HandleOwner.Feature(plane), listOf(HandleNames.FACING)), anchor)
         session.changeDocument(session.document.linkingSnap(link))
         session.change(session.part.updating(plate) { it.copy(suppressed = true) })
-        setContent { SnapLinkRows(session, listOf(link)) }
+        setContent { DittoTheme { PanelsAlone { SnapLinksSection(session, part.id, link.handle.of) } } }
         waitForIdle()
         onNodeWithTag(LINK_NOT_HOLDING).assertTextContains("Not holding", substring = true)
         session.change(session.part.updating(plate) { it.copy(suppressed = false) })

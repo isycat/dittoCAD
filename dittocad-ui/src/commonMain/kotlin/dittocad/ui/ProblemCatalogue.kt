@@ -1221,6 +1221,8 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemTheFilletWouldStopPartway(a[0], a[1], a[2]) },
     "the fillet is too large for this edge: its ball reaches {} edge(s) beside it" to
         { s, a -> s.problemTheFilletIsTooLarge(a[0]) },
+    "the fillet leaves a side of its cutter folded back against the solid" to
+        { s, _ -> s.problemTheFilletLeavesASide() },
     "the fillet passes over {} onto {}, a smaller round, which goes on after it" to
         { s, a -> s.problemTheFilletPassesOverOnto(a[0], a[1]) },
     "the fillet runs on into a round of {}, no wider than the fillet, and cannot end there" to

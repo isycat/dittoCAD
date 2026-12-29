@@ -9,7 +9,7 @@ import dittocad.ui.Selection
 import dittocad.ui.Session
 import dittocad.ui.StandardView
 import dittocad.ui.WARNINGS
-import dittocad.ui.WARNING_ROW
+import dittocad.ui.WARNINGS_MENU
 import dittocad.ui.frame
 import dittocad.ui.open
 
@@ -46,11 +46,16 @@ internal fun UiRun.collisionWarning(): String {
         fail("$name: two parts overlapping show no warning sign")
     }
     clickAt(step("the warning sign") { nodesTagged(WARNINGS).first().boundsInRoot }.center, "the warning sign")
-    if (!settles("the overlap listed") { nodesTagged(WARNING_ROW).isNotEmpty() }) fail("$name: the warning sign lists nothing")
+    if (!settles("the overlap listed") {
+            nodesTagged("$WARNINGS_MENU:", prefix = true).isNotEmpty()
+        }
+    ) {
+        fail("$name: the warning sign lists nothing")
+    }
     val base = step("the base's name") { session.document.part(PartId("P1")).name }
-    val said = step("the overlap's row") { textsUnder(WARNING_ROW) }
+    val said = step("the overlap's row") { textsUnder("$WARNINGS_MENU:0") }
     if (said.none { base in it && BLOCK in it }) fail("$name: the overlap's row says $said, not both parts' names")
-    clickAt(step("the row") { nodesTagged(WARNING_ROW).first().boundsInRoot }.center, "the overlap's row")
+    clickAt(step("the row") { nodesTagged("$WARNINGS_MENU:", prefix = true).first().boundsInRoot }.center, "the overlap's row")
     val both = Selection.Rows(listOf(Selection.Part(PartId("P1")), Selection.Part(BLOCK_ID)))
     if (!settles("both parts picked") { session.view.selection == both }) {
         fail("$name: the overlap's row picked ${session.view.selection}, not both parts")

@@ -8,26 +8,36 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.SearchField
 import dittocad.model.document.Part
 import dittocad.model.evaluation.sourceOf
 
 /**
  * The elements panel's search, over its rows: what is typed finds rows by name as it is typed, each listed with the rows
- * it stands in, open; Escape empties it, and empty, puts it away. It changes nothing of the model nor of what is folded.
+ * it stands in, open; Escape empties it, and empty, gives the keyboard back to the window. It changes nothing of the model
+ * nor of what is folded.
  */
 @Composable
-internal fun ElementsSearch(folds: TreeFolds, query: String) {
+internal fun ElementsSearch(folds: TreeFolds) {
     val focus = remember { FocusRequester() }
-    LaunchedEffect(folds.searchAsked) { focus.requestFocus() }
-    SearchBox(
-        query,
+    val home = LocalHome.current
+    LaunchedEffect(folds.searchAsked) {
+        if (folds.searchAsked) {
+            focus.requestFocus()
+            folds.searchAsked = false
+        }
+    }
+    SearchField(
+        folds.search,
         { folds.search = it },
         Language.spoken.searchElements(),
-        focus,
-        Modifier.padding(horizontal = 6.dp, vertical = 4.dp).testTag(ELEMENTS_SEARCH),
-        onEmptyEscape = { folds.search = null },
+        Modifier.padding(start = 6.dp, end = 6.dp, bottom = 6.dp).typingField {
+            it.hasFocus
+        }.focusRequester(focus).testTag(ELEMENTS_SEARCH),
+        onEscape = home?.let { { true.also { _ -> it.requestFocus() } } },
     )
 }
 
@@ -35,19 +45,19 @@ internal fun ElementsSearch(folds: TreeFolds, query: String) {
 object ElementsSearchCommands {
     const val FIND_ELEMENTS = "view.find-elements"
 
-    /** Opens the elements panel's search, its box taking the keyboard: rows are found by name. */
+    /** Gives the elements panel's search the keyboard: rows are found by name. */
     val ALL: List<Command> get() = listOf(
         Command(FIND_ELEMENTS, Language.spoken.searchElements(), Language.spoken.view(), Icons.Outlined.ManageSearch, available = {
             it.front !=
                 null
         }) { workspace ->
-            workspace.panels.unfold(Panel.ELEMENTS)
+            workspace.panels.show(Panel.ELEMENTS)
             workspace.session.view.folds.searchElements()
         },
     )
 }
 
-/** Marks the box the elements are searched in. */
+/** Marks the field the elements are searched in. */
 const val ELEMENTS_SEARCH = "elements-search"
 
 /** The rows [query] finds by name, every row open, each with the rows it stands in. */

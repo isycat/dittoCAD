@@ -75,7 +75,7 @@ class SketchHierarchyTest {
         part.sweepSketch(sketch, Sweep.EXTRUDE)
         val extrusion = part.part.features.last().id
         assertTrue(part.part.linksOf(extrusion).isNotEmpty(), "it follows its sketch")
-        setContent { Column { LinksSection(part, extrusion) } }
+        setContent { DittoTheme { PanelsAlone { LinksSection(part, extrusion) } } }
         assertEquals(1, onAllNodesWithTag(LINK_ROW).fetchSemanticsNodes().size)
         onNodeWithContentDescription(UNLINK_TITLE).performClick()
         waitForIdle()

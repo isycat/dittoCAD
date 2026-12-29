@@ -12,7 +12,6 @@ import java.util.zip.ZipFile
 import kotlin.jvm.optionals.getOrNull
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 
 /**
  * No code turns a double into text by itself: `"$length mm"` writes 0.30000000000000004 and 1.0E-7. A number a user
@@ -28,8 +27,12 @@ class NumbersShownRuleTest {
             .flatMap(::classesIn)
         val places = classes.flatMap(::textOfDoubles)
         // Read with no classes the rule would pass whatever the code did.
-        assertTrue(MACHINE_WRITTEN.all { it in places.map(Place::method) }, "a listed place writes no double now: take it off the list")
         assertEquals(emptyList(), places.filter { it.method !in MACHINE_WRITTEN }, "doubles made text past the formatter")
+        assertEquals(
+            emptySet(),
+            MACHINE_WRITTEN - places.map(Place::method).toSet(),
+            "a listed place writes no double now: take it off the list",
+        )
     }
 
     private data class Place(val method: String, val line: Int)
@@ -83,11 +86,10 @@ class NumbersShownRuleTest {
             "ThreeMfExport.model",
             // An expression read straight back.
             "PartEvaluator\$Companion.exactly",
-            // Saved settings, and the names tests find controls by.
+            // Saved settings.
             "MotionSettings.change",
             "Viewing.setBlackLevel\$dittoCAD_dittocad_ui",
-            "ThreeDMouseSettingsKt.ThreeDMouseSettings\$lambda\$2\$0\$0",
-            "ThreeDMouseSettingsKt.ThreeDMouseSettings\$lambda\$3\$0\$0",
+            "PanelsKt.overPanelsPlaces",
         )
     }
 }

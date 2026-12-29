@@ -1,24 +1,24 @@
 package dittocad.ui
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ArrowDownward
-import androidx.compose.material.icons.outlined.ArrowUpward
-import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -26,62 +26,67 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.isycat.compose.components.SearchField
 import com.isycat.compose.components.matchScore
+import com.isycat.compose.ditto.Button
+import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.IconButton
+import com.isycat.compose.ditto.ItemList
+import com.isycat.compose.ditto.Keycaps
+import com.isycat.compose.ditto.ListItem
+import com.isycat.compose.ditto.MenuChoices
+import com.isycat.compose.ditto.MenuItem
+import com.isycat.compose.ditto.SearchField
+import com.isycat.compose.ditto.Field as SharedField
 
-/**
- * The user's quick lists, each a name and the commands it lists, in order, as JetBrains keeps them: a list is added,
- * named, filled from a search of every command, its commands moved up and down or taken out, and taken away. Each
- * list's own command takes keys in Shortcuts as any command does.
- */
-@Composable
-internal fun QuickListSettings(workspace: Workspace) = SettingsColumn {
+/** The settings' page of quicklists: each to change in place, found by its name or the commands it lists, and one added. */
+internal fun SettingRows.quickLists(workspace: Workspace) {
     val lists = workspace.quickLists
-    Caption(
-        Language.spoken.aQuicklistOpensThePaletteWith(),
-        Modifier.padding(bottom = 12.dp),
-    )
-    lists.lists.forEachIndexed { index, list -> QuickListEditor(workspace, index + 1, list) }
-    OutlinedButton(
-        onClick = { lists.add(QuickLists.defaultName(lists.lists.size + 1)) },
-        enabled = lists.lists.size < QuickLists.SLOTS,
-        modifier = Modifier.padding(top = 8.dp).testTag(ADD_QUICK_LIST),
-    ) { Text(Language.spoken.addAQuicklist()) }
-}
-
-/** The quick lists the settings' search finds, by their names or the commands they list, each to change in place. */
-@Composable
-internal fun QuickListsFound(workspace: Workspace) {
-    val query = LocalSettingsQuery.current
-    workspace.quickLists.lists.forEachIndexed { index, list ->
+    whole(Language.spoken.quicklists()) { Caption(Language.spoken.aQuicklistOpensThePaletteWith(), Modifier.padding(bottom = 12.dp)) }
+    lists.lists.forEachIndexed { index, list ->
         val titles = list.commands.mapNotNull { id -> workspace.commandsById[id]?.title }
-        if (finds(query, listOf(list.name, LocalSettingsGroup.current) + titles)) QuickListEditor(workspace, index + 1, list)
+        whole(list.name, titles) { QuickListEditor(workspace, index + 1, list) }
+    }
+    whole(Language.spoken.addAQuicklist()) {
+        Button(
+            Language.spoken.addAQuicklist(),
+            { lists.add(QuickLists.defaultName(lists.lists.size + 1)) },
+            modifier = Modifier.testTag(ADD_QUICK_LIST),
+            icon = Icons.Outlined.Add,
+            enabled = lists.lists.size < QuickLists.SLOTS,
+        )
     }
 }
 
 @Composable
 private fun QuickListEditor(workspace: Workspace, number: Int, list: QuickList) {
     val lists = workspace.quickLists
-    Column(Modifier.fillMaxWidth().padding(bottom = 20.dp).testTag("$QUICK_LIST:$number")) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Field(
+    Column(
+        Modifier.padding(
+            bottom = 10.dp,
+        ).widthIn(max = LIST_WIDTH).fillMaxWidth().background(Ditto.colors.surfaceLow, RoundedCornerShape(12.dp))
+            .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 12.dp).testTag("$QUICK_LIST:$number"),
+        Arrangement.spacedBy(4.dp),
+    ) {
+        Row(Modifier.heightIn(min = 36.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+            SharedField(
                 list.name,
-                { written -> lists.rename(number, written.filter { it != '\n' && it != '\t' }) },
-                Modifier.weight(1f).testTag("$QUICK_LIST_NAME:$number"),
+                { written -> lists.rename(number, written) },
+                Language.spoken.name(),
+                Modifier.width(NAME_WIDTH).typingField { it.hasFocus }.testTag("$QUICK_LIST_NAME:$number"),
                 placeholder = QuickLists.defaultName(number),
+                live = true,
             )
-            Caption(
-                workspace.keymap.keysFor(QuickLists.commandOf(number)) ?: Language.spoken.noKeys(),
-                Modifier.padding(horizontal = 12.dp),
-            )
-            PanelButton(Icons.Outlined.Delete, "Remove ${list.name}") { lists.remove(number) }
+            val keys = keysFor(workspace, QuickLists.commandOf(number))
+            if (keys.isEmpty()) Caption(Language.spoken.noKeys()) else Keycaps(keys)
+            Spacer(Modifier.weight(1f))
+            IconButton(Icons.Outlined.Delete, Language.spoken.removeNamed(list.name), { lists.remove(number) })
         }
         EditedCommands(
             workspace,
             list.commands,
             list.name,
             "$QUICK_LIST_ADD:$number",
-            move = { id, steps -> lists.move(number, id, steps) },
+            order = { lists.reorder(number, it) },
             take = { lists.takeFrom(number, it) },
             add = { lists.addTo(number, it) },
         )
@@ -89,7 +94,7 @@ private fun QuickListEditor(workspace: Workspace, number: Int, list: QuickList) 
 }
 
 /**
- * The [commands] of a list called [name], in order, each moved up and down by [move] or taken out by [take], and a
+ * The [commands] of a list called [name], in order, each dragged to another place ([order]) or taken out by [take], and a
  * search of every other command under them, the one chosen added by [add]; the search's box tagged [adding].
  */
 @Composable
@@ -98,29 +103,28 @@ internal fun EditedCommands(
     commands: List<String>,
     name: String,
     adding: String,
-    move: (String, Int) -> Unit,
+    order: (List<String>) -> Unit,
     take: (String) -> Unit,
     add: (String) -> Unit,
 ) {
     var typed by remember { mutableStateOf("") }
-    commands.forEach { id ->
-        val command = workspace.commandsById[id] ?: return@forEach
-        Row(Modifier.fillMaxWidth().height(LISTED_ROW), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(LISTED_ICON_COLUMN)) {
-                command.icon?.let { Icon(it, null, Modifier.size(LISTED_ICON), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-            }
-            Text(command.lookIn(workspace).title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            PanelButton(Icons.Outlined.ArrowUpward, Language.spoken.moveUp(), enabled = commands.first() != id) { move(id, -1) }
-            PanelButton(Icons.Outlined.ArrowDownward, Language.spoken.moveDown(), enabled = commands.last() != id) { move(id, 1) }
-            PanelButton(Icons.Outlined.Close, Language.spoken.takeOutOf(name)) { take(id) }
+    val items = commands.mapNotNull { id ->
+        workspace.commandsById[id]?.let { command ->
+            ListItem(id, command.lookIn(workspace).title, icon = command.icon, field = { Keycaps(keysFor(workspace, id)) })
         }
     }
-    SearchField(
-        typed,
-        { typed = it },
-        Modifier.fillMaxWidth().padding(top = 4.dp).typingField { it.hasFocus }.testTag(adding),
-        placeholder = Language.spoken.addACommandTo(name),
-    )
+    ItemList(items, picked = null, onPick = {}, onRemove = take, onMove = { id, to -> order(commands.moved(id, to)) })
+    // A command added empties the field, which keeps the keyboard for the next.
+    var added by remember { mutableIntStateOf(0) }
+    key(added) {
+        SearchField(
+            typed,
+            { typed = it },
+            Language.spoken.addACommandTo(name),
+            Modifier.fillMaxWidth().padding(top = 4.dp).typingField { it.hasFocus }.testTag(adding),
+            focused = added > 0,
+        )
+    }
     val wanted = typed.trim()
     if (wanted.isNotEmpty()) {
         workspace.commands
@@ -129,15 +133,14 @@ internal fun EditedCommands(
             .mapNotNull { command -> matchScore(wanted, command.lookIn(workspace).title)?.let { command to it } }
             .sortedByDescending { it.second }
             .take(FOUND)
-            .forEach { (command, _) ->
-                Text(
-                    command.lookIn(workspace).title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.fillMaxWidth().clickable {
-                        add(command.id)
-                        typed = ""
-                    }.padding(start = LISTED_ICON_COLUMN, top = 6.dp, bottom = 6.dp).testTag(QUICK_LIST_FOUND),
-                )
+            .map { (command, _) ->
+                MenuItem(command.lookIn(workspace).title, command.icon) {
+                    add(command.id)
+                    typed = ""
+                    added++
+                }
+            }.let { found ->
+                if (found.isNotEmpty()) MenuChoices(found, lit = -1, Modifier.heightIn(max = FOUND_HEIGHT).testTag(QUICK_LIST_FOUND))
             }
     }
 }
@@ -149,9 +152,9 @@ const val QUICK_LIST_NAME = "quick-list-name"
 const val QUICK_LIST_ADD = "quick-list-add"
 const val QUICK_LIST_FOUND = "quick-list-found"
 
-private val LISTED_ROW = 36.dp
-private val LISTED_ICON = 18.dp
-private val LISTED_ICON_COLUMN = 32.dp
+internal val LIST_WIDTH = 640.dp
+private val NAME_WIDTH = 220.dp
+private val FOUND_HEIGHT = 240.dp
 
 // As many commands as a search for one to add shows.
 private const val FOUND = 6

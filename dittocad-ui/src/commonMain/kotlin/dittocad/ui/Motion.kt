@@ -127,7 +127,7 @@ class MotionSettings(private val preferences: Preferences) {
         if (preferences[REVERSE_TURN] == ON) addAll(listOf(MotionAxis.RX, MotionAxis.RZ))
     }
 
-    private fun speedOf(key: String): Double = preferences[key]?.toDoubleOrNull()?.takeIf { kept -> SPEEDS.any { it.first == kept } } ?: 1.0
+    private fun speedOf(key: String): Double = preferences[key]?.toDoubleOrNull()?.takeIf { it in SLOWEST..FASTEST } ?: 1.0
 
     private fun onOff(on: Boolean) = if (on) ON else "off"
 
@@ -145,8 +145,9 @@ class MotionSettings(private val preferences: Preferences) {
     }
 }
 
-/** The speeds offered, as multiples of the usual one, with how each is written. */
-internal val SPEEDS = listOf(0.25 to "¼×", 0.5 to "½×", 1.0 to "1×", 2.0 to "2×", 4.0 to "4×")
+/** The slowest and the fastest the view moves by the cap, as multiples of the usual speed. */
+internal const val SLOWEST = 0.25
+internal const val FASTEST = 4.0
 
 private const val NANOS_PER_SECOND = 1e9
 

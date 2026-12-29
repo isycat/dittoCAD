@@ -32,6 +32,8 @@ sealed interface GitOp {
 
     data class CreateTag(val name: String, val target: String? = null) : GitOp
 
+    data class DeleteTag(val name: String) : GitOp
+
     data class RevertCommit(val hash: String) : GitOp
 
     data object Fetch : GitOp

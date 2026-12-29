@@ -98,6 +98,7 @@ internal fun Session.outlineQuestion(told: (Notice) -> Unit): Question? {
         USE_OUTLINE_QUESTION,
         OUTLINE_QUESTION,
         listOf(
+            Answer(Language.spoken.no(), escape = true) { view.outlineOffer = null },
             Answer(USE_OUTLINE, default = true) {
                 view.outlineOffer = null
                 val unusable = useOutline(sketch)
@@ -106,7 +107,6 @@ internal fun Session.outlineQuestion(told: (Notice) -> Unit): Question? {
                     told(Notice(Language.spoken.seenEndOnSoTheSketch(edges), failed = false))
                 }
             },
-            Answer(NO, escape = true) { view.outlineOffer = null },
         ),
     )
 }
@@ -117,4 +117,3 @@ private const val EDGE_NOT_USED = "That edge was not used: "
 const val OUTLINE_QUESTION = "outline-question"
 private val USE_OUTLINE_QUESTION: String get() = Language.spoken.useTheFaceSOutline()
 private val USE_OUTLINE: String get() = Language.spoken.useOutline()
-private const val NO = "&No"

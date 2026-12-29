@@ -36,7 +36,7 @@ class SizeDragWorkTest {
             frame()
         }
         session.endGesture()
-        listOf("DockedActionBar", "PartActions", "DittoTitleBar", "ElementsContent", "ElementRow", "InspectorContent", "Inspected")
+        listOf("DockedActionBar", "PartActions", "DittoTitleBar", "ElementsContent", "ElementRow", "InspectorPanels", "Inspected")
             .forEach { assertEquals(null, PanelWork.by[it], "$it composed: ${PanelWork.by}") }
         // The chamfer's fields show its size; its heading, buttons and row show nothing of it.
         assertEquals(STEPS, PanelWork.by["DefinitionEditor"], "the chamfer's fields: ${PanelWork.by}")

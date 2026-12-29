@@ -33,8 +33,10 @@ internal const val BUG_REPORT = "bug-report"
 internal const val PREFERENCES_REPORT = "preferences-report"
 
 /** The edits `--window-check --ui-edit <name>` makes in the real window, in place of the window check's own steps. */
-internal val WINDOW_EDITS =
-    setOf(FILLET_ENTER, MENU_ESCAPE, BUG_REPORT, PREFERENCES_REPORT, REPORT_MARKUP, FILE_PICKERS, DIALOG_TYPING, OWNER_LOOK, GRAPHICS_LOST)
+internal val WINDOW_EDITS = setOf(
+    FILLET_ENTER, MENU_ESCAPE, BUG_REPORT, PREFERENCES_REPORT, REPORT_MARKUP, FILE_PICKERS, DIALOG_TYPING, OWNER_LOOK, GRAPHICS_LOST,
+    TWO_DOCUMENTS, INTERFACE_FAILS,
+)
 
 /**
  * `fillet-enter` (owner report: Fillet, then Enter, left the radius box open in the exe): in a new document's box, a
@@ -202,7 +204,7 @@ internal fun bugReport(
 }
 
 /**
- * `preferences-report` (docs/ux-standards.md §10, UX-59): Preferences open, its search taking the keys, F12 handed over
+ * `preferences-report` (docs/ux-standards.md §10, UX-59): Preferences open, F12 handed over
  * as the system hands keys over opens the bug report's dialog over it; Escape closes the report. A picture of the
  * window at each, for a person to look at, goes where `dittocad.windowCheck.pictures` names.
  */
@@ -219,7 +221,7 @@ internal fun preferencesReport(workspace: Workspace, window: Window, target: Com
     onWindow { workspace.newDocument() }
     onWindow { target.dispatchEvent(FocusEvent(target, FocusEvent.FOCUS_GAINED)) }
     onWindow { workspace.openSettings() }
-    awaitUntil("the settings' search taking the keys") { workspace.typing }
+    WindowWaits.still("Preferences opening")
     picture("preferences")
     press(target, onWindow, KeyEvent.VK_F12, KeyEvent.CHAR_UNDEFINED)
     awaitUntil("the bug report's dialog open over Preferences") { reporting.draft != null }

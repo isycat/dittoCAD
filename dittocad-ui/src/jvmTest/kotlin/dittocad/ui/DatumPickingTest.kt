@@ -21,7 +21,6 @@ import dittocad.model.document.Anchor
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.HandleOwner
 import dittocad.model.document.SketchPlane
@@ -163,8 +162,8 @@ class DatumPickingTest {
         sample.view.select(Selection.Vertices(listOf(VertexKey("F1", corner, emptySet()))))
         waitForIdle()
         // With something picked the bar offers what acts on it, not what makes something new (regression case 288).
-        onNode(hasContentDescription("Add construction point") and hasAnyAncestor(hasTestTag(ACTION_BAR))).assertDoesNotExist()
-        onNode(hasContentDescription("Point at vertex", substring = true) and hasAnyAncestor(hasTestTag(ACTION_BAR))).performClick()
+        onNode(hasContentDescription("Add construction point") and hasAnyAncestor(hasTestTag(SELECTION_ACTIONS))).assertDoesNotExist()
+        onNode(hasContentDescription("Point at vertex", substring = true) and hasAnyAncestor(hasTestTag(SELECTION_ACTIONS))).performClick()
         waitForIdle()
         // Linked to the faces meeting at the corner, so it follows the corner as edits move it (owner, 2026-11-20).
         val point = sample.part.features.last()

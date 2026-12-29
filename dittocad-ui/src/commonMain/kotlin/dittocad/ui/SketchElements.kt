@@ -18,8 +18,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.Ditto
 import dittocad.model.document.EquationCurve
 import dittocad.model.document.FeatureId
 import dittocad.model.document.SketchConstraint
@@ -29,14 +29,14 @@ import dittocad.model.document.SketchCurve
 const val SKETCH_ELEMENT_ROW = "sketch-element"
 
 /**
- * What the open sketch [sketch] is composed of, as rows under its own in the elements panel, [indent] in from it: its
+ * What the open sketch [sketch] is composed of, as rows under its own in the elements panel, [depth] levels in: its
  * curves, then its constraints. A row lights what it stands for in the drawing while the pointer is on it, and a click
  * picks it there, Shift adding it to what is picked; picked, it is filled. A constraint that cannot hold with the others
  * is in the error colour.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun SketchElementRows(session: Session, sketch: FeatureId, indent: Dp) {
+fun SketchElementRows(session: Session, sketch: FeatureId, depth: Int) {
     val mode = session.view.sketch
     if (mode.feature != sketch) return
     val definition = sketchOf(session, sketch) ?: return
@@ -59,7 +59,7 @@ fun SketchElementRows(session: Session, sketch: FeatureId, indent: Dp) {
         val picked = line.item in mode.picked
         val colors = MaterialTheme.colorScheme
         Row(
-            Modifier.fillMaxWidth().heightIn(min = ROW_HEIGHT).testTag("$SKETCH_ELEMENT_ROW:${line.item}")
+            Modifier.fillMaxWidth().heightIn(min = Ditto.sizes.row).testTag("$SKETCH_ELEMENT_ROW:${line.item}")
                 .background(if (picked) colors.secondaryContainer else Color.Transparent, MaterialTheme.shapes.small)
                 .pointerPresses(line.item) { step ->
                     when (step.kind) {
@@ -71,13 +71,19 @@ fun SketchElementRows(session: Session, sketch: FeatureId, indent: Dp) {
                 },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Spacer(Modifier.width(indent))
+            RowLead(depth, null) {}
             val tint = if (line.conflict) colors.error else colors.onSurfaceVariant
-            Icon(line.icon, null, Modifier.padding(horizontal = 6.dp).size(ROW_ICON), tint = tint)
+            Icon(line.icon, null, Modifier.padding(horizontal = TREE_GAP).size(ROW_ICON), tint = tint)
             Text(
                 line.text,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (line.conflict) colors.error else colors.onSurface,
+                style = Ditto.type.body,
+                color = if (line.conflict) {
+                    colors.error
+                } else if (picked) {
+                    colors.onSecondaryContainer
+                } else {
+                    colors.onSurface
+                },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -108,7 +114,3 @@ internal fun kindOf(constraint: SketchConstraint): ConstraintKind = when (constr
     is SketchConstraint.PointGap, is SketchConstraint.CurveGap, is SketchConstraint.LinearPattern, is SketchConstraint.CircularPattern,
     -> ConstraintKind.DIMENSION
 }
-
-// The elements panel's rows, matched: their height and icon, and how far a sketch's own rows stand in from the sketch's.
-private val ROW_HEIGHT = 32.dp
-private val ROW_ICON = 18.dp

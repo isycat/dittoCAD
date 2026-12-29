@@ -48,7 +48,7 @@ class CodeHandleTapTest {
             release()
         }
         waitForIdle()
-        val field = onNode(hasTestTag("$NUMBER_FIELD:${handle.name}") and hasAnyAncestor(hasTestTag(SIZE_EDITOR)))
+        val field = typedIn(hasTestTag("$NUMBER_FIELD:${handle.name}") and hasAnyAncestor(hasTestTag(SIZE_EDITOR)))
         field.assertIsFocused()
         val node = field.fetchSemanticsNode()
         val text = node.config[SemanticsProperties.EditableText].text
@@ -88,7 +88,7 @@ class CodeHandleTapTest {
     }
 
     private fun androidx.compose.ui.test.ComposeUiTest.typeLive(session: Session) {
-        val field = onNode(hasAnyAncestor(hasTestTag(SIZE_EDITOR)) and hasTestTag("$NUMBER_FIELD:${session.view.editingSize}"))
+        val field = typedIn(hasAnyAncestor(hasTestTag(SIZE_EDITOR)) and hasTestTag("$NUMBER_FIELD:${session.view.editingSize}"))
         field.performTextInput("3")
         pause()
         field.performTextInput("0")
@@ -100,7 +100,7 @@ class CodeHandleTapTest {
         val (session, height) = tapped()
         typeLive(session)
         assertEquals(30.0, height(), 1e-6, "taken live")
-        onNode(hasAnyAncestor(hasTestTag(SIZE_EDITOR)) and hasTestTag("$NUMBER_FIELD:${session.view.editingSize}"))
+        typedIn(hasAnyAncestor(hasTestTag(SIZE_EDITOR)) and hasTestTag("$NUMBER_FIELD:${session.view.editingSize}"))
             .performKeyInput { pressKey(Key.Escape) }
         waitForIdle()
         assertEquals(20.0, height(), 1e-6, "Escape puts back the height from before the box opened")
@@ -113,7 +113,7 @@ class CodeHandleTapTest {
     fun enterMakesAllTakenLiveOneUndoStep() = uiTest {
         val (session, height) = tapped()
         typeLive(session)
-        onNode(hasAnyAncestor(hasTestTag(SIZE_EDITOR)) and hasTestTag("$NUMBER_FIELD:${session.view.editingSize}"))
+        typedIn(hasAnyAncestor(hasTestTag(SIZE_EDITOR)) and hasTestTag("$NUMBER_FIELD:${session.view.editingSize}"))
             .performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals(30.0, height(), 1e-6)

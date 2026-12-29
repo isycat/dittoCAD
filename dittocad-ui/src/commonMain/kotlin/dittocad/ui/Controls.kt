@@ -1,19 +1,10 @@
 package dittocad.ui
 
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
-import com.isycat.compose.components.Dropdown
-import com.isycat.compose.components.DropdownOption
 import dittocad.code.Control
 import dittocad.code.ControlId
 import dittocad.code.ControlOrigin
@@ -22,7 +13,6 @@ import dittocad.code.ControlValue
 import dittocad.code.ParameterRole
 import dittocad.code.units.Dimension
 import dittocad.model.document.CodeFeature
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 
 /**
@@ -87,18 +77,14 @@ fun controlCheck(control: Control): (String) -> FieldCheck = { text ->
 
 /**
  * One control, as what it holds is set: a measure or a number in the number field, a measure in its unit and a whole
- * number without a fraction; a truth as a switch; an enum's entry as a choice among its entries, a row of them where
- * they are few, else a list. [set] takes the value chosen.
+ * number without a fraction; a truth as a switch; an enum's entry as a choice among its entries, side by
+ * side where they are few, else from a list. [set] takes the value chosen.
  */
 @Composable
 fun ControlRow(control: Control, set: (ControlValue) -> Unit) {
     when (val type = control.type) {
-        ControlType.Truth -> SwitchField(
-            control.label,
-            control.value == TRUE,
-            { set(if (it) TRUE else FALSE) },
-            Modifier.testTag("$CONTROL_ROW:${control.id.value}"),
-        )
+        ControlType.Truth ->
+            OnOffRow(control.label, control.value == TRUE, { set(if (it) TRUE else FALSE) }, tag = "$CONTROL_ROW:${control.id.value}")
         is ControlType.Choice -> {
             val chosen = (control.value as? ControlValue.Entry)?.name
             if (type.entries.size <= CHOICES_IN_A_ROW) {
@@ -106,14 +92,8 @@ fun ControlRow(control: Control, set: (ControlValue) -> Unit) {
                     Choice(control.label, type.entries, chosen ?: type.entries.first(), ::entryName) { set(ControlValue.Entry(it)) }
                 }
             } else {
-                Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                    FieldLabel(control.label)
-                    Dropdown(
-                        type.entries.map { DropdownOption(it, entryName(it)) },
-                        chosen,
-                        { set(ControlValue.Entry(it)) },
-                        Modifier.weight(1f).testTag("$CONTROL_ROW:${control.id.value}"),
-                    )
+                ListChoice(control.label, type.entries, chosen, ::entryName, tag = "$CONTROL_ROW:${control.id.value}") {
+                    set(ControlValue.Entry(it))
                 }
             }
         }

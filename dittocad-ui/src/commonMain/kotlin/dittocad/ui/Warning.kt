@@ -2,15 +2,11 @@ package dittocad.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -21,9 +17,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.isycat.compose.components.HoverTooltip
+import com.isycat.compose.ditto.MenuItem
+import com.isycat.compose.ditto.MenuLine
+import com.isycat.compose.ditto.MenuNote
+import com.isycat.compose.ditto.Side
 import dittocad.model.evaluation.Collision
 
 /**
@@ -89,77 +87,37 @@ internal fun WarningsSign(session: Session) {
                 modifier = Modifier.padding(start = 3.dp),
             )
         }
-        DropdownMenu(expanded = open, onDismissRequest = {
-            open = false
-        }, modifier = Modifier.testTag(WARNINGS_MENU)) {
-            ClosesOnEscape { open = false }
-            warnings.forEach { warning ->
-                WarningRow(warning) {
-                    open = false
-                    warning.pick?.invoke()
-                }
-            }
-            if (thinner.isNotEmpty()) {
-                Caption(
-                    thinnerInWords(thinner.size, session.document.overlapThreshold),
-                    Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                )
-                session.thinnerRows().forEach { overlap ->
-                    WarningRow(overlap) {
-                        open = false
-                        overlap.pick?.invoke()
-                    }
+        if (open) {
+            OpenMenu({ open = false }, WARNINGS_MENU, Side.Above) {
+                warnings.map(::menuItemOf) + if (thinner.isEmpty()) {
+                    emptyList()
+                } else {
+                    listOf(MenuLine, MenuNote(thinnerInWords(thinner.size, session.document.overlapThreshold))) +
+                        session.thinnerRows().map(::menuItemOf)
                 }
             }
         }
     }
 }
 
-/**
- * One warning in the list: what it is about on one line, what of it under that, each cut short with an ellipsis where
- * the list is too narrow for it, never wrapped (a part's name from a file can run to a hundred letters).
- */
-@Composable
-private fun WarningRow(warning: Warning, onClick: () -> Unit) = HoverTooltip(tooltip = { Tip(warning.words) }) {
-    WarningItem(warning, onClick)
-}
-
-// A warning's row, as tall as its two lines: a menu item grows with what it holds (regression case 619: rows chopped up).
-@Composable
-private fun WarningItem(warning: Warning, onClick: () -> Unit) = DropdownMenuItem(
-    text = {
-        Column {
-            Text(warning.about, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            warning.what?.let {
-                Text(
-                    it,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    },
-    onClick = onClick,
-    enabled = warning.pick != null,
-    modifier = Modifier.width(WARNINGS_WIDTH).pointerTarget().testTag(WARNING_ROW),
-)
+/** [warning] in the list: what it is about, and what of it in quieter words after that. */
+private fun menuItemOf(warning: Warning) =
+    MenuItem(warning.about, enabled = warning.pick != null, detail = warning.what.orEmpty(), about = warning.words) {
+        warning.pick?.invoke()
+    }
 
 /** How many overlaps are not warned of for being no thicker than the document's overlap warning threshold, [threshold]. */
 internal fun thinnerInWords(count: Int, threshold: String): String =
     "${if (count == 1) "1 overlap" else "$count overlaps"} no thicker than the $OVERLAP_THRESHOLD, $threshold"
 
-/** Marks the warning sign, and the list of warnings it opens. */
+/** Marks the warning sign, and the list of warnings it opens, its rows by their place in it: `warnings-menu:0`. */
 const val WARNINGS = "warnings"
 const val WARNINGS_MENU = "warnings-menu"
-const val WARNING_ROW = "warning-row"
 
 /** What the warning sign is called. */
 val WARNINGS_TITLE: String get() = Language.spoken.warnings()
 
 private val WARNING_ICON = 15.dp
-private val WARNINGS_WIDTH = 420.dp
 
 // Collisions by volume, the largest first, those not yet measured after them, each kept in its place among its kind.
 private val LARGEST_MEASURED_FIRST = compareBy<Collision> { it.volume.isNaN() }.thenByDescending { it.volume }

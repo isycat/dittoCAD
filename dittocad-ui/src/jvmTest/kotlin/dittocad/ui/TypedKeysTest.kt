@@ -10,15 +10,12 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.withKeyDown
-import androidx.compose.ui.text.TextRange
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -73,7 +70,10 @@ class TypedKeysTest {
         waitForIdle()
     }
 
-    private val palette = hasTestTag("command-palette-field")
+    /** The title bar's command box, a button and no field. */
+    private val commandBox = hasText("Search", substring = true) and !hasSetTextAction()
+
+    private val palette = paletteField()
 
     private fun ComposeUiTest.fieldText(): String =
         onNode(palette).fetchSemanticsNode().config.getOrNull(SemanticsProperties.EditableText)?.text.orEmpty()
@@ -104,9 +104,11 @@ class TypedKeysTest {
         waitForIdle()
         assertTrue(fieldText().endsWith(typed), "the text arrives intact: '${fieldText()}'")
         assertEquals(ran, workspace.commandsRun.toList(), "and no command ran")
-        onNode(palette).performKeyInput { pressKey(Key.Escape) }
-        waitForIdle()
-        assertFalse(workspace.paletteOpen, "Escape closes it")
+        repeat(2) {
+            onNode(palette).performKeyInput { pressKey(Key.Escape) }
+            waitForIdle()
+        }
+        assertFalse(workspace.paletteOpen, "Escape clears it, then closes it")
         ctrl(Key.Spacebar)
         assertTrue(workspace.paletteOpen, "and Ctrl+Space opens it again")
     }
@@ -127,19 +129,20 @@ class TypedKeysTest {
 
     @Test
     fun theSettingsHideTheTitleBarCommandBoxAndCtrlSpaceStillOpensThePalette() = uiTest {
-        val preferences = RunPreferences()
-        val workspace = Workspace(Session(BracketModel.document(), BracketModel.TITLE), preferences)
+        val workspace = Workspace(Session(BracketModel.document(), BracketModel.TITLE))
         setContent { DittoScreen(workspace) }
         waitForIdle()
-        onNode(hasText("Search", substring = true)).assertExists()
-        workspace.places.commandBox(false)
-        waitForIdle()
-        onNode(hasText("Search", substring = true)).assertDoesNotExist()
-        ctrl(Key.Spacebar)
-        assertTrue(workspace.paletteOpen, "Ctrl+Space still opens the palette")
-        assertFalse(Workspace(Session(BracketModel.document(), BracketModel.TITLE), preferences).places.commandBox, "kept")
-        workspace.resetLayout()
-        assertFalse(workspace.places.commandBox, "a setting, not part of the layout")
+        onNode(commandBox).assertExists()
+        workspace.interfaceSettings.chooseSearchBar(false)
+        try {
+            waitForIdle()
+            onNode(commandBox).assertDoesNotExist()
+            ctrl(Key.Spacebar)
+            assertTrue(workspace.paletteOpen, "Ctrl+Space still opens the palette")
+        } finally {
+            // Every window of the process shows it, another test's too.
+            workspace.interfaceSettings.chooseSearchBar(true)
+        }
     }
 
     @Test
@@ -156,7 +159,7 @@ class TypedKeysTest {
         assertEquals(Selection.Element(element.id), session.view.renaming, "F2 renames")
         val ran = workspace.commandsRun.toList()
         val part = session.part
-        typeEverything(hasTestTag(ROW_RENAME))
+        typeEverything(typedInto(ROW_RENAME))
         assertEquals(ran, workspace.commandsRun.toList(), "no key typed into the name ran a command")
         assertEquals(part, session.part, "nor changed the part")
         assertEquals(Selection.Element(element.id), session.view.selection, "and the selection is as it was")
@@ -164,7 +167,7 @@ class TypedKeysTest {
 
     /** Report 658. Escape closes the palette. */
     @Test
-    fun escapeClosesThePaletteEmptyTypedInOrWithAResultLit() = uiTest {
+    fun escapeClearsThePaletteThenClosesIt() = uiTest {
         val workspace = Workspace(Session(BracketModel.document(), BracketModel.TITLE))
         setContent { DittoScreen(workspace) }
         waitForIdle()
@@ -180,6 +183,11 @@ class TypedKeysTest {
             assertTrue(workspace.paletteOpen, "open ($index)")
             before()
             waitForIdle()
+            if (fieldText().isNotEmpty()) {
+                onNode(palette).performKeyInput { pressKey(Key.Escape) }
+                waitForIdle()
+                assertEquals("", fieldText(), "Escape first clears what was typed ($index)")
+            }
             onNode(palette).performKeyInput { pressKey(Key.Escape) }
             waitForIdle()
             assertFalse(workspace.paletteOpen, "Escape closed it ($index)")

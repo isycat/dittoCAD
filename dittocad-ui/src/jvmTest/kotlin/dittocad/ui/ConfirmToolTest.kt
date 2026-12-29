@@ -64,8 +64,8 @@ class ConfirmToolTest {
         setContent { DittoScreen(workspace) }
         waitForIdle()
         val size = hasTestTag("$NUMBER_FIELD:Distance") and !hasAnyAncestor(hasTestTag(SIZE_EDITOR))
-        onNode(size).performTextReplacement("1.5")
-        onNode(size).performKeyInput { pressKey(Key.Enter) }
+        typedIn(size).performTextReplacement("1.5")
+        typedIn(size).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals("1.5 mm", (session.part.features.last().definition as BlendFeature).size)
         assertNull(session.openTool(), "taken and confirmed, out of its context")
@@ -80,9 +80,9 @@ class ConfirmToolTest {
         setContent { DittoScreen(workspace) }
         waitForIdle()
         val size = hasTestTag("$NUMBER_FIELD:Distance") and !hasAnyAncestor(hasTestTag(SIZE_EDITOR))
-        onNode(size).performClick()
-        onNode(size).performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.A) } }
-        onNode(size).performTextInput("1")
+        typedIn(size).performClick()
+        typedIn(size).performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.A) } }
+        typedIn(size).performTextInput("1")
         waitForIdle()
         val selected = session.view.selection
         val model = onNodeWithContentDescription("model view")
@@ -98,11 +98,11 @@ class ConfirmToolTest {
             scroll(2f)
         }
         waitForIdle()
-        onNode(size and isFocused()).assertExists("the field typed in keeps the keyboard")
+        onNode(textOf(size) and isFocused()).assertExists("the field typed in keeps the keyboard")
         assertEquals(selected, session.view.selection, "the picks are as they were")
         assertTrue(session.openTool() is OpenTool.Operation, "the chamfer is still open")
-        onNode(size).performTextInput(".5")
-        onNode(size).performKeyInput { pressKey(Key.Enter) }
+        typedIn(size).performTextInput(".5")
+        typedIn(size).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals("1.5 mm", (session.part.features.last().definition as BlendFeature).size, "what was typed either side is taken")
         assertNull(session.openTool(), "and confirmed")

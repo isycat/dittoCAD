@@ -163,6 +163,24 @@ class RecoveryTest {
         }
     }
 
+    /** Written before the window goes, the documents are not written again after: the app starts on what was kept then. */
+    @Test
+    fun whatWasKeptBeforeTheWindowWentIsWhatTheAppStartsOn() {
+        val block = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")).first
+        val session = Session(block, "block", null)
+        val open = workspace(session)
+        val recovery = Recovery(folder) { 1_000L }
+        val kept = session.document
+        val manifest = recovery.keep(open, IllegalStateException("broken"))
+        session.changeDocument(session.document.addingPart("Pin").first)
+        var relaunched: Path? = null
+        assertTrue(recovery.recoverAfter(open, IllegalStateException("broken"), ended = true) { relaunched = it })
+        assertEquals(manifest, relaunched)
+        val reopened = workspace()
+        Recovery.restore(reopened, manifest, EvaluateNow)
+        assertEquals(kept, reopened.documents.single().document)
+    }
+
     /** A recovery that never ends leaves no app running unseen: the next start offers the work kept as it was edited. */
     @Test
     fun aRecoveryThatHangsEndsTheApp() {

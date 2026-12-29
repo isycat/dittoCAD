@@ -34,6 +34,12 @@ val pageLibraries: Configuration by configurations.creating {
     isTransitive = false
 }
 
+// The interface's fonts with their licences, which the page fetches from beside it: the editor module host's page jar.
+val pageFonts: Configuration by configurations.creating {
+    isCanBeConsumed = false
+    isTransitive = false
+}
+
 // Skia's skiko.mjs and skiko.wasm are the browser runtime skiko publishes beside its Kotlin library, and are always of the
 // version the app's module is compiled against, whatever Compose or the editor host brings: from any other, the module's
 // imports can be missing and the page stays blank.
@@ -47,8 +53,21 @@ val pageSkiko: Configuration by configurations.creating {
     shouldResolveConsistentlyWith(configurations["wasmJsRuntimeClasspath"])
 }
 
+// compose-lib's resources, which its parts fetch from beside the page: its fonts and code themes.
+val pageResources: Configuration by configurations.creating {
+    isCanBeConsumed = false
+    isTransitive = false
+    attributes {
+        attribute(Usage.USAGE_ATTRIBUTE, objects.named("kotlin-multiplatformresourcesjs"))
+        attribute(KotlinPlatformType.attribute, KotlinPlatformType.wasm)
+    }
+    shouldResolveConsistentlyWith(configurations["wasmJsRuntimeClasspath"])
+}
+
 dependencies {
+    pageResources(libs.compose.lib)
     pageLibraries(libs.js.joda)
+    pageFonts("com.isycat:toolkit-widgets-wasm-js:${libs.versions.editor.module.host.get()}:page@jar")
     pageSkiko(libs.skiko.web)
 }
 
@@ -80,9 +99,8 @@ val siteTask = tasks.register<Sync>("site") {
         eachFile { if (relativePath.segments.contains("webjars")) path = "js-joda/$name" }
         includeEmptyDirs = false
     }
-    from(rootProject.layout.projectDirectory.dir("compose-lib/src/commonMain/composeResources")) {
-        into("composeResources/com.isycat.compose.resources")
-    }
+    from(pageResources.elements.map { zips -> zips.map { archives.zipTree(it.asFile) } })
+    from(pageFonts.elements.map { jars -> jars.map { archives.zipTree(it.asFile) } }) { exclude("META-INF/**") }
     from(layout.projectDirectory.dir("page"))
     from(rootProject.layout.projectDirectory.file("branding/icon_2.png")) { rename { "icon.png" } }
     into(site)

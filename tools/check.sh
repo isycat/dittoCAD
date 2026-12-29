@@ -57,7 +57,6 @@ else
     for path in "${changed[@]}"; do
       top=${path%%/*}
       case "$top" in
-        compose-lib) pattern='libs\.compose\.lib\b' ;;
         kotl) pattern='libs\.kotl\.' ;;
         kool) pattern='de\.fabmax\.kool:' ;;
         *) pattern="" ;;
@@ -103,8 +102,8 @@ else
     fi
   done
   if [ "$web" -eq 1 ] && [ -n "${affected[dittocad-web]+set}" ]; then tasks+=(:dittocad-web:link); fi
-  # The browser app opened: what it is made of changed (its own code, the versions it is built with, compose-lib).
-  if printf '%s\n' "${changed[@]}" | grep -qE '^(dittocad-web/|gradle/|compose-lib$|build\.gradle\.kts|settings\.gradle\.kts|tools/cdp/)'; then
+  # The browser app opened: what it is made of changed (its own code, the versions it is built with).
+  if printf '%s\n' "${changed[@]}" | grep -qE '^(dittocad-web/|gradle/|build\.gradle\.kts|settings\.gradle\.kts|tools/cdp/)'; then
     say "the browser app's own code or its libraries changed: it is built and opened in a headless browser"
     stages+=(:dittocad-web:startCheck)
   fi
@@ -190,7 +189,7 @@ fi
 
 # The work done, counted: Gradle tasks that ran (not up to date or from the cache) and tests run.
 executed=$(grep -cE '^> Task [^ ]+$' "$log" || true)
-tests=$(find . -path '*/build/test-results/*' -name '*.xml' -newer "$started" -not -path './kool/*' -not -path './compose-lib/*' -not -path './kotl/*' -print0 2>/dev/null \
+tests=$(find . -path '*/build/test-results/*' -name '*.xml' -newer "$started" -not -path './kool/*' -not -path './kotl/*' -print0 2>/dev/null \
   | xargs -0 -r grep -ho '<testcase' | wc -l)
 rm -f "$started"
 say "work: $executed Gradle tasks executed, $tests tests run"

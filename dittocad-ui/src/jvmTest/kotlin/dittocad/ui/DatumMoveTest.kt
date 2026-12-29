@@ -108,7 +108,7 @@ class DatumMoveTest {
         sample.view.isolate(Showing(datums = sample.evaluation.datums.keys))
         // The panels folded, so the point picked stands under none whatever the window's size.
         val workspace = Workspace(sample)
-        Panel.entries.forEach { workspace.panels[it] = workspace.panels[it].copy(collapsed = true) }
+        workspace.foldPanels()
         setContent { DittoScreen(workspace) }
         waitForIdle()
         val reach = DatumReach.of(sample)

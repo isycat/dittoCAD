@@ -12,7 +12,6 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.ExtrudeFeature
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ProfileDefinition
 import dittocad.viewport.Annotation
@@ -185,7 +184,7 @@ class DrivenSizesTest {
 
     /** The number field opened on the model for [label], not the inspector's for the same number. */
     private fun ComposeUiTest.onModel(label: String) =
-        onNode(hasTestTag("$NUMBER_FIELD:$label") and hasAnyAncestor(hasTestTag(SIZE_EDITOR)))
+        typedIn(hasTestTag("$NUMBER_FIELD:$label") and hasAnyAncestor(hasTestTag(SIZE_EDITOR)))
 
     @Test
     fun aSizeEditedOnTheModelIsOneUndo() = uiTest {

@@ -11,7 +11,7 @@ import kotlin.test.assertTrue
 /**
  * Every value is drawn one way wherever it shows (docs/ux-standards.md, "A value is drawn one way"): an angle with the
  * degree sign against its number, any other unit smaller, a narrow space before it. One piece draws it, [valueText],
- * through the app's own [Text], a value's box ([UnitStyling]) and the labels on the model; no file draws text past
+ * through the app's own [Text] and the labels on the model; no file draws text past
  * them, and every divider is one of the two rules.
  */
 class ValueTextTest {
@@ -53,13 +53,6 @@ class ValueTextTest {
         assertEquals("angle_45deg + 5°", degreeSigned("angle_45deg + 5 deg"))
     }
 
-    /** A box that holds words, as a name, styles only the units values are written in: "3 in the list" stays words. */
-    @Test
-    fun aBoxOfWordsKeepsInAWord() {
-        assertEquals(emptyList(), smaller(UnitStyling(units = WRITTEN_UNITS).filter(AnnotatedString("Hole 2 in plate")).text))
-        assertEquals(listOf("mm"), smaller(UnitStyling(units = WRITTEN_UNITS).filter(AnnotatedString("Plate 10 mm")).text))
-    }
-
     /** A style over a value, as a search's lit words, runs on over what is written in it: the degree sign, the space. */
     @Test
     fun aStyleOverAValueRunsOnOverWhatIsWrittenInIt() {
@@ -68,18 +61,6 @@ class ValueTextTest {
         assertEquals("at 90° and 10${NARROW_SPACE}mm", drawn.text)
         val covered = drawn.spanStyles.filter { it.item == lit }.flatMap { (it.start until it.end).toList() }.toSet()
         assertEquals((3 until drawn.text.length).toSet(), covered, "lit from the 9 to the end, unbroken")
-    }
-
-    /** In a value's box each character stays where it was typed, so the caret and selection keep their places. */
-    @Test
-    fun aValuesBoxStylesItsUnitsInPlace() {
-        listOf("10 mm", "12.5 in", "90°", "thickness + 5 mm", "1.5rad", "-3 cm").forEach { typed ->
-            val drawn = UnitStyling().filter(AnnotatedString(typed))
-            assertEquals(typed.length, drawn.text.length, typed)
-            (0..typed.length).forEach { assertEquals(it, drawn.offsetMapping.originalToTransformed(it), typed) }
-        }
-        assertEquals("10${NARROW_SPACE}mm", UnitStyling().filter(AnnotatedString("10 mm")).text.text)
-        assertEquals(listOf("in"), smaller(UnitStyling().filter(AnnotatedString("12.5 in")).text), "typed, an inch is a unit")
     }
 
     @Test

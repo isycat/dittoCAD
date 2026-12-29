@@ -57,7 +57,7 @@ import dittocad.viewport.FaceKey
  */
 fun FeatureDefinition.values(session: Session? = null, feature: FeatureId? = null, face: FaceKey? = null): List<ToolInput>? = when (this) {
     is BlendFeature -> listOf(
-        choice(Language.spoken.shape(), BlendShape.entries, shape, ::shapeWord) { copy(shape = it) },
+        choice(Language.spoken.shape(), BlendShape.entries, shape, BlendShape::title) { copy(shape = it) },
         ToolInput.Size(if (shape == BlendShape.FILLET) SizeField.RADIUS else SizeField.DISTANCE, size, shared = true),
         choice(Language.spoken.corners(), BlendCorner.entries, corner, ::cornerWord) { copy(corner = it) },
     )
@@ -400,7 +400,7 @@ private fun PatternFeature.pathValues(
 /** A pattern's second direction, which makes its row a grid: a rectangular pattern, or rows of any other. */
 private fun PatternFeature.rowValues(session: Session?): List<ToolInput> = listOf(
     choice(Language.spoken.rows(), listOf(false, true), across != null, {
-        if (it) Language.spoken.severalGrid() else Language.spoken.one()
+        if (it) Language.spoken.grid() else Language.spoken.one()
     }) { chosen ->
         copy(across = if (chosen) across ?: session?.rowsAcross(this) ?: Across() else null)
     },
@@ -547,7 +547,7 @@ private fun ConstructionFeature.datumValues(): List<ToolInput> {
  */
 private fun ConstructionFeature.cuttingValues(): List<ToolInput> {
     val kind =
-        choice(Language.spoken.kind(), listOf(false, true), cutting != null, {
+        choice(Language.spoken.type(), listOf(false, true), cutting != null, {
             if (it) Language.spoken.cutting() else Language.spoken.plain()
         }) { cuts ->
             copy(cutting = cutting.takeIf { cuts } ?: Cutting().takeIf { cuts })
@@ -599,8 +599,6 @@ private fun runsWord(direction: Direction): String = when (direction) {
     Direction.AGAINST -> Language.spoken.against()
     Direction.BOTH -> Language.spoken.bothWays()
 }
-
-private fun shapeWord(shape: BlendShape) = shape.word.replaceFirstChar(Char::uppercase)
 
 private fun cornerWord(corner: BlendCorner) = when (corner) {
     BlendCorner.TOOL_ACCURATE -> Language.spoken.toolAccurate()

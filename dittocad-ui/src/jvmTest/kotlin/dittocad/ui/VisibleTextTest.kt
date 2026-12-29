@@ -8,7 +8,6 @@ import androidx.compose.ui.test.SemanticsMatcher
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.ExtrudeFeature
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
@@ -41,7 +40,12 @@ class VisibleTextTest {
         (asSnapshot + withSizes + withControls).forEach { assertEquals(emptyList(), floatingPointArtifacts(it), it) }
         assertTrue("R 8" in asSnapshot && "20" in asSnapshot, "the wall's radius and height are drawn: $asSnapshot")
         assertTrue("thickness = 20" in withSizes && "70" in withSizes, "the plate's sizes are drawn: $withSizes")
-        assertTrue(drawn("40 mm") in withControls, "the block's size control shows its value: $withControls")
+        assertTrue(
+            withControls.any {
+                it.filterNot(Char::isWhitespace) == "40mm"
+            },
+            "the block's size control shows its value: $withControls",
+        )
     }
 
     /**

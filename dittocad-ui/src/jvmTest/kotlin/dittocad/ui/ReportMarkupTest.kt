@@ -5,13 +5,18 @@ import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.withKeyDown
 import java.nio.file.Files
 import java.nio.file.Path
 import javax.imageio.ImageIO
@@ -117,8 +122,8 @@ class ReportMarkupTest {
         assertTrue(markup.marks.isEmpty(), "Ctrl+Z undoes the mark, not the document")
         assertTrue(workspace.runKeys("Ctrl+Y"))
         assertEquals(1, markup.marks.size)
-        onNode(hasTestTag(BUG_REPORT_DESCRIPTION)).performTextInput("This one")
-        onNode(hasTestTag(BUG_REPORT_SAVE)).performClick()
+        onNode(textOf(hasTestTag(BUG_REPORT_DESCRIPTION))).performTextInput("This one")
+        onNode(hasText(Language.spoken.saveReport())).performClick()
         waitForIdle()
         val report = folder.resolve("report-001")
         val text = report.resolve(ReportFolders.REPORT).readText()
@@ -151,6 +156,31 @@ class ReportMarkupTest {
         assertEquals("Add text", markup.undoName)
     }
 
+    /** The report stands in a layer of its own: its keys, pressed there, are its marks', but a letter typed in its words is a letter. */
+    @Test
+    fun keysPressedInTheReportReachItsMarks() = uiTest {
+        val workspace = workspace()
+        setContent { DittoScreen(workspace) }
+        assertTrue(workspace.runKeys("F12"))
+        waitForIdle()
+        val reporting = assertNotNull(workspace.reporting)
+        val markup = assertNotNull(reporting.draft?.markup)
+        assertTrue(workspace.keysOwned, "the report has the keyboard")
+        markup.add(BoxMark(markup.id(), MarkKind.REDACT, Offset(0f, 0f), Offset(50f, 50f), Color.Black, 2f))
+        val tool = reporting.style.tool
+        onNode(textOf(hasTestTag(BUG_REPORT_DESCRIPTION))).performKeyInput { pressKey(Key.E) }
+        waitForIdle()
+        assertEquals(tool, reporting.style.tool, "a letter typed in the description chooses no tool")
+        val picture = onNode(hasTestTag(BUG_REPORT_SCREENSHOT))
+        picture.requestFocus()
+        picture.performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Z) } }
+        waitForIdle()
+        assertEquals(0, markup.marks.size, "Ctrl+Z took the mark away")
+        picture.performKeyInput { pressKey(Key.R) }
+        waitForIdle()
+        assertEquals(MarkupTool.RECTANGLE, reporting.style.tool)
+    }
+
     @Test
     fun aRedactedReportKeepsNoUnmarkedPicture() = uiTest {
         val workspace = workspace()
@@ -159,7 +189,7 @@ class ReportMarkupTest {
         waitForIdle()
         val markup = assertNotNull(workspace.reporting?.draft?.markup)
         markup.add(BoxMark(markup.id(), MarkKind.REDACT, Offset(0f, 0f), Offset(50f, 50f), Color.Black, 2f))
-        onNode(hasTestTag(BUG_REPORT_SAVE)).performClick()
+        onNode(hasText(Language.spoken.saveReport())).performClick()
         waitForIdle()
         val report = folder.resolve("report-001")
         assertTrue(report.resolve(ReportFolders.SCREENSHOT).exists())

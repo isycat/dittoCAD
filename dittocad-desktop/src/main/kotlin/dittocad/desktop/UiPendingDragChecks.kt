@@ -5,7 +5,6 @@
 package dittocad.desktop
 
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import dittocad.exchange.step.StepExport
@@ -81,7 +80,7 @@ internal fun UiRun.linkQuestion(): String {
     }
     ask("the first time")
     val buttons = step("the answers") {
-        LinkAnswer.entries.filter { answer -> nodesTagged(answer.label).none { SemanticsActions.OnClick in it.config } }.map { it.label }
+        LinkAnswer.entries.map { it.label }.filter { boundsOfText(LINK_QUESTION, it) == null }
     }
     if (buttons.isNotEmpty()) fail("$name: Create link? has no button to click for $buttons")
     key(KeyEvent.VK_ESCAPE, '\u001b', "Escape on Create link?")
@@ -90,11 +89,11 @@ internal fun UiRun.linkQuestion(): String {
     step("undoing the snap") { session.undo() }
     settled(session, "the snap undone")
     ask("again")
-    key(KeyEvent.VK_Y, 'y', "Y on Create link?")
-    if (!settles("the question gone") { nodesTagged(LINK_QUESTION).isEmpty() }) fail("$name: Y left Create link? open")
+    key(KeyEvent.VK_ENTER, '\n', "Enter on Create link?")
+    if (!settles("the question gone") { nodesTagged(LINK_QUESTION).isEmpty() }) fail("$name: Enter left Create link? open")
     val links = step("the links") { session.document.snapLinks.size }
-    if (links != 1) fail("$name: Y on Create link? made $links links, not one")
-    return "Create link? asked with its answers as buttons; Escape said No, no link; Y said Yes, one link"
+    if (links != 1) fail("$name: Enter on Create link? made $links links, not one")
+    return "Create link? asked with its answers as buttons; Escape said No, no link; Enter said Yes, one link"
 }
 
 /**
@@ -124,10 +123,10 @@ internal fun UiRun.filletFaceInspector(): String {
         fail("$name: the fillet's round face shows no Area: ${inspectorTexts()}")
     }
     val texts = inspectorTexts()
-    val radii = step("the Radius fields") { nodesTagged(INSPECTOR_PANEL).count { tagOf(it) == "$NUMBER_FIELD:Radius" } }
+    val radii = step("the Radius fields") { inspectorNodes().count { tagOf(it) == "$NUMBER_FIELD:Radius" } }
     val wrong = listOfNotNull(
         "the fillet's Radius shown $radii times, not once".takeIf { radii != 1 },
-        listOf("Face", "Area", "Perimeter").filter { it !in texts }.takeIf { it.isNotEmpty() }?.let { "no $it" },
+        listOf("Area", "Perimeter").filter { it !in texts }.takeIf { it.isNotEmpty() }?.let { "no $it" },
         PARENT_ONLY.filter { it in texts }.takeIf { it.isNotEmpty() }?.let { "the fillet's own $it" },
         "Material shown ${texts.count { it == MATERIAL_LABEL }} times, not once".takeIf { texts.count { it == MATERIAL_LABEL } != 1 },
     )

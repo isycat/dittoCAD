@@ -17,7 +17,8 @@ class PartBoxes private constructor(
     // The parts' boxes kept across edits, and each part's partners: the parts whose boxes meet its.
     private val space: PartSpace,
     private val partners: Map<PartId, Set<PartId>>,
-    private val ordered: PartPairs,
+    private val ordered: PartPairs<Pair<PartId, PartId>>,
+    val changedPairs: ChangedPairs? = null,
 ) {
     private class Read(document: Document, val madeFrom: Map<PartId, *>?, val placedBy: Map<PartId, Transform>, previous: Read?) {
         private val parts = document.parts
@@ -28,6 +29,16 @@ class PartBoxes private constructor(
 
     /** The pairs of parts whose boxes meet, by their first parts' places, then their second's. */
     val pairs: List<Pair<PartId, PartId>> get() = ordered
+
+    /** The pairs of changed parts, including pairs still meeting after the edit, in the old and new orders. */
+    class ChangedPairs internal constructor(val previous: Map<Long, Pair<PartId, PartId>>, val current: Map<Long, Pair<PartId, PartId>>)
+
+    /** A pair's document order key here, or null if either part is absent. */
+    fun keyOf(pair: Pair<PartId, PartId>): Long? {
+        val first = read.order[pair.first] ?: return null
+        val second = read.order[pair.second] ?: return null
+        return PartPairs.key(first, second)
+    }
 
     internal val paired: Set<PartId> get() = partners.keys
 
@@ -177,16 +188,17 @@ class PartBoxes private constructor(
                 }
             }
             val partners = if (touched.isEmpty()) before.partners else edits.partners()
-            val changes = now.reordered?.let {
+            val affectedPairs = now.reordered?.let {
                 val affected = touched + it
-                val previous = pairsAt(affected, before.read.order, before.partners)
-                val current = pairsAt(affected, now.order, partners)
-                val removed = previous.filter { (key, pair) -> current[key] != pair }.keys
-                val added = current.filter { (key, pair) -> previous[key] != pair }
+                ChangedPairs(pairsAt(affected, before.read.order, before.partners), pairsAt(affected, now.order, partners))
+            }
+            val changes = affectedPairs?.let { pairs ->
+                val removed = pairs.previous.filter { (key, pair) -> pairs.current[key] != pair }.keys
+                val added = pairs.current.filter { (key, pair) -> pairs.previous[key] != pair }
                 before.ordered.edited(removed, added) to (removed.size + added.size)
             }
             val ordered = changes?.first ?: PartPairs.of(now.order, partners)
-            return PartBoxes(placed, now, space, partners, ordered).also {
+            return PartBoxes(placed, now, space, partners, ordered, affectedPairs).also {
                 it.partsHeld = entries.size
                 it.boxesMet = met
                 it.pairsEdited = changes?.second ?: ordered.size

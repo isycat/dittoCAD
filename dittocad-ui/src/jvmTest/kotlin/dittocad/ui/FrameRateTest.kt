@@ -74,7 +74,7 @@ class FrameRateTest {
         onNodeWithTag(FPS_READOUT).assertTextEquals("30 FPS · 4.5 ms · Test")
         val at = onNodeWithTag(FPS_READOUT).fetchSemanticsNode().boundsInRoot
         val root = onRoot().fetchSemanticsNode().boundsInRoot
-        val panel = onNodeWithTag("$PANEL:${Panel.ELEMENTS.title}").fetchSemanticsNode().boundsInRoot
+        val panel = workspace.at(Panel.ELEMENTS)
         assertTrue(at.top - root.top < root.height / 4, "at the top: $at in $root")
         // Beside the left edge's panels, as ditto3D's stands beside its own: not under them, nor out past the foot's status.
         assertTrue(at.left > panel.right && at.left - panel.right < BESIDE, "just past the elements panel at ${panel.right}: $at")

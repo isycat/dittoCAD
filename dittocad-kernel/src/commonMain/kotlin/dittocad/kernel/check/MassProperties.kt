@@ -1894,3 +1894,17 @@ private val KRONROD_15 = Nested(
 
 /** The check across a piece of a patch with weights: by what the rules summed alone, which is no smaller than the piece adds. */
 private val ACROSS = Check(Integrals.ZERO, HALF_AGREED)
+
+// A spline crossing may lose its projection only in the reverse traversal on the second face.
+internal fun Face.canFollow(coedge: Coedge): Boolean {
+    val edge = coedge.edge
+    val curve = edge.curve
+    if (curve !is IntersectionCurve) return true
+    if (curve.period == null && (edge.start < curve.knots.first() || edge.end > curve.knots.last())) return false
+    val runs = curve.runs(coedge.startParameter, coedge.endParameter)
+    return runs.isNotEmpty() && runs.all { run ->
+        run.marks.increasing() && spans(run, curve).increasing()
+    }
+}
+
+private fun List<Double>.increasing(): Boolean = size > 1 && (1..lastIndex).all { this[it] > this[it - 1] }

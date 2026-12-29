@@ -4,6 +4,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceLocation
@@ -39,11 +40,11 @@ class FaceAttributeItemsTest {
         onAllNodes(hasText("Rotation of", substring = true), useUnmergedTree = true).fetchSemanticsNodes().let {
             assertTrue(it.isNotEmpty(), "the rotation is an item")
         }
-        onAllNodes(hasTestTag(ITEM_DELETE), useUnmergedTree = true)[0].performClick()
+        onAllNodes(hasTestTag(ITEM_DELETE), useUnmergedTree = true)[0].performScrollTo().performClick()
         waitForIdle()
         assertEquals(emptyList(), session.part.feature(FeatureId("F1")).faceRotations, "the rotation deleted")
         assertEquals(listOf(lift), session.part.feature(FeatureId("F1")).faceLocations, "the location kept")
-        onAllNodes(hasTestTag(ITEM_DELETE), useUnmergedTree = true)[0].performClick()
+        onAllNodes(hasTestTag(ITEM_DELETE), useUnmergedTree = true)[0].performScrollTo().performClick()
         waitForIdle()
         assertEquals(emptyList(), session.part.feature(FeatureId("F1")).faceLocations, "the location deleted")
         assertTrue(session.evaluation.problems.isEmpty(), "the face stands as made: ${session.evaluation.problems}")

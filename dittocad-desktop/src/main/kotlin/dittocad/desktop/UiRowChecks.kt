@@ -82,10 +82,10 @@ internal fun UiRun.rowAcross(): String {
     settled(session, "the block made").takeIf { it.isNotEmpty() }?.let { fail("$name: ${it.joinToString("; ")}") }
     val lid = step("the second part") { session.document.parts.single { it.name == LID }.id }
     val steps = step("the steps to undo") { session.undoSteps.size }
-    val start = row(BLOCK)
-    val target = step("finding $LID's row") {
+    val target = standing("$LID's row") {
         nodesTagged(PART_ROW).firstOrNull { node -> nodesUnderNode(node).any { textOf(it)?.contains(LID) == true } }?.boundsInRoot
     } ?: fail("$name: no row $LID in the elements panel")
+    val start = row(BLOCK)
     clickAt(start.center, "the block's row, carried onto $LID's", dragTo = target.center)
     if (!settles("the block in $LID") { session.document.part(lid).features.any { it.name == BLOCK } }) {
         fail("$name: let go on $LID's row, the block stayed: ${session.document.part(lid).features.map { it.name }}")
@@ -141,7 +141,7 @@ private fun UiRun.carry(from: String, onto: String, held: () -> Unit) {
     )
 }
 
-private fun UiRun.row(text: String): Rect = step("finding $text's row") {
+private fun UiRun.row(text: String): Rect = standing("$text's row") {
     nodesTagged(VOLUME_ROW, prefix = true).firstOrNull { node ->
         node.config.getOrNull(SemanticsProperties.TestTag) == VOLUME_ROW && nodesUnderNode(node).any { textOf(it)?.contains(text) == true }
     }?.boundsInRoot

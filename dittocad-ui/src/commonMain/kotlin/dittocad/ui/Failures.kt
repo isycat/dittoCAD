@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.PriorityHigh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -28,12 +30,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import com.isycat.compose.components.HoverTooltip
+import com.isycat.compose.ditto.Action
+import com.isycat.compose.ditto.ActionRow
+import com.isycat.compose.ditto.Button
+import com.isycat.compose.ditto.ButtonKind
+import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.Floating
+import com.isycat.compose.ditto.Tooltip
+import com.isycat.compose.ditto.floating
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -52,8 +63,8 @@ import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.TangentEdges
 import dittocad.model.evaluation.makerOf
 import dittocad.viewport.Camera
-import dittocad.viewport.InPart
 import kotlin.math.roundToInt
+import com.isycat.compose.ditto.Text as SharedText
 
 /**
  * One thing that went wrong, however it came about (a feature that failed, an edit refused, a sketch over-constrained):
@@ -419,7 +430,7 @@ private fun anchorOf(session: Session, failure: Failure): Vec3? =
 
 // Hovered, it says the failure in full; clicked, it picks what failed, whose inspector shows its card.
 @Composable
-private fun Marker(session: Session, failure: Failure) = HoverTooltip(tooltip = { Tip(failure.said()) }) {
+private fun Marker(session: Session, failure: Failure) = Tooltip(failure.said()) {
     Surface(
         onClick = { failure.feature?.let { session.view.select(Selection.Feature(it)) } },
         shape = CircleShape,
@@ -433,75 +444,80 @@ private fun Marker(session: Session, failure: Failure) = HoverTooltip(tooltip = 
 }
 
 /**
- * [failure] said, as compact as it reads: what failed, with editing, suppressing or deleting it as small icons on the
- * same line; why, where known; what may help where it says more than why; then its fixes as buttons, the likeliest
- * first and filled. Over the model it floats, as a card; in a panel, [inline], it is part of the panel, one surface for
- * each failure (regression case 587). Where the panel offers its feature's actions already, [actions] false leaves them
- * off the card, so nothing is offered twice.
+ * [failure] said, as compact as it reads: what failed, why, where known, and what may help where it says more than why;
+ * then its fixes as buttons, the likeliest first and filled; then editing, suppressing or deleting what failed. Over the
+ * model it floats, as a card; in a panel, [inline], it stands on a ground of the error's colour. Where the panel offers
+ * its feature's actions already, [actions] false leaves them off the card, so nothing is offered twice.
  */
 @Composable
 fun FailureCard(failure: Failure, modifier: Modifier = Modifier, inline: Boolean = false, actions: Boolean = true) {
     if (inline) {
-        FailureWords(failure, actions, modifier.fillMaxWidth().testTag(FAILURE_CARD).padding(vertical = 4.dp))
+        val ground = failureColour(failure).copy(alpha = INLINE_GROUND)
+        FailureWords(
+            failure,
+            actions,
+            inline = true,
+            modifier = modifier.fillMaxWidth().testTag(FAILURE_CARD).background(ground, MaterialTheme.shapes.medium).padding(10.dp),
+        )
     } else {
-        FloatingSurface(modifier.width(CARD_WIDTH).testTag(FAILURE_CARD)) {
-            FailureWords(failure, actions, Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
-        }
+        FailureWords(
+            failure,
+            actions,
+            inline = false,
+            modifier.width(CARD_WIDTH).floating(Floating.Panel).testTag(FAILURE_CARD).padding(horizontal = 14.dp, vertical = 12.dp),
+        )
     }
 }
 
 @Composable
-private fun FailureWords(failure: Failure, actions: Boolean, modifier: Modifier) {
-    val colors = MaterialTheme.colorScheme
+private fun failureColour(failure: Failure): Color = if (failure.paused) WarningColour else MaterialTheme.colorScheme.error
+
+@Composable
+private fun FailureWords(failure: Failure, actions: Boolean, inline: Boolean, modifier: Modifier) {
     // A fault of dittoCAD's own is reported in a click, the window and the document as they are with it.
     val report = LocalReportFault.current?.takeIf { failure.fault }?.let { Fix(REPORT_IT) { it() } }
     val (fixes, featureActions) = (listOfNotNull(report) + failure.fixes).partition { it.role == FixRole.FIX }
-    Column(modifier) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                failure.what,
-                style = MaterialTheme.typography.titleSmall,
-                color = if (failure.paused) WarningColour else colors.error,
-                modifier = Modifier.weight(1f),
-            )
-            if (actions) {
-                featureActions.forEach { fix ->
-                    InspectorAction(
-                        fix.label,
-                        fix.role.icon,
-                        destroys = fix.role == FixRole.DELETE,
-                        worded = false,
-                        modifier = Modifier.testTag(fix.label),
-                        onClick = fix.apply,
-                    )
+    Column(modifier, Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Icon(Icons.Outlined.ErrorOutline, null, Modifier.size(MARKER_ICON), tint = failureColour(failure))
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                SharedText(failure.what, style = Ditto.type.body.copy(fontWeight = FontWeight.SemiBold), lines = Int.MAX_VALUE)
+                failure.why?.replaceFirstChar(Char::uppercase)?.let {
+                    if (inline) Text(it, style = Ditto.type.body, color = Ditto.colors.onSurfaceVariant) else Caption(it)
+                }
+                // What may help, where it is not what the reason says already (report 588).
+                failure.hint?.takeUnless { hint -> failure.why?.let { sameWords(it, hint) } == true }?.let {
+                    Caption(Language.spoken.pickerTryHint(FailureWords.said(it)))
                 }
             }
         }
-        failure.why?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 2.dp)) }
-        // What may help, where it is not what the reason says already (report 588).
-        failure.hint?.takeUnless { hint -> failure.why?.let { sameWords(it, hint) } == true }?.let {
-            Caption(Language.spoken.pickerTryHint(FailureWords.said(it)), Modifier.padding(top = 2.dp))
-        }
         if (fixes.isNotEmpty()) {
             FlowRow(
-                Modifier.padding(top = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                Modifier.fillMaxWidth(),
+                Arrangement.spacedBy(Ditto.sizes.gap, if (inline) Alignment.Start else Alignment.End),
+                Arrangement.spacedBy(Ditto.sizes.gap),
             ) {
                 fixes.forEachIndexed { index, fix ->
                     // A fix that works aside says so on its own button at once, and is not pressed again meanwhile:
                     // a pulse at the heads-up place faded long before a search of a minute ended.
                     val working = fix.working()
-                    InspectorAction(
+                    Button(
                         working ?: fix.label,
-                        fix.role.icon,
+                        fix.apply,
+                        Modifier.testTag(fix.label),
+                        if (index == 0) ButtonKind.Main else ButtonKind.Plain,
                         enabled = working == null,
-                        main = index == 0,
-                        modifier = Modifier.testTag(fix.label),
-                        onClick = fix.apply,
                     )
                 }
             }
+        }
+        if (actions && featureActions.isNotEmpty()) {
+            ActionRow(
+                featureActions.map { fix ->
+                    val kind = if (fix.role == FixRole.DELETE) ButtonKind.Delete else ButtonKind.Plain
+                    Action(fix.label, checkNotNull(fix.role.icon), kind, onClick = fix.apply)
+                },
+            )
         }
     }
 }
@@ -523,7 +539,8 @@ val LocalReportFault = staticCompositionLocalOf<(() -> Unit)?> { null }
 private val MARKER = 22.dp
 private val LETTER_GAP = 4.dp
 private val MARKER_ICON = 16.dp
-private val CARD_WIDTH = 340.dp
+private val CARD_WIDTH = 320.dp
+private const val INLINE_GROUND = 0.12f
 private val CARD_TOP = 64.dp
 private val CARD_GAP = 8.dp
 

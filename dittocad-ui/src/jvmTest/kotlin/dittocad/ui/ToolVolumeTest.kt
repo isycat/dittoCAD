@@ -2,7 +2,6 @@ package dittocad.ui
 
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
@@ -97,8 +96,8 @@ class ToolVolumeTest {
         assertEquals(hole, featureOf(sample.view.selection))
         assertNotNull(handlesShown(sample), "the handle that moves the wall")
         setContent { DittoScreen(workspace) }
-        onNodeWithTag("$NUMBER_FIELD:Radius").performTextReplacement("5")
-        onNodeWithTag("$NUMBER_FIELD:Radius").performKeyInput { pressKey(Key.Enter) }
+        numberField("Radius").performTextReplacement("5")
+        numberField("Radius").performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         val radius = sample.view.drawing.tools.single().body.faces.firstNotNullOf { it.surface as? Cylinder }.radius
         assertEquals(5.0, radius, 1e-9, "the cut made anew at the radius set on its tool's face")

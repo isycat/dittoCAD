@@ -95,7 +95,11 @@ object CheckWork {
     var shells: Long = 0L
         internal set
 
-    /** How many edges have been sought through a face of their own shell whose box theirs meets, to see that none passes through it. */
+    /** Faces returned by the face tree between a wall's old and new positions. */
+    var sweptFaces: Long = 0L
+        internal set
+
+    /** How many edges have been sought through a face whose box theirs meets. */
     var pierced: Long = 0L
         internal set
 
@@ -515,8 +519,8 @@ object BodyCheck {
      * What a solid made from others, [before], kept of them as it was: the very [faces] of one of them, whose own check finds of the
      * new solid what it found of that one, so nothing new; and whether each of its shells [faces the same way] as the
      * one it came from, holding such a face. Edges used once each way tie a shell's faces to turn as one: a shell
-     * holding a face as it was, turned as it was, faces out where the shell that face came from did. A shell is asked
-     * so where the solid it came from has as many shells, as voids in it stay voids.
+     * holding a face as it was, turned as it was, faces out where the shell that face came from did. A shell the
+     * change sweeps past may no longer be held and is asked again.
      */
 
     private class Kept(
@@ -620,6 +624,15 @@ object BodyCheck {
         }
     }
 
+    private fun Kept.swept(body: Body, tolerance: Tolerance): List<Face> {
+        if (fresh == null || body.shelledHeld.value.count <= 1) return emptyList()
+        return fresh.flatMap { face ->
+            before.flatMap { it.facesCalled(face.name) }
+                .filter { it.surface !== face.surface && (gone == null || it in gone) }
+                .flatMap { body.shellsSweptBy(face, it.box, tolerance) }
+        }.distinctBy(body.shelledHeld.value::shellOf)
+    }
+
     private fun checked(
         body: Body,
         alone: List<Alone>,
@@ -648,11 +661,13 @@ object BodyCheck {
             euler(body)
         // A shell holding a face kept as it was faces as the one it came from did only where its faces are sound: a face
         // whose loops lie wrong throws the ray that tells which way a shell faces, as an inside-out shell shows.
-        val asked = kept.shelled?.takeIf { found.isEmpty() && it.asked != null }
-        return found + when {
-            kept.facesTheSameWay && found.isEmpty() -> emptyList()
-            asked != null -> orientation(body, asked, tolerance)
-            else -> orientation(body, tolerance)
+        if (found.isNotEmpty()) return found + orientation(body, tolerance)
+        val asked = kept.shelled?.asked ?: if (kept.facesTheSameWay) Shelled.Asked.NONE else return orientation(body, tolerance)
+        val swept = kept.swept(body, tolerance)
+        return if (swept.isEmpty() && kept.facesTheSameWay) {
+            emptyList()
+        } else {
+            orientation(body, asked + Shelled.Asked(swept, emptyList()), tolerance)
         }
     }
 
@@ -796,14 +811,15 @@ object BodyCheck {
     )
 
     /**
-     * An edge passing through a face of its own shell ([Piercings]): the shell passes through itself, though no face's
+     * An edge passing through its shell or across a void ([Piercings]), though no face's
      * boundary crosses another. Of a solid made from others, only the faces it did not keep as they were are asked, with
      * the faces their edges run beside.
      */
     private fun piercedFaces(body: Body, tolerance: Tolerance, kept: Kept): List<Finding> = listOfNotNull(
         Piercings(tolerance).of(body, kept.fresh, kept.before)?.let { met ->
+            val shell = if (met.sameShell) "its own shell" else "another shell"
             Finding(
-                "an edge passes through a face of its own shell: ${met.beside.joinToString(" and ") {
+                "an edge passes through a face of $shell: ${met.beside.joinToString(" and ") {
                     it.name.value
                 }} pass through ${met.face.name.value}",
                 met.at,
@@ -1045,13 +1061,13 @@ object BodyCheck {
     }
 
     /**
-     * Every shell [shelled] asks of ([Shelled.asked]) faces outward, as [orientation] tells it of each shell, the rest
+     * Every shell [asked] about faces outward, as [orientation] tells it of each shell, the rest
      * not gone over: a shell holding a face kept faces as the one it came from did. A shell holds another whole only
      * where a ray from the other passes through it, so only those shells whose faces lie along the shortest ray to the
      * edge of the solid's box are asked whether they hold it.
      */
-    private fun orientation(body: Body, shelled: Shelled, tolerance: Tolerance): List<Finding> {
-        val asked = checkNotNull(shelled.asked) { "the shells to ask are told" }
+    private fun orientation(body: Body, asked: Shelled.Asked, tolerance: Tolerance): List<Finding> {
+        val shelled = body.shelledHeld.value
         val across = body.facesOf
         val shellFrom = { seed: Face -> reachable(seed) { face -> face.edges.flatMap(across::getValue) } }
         // Each shell's faces as the solid's shells list them: gone through from its first face in the solid's order.

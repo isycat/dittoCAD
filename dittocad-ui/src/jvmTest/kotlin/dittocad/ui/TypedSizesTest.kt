@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
@@ -150,7 +151,7 @@ class TypedSizesTest {
         setContent { DittoScreen(workspace) }
         waitForIdle()
         onRoot().performKeyInput { pressKey(Key.Four) }
-        val field = onNodeWithTag(SIZE_EDITOR).assertIsFocused()
+        val field = onNode(textOf(hasTestTag(SIZE_EDITOR))).assertIsFocused()
         field.performTextInput("0")
         field.performKeyInput { pressKey(Key.Enter) }
         waitForIdle()

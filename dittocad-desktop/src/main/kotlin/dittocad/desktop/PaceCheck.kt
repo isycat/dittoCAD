@@ -269,13 +269,15 @@ private suspend fun pointerChecks(workspace: Workspace, session: Session, target
     // size or a panel, it would drag that instead, and the view would not turn at all.
     session.view.select(Selection.Empty)
     withFrameNanos { }
+    // Pressed and let go in a frame, as the drags between are: an event sent between frames, from a coroutine Compose
+    // is resuming, has Compose resume that coroutine again before it is through.
     val middle = target.width / 2 to target.height / 2
     val dragged = { frame: Int ->
         swept(frame).let { (x, y) -> swept(0).let { (x0, y0) -> middle.first + x - x0 to middle.second + y - y0 } }
     }
-    mouse(MouseEvent.MOUSE_PRESSED, middle, held, left)
+    withFrameNanos { mouse(MouseEvent.MOUSE_PRESSED, middle, held, left) }
     val drags = paced("turning by dragging", limit) { mouse(MouseEvent.MOUSE_DRAGGED, dragged(it), held, none) }
-    mouse(MouseEvent.MOUSE_RELEASED, dragged(drags), 0, left)
+    withFrameNanos { mouse(MouseEvent.MOUSE_RELEASED, dragged(drags), 0, left) }
 }
 
 /**

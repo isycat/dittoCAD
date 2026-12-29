@@ -108,7 +108,7 @@ object CadGitMapper {
             val matching = lanes.indices.filter { lanes[it] == commit.hash }
             val commitLane = matching.firstOrNull() ?: allocate(commit.hash)
             val commitColor = laneColors[commitLane]
-            val incoming = collectIncoming(commit.hash, commitLane)
+            val incoming = collectIncoming(commit.hash, commitLane).filter { matching.isNotEmpty() || it.toLane != commitLane }
             matching.drop(1).forEach { lanes[it] = null }
             val outgoing = routeParents(commit, commitLane, commitColor)
             trimTrailingNulls()

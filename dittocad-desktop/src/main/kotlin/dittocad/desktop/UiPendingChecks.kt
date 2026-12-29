@@ -24,16 +24,16 @@ import dittocad.ui.ADD_PART_TITLE
 import dittocad.ui.CONVERT
 import dittocad.ui.Commands
 import dittocad.ui.FACE_LINK
+import dittocad.ui.MAIN_PANEL
 import dittocad.ui.NEW_TEXT
 import dittocad.ui.NUMBER_FIELD
-import dittocad.ui.PANEL
-import dittocad.ui.Panel
 import dittocad.ui.READING
 import dittocad.ui.Selection
 import dittocad.ui.Session
 import dittocad.ui.SketchItem
 import dittocad.ui.SketchTool
 import dittocad.ui.available
+import dittocad.ui.bounds
 import dittocad.ui.change
 import dittocad.ui.frame
 import dittocad.ui.newDocument
@@ -52,14 +52,6 @@ internal const val SKETCH_TEXT_CHECK = "sketch-text"
 internal const val COMPOSITE_ONE_SOLID_CHECK = "composite-one-solid"
 internal const val ADD_PART_PLUS_CHECK = "add-part-plus"
 internal const val CONSTRUCTION_POINT_CHECK = "construction-point-click"
-
-/** The inspector panel's tag: every node it shows is under it. */
-internal val INSPECTOR_PANEL = "$PANEL:${Panel.INSPECTOR.title}"
-
-/** The texts the inspector shows, top to bottom. */
-internal fun UiRun.inspectorTexts(): List<String> = step("reading the inspector") {
-    nodesTagged(INSPECTOR_PANEL).flatMap { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } }
-}
 
 /** Where [at] in the model is on the window; null where the view does not show it. */
 internal fun UiRun.pixelOf(session: Session, at: Vec3): Offset? {
@@ -96,7 +88,7 @@ internal fun UiRun.inspectorOrder(): String {
         val read = settles("$what's readings") { nodesTagged(READING).isNotEmpty() }
         if (!read && pick is Selection.Faces) return@mapNotNull "$what shows nothing it measures"
         val order = step("the inspector's rows, in order") {
-            buildList { nodesTagged(INSPECTOR_PANEL).firstOrNull()?.let { walk(it, this) } }
+            buildList { nodesTagged(MAIN_PANEL).firstOrNull()?.let { walk(it, this) } }
         }
         val first = order.indexOfFirst { it == null }
         order.drop(first.coerceAtLeast(0)).filterNotNull().takeIf { first >= 0 && it.isNotEmpty() }?.let { "$what: $it under a reading" }
@@ -269,19 +261,18 @@ internal fun UiRun.compositeOneSolid(): String {
 internal fun UiRun.addPartPlus(): String {
     val (session, _) = boxDocument()
     val plus = step("finding the plus") {
-        nodesTagged("$PANEL:${Panel.ELEMENTS.title}").firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == ADD_BUTTON }
+        nodes.firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == ADD_BUTTON }
             ?.boundsInRoot
     } ?: fail("$name: the Elements panel shows no plus")
     val parts = step("counting the parts") { session.document.parts.size }
     clickAt(plus.center, "the plus")
-    val row = {
-        nodesTagged(ADD_MENU).firstOrNull {
-            it.config.getOrNull(SemanticsProperties.Text)?.any { t -> t.text == ADD_PART_TITLE } ==
-                true
+    if (!settles("the plus's menu") {
+            menuRow(ADD_MENU, ADD_PART_TITLE) != null
         }
+    ) {
+        fail("$name: the plus's menu does not list $ADD_PART_TITLE")
     }
-    if (!settles("the plus's menu") { row() != null }) fail("$name: the plus's menu does not list $ADD_PART_TITLE")
-    clickAt(step("finding $ADD_PART_TITLE") { row()!!.boundsInRoot.center }, ADD_PART_TITLE)
+    clickAt(step("finding $ADD_PART_TITLE") { checkNotNull(menuRow(ADD_MENU, ADD_PART_TITLE)).center }, ADD_PART_TITLE)
     if (!settles("the part added") { session.document.parts.size == parts + 1 }) {
         fail("$name: $ADD_PART_TITLE left ${session.document.parts.size} parts, not ${parts + 1}")
     }

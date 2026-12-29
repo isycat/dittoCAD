@@ -53,10 +53,13 @@ class DissolveCornersTest {
         val session = Session(block, "block")
         val workspace = Workspace(session)
         session.pickEdge { it == setOf("F1.top", "F1.side2") }
+        val stood = session.solid().bounds
         assertTrue(workspace.runCommand(Commands.DISSOLVE))
         assertEquals(emptyList(), session.evaluation.problems.map { it.said.toString() })
         // The slope runs from the far edge of the top to the far edge of the side: half the block.
         assertEquals(16000.0, session.volume(), 1e-6)
+        val stands = session.evaluation.solids.values.single().bounds
+        assertTrue((stands.min - stood.min).length + (stands.max - stood.max).length < 1e-9, "$stood, and what is left $stands")
         assertEquals(5, session.evaluation.solids.values.single().faces.size)
         val left = session.part.features.map { it.definition }
         assertEquals(2, left.size, "the block and one element more: $left")

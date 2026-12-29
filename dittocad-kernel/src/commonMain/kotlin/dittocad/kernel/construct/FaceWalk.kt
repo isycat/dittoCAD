@@ -56,6 +56,9 @@ object MoveWork {
     var neighboursCarried: Long = 0L
         internal set
 
+    /** Faces asked whether they move when finding their smooth neighbours. */
+    internal var smoothCandidates = 0L
+
     /** How many faces have been asked whether they are carried as a second ring along the faces a moved face carries. */
     var secondRingsAsked: Long = 0L
         internal set

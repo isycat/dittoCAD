@@ -4,9 +4,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.type
+import com.isycat.compose.ditto.PanelPlaces
+import com.isycat.compose.ditto.ViewPanels
+import com.isycat.editormodule.host.HostDialogs
 import dittocad.model.document.DrawingId
 import dittocad.model.document.Part
 import kotlinx.coroutines.CompletableDeferred
+import toolkit.appshell.InterfaceSettings
 
 /** What a title-bar tab shows: a part, a drawing of one, the start page, or the settings. */
 sealed interface Tab {
@@ -77,8 +81,10 @@ class Workspace(
     slicerLauncher: SlicerLauncher? = null,
     /** The host's keymap, where dittoCAD runs on the editor module host: its keys bound there ([CadKeys]). */
     hostKeymap: toolkit.appshell.keys.Keymap<com.isycat.editormodule.Command>? = null,
-    /** The host's panels over the viewport, where dittoCAD runs on the editor module host: where the person left them. */
-    hostPanels: com.isycat.editormodule.host.OverPanels? = null,
+    /** How the panels stood when the host kept them, for a person who has not moved them since ([overPanelsPlaces]). */
+    panelsBefore: String? = null,
+    /** What the person chose for the interface of every program on the host: its language, its search bar and how full its action bars are. */
+    val interfaceSettings: InterfaceSettings = InterfaceSettings(null),
     /** How the platform talks to Git for open projects (desktop alone; null in the browser). */
     gitBackend: GitBackend? = null,
 ) {
@@ -87,8 +93,14 @@ class Workspace(
     /** Where the parts opened are evaluated, what nobody waits for only once the window shows what is in front. */
     val evaluations: Evaluations get() = behindPicture
 
-    /** The language the interface speaks from the start, as chosen in the settings: made before anything reads a word. */
-    val language = LanguageChoice(preferences)
+    init {
+        // Before anything reads a word. What was chosen while dittoCAD kept these itself is the host's from now on.
+        preferences[OWN_LANGUAGE]?.let(interfaceSettings::chooseLanguage)
+        if (preferences[OWN_SEARCH_BAR] == "off") interfaceSettings.chooseSearchBar(false)
+        preferences[OWN_LANGUAGE] = null
+        preferences[OWN_SEARCH_BAR] = null
+        Language.speak(Language.of(interfaceSettings))
+    }
 
     var tabs: List<Tab> by mutableStateOf(listOfNotNull(Tab.Start, first?.let(Tab::Part)))
         private set
@@ -100,6 +112,7 @@ class Workspace(
         private set(next) {
             if (next != inFront) inFront.let { (it as? Tab.Part)?.session ?: (it as? Tab.Drawing)?.session }?.leaveTool()
             inFront = next
+            layouts.inFront = panelsOf(next)
             usedTabs.remove(next)
             usedTabs.add(0, next)
         }
@@ -148,7 +161,7 @@ class Workspace(
     val heardKeys = HeardKeys()
 
     /** Whether keys go to what has the keyboard before the keymap: a text field, or anything else away from the window. */
-    val keysOwned: Boolean get() = typing || keysAway || keysInLayer
+    val keysOwned: Boolean get() = typing || keysAway || keysInLayer || popups.keysInDialog
 
     /**
      * Whether a key pressed is another's before the keymap's: [keysOwned], or the palette is open, whose search stands in a
@@ -194,8 +207,14 @@ class Workspace(
     /** The materials the user saved, shared by every document. */
     val materials = MaterialLibrary(preferences)
 
-    /** dittoCAD's panels over the viewport, as the host keeps them, or as dittoCAD keeps them where no host does. */
-    val panels = hostPanels ?: dittoPanels(preferences)
+    /** Where the panels stand, in each tab. */
+    internal val layouts = PanelLayouts(preferences, panelsBefore).also { it.inFront = panelsOf(inFront) }
+
+    /** The panels over what the tab in front shows. */
+    val panels: PanelPlaces get() = layouts.front
+
+    /** Every panel over the views, for the keys that are about all of them, as Tab. */
+    internal val overViews = ViewPanels()
 
     /** Where the view cube and the action bar stand, and the settings of what stands over the viewport. */
     val places = ViewPlaces(preferences)
@@ -222,6 +241,9 @@ class Workspace(
     /** Bug reports filed from inside the app, where the platform keeps them. */
     val reporting: BugReporting? = bugReports?.let { BugReporting(it, preferences) }
     internal val documentFiles = documentFiles
+
+    /** What the host asks which file to open and where to save with; null where the platform has its own. */
+    val fileDialogs: HostDialogs? get() = documentFiles?.dialogs
 
     /** Whether the file picker is open, asking for a file or a folder: its keys act, and nothing else in the window does. */
     val picking: Boolean get() = documentFiles?.picking == true
@@ -288,6 +310,7 @@ class Workspace(
         command.run(this)
         // What a command made opens as a tool, whichever way the command was started (regression case 658).
         session?.openMadeAsTool()
+        if (id == SketchCommands.EXTRUDE) session?.holdFromStart()
         return true
     }
 
@@ -312,18 +335,18 @@ class Workspace(
         host?.show(Tab.Start)
     }
 
-    /** Shows the settings, in their tab if it is open, or a tab of their own, searched for [searching] where given. */
-    fun openSettings(searching: String? = null, page: String? = null) {
-        settingsSearched = searching
-        val asked = page ?: SettingsSection.GENERAL.id.takeIf { searching != null }
+    /** Shows the settings, in their tab if it is open, or a tab of their own, at the setting [showing] names where given. */
+    fun openSettings(showing: String? = null, page: String? = null) {
+        settingSought = showing
+        val asked = page ?: SettingsPages.GENERAL.id.takeIf { showing != null }
         host?.openPreferences(asked) ?: run { settingsWaiting = SettingsAsked(asked) }
     }
 
     /** The settings asked for before the host's window showed, which open as it does. */
     internal var settingsWaiting: SettingsAsked? = null
 
-    /** What the settings are asked to be searched for as they show, until they take it. */
-    var settingsSearched: String? by mutableStateOf(null)
+    /** The general setting, by its title, the settings are asked to show, until it has been. */
+    var settingSought: String? by mutableStateOf(null)
 
     /** Closes [tab], first asking what becomes of its changes when it is a part with changes not saved. */
     fun requestClose(tab: Tab) {
@@ -349,6 +372,7 @@ class Workspace(
         }
         tabs = rest
         if (shown in going) shown = rest[index.coerceAtMost(rest.lastIndex)]
+        going.forEach { layouts.forget(panelsOf(it)) }
     }
 
     /** Brings open [tab] forward, in the host's window too where dittoCAD runs on it. */
@@ -383,6 +407,9 @@ class Workspace(
     init {
         first?.let { adopt(it) }
     }
+
+    /** What a tab's panels are told apart by: its part's session, or the tab itself. */
+    private fun panelsOf(tab: Tab): Any = (tab as? Tab.Part)?.session ?: tab
 
     private fun place(tab: Tab) {
         (tab as? Tab.Part)?.session?.let { adopt(it) }
@@ -504,3 +531,6 @@ class HeardKeys {
     /** Whether a document's content heard [event] already, so the keymap has had it. */
     fun had(event: androidx.compose.ui.input.key.KeyEvent): Boolean = event.nativeKeyEvent.let { it === press || it === release }
 }
+
+private const val OWN_LANGUAGE = "language"
+private const val OWN_SEARCH_BAR = "title-bar.command-box"

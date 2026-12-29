@@ -6,34 +6,36 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import com.isycat.compose.ditto.ButtonKind
+import com.isycat.compose.ditto.NoticeAction
+import com.isycat.compose.ditto.NoticeBar
+import com.isycat.compose.ditto.Progress
+import com.isycat.compose.ditto.Tone
 import kotlinx.coroutines.launch
 
 /**
- * dittoCAD's offer to open its files on a double click ([FileTypesOffer]), as a [NoticeBar] under the title bar: the
- * question, then Open them with dittoCAD, Not now and Don't ask again as its links. It takes its height only while the
- * offer stands; a failure to take the files says why in its place, with Close.
+ * dittoCAD's offer to open its files on a double click ([FileTypesOffer]), as a notice under the title bar: the question,
+ * then Open them with dittoCAD, Not now and Don't ask again. A failure to take the files says why in its place, with its
+ * close button alone.
  */
 @Composable
-fun FileTypesBar(offer: FileTypesOffer) {
+fun FileTypesBar(offer: FileTypesOffer, modifier: Modifier = Modifier) {
     if (!offer.asking) return
     val scope = rememberCoroutineScope()
     val failure = offer.failure
-    val waiting = !offer.working
-    val actions = if (failure == null) {
-        listOf(
-            NoticeAction(Language.spoken.openThemWithDittocad(), waiting) { scope.launch { offer.accept() } },
-            NoticeAction(Language.spoken.notNow(), waiting, offer::decline),
-            NoticeAction(Language.spoken.donTAskAgain(), waiting, offer::dontAskAgain),
-        )
-    } else {
-        listOf(NoticeAction(Language.spoken.close(), act = offer::decline))
-    }
+    val actions = listOf(
+        NoticeAction(Language.spoken.donTAskAgain(), onClick = offer::dontAskAgain),
+        NoticeAction(Language.spoken.notNow(), onClick = offer::decline),
+        NoticeAction(Language.spoken.openThemWithDittocad(), ButtonKind.Main) { scope.launch { offer.accept() } },
+    )
     NoticeBar(
         failure ?: offer.question,
-        failed = failure != null,
-        actions = actions,
-        modifier = Modifier.testTag(FILE_TYPES_BAR),
-        icon = if (failure == null) Icons.Outlined.FolderOpen else null,
+        modifier.testTag(FILE_TYPES_BAR),
+        if (failure == null) Tone.Quiet else Tone.Failed,
+        actions = actions.takeIf { failure == null && !offer.working }.orEmpty(),
+        onClose = (offer::decline).takeIf { failure != null },
+        progress = Progress().takeIf { offer.working },
+        icon = Icons.Outlined.FolderOpen.takeIf { failure == null && !offer.working },
     )
 }
 

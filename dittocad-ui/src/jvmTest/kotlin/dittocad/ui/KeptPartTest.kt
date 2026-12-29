@@ -2,6 +2,7 @@ package dittocad.ui
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.onNodeWithTag
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -23,7 +24,7 @@ class KeptPartTest {
         runOnIdle { workspace.openStart() }
         waitForIdle()
         // One window content told to the semantics: the start page's, which has the keyboard.
-        onNodeWithTag(APP_ROOT).assertIsFocused()
+        onNode(isFocused()).assertExists()
         onNodeWithTag(STATUS_LINE).assertDoesNotExist()
         runOnIdle { workspace.open(part) }
         waitForIdle()

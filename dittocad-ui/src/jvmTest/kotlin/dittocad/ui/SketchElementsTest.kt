@@ -5,7 +5,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.unit.dp
 import dittocad.kernel.math.Vec2
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
@@ -24,7 +23,7 @@ class SketchElementsTest {
         session.editSketch(sketch) { it.withCircle(Placed.Free(Vec2(0.0, 0.0)), Vec2(5.0, 0.0)) }
         val circle = sketchOf(session, sketch)!!.curves.single()
         session.editSketch(sketch) { it.constrained(SketchConstraint.Radius(circle.id, "5 mm")) }
-        setContent { Column { SketchElementRows(session, sketch, 0.dp) } }
+        setContent { Column { SketchElementRows(session, sketch, 0) } }
         val radius = sketchOf(session, sketch)!!.constraints.last { it is SketchConstraint.Radius }
         onNodeWithText(drawn("Radius 5 mm of circle R 5 mm")).assertExists("the radius is named by what it holds")
         assertEquals(ConstraintKind.DIMENSION, kindOf(radius))

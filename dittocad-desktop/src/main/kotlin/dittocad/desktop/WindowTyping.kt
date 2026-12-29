@@ -61,7 +61,7 @@ internal fun dialogTyping(workspace: Workspace, window: Window, target: Componen
         reach = { typing.textOnPicture() },
     ) { reporting.draft == null && !reporting.busy }
     // Their search hides the pages' fields as it is typed in, so it alone is.
-    typing.into("Preferences", { workspace.openSettings() }, focusedAlone = true, close = { workspace.closeSettings() }) { true }
+    typing.into("Preferences", { workspace.openSettings() }, firstAlone = true, close = { workspace.closeSettings() }) { true }
 }
 
 private class DialogTyping(
@@ -72,14 +72,14 @@ private class DialogTyping(
 ) {
     /**
      * Types into each field [open] adds to the window once the dialog is [opened], and into the ones [reach] then brings; puts the dialog away with
-     * [close], Escape where it is not given, until it is [closed]. With [focusedAlone], only the field that has the
-     * keyboard as the dialog opens is typed in.
+     * [close], Escape where it is not given, until it is [closed]. With [firstAlone], only the first of the fields is
+     * typed in.
      */
     fun into(
         dialog: String,
         open: () -> Unit,
         opened: () -> Boolean = { true },
-        focusedAlone: Boolean = false,
+        firstAlone: Boolean = false,
         reach: (() -> Unit)? = null,
         close: (() -> Unit)? = null,
         closed: () -> Boolean,
@@ -90,7 +90,7 @@ private class DialogTyping(
         WindowWaits.still("$dialog opening")
         awaitUntil("$dialog showing a text field") { (fields().keys - before).isNotEmpty() }
         WindowWaits.still("$dialog shown")
-        val own = fields().filter { (id, field) -> id !in before && (field.focused || !focusedAlone) }.keys
+        val own = (fields().keys - before).let { if (firstAlone) it.take(1).toSet() else it }
         own.forEach { typeInto(dialog, it) }
         reach?.let {
             it()

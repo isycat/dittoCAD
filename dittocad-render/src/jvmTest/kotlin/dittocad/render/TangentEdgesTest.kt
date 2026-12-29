@@ -49,7 +49,7 @@ class TangentEdgesTest {
     private fun dark(tangentEdges: TangentEdges): Int {
         val look = Look(List(scene.faces.size + 1) { null }, Rgb(14, 15, 18), 1.5, tangentEdges = tangentEdges)
         val frame = ModelFrame(scene, emptyList(), look, Framing(camera, WIDTH, HEIGHT), Backdrop(Rgb(150, 160, 175), null), emptyList())
-        val bytes = checkNotNull(Bitmap.makeFromImage(ReadbackImage().imageOf(frame)).readPixels())
+        val bytes = checkNotNull(Bitmap.makeFromImage(ReadbackImage().pictureOf(frame)).readPixels())
         return (0 until WIDTH * HEIGHT).count { (bytes[4 * it + 1].toInt() and 0xff) < DARK }
     }
 

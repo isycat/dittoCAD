@@ -118,6 +118,7 @@ class DesktopGitBackend(private val git: String = "git") : GitBackend {
                     op.message?.takeIf(String::isNotBlank)?.let { listOf("-m", it) }.orEmpty(),
             )
             is GitOp.CreateTag -> runAction(root, listOf("tag", op.name) + listOfNotNull(op.target))
+            is GitOp.DeleteTag -> runAction(root, listOf("tag", "-d", op.name))
             is GitOp.RevertCommit -> runAction(root, listOf("revert", "--no-edit", op.hash))
             GitOp.Fetch -> runAction(root, listOf("fetch", "--prune", "--tags"))
             GitOp.Pull -> runAction(root, listOf("pull", "--no-edit"))

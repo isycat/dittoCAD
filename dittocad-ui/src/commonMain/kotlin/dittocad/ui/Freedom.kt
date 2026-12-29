@@ -14,9 +14,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.isycat.compose.components.HoverTooltip
+import com.isycat.compose.ditto.Tooltip
 import dittocad.constraints.Motion
-import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.PartId
 import dittocad.viewport.Annotation
@@ -31,7 +30,7 @@ import kotlin.math.abs
 internal fun FreedomMark(session: Session, part: PartId) {
     val said = session.freedomOf(part)
     val stays = said == HELD_FAST
-    HoverTooltip(tooltip = { Tip(if (said == FREELY) MOVES_FREELY else said) }) {
+    Tooltip(if (said == FREELY) MOVES_FREELY else said) {
         Icon(
             if (stays) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
             said,

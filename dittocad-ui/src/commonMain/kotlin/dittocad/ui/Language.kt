@@ -1,8 +1,11 @@
 package dittocad.ui
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import dittocad.ui.l10n.Strings
 import dittocad.ui.l10n.StringsDe
 import dittocad.ui.l10n.StringsEn
@@ -11,6 +14,8 @@ import dittocad.ui.l10n.StringsKo
 import dittocad.ui.l10n.StringsSv
 import dittocad.ui.l10n.StringsZhHans
 import dittocad.ui.l10n.StringsZhHant
+import toolkit.appshell.InterfaceSettings
+import toolkit.text.Languages
 import kotlin.reflect.KProperty
 
 /** The languages the interface is translated into, each with the compiled strings that speak it. */
@@ -45,28 +50,19 @@ enum class Language(val tag: String, val strings: () -> Strings) {
 }
 
 /**
- * Which language the interface speaks, as chosen in the settings and kept in [preferences]. A new choice is spoken at
- * once: every list of words is made again from the language spoken.
+ * The language the person chose for every program on the host, or the computer's, where dittoCAD speaks it; else English.
  */
-class LanguageChoice(private val preferences: Preferences) {
-    /** The language chosen: the one spoken from the next start. */
-    var chosen: Language by mutableStateOf(Language.withTag(preferences[KEY]) ?: Language.English)
-        private set
+internal fun Language.Companion.of(settings: InterfaceSettings): Language = withTag(settings.shownLanguage.code) ?: Language.English
 
-    init {
-        Language.speak(chosen)
-    }
-
-    fun choose(language: Language) {
-        preferences[KEY] = language.tag
-        chosen = language
-        Language.speak(language)
-    }
-
-    private companion object {
-        const val KEY = "language"
-    }
+/** Lists the languages dittoCAD speaks among those the host offers to choose from, each named in itself. */
+internal fun offerLanguages() = (Language.entries - Language.English).forEach { language ->
+    Languages.add(language.tag, listOf("language-name = ${language.strings().languageName()}"))
 }
+
+/** Speaks the language chosen in [settings], and from now on each other one as it is chosen. */
+@Composable
+internal fun SpeaksAsChosen(settings: InterfaceSettings) =
+    LaunchedEffect(settings) { snapshotFlow { Language.of(settings) }.collect(Language::speak) }
 
 /**
  * A value made from the words spoken, made again when the language changes and the same one until then, for what is found

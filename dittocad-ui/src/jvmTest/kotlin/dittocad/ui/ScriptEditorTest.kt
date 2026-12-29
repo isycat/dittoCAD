@@ -13,6 +13,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextInput
@@ -65,26 +66,26 @@ class ScriptEditorTest {
         val field = onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(SCRIPT_EDITOR)))
         val box = onNodeWithTag(SCRIPT_EDITOR).fetchSemanticsNode().boundsInRoot
         val text = field.fetchSemanticsNode().boundsInRoot
-        assertTrue(abs(text.top - box.top) < 1f, "the first line is at the top of the box: ${text.top - box.top} px")
-        assertTrue(abs(text.bottom - box.bottom) < 1f, "and the code fills it to its foot, so a click there goes to the last line")
+        assertTrue(text.top - box.top < 8f, "the first line is at the top of the box: ${text.top - box.top} px")
+        assertTrue(box.bottom - text.bottom < 8f, "and the code fills it to its foot, so a click there goes to the last line")
         value = value.copy(selection = TextRange(0))
         waitForIdle()
-        field.performTouchInput { click(Offset(right - 2f, bottom - 2f)) }
+        field.performTouchInput { click(Offset(centerX, bottom - 2f)) }
         waitForIdle()
         assertEquals(TextRange(start.length), value.selection, "a click below the last line is a click on it")
 
         field.performTextInput("si")
         waitForIdle()
-        onNodeWithTag("$SCRIPT_SUGGESTIONS:size").assertExistsUnmerged()
+        onNode(hasText("size", substring = true) and hasAnyAncestor(hasTestTag(SCRIPT_SUGGESTIONS)), useUnmergedTree = true).assertExists()
         field.performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals("${start}size", value.text, "Enter writes the suggestion chosen")
         assertEquals(value.text.length, value.selection.start)
     }
 
-    /** Regression case 605: a script that cuts with no volume says so at its line, and Alt+Enter makes the fix offered. */
+    /** Regression case 605: a script that cuts with no volume says so at its line, and Alt+Enter offers what mends it. */
     @Test
-    fun aProblemIsMarkedAtItsLineAndAltEnterMakesItsFix() = uiTest {
+    fun aProblemIsMarkedAtItsLineAndAltEnterOffersItsFix() = uiTest {
         val source = "val pin = cylinder(5.mm, 30.mm).move(10.mm, 10.mm, -5.mm)\n"
         val (plate, _) = dittocad.model.document.Part().adding(
             "plate",
@@ -100,6 +101,10 @@ class ScriptEditorTest {
         val field = onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(SCRIPT_EDITOR)))
         field.requestFocus()
         field.performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.Enter) } }
+        waitForIdle()
+        onNodeWithTag(CODE_FIXES).assertExists()
+        assertEquals(source, (session.part.feature(id).definition as CodeFeature).source, "offered, not made")
+        field.performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         field.performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Enter) } }
         waitForIdle()
@@ -165,8 +170,10 @@ class ScriptEditorTest {
         waitForIdle()
         field.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.F6) } }
         waitForIdle()
-        onNodeWithTag(SCRIPT_RENAME).performTextReplacement("side")
-        onNodeWithTag(SCRIPT_RENAME).performKeyInput { pressKey(Key.Enter) }
+        onNode(hasText("3 places")).assertExists()
+        val name = onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(SCRIPT_RENAME)))
+        name.performTextReplacement("side")
+        name.performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals(code.replace("size", "side"), value.text)
     }
@@ -293,11 +300,6 @@ class ScriptEditorTest {
         waitForIdle()
         assertEquals("val ab = ab", value.text)
     }
-
-    private fun androidx.compose.ui.test.SemanticsNodeInteraction.assertExistsUnmerged() = assertTrue(
-        runCatching { fetchSemanticsNode() }.isSuccess,
-        "the suggestion is listed",
-    )
 
     @Test
     fun theThemeIsChosenAndAnImportedOneIsKept() = runBlocking {

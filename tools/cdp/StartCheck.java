@@ -108,6 +108,12 @@ public class StartCheck {
             Drive.send("Page.addScriptToEvaluateOnNewDocument", "{\"source\":\"" + STANDS_IN + "\"}");
             Drive.send("Page.navigate", "{\"url\":\"" + url + "/index.html#load=" + url + DOCUMENT + "\"}");
             for (String until : List.of(PRESENTED, LOSE, DRAWN_AGAIN)) {
+                if (until.equals(LOSE)) {
+                    String first = firstStart(error);
+                    if (first != null) return first;
+                    String title = titleBar(error, work);
+                    if (title != null) return title;
+                }
                 awaited = until.equals(DRAWN_AGAIN) ? "come back once its graphics were taken away" : "draw a document's model";
                 while (!Drive.send("Runtime.evaluate", "{\"awaitPromise\":true,\"expression\":\"" + until + "\"}").contains("\"value\":true")) {
                     if (error.isDone()) return "with its graphics taken away, " + error.join();
@@ -129,6 +135,86 @@ public class StartCheck {
             + " document.body.dispatchEvent(pinch); return pinch.defaultPrevented; })()\"}");
         return answer.contains("\"value\":true") ? null : "a touchpad's pinch zooms the page, not the view: " + answer;
     }
+
+    /**
+     * Uses the title bar with the document open, as its menu changes with what is in front: the menu, the start page, the
+     * document's tab, the menu again. The failure where the page stops or shows something else.
+     */
+    static String titleBar(CompletableFuture<String> error, Path work) throws Exception {
+        for (String[] step : TITLE_BAR) {
+            awaited = "show \"" + step[1] + "\" after a click on \"" + step[0] + "\"";
+            long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(STEP_SECONDS);
+            Matcher place = null;
+            while (place == null || !place.find()) {
+                if (error.isDone()) return "before a click on \"" + step[0] + "\", " + error.join();
+                if (System.nanoTime() > until) return kept(work, "the page has no \"" + step[0] + "\" to click");
+                Thread.sleep(200);
+                place = Pattern.compile("\"value\":\"(\\d+),(\\d+)\"").matcher(evaluate(PLACE.formatted(step[0])));
+            }
+            click(place);
+            while (!evaluate(PLACE.formatted(step[1])).contains("\"type\":\"string\"")) {
+                if (error.isDone()) return "after a click on \"" + step[0] + "\", " + error.join();
+                if (System.nanoTime() > until) return kept(work, "the app did not " + awaited);
+                Thread.sleep(200);
+            }
+            if (step.length > 2) Drive.key(step[2], 0);
+        }
+        return null;
+    }
+
+    /** [failure], with what the page shows kept beside it. */
+    static String kept(Path work, String failure) throws Exception {
+        byte[] picture = picture();
+        if (picture != null) Files.write(work.resolve("title-bar.png"), picture);
+        return failure + ": see title-bar.png in " + work;
+    }
+
+    /** Answers what a first start asks over the whole window; the failure where the question is not asked or stays. */
+    static String firstStart(CompletableFuture<String> error) throws Exception {
+        awaited = "ask how many buttons to show, and take the answer";
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(STEP_SECONDS);
+        boolean asked = false;
+        while (true) {
+            Matcher answer = Pattern.compile("\"value\":\"(\\d+),(\\d+)\"").matcher(evaluate(PLACE.formatted(FIRST_ANSWER)));
+            boolean shown = answer.find();
+            if (asked && !shown) return null;
+            if (error.isDone()) return "at the first start's question, " + error.join();
+            if (System.nanoTime() > until) return "the app did not " + awaited;
+            if (shown) click(answer);
+            asked |= shown;
+            Thread.sleep(200);
+        }
+    }
+
+    /** Clicks at the [place] found by [PLACE]. */
+    static void click(Matcher place) throws Exception {
+        for (String press : List.of("mouseMoved", "mousePressed", "mouseReleased"))
+            Drive.send("Input.dispatchMouseEvent", "{\"type\":\"" + press + "\",\"x\":" + place.group(1) + ",\"y\":" + place.group(2)
+                + (press.equals("mouseMoved") ? "}" : ",\"button\":\"left\",\"clickCount\":1}"));
+    }
+
+    /** One of the answers to what a first start asks. */
+    static final String FIRST_ANSWER = "Clicky";
+
+    static String evaluate(String expression) throws Exception {
+        return Drive.send("Runtime.evaluate", "{\"expression\":\"" + expression + "\"}");
+    }
+
+    /** What is clicked in the title bar, what must then be shown, and the key that puts it away. */
+    static final List<String[]> TITLE_BAR = List.of(
+        new String[] { "The menu", "Preferences", "Escape" },
+        new String[] { "Start: a new document", "Open" },
+        new String[] { "start-check", "model view" },
+        new String[] { "The menu", "Preferences", "Escape" });
+
+    /** The longest one step of [TITLE_BAR] may take. */
+    static final long STEP_SECONDS = 20;
+
+    /** The middle of the first thing shown whose name or text begins so, as the page tells screen readers; none, null. */
+    static final String PLACE = "(() => { const all = root => [...root.querySelectorAll('*')].flatMap(e => [e, ...(e.shadowRoot ? all(e.shadowRoot) : [])]);"
+        + " const at = all(document).filter(e => (e.getAttribute('aria-label') || (e.childElementCount == 0 ? e.textContent : '')).startsWith('%s'))"
+        + ".map(e => e.getBoundingClientRect()).find(it => it.width > 0 && it.height > 0);"
+        + " return at ? Math.round(at.x + at.width / 2) + ',' + Math.round(at.y + at.height / 2) : null; })()";
 
     /** Where the document opened is served, beside the site. */
     static final String DOCUMENT = "/start-check.dittocad";

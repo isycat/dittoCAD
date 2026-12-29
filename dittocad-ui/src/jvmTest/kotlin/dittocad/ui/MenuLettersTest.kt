@@ -2,6 +2,7 @@ package dittocad.ui
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.MouseButton
@@ -26,6 +27,12 @@ import kotlin.test.assertTrue
  */
 @OptIn(ExperimentalTestApi::class)
 class MenuLettersTest {
+    /** The first text shown in [node], its own or one inside it. */
+    private fun textIn(node: SemanticsNode): String? {
+        val own = node.config.getOrElseNullable(SemanticsProperties.Text) { null }?.firstOrNull()?.text
+        return own ?: node.children.firstNotNullOfOrNull(::textIn)
+    }
+
     private fun letters(labels: List<String>) = mnemonicsOf(labels).mapIndexed { row, at -> at?.let { labels[row][it] } }
 
     @Test
@@ -78,12 +85,14 @@ class MenuLettersTest {
                 it.config.getOrElseNullable(SemanticsProperties.TestTag) { null }?.startsWith("$HOST_MENU_TAG:") ==
                     true
             },
+            // A row that can't be run now holds its text in a node of its own.
+            useUnmergedTree = true,
         )
             .fetchSemanticsNodes().sortedBy { it.config[SemanticsProperties.TestTag].substringAfter(':').toInt() }
-            .map { it.config[SemanticsProperties.Text].first().text }
+            .map { row -> checkNotNull(textIn(row)) { "a row without text" } }
         val letters = toolkit.ui.menuLetters(rows)
         // The host's own file commands and Preferences, and dittoCAD's beside them, each once.
-        listOf("New file", "Open…", "Save", "Save as…", "Close", "Export…", "Preferences…").forEach {
+        listOf("New file", "Open…", "Save", "Save as…", "Close", "Export…", "Preferences").forEach {
             assertEquals(1, rows.count { row -> row == it }, "$it once in $rows")
         }
         assertTrue(rows.indexOf("Close") < rows.indexOf("Export…"), "dittoCAD's after the host's files: $rows")
@@ -104,15 +113,17 @@ class MenuLettersTest {
     }
 
     @Test
-    fun aDialogsAnswerIsGivenByItsUnderlinedLetter() = uiTest {
+    fun aDialogIsAnsweredByEnterAndEscapeAlone() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         setContent { DittoScreen(workspace) }
         workspace.closing = Tab.Part(checkNotNull(workspace.front))
         waitForIdle()
-        // "Don't save" takes D, "Cancel" C: C cancels, as a click on it does.
         onNodeWithTag(CONFIRMATION).performKeyInput { pressKey(Key.C) }
         waitForIdle()
-        assertEquals(null, workspace.closing, "C gave Cancel")
+        onNodeWithTag(CONFIRMATION).assertExists()
+        onNodeWithTag(CONFIRMATION).performKeyInput { pressKey(Key.Escape) }
+        waitForIdle()
+        assertEquals(null, workspace.closing, "Escape gave Cancel")
         onNodeWithTag(CONFIRMATION).assertDoesNotExist()
     }
 }

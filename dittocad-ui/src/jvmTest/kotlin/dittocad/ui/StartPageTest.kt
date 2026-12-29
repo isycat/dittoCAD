@@ -3,8 +3,7 @@ package dittocad.ui
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithContentDescription
-import androidx.compose.ui.test.onAllNodesWithTag
-import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import kotlin.test.Test
 
@@ -30,12 +29,13 @@ class StartPageTest {
     fun withNothingOpenedYetRecentSaysSoUnderTheAppsNameAndChoices() = uiTestV1 {
         val workspace = Workspace(preferences = RunPreferences(), documentFiles = NoFiles)
         setContent { DittoScreen(workspace) }
-        onNodeWithText(APP_NAME).assertExists()
+        // The title bar names the app, and the page does.
+        onAllNodesWithText(APP_NAME).assertCountEquals(2)
         onNodeWithText(Language.spoken.partsAssembliesAndDrawingsMade()).assertExists()
         onNodeWithText(Language.spoken.recent()).assertExists()
-        onNodeWithTag(START_RECENT_EMPTY).assertExists()
-        // New document, Open… and the two samples.
-        onAllNodesWithTag(START_CHOICE).assertCountEquals(4)
+        onNodeWithText("New document").assertExists()
+        onNodeWithText("Open…").assertExists()
+        onNodeWithText(Language.spoken.samples()).assertExists()
         // All of it fits: nothing hints at more below.
         onAllNodesWithContentDescription(Language.spoken.scrollDown()).assertCountEquals(0)
     }
@@ -47,7 +47,5 @@ class StartPageTest {
         setContent { DittoScreen(workspace) }
         onNodeWithText("lid").assertExists()
         onNodeWithText("D:/parts").assertExists()
-        onAllNodesWithTag(START_RECENT_EMPTY).assertCountEquals(0)
-        onAllNodesWithTag(START_CHOICE).assertCountEquals(5)
     }
 }

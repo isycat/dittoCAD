@@ -10,6 +10,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
@@ -192,7 +193,7 @@ class SketchTypingTest {
         setContent { DittoScreen(workspace) }
         waitForIdle()
         onRoot().performKeyInput { pressKey(Key.One) }
-        val field = onNodeWithTag(SIZE_EDITOR)
+        val field = onNode(textOf(hasTestTag(SIZE_EDITOR)))
         field.assertIsFocused().performTextInput("0")
         field.assertTextEquals("10")
         field.performKeyInput { pressKey(Key.Tab) }
@@ -225,7 +226,7 @@ class SketchTypingTest {
                 }
             }
         }
-        val field = onNodeWithTag(SIZE_EDITOR)
+        val field = onNode(textOf(hasTestTag(SIZE_EDITOR)))
         field.assertIsFocused().assertTextEquals("50")
         val view = onNodeWithTag("view").fetchSemanticsNode().boundsInRoot
         val middle = field.fetchSemanticsNode().boundsInRoot.center - view.topLeft

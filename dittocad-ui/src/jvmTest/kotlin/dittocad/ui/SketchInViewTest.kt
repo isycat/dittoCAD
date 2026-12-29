@@ -49,9 +49,7 @@ class SketchInViewTest {
     }
 
     private fun ComposeUiTest.button(title: String) {
-        // The bar scrolls along where it is wider than the window, its ends under the arrows that say so: pressed as the
-        // button itself, wherever the bar is scrolled.
-        onNodeWithContentDescription(title, substring = true).performSemanticsAction(SemanticsActions.OnClick)
+        inBar(title).performSemanticsAction(SemanticsActions.OnClick)
         waitForIdle()
     }
 
@@ -62,7 +60,7 @@ class SketchInViewTest {
     }
 
     @Test
-    fun twoCirclesAreMadeTouchingInTheViewAndARightClickEndsTheTool() = uiTest {
+    fun twoCirclesAreMadeTouchingInTheViewAndARightClickLeavesTheToolWaiting() = uiTest {
         circles()
         setContent { DittoScreen(workspace) }
         waitForIdle()
@@ -74,7 +72,7 @@ class SketchInViewTest {
         assertTrue(definition().constraints.single() is SketchConstraint.RoundsTouching, "${definition().constraints}")
         assertEquals(ConstraintKind.TANGENT, mode.arming, "it waits for the next")
         clickAt(-50.0, -50.0, MouseButton.Secondary)
-        assertNull(mode.arming, "a right click ends it")
+        assertEquals(ConstraintKind.TANGENT, mode.arming, "a right click opens the menu, and it waits on")
     }
 
     @Test

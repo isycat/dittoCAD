@@ -7,6 +7,7 @@ package dittocad.ui
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.setValue
@@ -142,6 +143,9 @@ class PartView(internal val session: Session) {
 
     /** How many times the model view has been drawn: once a frame at most, however fast the pointer reports. */
     internal var modelDraws = 0L
+
+    /** How many times the field the grid shows in round several parts was worked out: work, counted and never timed. */
+    internal var gridFields = 0L
 
     /**
      * How many of those drawings showed the view turned or moved since the one before: the frames a turn of the view
@@ -693,6 +697,9 @@ class PartView(internal val session: Session) {
     /** The handle being held, and the size it sets now, while it is: shown heads-up and drawn as a dimension. */
     var dragging: LiveDrag? by mutableStateOf(null)
 
+    /** The arrow an extrusion just started is held by, no button pressed, until its distance is set; null for none. */
+    internal var startingHold: StartingHold? by mutableStateOf(null)
+
     /** What a held move handle is snapped onto now, while it is: marked as what it is on. */
     var draggedOnto: SnapTarget? by mutableStateOf(null)
 
@@ -824,6 +831,9 @@ class PartView(internal val session: Session) {
     /** Whether the Parameters button showed the inspector with nothing picked, until the next pick. */
     var parametersShown: Boolean by mutableStateOf(false)
 
+    /** The volume whose code is open in a larger editor over the view, in place of its panel. */
+    var codeOpen: FeatureId? by mutableStateOf(null)
+
     /** The joint a part let go near another part's matching face offers, until it is answered or the next pick. */
     var jointOffer: Joint? by mutableStateOf(null)
 
@@ -896,6 +906,10 @@ class PartView(internal val session: Session) {
 
     // Views share the preference and check their own projection only when drawing.
     internal var gridOnlyInOrtho: State<Boolean>? by mutableStateOf(null)
+    internal var gridDynamic: State<Boolean>? by mutableStateOf(null)
+
+    /** Whether the grid shows only round the parts, rather than falling off from under the camera. */
+    internal val gridRoundParts: Boolean get() = gridDynamic?.value != false
     internal val gridVisible: Boolean get() = grid && (gridOnlyInOrtho?.value != true || camera.orthographic)
 
     /** Whether what glows spreads its light round it (bloom). */
@@ -1240,7 +1254,7 @@ class Drawing internal constructor(
     /** What is drawn of the parts, hidden or not, no tool volume with it. */
     internal val parts: Scene,
     private val others: OthersSorted,
-    private val active: PartId,
+    internal val active: PartId,
     /** The tool volume of an operation shown: painted see-through, and picked like any body. */
     val tools: List<SceneBody> = emptyList(),
     /** [scene] with the hidden bodies in it as well. */

@@ -1,13 +1,10 @@
 package dittocad.ui
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -16,14 +13,13 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.drawText
-import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.ViewLabel
+import com.isycat.compose.ditto.ViewLabelKind
 import dittocad.kernel.math.Vec3
-import dittocad.numbers.Notation
 import dittocad.viewport.Camera
+import kotlin.math.roundToInt
 
 /**
  * What the model shows while [reaching] waits for a click: a dashed line from the handle to where the pointer would
@@ -37,8 +33,6 @@ fun ReachOverlay(reaching: Reaching, camera: () -> Camera, width: Int, height: I
     val colour = colors.tertiary
     val foot = onScreen(reaching.handle, camera(), width, height)?.at
     val toward = reaching.toward
-    val measurer = rememberTextMeasurer()
-    val label = MaterialTheme.typography.labelMedium
     Canvas(Modifier.fillMaxSize()) {
         if (reaching.planes) {
             OriginPlane.entries.forEach { plane ->
@@ -64,10 +58,20 @@ fun ReachOverlay(reaching: Reaching, camera: () -> Camera, width: Int, height: I
             )
             val ring = RING.toPx()
             snapMark(toward.on, toward.pixel, colour)
-            toward.plane?.let { plane ->
-                val name = measurer.measure(plane.name, label.copy(color = plane.colour, shadow = halo(colors.background)))
-                drawOutlinedText(name, toward.pixel + Offset(ring + NAME_GAP.toPx(), -ring - name.size.height))
-            }
+        }
+    }
+    if (foot != null) {
+        toward?.plane?.let { plane ->
+            ViewLabel(
+                plane.name,
+                Modifier.offset {
+                    IntOffset(
+                        (toward.pixel.x + RING.toPx() + NAME_GAP.toPx()).roundToInt(),
+                        toward.pixel.y.roundToInt() - NAME_UP.roundToPx(),
+                    )
+                },
+                ViewLabelKind.Target,
+            )
         }
     }
 }
@@ -136,6 +140,9 @@ private const val PLANE_FILL = 0.04f
 private const val AIMED_FILL = 0.1f
 private const val PLANE_LINE = 0.5f
 private val NAME_GAP = 4.dp
+
+// How far over the place aimed at its label starts: its own height and 8.
+private val NAME_UP = 28.dp
 private val LINE = 1.5.dp
 private val DASH = 5.dp
 private val RING = 5.dp

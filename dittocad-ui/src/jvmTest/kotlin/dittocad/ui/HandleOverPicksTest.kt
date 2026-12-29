@@ -4,12 +4,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.runSkikoComposeUiTest
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
@@ -85,8 +87,9 @@ class HandleOverPicksTest {
      */
     private fun handleFoot(session: Session): Vec3? = handlesShown(session)?.second?.firstOrNull { !it.free }?.at
 
+    @OptIn(ExperimentalTestApi::class)
     @Test
-    fun aHandleLeavesTheModelUnderItItsDoubleClickAndItsContextsPicks() = uiTest {
+    fun aHandleLeavesTheModelUnderItItsDoubleClickAndItsContextsPicks() = runSkikoComposeUiTest(WINDOW) {
         var content by mutableStateOf<Session?>(null)
         setContent {
             content?.let { androidx.compose.runtime.key(it) { DittoScreen(androidx.compose.runtime.remember { Workspace(it) }) } }
@@ -118,6 +121,9 @@ class HandleOverPicksTest {
         }
     }
 }
+
+// Wide enough for the whole block between the panels.
+private val WINDOW = Size(1440f, 900f)
 
 private fun blendInputs(definition: FeatureDefinition): List<Any> = (definition as BlendFeature).let {
     it.edges + it.faces +

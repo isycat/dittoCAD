@@ -84,6 +84,15 @@ class SketchNames(private val sketch: SketchDefinition, private val solved: Solv
             Language.spoken.patternOfApartRound(constraint.copies.size + 1, constraint.value, lower(point(constraint.centre)))
     }
 
+    /** What a constraint is of, without what it holds of that: the curves and points it names. */
+    fun subject(constraint: SketchConstraint): String = itemsOf(constraint).mapNotNull {
+        when (it) {
+            is SketchItem.Point -> point(it.id)
+            is SketchItem.Curve -> curve(it.id)
+            is SketchItem.Constraint, is SketchItem.Region, is SketchItem.Text -> null
+        }
+    }.joinToString()
+
     private fun radius(id: SketchCurveId): String = solved?.geometry?.radii?.get(id)?.let { " R ${length(it)}" }.orEmpty()
 
     private fun lineBetween(a: SketchPointId, b: SketchPointId): SketchCurveId? =

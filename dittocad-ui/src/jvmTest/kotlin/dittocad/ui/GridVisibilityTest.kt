@@ -3,6 +3,7 @@ package dittocad.ui
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import dittocad.model.document.Document
@@ -57,7 +58,7 @@ class GridVisibilityTest {
         workspace.viewing.choose(Projection.PERSPECTIVE, workspace.documents)
         setContent { DittoScreen(workspace) }
         onNodeWithTag(VIEW_MENU).performClick()
-        onNodeWithTag("$VIEW_MENU:$ORTHO_GRID_CHOICE").performClick()
+        onNodeWithText(Language.spoken.gridOnlyInOrtho()).performClick()
         assertFalse(first.view.gridVisible)
         workspace.newDocument()
         assertFalse(checkNotNull(workspace.front).view.gridVisible)

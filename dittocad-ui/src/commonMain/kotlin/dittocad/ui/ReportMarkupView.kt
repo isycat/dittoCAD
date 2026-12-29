@@ -50,11 +50,8 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.isShiftPressed
@@ -68,8 +65,10 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import com.isycat.compose.components.HoverTooltip
 import com.isycat.compose.components.SquareButton
+import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.IconButton
+import com.isycat.compose.ditto.Tooltip
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -171,13 +170,18 @@ internal fun MarkupBar(
     keys: (String) -> String?,
     done: () -> Unit,
 ) {
-    fun tip(title: String, command: String) = keys(command)?.let { "$title ($it)" } ?: title
+    fun tip(title: String, command: String) = keys(command)?.let(::chordOf)?.let { "$title (${keysText(it)})" } ?: title
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.testTag(MARKUP_BAR)) {
         for (tool in MarkupTool.entries) {
-            PanelButton(tool.icon, tip(tool.title, tool.command), selected = style.tool == tool) {
-                chooseTool(markup, style, tool)
-                done()
-            }
+            IconButton(
+                tool.icon,
+                tip(tool.title, tool.command),
+                {
+                    chooseTool(markup, style, tool)
+                    done()
+                },
+                on = style.tool == tool,
+            )
             if (tool == MarkupTool.CROP || tool == MarkupTool.TEXT) Divide()
         }
         Divide()
@@ -205,26 +209,33 @@ internal fun MarkupBar(
             }
         }
         Divide()
-        PanelButton(Icons.Outlined.Delete, tip(DELETE_MARK, ReportMarkupCommands.DELETE), enabled = picked != null) {
-            picked?.let { markup.delete(it.id) }
-            done()
-        }
-        PanelButton(
+        IconButton(
+            Icons.Outlined.Delete,
+            tip(DELETE_MARK, ReportMarkupCommands.DELETE),
+            {
+                picked?.let { markup.delete(it.id) }
+                done()
+            },
+            enabled = picked != null,
+        )
+        IconButton(
             Icons.AutoMirrored.Outlined.Undo,
             tip(markup.undoName?.let { "Undo $it" } ?: Language.spoken.undo(), ReportMarkupCommands.UNDO),
+            {
+                markup.undo()
+                done()
+            },
             enabled = markup.canUndo,
-        ) {
-            markup.undo()
-            done()
-        }
-        PanelButton(
+        )
+        IconButton(
             Icons.AutoMirrored.Outlined.Redo,
             tip(markup.redoName?.let { "Redo $it" } ?: Language.spoken.redo(), ReportMarkupCommands.REDO),
+            {
+                markup.redo()
+                done()
+            },
             enabled = markup.canRedo,
-        ) {
-            markup.redo()
-            done()
-        }
+        )
     }
 }
 
@@ -238,8 +249,8 @@ private fun Divide() {
 private fun Swatch(colour: Color, chosen: Boolean, name: String, choose: () -> Unit) {
     val ring = MaterialTheme.colorScheme.primary
     val edge = MaterialTheme.colorScheme.outline
-    HoverTooltip(tooltip = { Tip(name) }) {
-        SquareButton(name, Modifier, true, chosen, width = SWATCH_BUTTON, onClick = choose) { _ ->
+    Tooltip(name) {
+        SquareButton(name, Modifier, true, chosen, width = Ditto.sizes.control, onClick = choose) { _ ->
             Canvas(Modifier.size(SWATCH)) {
                 drawCircle(colour)
                 drawCircle(if (chosen) ring else edge, style = Stroke(if (chosen) 2.dp.toPx() else 1.dp.toPx()))
@@ -251,8 +262,8 @@ private fun Swatch(colour: Color, chosen: Boolean, name: String, choose: () -> U
 /** A width to draw at, shown as a line that wide. */
 @Composable
 private fun WidthButton(step: Int, chosen: Boolean, name: String, choose: () -> Unit) {
-    HoverTooltip(tooltip = { Tip(name) }) {
-        SquareButton(name, Modifier, true, chosen, width = SWATCH_BUTTON, onClick = choose) { tint ->
+    Tooltip(name) {
+        SquareButton(name, Modifier, true, chosen, width = Ditto.sizes.control, onClick = choose) { tint ->
             Canvas(Modifier.size(SWATCH)) {
                 val thick = (step + 1) * 1.5f * density
                 drawLine(tint, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), thick)
@@ -638,7 +649,6 @@ const val TEXT_MARK = "bug-report-text-mark"
 private val MARK_HANDLE_REACH = 10.dp
 private val CROP_EDGE = 2.dp
 private val SWATCH = 16.dp
-private val SWATCH_BUTTON = 28.dp
 
 /** How near a mark's line, in dp, a click picks it. */
 private const val HIT_REACH = 6f

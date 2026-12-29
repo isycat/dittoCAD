@@ -73,8 +73,8 @@ enum class SketchTool(
 
     /** Lengthens the curve clicked from its end nearer the click to the next curve on, by the trim tool's hold menu. */
     EXTEND({ Language.spoken.extend() }, listed = false, way = Language.spoken.extendToTheNextCurve()),
-    FILLET({ Language.spoken.fillet() }),
-    CHAMFER({ Language.spoken.chamfer() }),
+    FILLET({ Language.spoken.fillet() }, way = Language.spoken.filletWay()),
+    CHAMFER({ Language.spoken.chamfer() }, listed = false, way = Language.spoken.chamferWay()),
 
     /** Offsets the chain or loop of curves clicked; its button is the Offset command's, which offsets what is picked. */
     OFFSET({ Language.spoken.offset() }, listed = false),
@@ -262,6 +262,9 @@ class SketchMode(private val changed: () -> Unit = {}) {
 
     /** Whether the list of what can still move is open: every free point then shows which ways it can go. */
     var showingFreedom by mutableStateOf(false)
+
+    /** Whether the list under how defined the sketch is was asked for: what can still move, or what cannot all hold. */
+    var listingFreedom by mutableStateOf(false)
 
     // What is picked, as [picked] sets it.
     private var pickedNow: List<SketchItem> by mutableStateOf(emptyList())

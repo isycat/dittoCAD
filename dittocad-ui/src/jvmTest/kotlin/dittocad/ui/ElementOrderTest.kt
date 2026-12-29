@@ -9,7 +9,6 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
-import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -19,7 +18,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
@@ -116,12 +114,12 @@ class ElementOrderTest {
         assertEquals("element 1", made.name)
         assertEquals(Selection.Element(made.id), sample.view.selection)
         assertNull(sample.view.editing, "it is not opened: it stands beside what was there")
-        onNodeWithTag(ROW_RENAME).performTextInput("bosses")
-        onNodeWithTag(ROW_RENAME).performKeyInput { pressKey(Key.Enter) }
+        onNode(typedInto(ROW_RENAME)).performTextInput("bosses")
+        onNode(typedInto(ROW_RENAME)).performKeyInput { pressKey(Key.Enter) }
         assertEquals("bosses", sample.part.element(made.id).name, "what is typed replaces the name, all selected")
         assertTrue(workspace.runCommand(Commands.NEW_ELEMENT))
         waitForIdle()
-        onNodeWithTag(ROW_RENAME).performKeyInput { pressKey(Key.Escape) }
+        onNode(typedInto(ROW_RENAME)).performKeyInput { pressKey(Key.Escape) }
         assertEquals(listOf("bosses", "element 1"), sample.part.elements.map { it.name }, "the next free number")
     }
 
@@ -134,8 +132,8 @@ class ElementOrderTest {
         waitForIdle()
         assertTrue(workspace.runKeys("F2"))
         waitForIdle()
-        onNodeWithTag(ROW_RENAME).performTextInput("base")
-        onNodeWithTag(ROW_RENAME).performKeyInput { pressKey(Key.Enter) }
+        onNode(typedInto(ROW_RENAME)).performTextInput("base")
+        onNode(typedInto(ROW_RENAME)).performKeyInput { pressKey(Key.Enter) }
         assertEquals("base", sample.part.feature(FeatureId("F1")).name)
         val block = row(VOLUME_ROW, "block")
         block.performMouseInput { click() }
@@ -144,35 +142,9 @@ class ElementOrderTest {
         mainClock.advanceTimeBy(SLOW)
         waitForIdle()
         assertEquals(Selection.Feature(FeatureId("F2")), sample.view.renaming, "a slow second click renames")
-        onNodeWithTag(ROW_RENAME).performKeyInput { pressKey(Key.Escape) }
+        onNode(typedInto(ROW_RENAME)).performKeyInput { pressKey(Key.Escape) }
         assertEquals("block", sample.part.feature(FeatureId("F2")).name)
         assertNull(sample.view.renaming)
-    }
-
-    @Test
-    fun aNameFieldSelectsWhatItHoldsWhenFocusedSoTypingReplacesIt() = uiTest {
-        val sample = Session(SampleModel.document(), SampleModel.TITLE)
-        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
-        sample.view.select(Selection.Feature(FeatureId("F1")))
-        waitForIdle()
-        val name = onNode(hasSetTextAction() and hasText("plate") and hasAnyAncestor(hasTestTag("$PANEL:${Panel.INSPECTOR.title}")))
-        name.performClick()
-        name.performTextInput("base")
-        val typed = onNode(hasSetTextAction() and hasText("base") and hasAnyAncestor(hasTestTag("$PANEL:${Panel.INSPECTOR.title}")))
-        typed.performKeyInput { pressKey(Key.Enter) }
-        assertEquals("base", sample.part.feature(FeatureId("F1")).name, "typing replaced the whole name")
-    }
-
-    @Test
-    fun replacingANameInTheFieldStillWorks() = uiTest {
-        val sample = Session(SampleModel.document(), SampleModel.TITLE)
-        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
-        sample.view.select(Selection.Feature(FeatureId("F2")))
-        waitForIdle()
-        val name = onNode(hasSetTextAction() and hasText("block") and hasAnyAncestor(hasTestTag("$PANEL:${Panel.INSPECTOR.title}")))
-        name.performTextReplacement("cube")
-        onNode(hasSetTextAction() and hasText("cube")).performKeyInput { pressKey(Key.Enter) }
-        assertEquals("cube", sample.part.feature(FeatureId("F2")).name)
     }
 
     @Test
@@ -182,7 +154,7 @@ class ElementOrderTest {
         setContent { DittoScreen(workspace) }
         assertTrue(workspace.runCommand(Commands.NEW_ELEMENT))
         waitForIdle()
-        onNodeWithTag(ROW_RENAME).performKeyInput { pressKey(Key.Escape) }
+        onNode(typedInto(ROW_RENAME)).performKeyInput { pressKey(Key.Escape) }
         val eye = hasContentDescription("Hide") or hasContentDescription("Show")
         onAllNodes(eye and hasAnyAncestor(hasTestTag(ELEMENT_ROW))).assertCountEquals(1)
         onAllNodes(eye and hasAnyAncestor(hasTestTag(VOLUME_ROW))).assertCountEquals(sample.part.features.size)

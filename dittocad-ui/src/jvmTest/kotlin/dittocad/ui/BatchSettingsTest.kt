@@ -1,7 +1,9 @@
 package dittocad.ui
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performClick
 import dittocad.kernel.math.Transform
@@ -58,7 +60,8 @@ class BatchSettingsTest {
         waitForIdle()
         assertEquals(
             1,
-            onAllNodesWithContentDescription(MIXED, useUnmergedTree = true).fetchSemanticsNodes().size,
+            onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, MIXED), useUnmergedTree = true)
+                .fetchSemanticsNodes().size,
             "mixed: one of three ignores its overlaps",
         )
         onAllNodesWithTag(SKIP_OVERLAP_CHECK)[0].performClick()

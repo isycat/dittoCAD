@@ -35,7 +35,7 @@ fun Session.blend(picked: Blended, shape: BlendShape) {
     val faces = picked.faces.map { FaceReference(it.name.value) }.distinct()
     if (keyed.isEmpty() && faces.isEmpty() && picked.bodies.isEmpty()) return
     val blend = BlendFeature(named, BLEND_SIZE, shape, faces, picked.bodies.distinct(), chains = chains.map { it.first })
-    add(shape.word.replaceFirstChar(Char::uppercase), blend)
+    add(shape.title, blend)
 }
 
 /**

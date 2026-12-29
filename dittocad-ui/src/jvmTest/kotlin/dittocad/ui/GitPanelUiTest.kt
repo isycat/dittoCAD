@@ -12,8 +12,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
-import com.isycat.editormodule.extension.PanelSide
-import com.isycat.editormodule.host.OverPlace
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.ExtrudeFeature
@@ -97,6 +95,8 @@ class GitPanelUiTest {
         }
     }
 
+    private fun ComposeUiTest.tab(tab: GitTab) = onNode(hasText(tab.title()) and hasAnyAncestor(hasTestTag(GIT_TABS)))
+
     @Test
     fun panelShowsOnlyForGitProjectDirectoriesAndNeverForStandaloneFilesOrNonGitProjects() = uiTest {
         val (repoDir, projectFile) = createGitProject("git-proj")
@@ -122,31 +122,22 @@ class GitPanelUiTest {
         runBlocking { workspace.git.syncNow() }
         settle()
         assertNull(workspace.git.activeFor(workspace.front), "standalone file never activates Git panel")
-        onNodeWithTag("$PANEL:${Panel.GIT.title}").assertDoesNotExist()
+        onNodeWithTag(GIT_PANEL_CONTENT).assertDoesNotExist()
 
         // 2. Non-git project directory -> panel NOT shown.
         runBlocking { files.perform(FileRequest.OpenAt(nonGitProject.toString())) }
         runBlocking { workspace.git.syncNow() }
         settle()
         assertNull(workspace.git.activeFor(workspace.front), "non-git project never activates Git panel")
-        onNodeWithTag("$PANEL:${Panel.GIT.title}").assertDoesNotExist()
+        onNodeWithTag(GIT_PANEL_CONTENT).assertDoesNotExist()
 
         // 3. Git project directory -> panel IS shown, docked bottom-left by default.
         runBlocking { files.perform(FileRequest.OpenAt(projectFile.toString())) }
         runBlocking { workspace.git.syncNow() }
         settle()
         assertNotNull(workspace.git.activeFor(workspace.front), "Git project activates Git panel")
-        onNodeWithTag("$PANEL:${Panel.GIT.title}").assertExists().assertIsDisplayed()
-        onNodeWithTag(GIT_PANEL_CONTENT).assertExists()
-    }
-
-    @Test
-    fun gitPanelDefaultsToBottomLeftDockAndPersistsPlacement() {
-        val preferences = RunPreferences()
-        val panels = dittoPanels(preferences)
-        assertEquals(OverPlace(PanelSide.LEFT, collapsed = false, width = 272.dp, bottom = true), panels[Panel.GIT])
-        panels[Panel.GIT] = panels[Panel.GIT].copy(collapsed = true, width = 240.dp)
-        assertEquals(OverPlace(PanelSide.LEFT, collapsed = true, width = 240.dp, bottom = true), dittoPanels(preferences)[Panel.GIT])
+        onNodeWithTag(GIT_PANEL_CONTENT).assertExists().assertIsDisplayed()
+        assertTrue(workspace.at(Panel.GIT).top > workspace.at(Panel.ELEMENTS).bottom, "under the elements")
     }
 
     @Test
@@ -171,10 +162,10 @@ class GitPanelUiTest {
         assertEquals(Selection.Feature(FeatureId("F1")), session.view.selection, "clicking changed element selects it in 3D viewport")
 
         // Expand inline YAML property diff.
-        onNodeWithTag("$GIT_DIFF_TOGGLE:${change.path}").performClick()
+        onNodeWithTag("$GIT_DIFF_TOGGLE:${change.path}", useUnmergedTree = true).performClick()
         settle(workspace.git)
         onNodeWithTag(GIT_DIFF_BOX).assertExists()
-        onNode(hasText(drawn("10 mm → 16 mm"), substring = true) and hasAnyAncestor(hasTestTag(GIT_DIFF_BOX))).assertExists()
+        listOf("10 mm", "16 mm").forEach { onNode(hasText(drawn(it)) and hasAnyAncestor(hasTestTag(GIT_DIFF_BOX))).assertExists() }
     }
 
     @Test
@@ -212,9 +203,9 @@ class GitPanelUiTest {
         onNodeWithTag(GIT_UNSAVED_BANNER).assertExists()
 
         // Switch to Branches tab and click `tall`.
-        onNodeWithTag("$GIT_TAB_PREFIX:${GitTab.BRANCHES.name}").performClick()
+        tab(GitTab.BRANCHES).performClick()
         settle()
-        onNodeWithTag("$GIT_BRANCH_ROW:tall").performClick()
+        onNode(hasText("tall") and hasAnyAncestor(hasTestTag(GIT_BRANCH_LIST))).performClick()
         settle()
 
         // Dirty-switch confirmation dialog appears.
@@ -229,7 +220,7 @@ class GitPanelUiTest {
         assertEquals(movedCamera.yaw, session.view.camera.yaw, 1e-6, "camera framing preserved across reload")
 
         // Switch to History tab and verify commits render.
-        onNodeWithTag("$GIT_TAB_PREFIX:${GitTab.HISTORY.name}").performClick()
+        tab(GitTab.HISTORY).performClick()
         settle(workspace.git)
         val topShort = checkNotNull(workspace.git.snapshot?.commits?.firstOrNull()?.shortHash)
         onNodeWithTag("$GIT_COMMIT_ROW:$topShort").assertExists().performClick()
@@ -302,7 +293,7 @@ class GitPanelUiTest {
                 settle()
             }
 
-            onNodeWithTag("$GIT_TAB_PREFIX:${GitTab.HISTORY.name}").performClick()
+            tab(GitTab.HISTORY).performClick()
             settle()
             val snap = checkNotNull(workspace.git.snapshot)
             val rendered = onAllNodesWithTag(GIT_LOAD_MORE).fetchSemanticsNodes().size +

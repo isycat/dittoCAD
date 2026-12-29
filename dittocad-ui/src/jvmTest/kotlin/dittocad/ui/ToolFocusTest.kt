@@ -98,7 +98,7 @@ class ToolFocusTest {
         session.openMadeAsTool()
     }
 
-    private fun ComposeUiTest.focusedField(label: String) = onAllNodes(hasTestTag("$NUMBER_FIELD:$label") and isFocused())
+    private fun ComposeUiTest.focusedField(label: String) = onAllNodes(textOf(hasTestTag("$NUMBER_FIELD:$label")) and isFocused())
 
     @Test
     fun everyToolMadeAroundAValueOpensItWithTheKeyboardAndTypingSetsIt() = uiTest {

@@ -5,7 +5,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import toolkit.appshell.keys.KeyChord
 import toolkit.appshell.keys.KeyCodes
-import toolkit.appshell.keys.KeyCommand
 import toolkit.appshell.keys.KeyContext
 import toolkit.appshell.keys.KeyDeclaration
 import toolkit.appshell.keys.Keymap
@@ -181,6 +180,8 @@ class CadKeys(
             SketchCommands.toolCommand(SketchTool.ARC) to "A",
             SketchCommands.toolCommand(SketchTool.TANGENT_ARC) to "Shift+A",
             SketchCommands.toolCommand(SketchTool.TRIM) to "T",
+            // F and Shift+F frame the view, T alone trims.
+            SketchCommands.toolCommand(SketchTool.FILLET) to "Shift+T",
             SketchCommands.toolCommand(SketchTool.USE_EDGE) to "U",
             SketchCommands.CONSTRUCTION to "X",
             SketchCommands.DRAW_3D to "3",
@@ -211,9 +212,12 @@ class CadKeys(
             Commands.viewCommand(StandardView.TOP) to "Num 7",
             Commands.viewCommand(StandardView.BOTTOM) to "Ctrl+Num 7",
             Commands.viewCommand(StandardView.ISOMETRIC) to "Num 0",
-        ) + SelectionGroups.KEYS + FilePickerCommands.DEFAULTS + ReportMarkupCommands.DEFAULTS
+        ) + SelectionGroups.KEYS + ReportMarkupCommands.DEFAULTS
     }
 }
+
+/** The first of [command]'s keys as keys pressed are written ([keysOf]), to compare with them; null for a command with none. */
+fun CadKeys.writtenFor(command: String): String? = chordsFor(command).firstOrNull()?.let(::keysWritten)
 
 /** [command] as a key of dittoCAD's: its keys from [CadKeys.DEFAULTS], acting first where it starts, and in any scope chosen. */
 private fun declarationOf(command: Command): KeyDeclaration {
@@ -237,9 +241,15 @@ fun chordOf(keys: String): KeyChord? {
     return MODIFIERS[written]?.let(::KeyChord) ?: KeyChord.parse(written)
 }
 
-/** How menus write [chord]: as the host's keymap writes it on this system, a modifier alone by its name. */
-fun keysText(chord: KeyChord): String = MODIFIERS.entries.firstOrNull { it.value == chord.key && chord == KeyChord(it.value) }?.key
-    ?: chord.text(HOST_OS == HostOs.MAC)
+/** How menus show [chord]: as the host's keymap shows it on this system, in the language in use, a modifier alone by its name. */
+fun keysText(chord: KeyChord): String = modifierName(chord) ?: chord.text(HOST_OS == HostOs.MAC)
+
+/** How [chord] is written to be read back ([chordOf]): the same on every system and in every language. */
+fun keysWritten(chord: KeyChord): String = modifierName(chord) ?: chord.toString()
+
+private fun modifierName(chord: KeyChord): String? = MODIFIERS.entries.firstOrNull {
+    it.value == chord.key && chord == KeyChord(it.value)
+}?.key
 
 private val MODIFIERS = mapOf("Ctrl" to KeyCodes.CONTROL, "Shift" to KeyCodes.SHIFT, "Alt" to KeyCodes.ALT)
 
@@ -250,7 +260,6 @@ private val MODIFIERS = mapOf("Ctrl" to KeyCodes.CONTROL, "Shift" to KeyCodes.SH
 fun defaultScopesOf(command: String): Set<KeyScope> = when (command) {
     in SketchCommands.IN_SKETCH -> setOf(KeyScope.SKETCH)
     in IN_MOVE_TOOL -> setOf(KeyScope.MOVE_TOOL)
-    in FilePickerCommands.IDS -> setOf(KeyScope.FILE_PICKER)
     in ReportMarkupCommands.IDS -> setOf(KeyScope.BUG_REPORT)
     MoveCommands.MOVE -> setOf(KeyScope.MOVABLE_PICKED)
     Commands.PEEK -> setOf(KeyScope.MOVE_TOOL)
@@ -260,3 +269,9 @@ fun defaultScopesOf(command: String): Set<KeyScope> = when (command) {
 
 /** The commands whose keys act only while the move tool is open, over the same keys' elsewhere: applying, cancelling, switching. */
 private val IN_MOVE_TOOL = setOf(MoveCommands.TOOL_APPLY, MoveCommands.TOOL_CANCEL, MoveCommands.TOOL_HANDLE)
+
+/** What stands between a command's several keys, as written in the keymap: `F5, Ctrl+R`. */
+const val KEYS_OR = ", "
+
+/** The keys a binding holds: one, or several written apart by [KEYS_OR]. */
+fun keysIn(binding: String): List<String> = binding.split(KEYS_OR)

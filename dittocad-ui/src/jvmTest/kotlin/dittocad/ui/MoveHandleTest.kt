@@ -17,7 +17,6 @@ import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Feature
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
@@ -142,5 +141,5 @@ class MoveHandleTest {
     }
 
     private fun ComposeUiTest.onModel(label: String) =
-        onNode(hasTestTag("$NUMBER_FIELD:$label") and hasAnyAncestor(hasTestTag(SIZE_EDITOR)))
+        typedIn(hasTestTag("$NUMBER_FIELD:$label") and hasAnyAncestor(hasTestTag(SIZE_EDITOR)))
 }

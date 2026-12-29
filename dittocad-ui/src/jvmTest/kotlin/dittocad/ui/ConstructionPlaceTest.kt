@@ -4,8 +4,10 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.onNodeWithTag
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.ExtrudeFeature
@@ -47,8 +49,10 @@ class ConstructionPlaceTest {
     private fun heightOf(plane: FeatureId) = assertIs<DatumGeometry.Plane>(session.evaluation.datums[plane]).frame.origin.z
 
     private fun ComposeUiTest.location(): List<String> = listOf("x", "y", "z").map { axis ->
-        val shown = onNodeWithTag("$XYZ_FIELD:$LOCATION_ROW:$axis", useUnmergedTree = true).fetchSemanticsNode()
-        nodesUnder(shown).firstNotNullOf { it.config.getOrNull(SemanticsProperties.EditableText)?.text }
+        val shown = onNode(
+            hasContentDescription("$LOCATION_ROW ${axis.uppercase()}") and hasAnyAncestor(hasTestTag("$XYZ_FIELD:$LOCATION_ROW")),
+        ).fetchSemanticsNode()
+        nodesUnder(shown).firstNotNullOf { it.config.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text }.removeSuffix("mm").trim()
     }
 
     private fun nodesUnder(node: androidx.compose.ui.semantics.SemanticsNode): List<androidx.compose.ui.semantics.SemanticsNode> =

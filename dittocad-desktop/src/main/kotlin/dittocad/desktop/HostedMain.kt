@@ -7,8 +7,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import dittocad.ui.Workspace
 import dittocad.ui.caught
 import dittocad.ui.dittoHostSettings
-import dittocad.ui.dittoPanels
 import dittocad.ui.dittoProgram
+import dittocad.ui.overPanelsPlaces
 import toolkit.files.Preferences
 import toolkit.files.Product
 import toolkit.ui.host.AppWindowScope
@@ -32,7 +32,8 @@ internal class DittoProgram(offScreen: Boolean, val restored: String? = null) {
 
     val settings = dittoHostSettings(store, program)
 
-    val panels = dittoPanels(store)
+    /** How the panels stood when the host kept them. */
+    val panelsBefore = overPanelsPlaces(store)
 
     /** The workspace the program shows, made with [settings]' keymap. */
     fun runs(made: Workspace) {
@@ -61,21 +62,20 @@ internal class HostedWindow {
 /**
  * Runs [workspace] in [program] on the editor module host, in dittoCAD's own look on top of the host's base
  * ([runDittoWindow]): each part and drawing a document of the host's (dittocad.ui.DittoCadModule). [args] are the host's own
- * (`--off-screen`). What runs in the main window's composition is [main]; [failed] is told what failed before the process ends with 1, and [uncaught]
- * what failed on any other thread.
+ * (`--off-screen`). What runs in the main window's composition is [main]; [failure] is told what
+ * failed, before the process ends with 1 where that ended the window.
  */
 internal fun runOnHost(
     program: DittoProgram,
     workspace: Workspace,
     window: HostedWindow,
-    args: List<String>,
-    failed: (Throwable) -> Unit = workspace::caught,
-    uncaught: (Throwable) -> Unit = workspace::caught,
+    args: List<String> = emptyList(),
+    failure: WindowFailure,
     main: @Composable AppWindowScope.() -> Unit,
 ): Nothing {
     program.runs(workspace)
-    Thread.setDefaultUncaughtExceptionHandler { _, fault -> uncaught(fault) }
-    runDittoWindow(program, args.toTypedArray(), workspace, failed) {
+    Thread.setDefaultUncaughtExceptionHandler { _, fault -> failure.uncaught(fault) }
+    runDittoWindow(program, args.toTypedArray(), workspace, failure) {
         with(window) { Shown() }
         // The pointer's moves are handed on as each frame is drawn: once, here, for every window the host opens, as
         // all its windows share one frame clock; a second would hand on twice a frame.

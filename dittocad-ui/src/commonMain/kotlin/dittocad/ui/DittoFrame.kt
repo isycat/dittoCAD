@@ -2,20 +2,18 @@ package dittocad.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Category
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -49,16 +47,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
-import com.isycat.compose.components.CommandPalette
-import com.isycat.compose.components.DialogAnswer
-import com.isycat.compose.components.PaletteItem
-import com.isycat.compose.components.SlimDialog
-import dittocad.model.document.ElementId
-import dittocad.numbers.withoutFloatNoise
+import com.isycat.compose.ditto.AroundView
+import com.isycat.compose.ditto.Button
+import com.isycat.compose.ditto.ButtonKind
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -81,7 +75,7 @@ fun DittoLocals(workspace: Workspace, content: @Composable () -> Unit) {
     val heldFor = remember(platform, workspace.holdTime.chosen) { HeldFor(platform, workspace.holdTime.chosen.millis) }
     // One painter for each icon, however many places in the window draw it.
     val painters = LocalIconPainters.current ?: remember { IconPainters() }
-    DittoTheme {
+    DittoOnHost {
         CompositionLocalProvider(
             LocalViewConfiguration provides heldFor,
             LocalIconPainters provides painters,
@@ -92,7 +86,7 @@ fun DittoLocals(workspace: Workspace, content: @Composable () -> Unit) {
             LocalModelDrawing provides workspace.modelDrawing,
             LocalMotion provides motion,
             LocalPopups provides workspace.popups,
-            LocalKeys provides workspace.keymap::keysFor,
+            LocalKeys provides workspace.keymap::writtenFor,
             LocalConfirmTool provides { workspace.front?.takeIf { it.toolOpen }?.applyTool() },
             LocalMaterials provides workspace.materials,
             LocalHistoryKeys provides remember(workspace) { historyKeysOf(workspace) },
@@ -128,9 +122,6 @@ fun DittoServices(workspace: Workspace) {
             workspace.heldKeys.recognise(workspace, it)
         }
     }
-    // The search box in the host's tab bar, unless the settings hide it; its keys open the palette either way.
-    val searchBox = workspace.places.commandBox
-    SideEffect { toolkit.ui.SearchBar.shown = searchBox }
     // The code theme is made once, as the window opens, and again only when another is chosen.
     LaunchedEffect(workspace.codeThemes) { workspace.codeThemes.load() }
     LaunchedEffect(workspace.fileTypes) { workspace.fileTypes.look() }
@@ -221,7 +212,7 @@ fun DittoKeyed(
                 },
                 color = MaterialTheme.colorScheme.background,
             ) {
-                Box(content = content)
+                AroundView(panels = workspace.overViews, onTab = false) { Box(content = content) }
             }
         }
     }
@@ -234,10 +225,18 @@ fun DittoKeyed(
  */
 @Composable
 fun BoxScope.DittoLayers(workspace: Workspace) {
+    SpeaksAsChosen(workspace.interfaceSettings)
     OpeningBar(workspace, Modifier.align(Alignment.Center))
-    // A part's tab shows its notice over its model, clear of what stands at its foot; the others here.
+    // A part's tab shows its notice over its model, under the path of what is open; the others here.
     val shown = workspace.shown
-    if (shown !is Tab.Part) NoticeBanner(workspace, shown, Modifier.align(Alignment.BottomCenter).padding(NOTICE_MARGIN))
+    Column(
+        Modifier.align(Alignment.TopCenter).padding(horizontal = NOTICE_MARGIN, vertical = NOTICE_GAP),
+        Arrangement.spacedBy(NOTICE_GAP),
+        Alignment.CenterHorizontally,
+    ) {
+        FileTypesBar(workspace.fileTypes)
+        if (shown !is Tab.Part) NoticeBanner(workspace, shown)
+    }
     if (workspace.paletteOpen) Palette(workspace)
     workspace.exporting?.let { exporting -> ExportDialog(workspace, exporting) }
     workspace.reporting?.let { reporting ->
@@ -254,7 +253,7 @@ fun BoxScope.DittoLayers(workspace: Workspace) {
     workspace.closing?.let { tab -> ClosingDialog(workspace, tab) }
     workspace.git.pendingDialog?.let { dialog -> GitDialogHost(workspace, dialog) }
     // Over everything else: what is asked of the files waits on it.
-    workspace.FilePickerShown()
+    workspace.documentFiles?.Picker()
 }
 
 /** A popup laid out from the window's own top left corner, whatever it is opened from. */
@@ -377,7 +376,7 @@ fun handleKey(workspace: Workspace, event: KeyEvent): Boolean {
  */
 private fun modalKey(workspace: Workspace, event: KeyEvent): Boolean {
     if (event.type != KeyEventType.KeyDown) return false
-    if (event.key == Key.Escape && !workspace.typing) return workspace.popups.closeNewest()
+    if (event.key == Key.Escape && (workspace.paletteOpen || !workspace.typing)) return workspace.popups.closeNewest()
     return keysOf(event)?.let(workspace.popups::keys) == true
 }
 
@@ -396,184 +395,54 @@ private fun keyDown(workspace: Workspace, event: KeyEvent): Boolean {
     if (workspace.keysElsewhere && !passesFields(event) && !escapes) return false
     // A size typed while a sketch tool draws takes the keys it types first; a heads-up question's letters come next.
     return workspace.front?.let { typedSize(it, event) } == true ||
-        keysOf(event)?.let { workspace.keysTaken(it, keyName(event.key)) } == true
+        keysOf(event)?.let { workspace.keysTaken(it, keyName(event.key)) } == true ||
+        hidesPanels(workspace, event)
 }
+
+/** Tab alone, which nothing else took while the view has the keyboard, hides every panel over it, or shows them again. */
+private fun hidesPanels(workspace: Workspace, event: KeyEvent): Boolean =
+    event.key == Key.Tab && !event.isShiftPressed && !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed &&
+        (workspace.shown is Tab.Part || workspace.shown is Tab.Drawing) && workspace.overViews.hideOrShow()
 
 /** Asks what becomes of a part's changes before its tab closes: saved first, lost, or the tab kept open. */
 @Composable
 private fun ClosingDialog(workspace: Workspace, tab: Tab.Part) {
     val files = workspace.files
-    val answers = listOf(
-        DialogAnswer(Language.spoken.donTSave()) { workspace.close(tab) },
-        DialogAnswer(Language.spoken.cancel()) { workspace.closing = null },
-    ) + listOfNotNull(
-        files?.let {
-            DialogAnswer(Language.spoken.save(), primary = true) {
-                workspace.closing = null
-                it.request(FileRequest.Save(tab.session, ask = false, thenClose = true))
-            }
-        },
-    )
-    Confirmation(
-        Language.spoken.unsavedChanges(),
-        Language.spoken.saveTheChangesTo(tab.session.title),
-        Language.spoken.yourChangesAreLostIfYou(),
-        answers,
-    ) {
-        workspace.closing = null
+    val close = { workspace.closing = null }
+    val save: (() -> Unit)? = files?.let {
+        {
+            close()
+            it.request(FileRequest.Save(tab.session, ask = false, thenClose = true))
+        }
     }
+    val lose = { workspace.close(tab) }
+    AnswerDialog(
+        Language.spoken.saveTheChangesTo(tab.session.title),
+        close,
+        if (save == null) Language.spoken.donTSave() else Language.spoken.save(),
+        save ?: lose,
+        Modifier.testTag(CONFIRMATION),
+        kind = if (save == null) ButtonKind.Danger else ButtonKind.Main,
+        others = { if (save != null) Button(Language.spoken.donTSave(), lose, kind = ButtonKind.Danger) },
+    ) { Asked(Language.spoken.yourChangesAreLostIfYou()) }
 }
 
 /** Asks whether a .step that carries a dittoCAD document opens as the document or as STEP (regression case 299). */
 @Composable
-private fun StepOpeningDialog(opening: StepOpening) {
-    val answers = listOf(
-        DialogAnswer(Language.spoken.openAsStep()) { opening.answer.complete(false) },
-        DialogAnswer(Language.spoken.openTheDocument(), primary = true) { opening.answer.complete(true) },
-    )
-    Confirmation(
-        Language.spoken.openStep(),
-        Language.spoken.carriesADittocadDocument(opening.name),
-        Language.spoken.openTheDocumentToEditIt(),
-        answers,
-    ) { opening.answer.complete(null) }
-}
-
-/**
- * The commands that can run where the window is now, and only those (owner, 2026-11-18): the selection's actions first,
- * then those run from it last, each with its menu, icon and keys.
- */
-@Composable
-private fun Palette(workspace: Workspace) {
-    val list = workspace.paletteList?.let(workspace.quickLists::at)
-    val listed = list?.commands?.mapNotNull { id -> workspace.commandsById[id]?.takeIf { it.available(workspace) } }
-        ?: paletteCommands(workspace)
-    val item = { command: Command ->
-        val look = command.lookIn(workspace)
-        PaletteItem(
-            command.listed(look.title),
-            detail = command.category,
-            icon = look.icon,
-            shortcut = keysReaching(workspace, command.id),
-            keywords = command.keywords,
-            enabled = command.available(workspace),
-        ) {
-            workspace.recentCommands.ran(command.id)
-            workspace.runCommand(command.id)
-        }
-    }
-    val items = listed.map(item)
-    // The quick actions stand first while nothing is typed, numbered; one that cannot run here stands greyed, keeping its number.
-    val quick = if (list == null) {
-        workspace.quickActions.commands.mapNotNull { id -> workspace.commandsById[id] }.map(item)
-    } else {
-        emptyList()
-    }
-    val found = if (list == null) workspace.front?.let(::partItems).orEmpty() + hostItems(workspace, items) else emptyList()
-    val close = {
-        workspace.paletteOpen = false
-        workspace.paletteList = null
-    }
-    ClosesOnEscape(close)
-    CommandPalette(
-        items + found,
-        onDismiss = close,
-        placeholder =
-        list?.let { "Search ${it.name}" } ?: Language.spoken.searchCommandsElementsAndParameters(),
-        quick = quick,
-        numberColumn = true,
-    )
-}
-
-/**
- * What the host's quick search finds that the palette's own [listed] do not, by their titles: its files opened lately,
- * its menu's own commands, its modules'; only what can run now, as the palette lists and the host's own search does (its
- * Save, with no document in front, is not listed).
- */
-private fun hostItems(workspace: Workspace, listed: List<PaletteItem>): List<PaletteItem> {
-    val titles = listed.mapTo(HashSet()) { it.title.removeSuffix("…") }
-    return workspace.hostFound?.invoke().orEmpty().filter { it.enabled && it.title !in titles }.map { result ->
-        PaletteItem(result.title, result.detail, result.what, result.icon, result.shortcut, result.enabled, result.verb, run = result.run)
-    }
-}
+private fun StepOpeningDialog(opening: StepOpening) = AnswerDialog(
+    Language.spoken.carriesADittocadDocument(opening.name),
+    { opening.answer.complete(null) },
+    Language.spoken.openTheDocument(),
+    { opening.answer.complete(true) },
+    Modifier.testTag(CONFIRMATION),
+    cancels = false,
+    aside = { Button(Language.spoken.openAsStep(), { opening.answer.complete(false) }) },
+) { Asked(Language.spoken.openTheDocumentToEditIt()) }
 
 /** Undo and Redo by the keys the keymap binds them to, from a field too (report 576). */
 private fun historyKeysOf(workspace: Workspace) = HistoryKeys(
     takes = { keys -> workspace.keymap.commandFor(keys, workspace.keyScopes()) in HISTORY_COMMANDS },
     runs = { keys -> workspace.runKeys(keys) },
 )
-
-/**
- * The app's one dialog (regression case 271): compose-lib's slim one, opaque, as a question over the whole window is; only
- * what floats over the model is see-through (regression case 332).
- */
-@Composable
-private fun Confirmation(title: String, question: String, detail: String, answers: List<DialogAnswer>, close: () -> Unit) {
-    ModalSurface(close)
-    // Every answer has a key: its underlined letter, from its label as shown (docs/ux-standards.md §4).
-    val letters = mnemonicsOf(answers.map { it.label })
-    SlimDialog(
-        title,
-        question,
-        detail,
-        answers.mapIndexed { i, answer ->
-            answer.copy(letterAt = letters[i])
-        },
-        close,
-        Modifier.testTag(CONFIRMATION),
-    )
-}
-
-/**
- * What of [session]'s part the palette finds by name: its elements and features, which it selects, leaving an element
- * open in place when what is chosen is outside it, and its parameters, which it shows in the part's inspector.
- */
-private fun partItems(session: Session): List<PaletteItem> {
-    val part = session.part
-    val view = session.view
-    fun reach(element: ElementId?) {
-        val open = view.editing
-        if (open != null && (element == null || element !in part.within(open))) view.enter(null)
-    }
-    val elements = part.elements.map { element ->
-        PaletteItem(
-            element.name,
-            detail = Language.spoken.element(),
-            kind = Language.spoken.element(),
-            icon = Icons.Outlined.Category,
-            verb = "selects",
-        ) {
-            reach(element.id)
-            view.select(Selection.Element(element.id))
-        }
-    }
-    val features = part.features.map { feature ->
-        val inside = feature.element?.let { " in ${part.element(it).name}" }.orEmpty()
-        PaletteItem(
-            feature.name,
-            detail = kindOf(feature) + inside,
-            kind = Language.spoken.feature(),
-            icon = iconOf(feature),
-            verb = "selects",
-        ) {
-            reach(feature.element)
-            view.select(Selection.Feature(feature.id))
-        }
-    }
-    val values = session.evaluation.parameters.inScope
-    val parameters = part.parameters.map { parameter ->
-        val value = values[parameter.name]?.let { " = ${it.written(Units.shown)}" }.orEmpty()
-        PaletteItem(
-            parameter.name,
-            detail = withoutFloatNoise(parameter.expression) + value,
-            kind = Language.spoken.parameter(),
-            icon = Icons.Outlined.Tune,
-            verb = "shows",
-        ) {
-            view.enter(null)
-        }
-    }
-    return elements + features + parameters
-}
 
 private val HISTORY_COMMANDS = setOf(Commands.UNDO, Commands.REDO)

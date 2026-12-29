@@ -132,7 +132,7 @@ class OffsetChainTest {
         val plate = FeatureId("F1")
         part.change(Part().adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "10 mm")).first)
         part.newSketch(faceLink = FaceLink(BodyId(plate.value), "${plate.value}.top"))
-        assertTrue(workspace.answerQuestion("U"))
+        assertTrue(workspace.answerQuestion("Enter"))
         part.view.sketch.picked = definition().curves.map { SketchItem.Curve(it.id) }
         assertTrue(workspace.runCommand(SketchCommands.OFFSET))
         part.editSketch(sketch()) { it.resizedAt(offsets().first().index, "2 mm") }
@@ -210,16 +210,11 @@ class OffsetChainTest {
     }
 
     @Test
-    fun escapeAndARightClickTakeBackAnOffsetBeingPlaced() {
+    fun escapeTakesBackAnOffsetBeingPlaced() {
         startPlacing()
         pointer().hover(pixel(15.0, -5.0))
         workspace.runKeys("Escape")
         assertEquals(0, offsets().size, "Escape took the offset back")
         assertEquals(SketchTool.OFFSET, part.view.sketch.tool, "the tool stays for another go")
-        pointer().click(pixel(15.0, 0.0), adding = false)
-        pointer().hover(pixel(15.0, -5.0))
-        assertTrue(part.cancelOffsetAndStop(), "a right click cancels the tool")
-        assertEquals(0, offsets().size, "taking the offset back with it")
-        assertEquals(SketchTool.SELECT, part.view.sketch.tool)
     }
 }

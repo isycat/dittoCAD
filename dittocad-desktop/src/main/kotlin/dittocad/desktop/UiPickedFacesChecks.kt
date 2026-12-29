@@ -126,8 +126,7 @@ internal fun UiRun.parameterHover(): String {
     }
     val tag = "$NUMBER_FIELD:$HEIGHT"
     fun box() = nodesTagged(tag).firstOrNull()?.boundsInRoot
-    if (!settles("the parameter's box shown") { box() != null }) fail("$name: no value box for $HEIGHT")
-    val away = step("the box") { box()!! }
+    val away = standing("the parameter's box") { box() } ?: fail("$name: no value box for $HEIGHT")
     var over = away
     clickAt(away.center, "the parameter's box", over = { over = step("the box under the pointer") { box()!! } })
     val clicked = step("the box clicked") {

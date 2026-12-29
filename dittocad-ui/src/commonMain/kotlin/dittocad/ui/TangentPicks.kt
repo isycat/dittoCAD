@@ -3,7 +3,6 @@
 
 package dittocad.ui
 
-import androidx.compose.runtime.Composable
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.topology.Edge
 import dittocad.model.document.BlendFeature
@@ -55,9 +54,3 @@ internal fun Session.edgesClicked(key: EdgeKey, own: FeatureId? = null): List<Ed
  */
 fun Session.edgesUnder(key: EdgeKey): List<EdgeKey> =
     edgesClicked(key, view.inContext?.feature?.takeIf { definitionOf(it) is BlendFeature })
-
-/** The switch for "Select tangent edges", in a tool that picks edges. */
-@Composable
-internal fun TangentPickSwitch(session: Session) {
-    TippedSwitch(SELECT_TANGENT, SELECT_TANGENT_TIP, session.view.selectTangentEdges) { session.view.selectTangentEdges = it }
-}

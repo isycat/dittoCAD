@@ -17,6 +17,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.unit.Density
@@ -24,6 +25,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ui.wheelNotches
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.abs
 
 /**
  * The one place the interface reads the pointer's events (docs/ux-standards.md, the pointer's rate). Everything else
@@ -371,4 +373,14 @@ private class Merged {
     }
 
     fun still(at: Long): PointerStep = PointerStep(StepKind.HELD_STILL, checkNotNull(last), Travel(), consumed = false, own = false, at)
+}
+
+/**
+ * Whether this drag, pressed at [from], is one that slides a value: the first button's, and a finger's only sideways, as
+ * a finger going up or down scrolls the panel.
+ */
+internal fun PointerStep.slides(from: Offset): Boolean {
+    if (type != PointerType.Touch) return buttons.isPrimaryPressed
+    val gone = position - from
+    return abs(gone.x) > abs(gone.y)
 }

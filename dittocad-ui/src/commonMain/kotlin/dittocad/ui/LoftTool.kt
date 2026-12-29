@@ -3,19 +3,17 @@
 
 package dittocad.ui
 
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ArrowDownward
-import androidx.compose.material.icons.outlined.ArrowUpward
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material.icons.outlined.CropSquare
+import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.NonRestartableComposable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.Drop
+import com.isycat.compose.ditto.ItemList
+import com.isycat.compose.ditto.ListItem
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
@@ -108,33 +106,59 @@ private fun Session.withLoftProfile(loft: LoftFeature, profile: ProfileDefinitio
 
 private fun List<ProfileDefinition>.without(at: Int) = filterIndexed { index, _ -> index != at }
 
-/** Marks each profile in a loft's inspector. */
-const val LOFT_PROFILE = "loft-profile"
+/** Marks the list of a loft's profiles in its inspector. */
+const val LOFT_PROFILES = "loft-profiles"
 
-/** The profiles [feature], [loft], runs through, in its order: each named, put earlier or later, or taken out. */
+/**
+ * The profiles [feature], [loft], runs through, in its order: each named, dragged earlier or later, or taken out; a
+ * sketch's opens it. [foot] stands under them.
+ */
 @Composable
-internal fun LoftProfiles(session: Session, feature: FeatureId, loft: LoftFeature) {
+@NonRestartableComposable
+internal fun PanelStack.LoftProfiles(
+    session: Session,
+    feature: FeatureId,
+    loft: LoftFeature,
+    foot: @Composable ColumnScope.() -> Unit = {},
+) {
+    if (loft.profiles.isEmpty()) return
     fun setTo(profiles: List<ProfileDefinition>) = session.update(feature) { it.copy(definition = loft.copy(profiles = profiles)) }
 
-    fun swapped(at: Int) = loft.profiles.toMutableList().apply { add(at + 1, removeAt(at)) }
-    Heading(Language.spoken.profiles())
-    loft.profiles.forEachIndexed { index, profile ->
-        Row(Modifier.fillMaxWidth().testTag(LOFT_PROFILE), verticalAlignment = Alignment.CenterVertically) {
-            Text("${index + 1}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(end = NUMBER_GAP))
-            val link = when (profile) {
-                is ProfileDefinition.Sketched -> Link.Sketch(profile.sketch, profile.regions)
-                is ProfileDefinition.Face -> Link.Face(profile.link)
-                is ProfileDefinition.Frozen -> profile.from
-                is ProfileDefinition.Drawn -> null
-            }
-            link?.let { LinkName(session, it, Modifier.weight(1f)) }
-            PanelButton(Icons.Outlined.ArrowUpward, Language.spoken.moveUp(), enabled = index > 0) { setTo(swapped(index - 1)) }
-            PanelButton(Icons.Outlined.ArrowDownward, Language.spoken.moveDown(), enabled = index < loft.profiles.lastIndex) {
-                setTo(swapped(index))
-            }
-            PanelButton(Icons.Outlined.Delete, Language.spoken.takeOutOf(session.nameOf(feature))) { setTo(loft.profiles.without(index)) }
-        }
+    // Told apart by what each is, and one held twice by which of the two it is.
+    val keys = loft.profiles.mapIndexed { at, profile -> profile to loft.profiles.take(at).count { it == profile } }
+    val items = keys.mapIndexed { at, key ->
+        val link = linkOf(key.first)
+        ListItem(
+            key,
+            "${at + 1}  ${link?.let(session::nameOf).orEmpty()}",
+            icon = if (link is Link.Sketch) Icons.Outlined.Draw else Icons.Outlined.CropSquare,
+        )
+    }
+    InspectorSection(Panel.PROFILES, Language.spoken.profiles()) {
+        ItemList(
+            items,
+            picked = null,
+            onPick = { key -> (key?.first?.let(::linkOf) as? Link.Sketch)?.let { session.openSketch(it.sketch) } },
+            modifier = Modifier.testTag(LOFT_PROFILES),
+            onRemove = { key -> setTo(loft.profiles.without(keys.indexOf(key))) },
+            onMove = { key, to -> setTo(keys.moved(key, to).map { it.first }) },
+        )
+        foot()
     }
 }
 
-private val NUMBER_GAP = 8.dp
+/** What [profile] is read from; null for one drawn in the loft itself. */
+private fun linkOf(profile: ProfileDefinition): Link? = when (profile) {
+    is ProfileDefinition.Sketched -> Link.Sketch(profile.sketch, profile.regions)
+    is ProfileDefinition.Face -> Link.Face(profile.link)
+    is ProfileDefinition.Frozen -> profile.from
+    is ProfileDefinition.Drawn -> null
+}
+
+/** This list with [key] let go at [to]. */
+internal fun <K> List<K>.moved(key: K, to: Drop<K>): List<K> {
+    val rest = this - key
+    val at = rest.indexOf(to.at)
+    if (at < 0) return this
+    return rest.toMutableList().apply { add(if (to.where == Drop.Where.After) at + 1 else at, key) }
+}

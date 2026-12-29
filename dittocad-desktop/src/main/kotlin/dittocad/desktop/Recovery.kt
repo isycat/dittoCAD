@@ -44,8 +44,8 @@ internal class Recovery(private val folder: Path, private val now: () -> Long = 
      * the manifest to open; false where it failed too recently to start again, the documents written all the same.
      */
     fun recover(workspace: Workspace, fault: Throwable, relaunch: (Path) -> Unit): Boolean {
-        Files.createDirectories(folder)
-        val manifest = write(workspace, fault)
+        val manifest = keep(workspace, fault)
+        written = null
         val at = now()
         val restarts = folder.resolve(RESTARTS).takeIf(Files::exists)?.readText().orEmpty().lines()
             .mapNotNull(String::toLongOrNull).filter { at - it < RESTARTS_WITHIN_MILLIS }
@@ -53,6 +53,19 @@ internal class Recovery(private val folder: Path, private val now: () -> Long = 
         folder.resolve(RESTARTS).writeText((restarts + at).joinToString("\n"))
         relaunch(manifest)
         return true
+    }
+
+    /** The manifest [keep] wrote, until the app is started again on it. */
+    private var written: Path? = null
+
+    /**
+     * Writes [workspace]'s documents before the window goes, for [recover] to start the app on; written once, however
+     * often asked. Asked while they are being written, as where the host waited no longer for it, it waits for that.
+     */
+    @Synchronized
+    fun keep(workspace: Workspace, fault: Throwable): Path = written ?: run {
+        Files.createDirectories(folder)
+        write(workspace, fault).also { written = it }
     }
 
     /** Writes every document of [workspace] and the manifest naming them, with the view of each tab; the manifest. */

@@ -3,7 +3,6 @@ package dittocad.ui
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -179,7 +178,6 @@ class HostedDocument(
         val shown = com.isycat.editormodule.extension.LocalDocumentShown.current
         DittoKeyed(workspace, modifier, hosted = true, shown = shown) {
             Column(Modifier.fillMaxSize()) {
-                FileTypesBar(workspace.fileTypes)
                 KeptPartScreen(workspace, session, shown)
             }
         }
@@ -217,7 +215,6 @@ class HostedDrawing(private val workspace: Workspace, private val part: HostedDo
     @Composable
     override fun Content(modifier: Modifier) = DittoKeyed(workspace, modifier, hosted = true) {
         Column(Modifier.fillMaxSize()) {
-            FileTypesBar(workspace.fileTypes)
             DrawingScreen(workspace, tab, Modifier.weight(1f))
         }
     }
@@ -387,11 +384,11 @@ private const val APP_NAME_SUFFIX = "CAD"
 private val EXTENSION: String get() = FileForm.PART.extension
 
 /**
- * dittoCAD's title bar wordmark: "ditto" in the text colour and "CAD" in dittoCAD's lavender accent, both bold,
- * matching the opening card's split styling.
+ * dittoCAD's title bar wordmark: "ditto" in the text colour and "CAD" bold in the
+ * lavender accent.
  */
 val DittoTitleBarText: AnnotatedString = buildAnnotatedString {
-    withStyle(SpanStyle(color = DittoColorScheme.onSurface, fontWeight = FontWeight.Bold)) { append(APP_NAME_PREFIX) }
+    withStyle(SpanStyle(color = DittoColorScheme.onSurface, fontWeight = FontWeight.Normal)) { append(APP_NAME_PREFIX) }
     withStyle(SpanStyle(color = DittoColorScheme.primary, fontWeight = FontWeight.Bold)) { append(APP_NAME_SUFFIX) }
 }
 
@@ -414,6 +411,7 @@ fun dittoProgram(id: String, icon: @Composable () -> Painter? = { null }, worksp
     sideButton = { _, back -> true.also { workspace().stepBy(back) } },
     pages = { dittoPreferencesPages(workspace()) },
     titleBar = { DittoTitleBarText },
+    actionBar = actionBarPiece(),
 ) { DittoStart(workspace(), icon()) }
 
 /**
@@ -424,13 +422,17 @@ fun dittoProgram(id: String, icon: @Composable () -> Painter? = { null }, worksp
 fun dittoHostSettings(
     store: toolkit.files.Preferences?,
     program: EditorProgram,
-): com.isycat.editormodule.host.HostSettings<com.isycat.editormodule.Command> = com.isycat.editormodule.host.HostSettings(
-    store,
-    com.isycat.editormodule.Command.STANDARD,
-    program.keyScopes,
-    program.mainView,
-    standard = program.standardKeys,
-)
+): com.isycat.editormodule.host.HostSettings<com.isycat.editormodule.Command> {
+    // The settings start in the language kept, so it is among those there are by then.
+    offerLanguages()
+    return com.isycat.editormodule.host.HostSettings(
+        store,
+        com.isycat.editormodule.Command.STANDARD,
+        program.keyScopes,
+        program.mainView,
+        standard = program.standardKeys,
+    )
+}
 
 /**
  * dittoCAD's start page as the host's start, shown where no document is in front: keys reach dittoCAD's keymap from it
@@ -439,7 +441,6 @@ fun dittoHostSettings(
 @Composable
 fun DittoStart(workspace: Workspace, icon: Painter?) = DittoKeyed(workspace, Modifier.fillMaxSize(), hosted = true) {
     Column(Modifier.fillMaxSize()) {
-        FileTypesBar(workspace.fileTypes)
         StartPage(workspace, icon, Modifier.weight(1f))
     }
 }

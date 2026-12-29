@@ -6,35 +6,23 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import dittocad.ui.CadKeys
 import dittocad.ui.Commands
-import dittocad.ui.KEY_ROW
-import dittocad.ui.SETTINGS_SEARCH
+import dittocad.ui.KEYBOARD_PAGE
 import dittocad.ui.closeSettings
 import java.awt.event.KeyEvent
 
 internal const val REBIND_KEY_CHECK = "rebind-key"
 
 /**
- * `rebind-key` (milestone M2, the keybinding editor): a new document's box; the settings opened and "add box" searched,
- * Add box's row found clicked to open the host's Keyboard page, "add box" searched there, its keys clicked, J pressed and
- * Enter to keep it, as the page records keys. The change goes to a copy of the shipped scheme of the user's own. Add box
+ * `rebind-key` (milestone M2, the keybinding editor): a new document's box; the settings opened on the
+ * host's Keyboard page, "add box" searched there, its keys clicked, J pressed and Enter to keep it, as the page records keys. The change goes to a copy of the shipped scheme of the user's own. Add box
  * takes J, and J pressed on the model adds a box.
  */
 internal fun UiRun.rebindKey(): String {
     val (session, _) = boxDocument()
-    step("opening the settings") { workspace.openSettings() }
-    if (!settles("the settings' search taking the keyboard") {
-            focused(SETTINGS_SEARCH)
-        }
-    ) {
-        fail("$name: the settings' search has no keyboard")
-    }
-    typed(SEARCHED)
-    fun row() = nodesTagged(KEY_ROW, prefix = true).firstOrNull { row -> nodesUnder(row).any { textOf(it) == ADD_BOX_TITLE } }
-    if (!settles("Add box's keys listed") { row() != null }) fail("$name: \"$SEARCHED\" searched in the settings lists no $ADD_BOX_TITLE")
-    clickAt(step("Add box's row") { row()!!.boundsInRoot.center }, "$ADD_BOX_TITLE's row")
+    step("opening the keys page") { workspace.openSettings(page = KEYBOARD_PAGE) }
     if (!settles("the keys page open") { keyboardSearch() != null }) {
         val shown = step("reading the window's texts") { nodes.map(::textOf).filter(String::isNotBlank).distinct().take(SHOWN) }
-        fail("$name: a click on $ADD_BOX_TITLE's row opens no keys page; the window shows ${shown.joinToString(" | ")}")
+        fail("$name: the settings open no keys page; the window shows ${shown.joinToString(" | ")}")
     }
     clickAt(step("the keys page's search") { keyboardSearch()!!.boundsInRoot.center }, "the keys page's search")
     typed(SEARCHED)
@@ -59,8 +47,8 @@ internal fun UiRun.rebindKey(): String {
 }
 
 /**
- * The Keyboard page's own search, the box saying what it finds while empty: a page of the host's Preferences, in place
- * of dittoCAD's settings page, whose search is gone with it.
+ * The Keyboard page's own search, the box saying what it finds while empty: a page of the host's Preferences, whose
+ * search over every page stands beside it.
  */
 private fun UiRun.keyboardSearch() = nodes.firstOrNull { node ->
     SemanticsActions.SetText in node.config &&
@@ -82,9 +70,6 @@ private fun UiRun.addBoxKeys() = nodesTagged("keys ${CadKeys.CONTEXT.id}/${Comma
 
 /** A keys box to click that says it has no keys. */
 private fun saysNoKeys(node: SemanticsNode) = SemanticsActions.OnClick in node.config && nodesUnder(node).any { textOf(it) == NO_KEYS }
-
-private fun nodesUnder(node: androidx.compose.ui.semantics.SemanticsNode): List<androidx.compose.ui.semantics.SemanticsNode> =
-    listOf(node) + node.children.flatMap(::nodesUnder)
 
 private fun textOf(node: androidx.compose.ui.semantics.SemanticsNode): String =
     node.config.getOrNull(SemanticsProperties.Text)?.joinToString { it.text }.orEmpty()

@@ -5,6 +5,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
@@ -179,7 +180,7 @@ class MadeSizeTypedTest {
         setContent { DittoScreen(workspace) }
         waitForIdle()
         onRoot().performKeyInput { pressKey(Key.Four) }
-        val field = onNodeWithTag(SIZE_EDITOR)
+        val field = onNode(textOf(hasTestTag(SIZE_EDITOR)))
         field.assertIsFocused().assertTextEquals("4")
         onNodeWithTag(HEADS_UP).assertDoesNotExist()
         field.performTextInput(".5")
@@ -197,7 +198,7 @@ class MadeSizeTypedTest {
         setContent { DittoScreen(workspace) }
         waitForIdle()
         onRoot().performKeyInput { pressKey(Key.Four) }
-        onNodeWithTag(SIZE_EDITOR).performKeyInput { pressKey(Key.Escape) }
+        onNode(textOf(hasTestTag(SIZE_EDITOR))).performKeyInput { pressKey(Key.Escape) }
         onNodeWithTag(SIZE_EDITOR).assertDoesNotExist()
         assertEquals(first, distances())
         assertEquals(SketchTool.CHAMFER, mode.tool)

@@ -31,7 +31,7 @@ class DefinitionTest {
         assertEquals("thickness * 2 - 1.5 mm", definitionOf("thickness * 2 - 1.5", dimension = null, parameters))
         assertEquals("count + 1", definitionOf("count + 1", dimension = null, parameters), "a plain number beside a plain number")
         val check = expressionCheck(parameters, Dimension.LENGTH)("thickness + 5")
-        assertEquals(FieldCheck.Valid(shown = "25 mm", definition = "thickness + 5 mm"), check)
+        assertEquals(FieldCheck.Valid(shown = "25 mm", definition = "thickness + 5 mm", value = Quantity.length(25.0)), check)
     }
 
     @Test
@@ -40,6 +40,6 @@ class DefinitionTest {
     @Test
     fun theCheckShowsWhatABareNumberComesToAndKeepsItWithItsUnit() {
         val check = expressionCheck(emptyMap(), Dimension.LENGTH)("12")
-        assertEquals(FieldCheck.Valid(shown = "12 mm", definition = "12 mm"), check)
+        assertEquals(FieldCheck.Valid(shown = "12 mm", definition = "12 mm", value = Quantity.length(12.0)), check)
     }
 }

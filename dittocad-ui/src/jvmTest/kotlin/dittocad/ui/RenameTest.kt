@@ -6,7 +6,6 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.MouseButton
 import androidx.compose.ui.test.assertIsFocused
-import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasTestTag
@@ -22,7 +21,6 @@ import androidx.compose.ui.test.pressKey
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.ExtrudeFeature
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchFeature
@@ -60,6 +58,24 @@ class RenameTest {
     }
 
     @Test
+    fun anOpenSketchIsRenamedInItsRowAndStaysOpen() = uiTest {
+        val workspace = Workspace(Session(BracketModel.document(), BracketModel.TITLE))
+        val session = checkNotNull(workspace.front)
+        setContent { DittoScreen(workspace) }
+        session.newSketch()
+        val sketch = checkNotNull(session.view.sketch.feature)
+        waitForIdle()
+        assertTrue(workspace.runCommand(Commands.RENAME))
+        waitForIdle()
+        onNode(typedInto(ROW_RENAME)).performTextReplacement("outline")
+        typedIn(hasTestTag(ROW_RENAME)).performKeyInput { pressKey(Key.Enter) }
+        waitForIdle()
+        assertEquals("outline", session.part.feature(sketch).name)
+        assertEquals(sketch, session.view.sketch.feature, "the sketch stays open")
+        onNodeWithTag(ROW_RENAME).assertDoesNotExist()
+    }
+
+    @Test
     fun renamingAVolumeInAFoldedElementOpensItsRowWithTheNameSelected() = uiTest {
         val workspace = Workspace(Session(BracketModel.document(), BracketModel.TITLE))
         val session = checkNotNull(workspace.front)
@@ -69,7 +85,7 @@ class RenameTest {
         assertTrue(workspace.runCommand(Commands.RENAME))
         waitForIdle()
         onNodeWithTag(ROW_RENAME).assertExists()
-        onNodeWithTag(ROW_RENAME).performTextReplacement("counterbore")
+        onNode(typedInto(ROW_RENAME)).performTextReplacement("counterbore")
         row("plate").performClick()
         waitForIdle()
         assertEquals("counterbore", session.part.feature(FeatureId("F3")).name, "a click on another row confirms")
@@ -85,7 +101,7 @@ class RenameTest {
         session.view.select(Selection.Feature(FeatureId("F3")))
         waitForIdle()
         onNodeWithTag("$NUMBER_FIELD:Radius").performClick()
-        onNodeWithTag("$NUMBER_FIELD:Radius").performTextReplacement("9 mm")
+        numberField("Radius").performTextReplacement("9 mm")
         onNodeWithContentDescription("model view").performMouseInput { click(Offset(CORNER, CORNER)) }
         waitForIdle()
         val circle = (session.part.feature(FeatureId("F3")).definition as ExtrudeFeature).profile as ProfileDefinition.Circle
@@ -104,8 +120,8 @@ class RenameTest {
         waitForIdle()
         onNodeWithText("Rename").performClick()
         waitForIdle()
-        onNodeWithTag(PARAMETER_RENAME).performTextReplacement("depth")
-        onNodeWithTag(PARAMETER_RENAME).performKeyInput { pressKey(Key.Enter) }
+        typedIn(hasTestTag(PARAMETER_RENAME)).performTextReplacement("depth")
+        typedIn(hasTestTag(PARAMETER_RENAME)).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         val names = session.parametersOf(ParameterScope.OfPart(session.active)).map { it.name }
         assertTrue("depth" in names && "thickness" !in names, "$names")
@@ -123,30 +139,30 @@ class RenameTest {
         val before = session.document
         onNodeWithTag("$PARAMETER_NAME:thickness").performMouseInput { doubleClick(center) }
         waitForIdle()
-        onNodeWithTag(PARAMETER_RENAME).assertIsFocused()
+        typedIn(hasTestTag(PARAMETER_RENAME)).assertIsFocused()
         // Escape puts the name back, changing nothing.
-        onNodeWithTag(PARAMETER_RENAME).performTextReplacement("depth")
-        onNodeWithTag(PARAMETER_RENAME).performKeyInput { pressKey(Key.Escape) }
+        typedIn(hasTestTag(PARAMETER_RENAME)).performTextReplacement("depth")
+        typedIn(hasTestTag(PARAMETER_RENAME)).performKeyInput { pressKey(Key.Escape) }
         waitForIdle()
         onNodeWithTag(PARAMETER_RENAME).assertDoesNotExist()
         assertEquals(before, session.document, "Escape renames nothing")
         // A name already taken, and one that is no name, are refused with why; Enter takes neither.
         onNodeWithTag("$PARAMETER_NAME:thickness").performMouseInput { doubleClick(center) }
         waitForIdle()
-        onNodeWithTag(PARAMETER_RENAME).performTextReplacement("hole")
-        onNodeWithTag(PARAMETER_RENAME_PROBLEM).assertTextEquals("hole is already a parameter")
-        onNodeWithTag(PARAMETER_RENAME).performKeyInput { pressKey(Key.Enter) }
+        typedIn(hasTestTag(PARAMETER_RENAME)).performTextReplacement("hole")
+        onNodeWithText("hole is already a parameter").assertExists()
+        typedIn(hasTestTag(PARAMETER_RENAME)).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
-        onNodeWithTag(PARAMETER_RENAME).assertIsFocused()
-        onNodeWithTag(PARAMETER_RENAME).performTextReplacement("2wide")
-        onNodeWithTag(PARAMETER_RENAME_PROBLEM).assertTextEquals("'2wide' is not a name: a letter or _, then letters, digits or _")
-        onNodeWithTag(PARAMETER_RENAME).performKeyInput { pressKey(Key.Enter) }
+        typedIn(hasTestTag(PARAMETER_RENAME)).assertIsFocused()
+        typedIn(hasTestTag(PARAMETER_RENAME)).performTextReplacement("2wide")
+        onNodeWithText("'2wide' is not a name: a letter or _, then letters, digits or _").assertExists()
+        typedIn(hasTestTag(PARAMETER_RENAME)).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals(before, session.document, "a refused name renames nothing")
         // A name it can take: Enter renames it, and every expression that read it reads the new name.
-        onNodeWithTag(PARAMETER_RENAME).performTextReplacement("depth")
-        onNodeWithTag(PARAMETER_RENAME_PROBLEM).assertDoesNotExist()
-        onNodeWithTag(PARAMETER_RENAME).performKeyInput { pressKey(Key.Enter) }
+        typedIn(hasTestTag(PARAMETER_RENAME)).performTextReplacement("depth")
+        onNodeWithText("is not a name", substring = true).assertDoesNotExist()
+        typedIn(hasTestTag(PARAMETER_RENAME)).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         onNodeWithTag(PARAMETER_RENAME).assertDoesNotExist()
         val names = session.parametersOf(scope).map { it.name }

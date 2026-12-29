@@ -9,8 +9,7 @@ import kotlin.test.assertEquals
 /**
  * Every colour words are written in reads on every surface a panel, a menu or a dialog stands on, at the 4.5 to 1 that
  * WCAG asks of body text: the dark scheme's text roles, and the accents written as words (what a volume adds, what is
- * construction). Outline colours are for lines and borders, 3.1 to 4.2 to 1 on these surfaces: no text is written in
- * them, in dittoCAD or in compose-lib.
+ * construction). Outline colours are for lines and borders: no text is written in them.
  */
 class TextContrastTest {
     private val scheme = DittoColorScheme
@@ -65,11 +64,7 @@ class TextContrastTest {
 
     private val root = File("..").canonicalFile
 
-    private fun sources(): List<File> = (
-        root.listFiles().orEmpty().filter {
-            it.name.startsWith("dittocad-")
-        } + root.resolve("compose-lib")
-        )
+    private fun sources(): List<File> = root.listFiles().orEmpty().filter { it.name.startsWith("dittocad-") }
         .flatMap { module -> module.resolve("src").listFiles().orEmpty().filter { it.name.endsWith("Main") || it.name == "main" } }
         .flatMap { it.walkTopDown().filter { file -> file.extension == "kt" }.toList() }
 

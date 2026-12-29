@@ -1,6 +1,7 @@
 package dittocad.desktop
 
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import dittocad.model.document.ConstructionFeature
@@ -14,7 +15,7 @@ import dittocad.model.document.SketchPlane
 import dittocad.ui.ALL_LINKS
 import dittocad.ui.Commands
 import dittocad.ui.LINK_CHOICE
-import dittocad.ui.ORBIT_CHOICE
+import dittocad.ui.ORBITS
 import dittocad.ui.OrbitAbout
 import dittocad.ui.Selection
 import dittocad.ui.VIEW_MENU
@@ -27,9 +28,9 @@ internal const val ORBIT_CHOICES_CHECK = "orbit-choices"
 internal const val UNLINK_CHOICES_CHECK = "unlink-choices"
 
 /**
- * `orbit-choices` (docs/ux-standards.md §10, the view menu): a new document's box, the eye at the status line's end
+ * `orbit-choices` (docs/ux-standards.md §10, the view menu): a new document's box, the eye at the view's corner
  * clicked. Orbit around offers Selection, Cursor and View, in that order; Cursor clicked, the view orbits about the
- * cursor and the menu closes. The choice it had is chosen again the same way.
+ * cursor and the menu stays. The choice it had is chosen again in it, and Escape closes it.
  */
 internal fun UiRun.orbitChoices(): String {
     val (session, _) = boxDocument()
@@ -44,30 +45,37 @@ internal fun UiRun.orbitChoices(): String {
     ) {
         fail("$name: Cursor clicked left the view orbiting about ${session.view.orbitAbout}")
     }
-    if (step("the menu") { nodesTagged("$VIEW_MENU:$ORBIT_CHOICE", prefix = true) }.isNotEmpty()) fail("$name: the view menu stayed open")
-    openMenu()
+    if (step("the menu") { orbitRows() }.isEmpty()) fail("$name: the view menu closed on a choice, before another")
     choose(was)
     if (!settles("the orbit chosen again") { workspace.viewing.orbitAbout == was }) fail("$name: $was was not chosen again")
-    return "the view menu offered Orbit around Selection, Cursor and View in that order; Cursor clicked took and closed it"
+    key(KeyEvent.VK_ESCAPE, what = "Escape in the view menu")
+    if (!settles("the menu closed") { orbitRows().isEmpty() }) fail("$name: Escape left the view menu open")
+    return "the view menu offered Orbit around Selection, Cursor and View in that order, stayed for another choice, and Escape closed it"
 }
 
 /** The eye clicked: each orbit choice the menu offers, from the top, with where it is. */
 private fun UiRun.openMenu(): List<Pair<OrbitAbout, Rect>> {
-    val eye = step("the eye") { nodesTagged(VIEW_MENU).firstOrNull()?.boundsInRoot } ?: fail("$name: the status line has no view menu")
+    val eye = step("the eye") { nodesTagged(VIEW_MENU).firstOrNull()?.boundsInRoot } ?: fail("$name: the view has no view menu")
     clickAt(eye.center, "the eye, the view menu")
-    if (!settles("the orbit choices") { nodesTagged("$VIEW_MENU:$ORBIT_CHOICE", prefix = true).size == ORDER.size }) {
+    if (!settles("the orbit choices") { orbitRows().size == ORDER.size }) {
         fail("$name: the view menu offers no Orbit around choices")
     }
-    return step("the orbit choices") {
-        nodesTagged("$VIEW_MENU:$ORBIT_CHOICE", prefix = true).map { node ->
-            val tag = node.config.getOrNull(SemanticsProperties.TestTag).orEmpty()
-            OrbitAbout.valueOf(tag.substringAfterLast(':')) to node.boundsInRoot
-        }.sortedBy { it.second.top }
-    }
+    return step("the orbit choices") { orbitRows() }
 }
 
+/** The rows of Orbit around in the menu open, from the top, to be read within a [UiRun.step]. */
+private fun UiRun.orbitRows(): List<Pair<OrbitAbout, Rect>> = ORBITS.mapNotNull { (about, title) ->
+    nodes.firstOrNull { node ->
+        SemanticsActions.OnClick in node.config &&
+            nodesUnder(node).any { it.config.getOrNull(SemanticsProperties.Text).orEmpty().any { text -> text.text == title } }
+    }?.let {
+        about to
+            it.boundsInRoot
+    }
+}.sortedBy { it.second.top }
+
 private fun UiRun.choose(about: OrbitAbout) {
-    val at = step("the $about choice") { nodesTagged("$VIEW_MENU:$ORBIT_CHOICE:${about.name}").firstOrNull()?.boundsInRoot }
+    val at = step("the $about choice") { orbitRows().firstOrNull { it.first == about }?.second }
         ?: fail("$name: the view menu offers no $about")
     clickAt(at.center, "Orbit around $about")
 }
@@ -93,11 +101,11 @@ internal fun UiRun.unlinkChoices(): String {
     fun linked(feature: String) =
         step("whether $feature is linked") { session.isLinked(session.part.features.single { it.name == feature }.id) }
     val keys = pressUnlink()
-    if (!settles("the list of links") { session.view.choosingLink && nodesTagged("$LINK_CHOICE:$ALL_LINKS").isNotEmpty() }) {
+    if (!settles("the list of links") { session.view.choosingLink && nodesTagged(LINK_CHOICE, prefix = true).isNotEmpty() }) {
         fail("$name: $keys (Unlink) on an element of several links opened no list")
     }
     if (!linked(BLOCK)) fail("$name: opening the list cut the block's link")
-    val choice = step("the block's link") { nodesTagged("$LINK_CHOICE:$BLOCK_LINK").firstOrNull()?.boundsInRoot }
+    val choice = step("the block's link") { nodesTagged(LINK_CHOICE, prefix = true).firstOrNull()?.boundsInRoot }
         ?: fail("$name: the list does not offer $BLOCK_LINK")
     clickAt(choice.center, BLOCK_LINK)
     if (!settles("the block's link cut") { !linked(BLOCK) && !session.view.choosingLink }) fail("$name: $BLOCK_LINK clicked cut nothing")

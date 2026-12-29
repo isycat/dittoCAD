@@ -1,7 +1,6 @@
 package dittocad.ui
 
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import dittocad.model.document.ConstructionFeature
@@ -52,7 +51,7 @@ class UnlinkChoiceTest {
         assertTrue(session.view.choosingLink, "the list is open, nothing cut yet")
         assertTrue(session.isLinked(session.part.features.single { it.name == "block" }.id))
         onNodeWithText(ALL_LINKS).assertExists()
-        onNodeWithTag("$LINK_CHOICE:${choices.first().label}").performClick()
+        onNodeWithText(choices.first().label).performClick()
         waitForIdle()
         assertFalse(session.isLinked(session.part.features.single { it.name == "block" }.id), "the block's link cut")
         assertTrue(session.isLinked(session.part.features.single { it.name == "image" }.id), "the mirror's kept")
@@ -66,9 +65,9 @@ class UnlinkChoiceTest {
         val (workspace, session) = twoLinks()
         setContent { DittoScreen(workspace) }
         waitForIdle()
-        onNodeWithTag(UNLINK_BUTTON).performClick()
+        onNode(namedAction(UNLINK_TITLE)).performClick()
         waitForIdle()
-        onNodeWithTag("$LINK_CHOICE:$ALL_LINKS").performClick()
+        onNodeWithText(ALL_LINKS).performClick()
         waitForIdle()
         assertTrue(session.part.features.none { session.isLinked(it.id) }, "every link cut")
     }

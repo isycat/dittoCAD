@@ -29,6 +29,7 @@ kotlin {
             api(libs.compose.foundation)
             api(libs.compose.material3)
             api(libs.compose.lib)
+            api(libs.compose.lib.ditto)
             // The editor module host with its standard look, which the app runs on.
             api(libs.editor.module.frame)
             implementation(libs.compose.icons)

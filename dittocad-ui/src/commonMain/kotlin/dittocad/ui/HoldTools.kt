@@ -1,7 +1,6 @@
 package dittocad.ui
 
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -88,8 +87,8 @@ class HoldTool(val tool: String, val ways: List<Way>, val kind: HoldKind = HoldK
         null
     }
 
-    /** The open tool's name, at the head of its panel: "Construction line". */
-    val title: String = "Construction $makes"
+    /** The open tool's name, at the head of its panel: "Create line from ...". */
+    val title: String = opener?.title ?: Language.spoken.createFrom(makes)
 
     init {
         require(ways.map { it.letter }.toSet().size == ways.size) { "two ways of $tool share a letter" }
@@ -427,7 +426,8 @@ object HoldTools {
             .taking(Takes(round = 1)),
     )
 
-    private fun iconOfTool(tool: String): ImageVector? = when (tool) {
+    /** What the construction tool [tool] is drawn with: what it makes. */
+    internal fun iconOfTool(tool: String): ImageVector? = when (tool) {
         Commands.ADD_PLANE -> iconOf(Datum.Plane())
         Commands.ADD_LINE -> iconOf(Datum.Line())
         Commands.ADD_POINT -> iconOf(Datum.Point())
@@ -545,9 +545,6 @@ class HoldMenus {
     var lit: Int by mutableStateOf(0)
         private set
 
-    /** The tools whose buttons are on a bar now, a menu of theirs opening under the button. */
-    val onBar = mutableStateListOf<HoldTool>()
-
     /** Opens [tool]'s menu: an inferred tool's with "Create ... from ..." lit; every method's with its first row the picks place lit. */
     fun open(tool: HoldTool, workspace: Workspace) {
         val rows = workspace.holdRows(tool)
@@ -557,6 +554,11 @@ class HoldMenus {
 
     fun close() {
         open = null
+    }
+
+    /** Lights [row], as the pointer comes over it. */
+    fun light(row: Int) {
+        lit = row
     }
 
     /** Lights the row [steps] from the one lit, of [rows] rows, round from the last to the first. */

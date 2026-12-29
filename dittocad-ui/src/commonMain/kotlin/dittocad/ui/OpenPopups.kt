@@ -4,7 +4,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 
 /**
@@ -35,6 +37,9 @@ class OpenPopups {
      * in, takes the keyboard back by it before another key is pressed.
      */
     internal var modalGone: (() -> Unit)? = null
+
+    /** Whether something in a dialog over the window has the keyboard. */
+    internal var keysInDialog: Boolean by mutableStateOf(false)
 
     /** How many are open now. */
     val open: Int get() = opened.size

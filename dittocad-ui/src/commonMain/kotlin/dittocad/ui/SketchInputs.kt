@@ -1,20 +1,18 @@
 package dittocad.ui
 
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import com.isycat.compose.ditto.Button
+import com.isycat.compose.ditto.ButtonKind
+import com.isycat.compose.ditto.Menu
+import com.isycat.compose.ditto.MenuItem
+import com.isycat.compose.ditto.PropertyRow
 import dittocad.model.document.CodeFeature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.SketchFeature
@@ -34,19 +32,14 @@ internal fun SketchInputs(session: Session, feature: FeatureId, definition: Code
     Heading(Language.spoken.sketches())
     inputs.forEach { input ->
         var open by remember(input) { mutableStateOf(false) }
-        Row(Modifier.fillMaxWidth().testTag("$SKETCH_INPUT:$input"), verticalAlignment = Alignment.CenterVertically) {
-            FieldLabel(input)
+        PropertyRow(input, Modifier.testTag("$SKETCH_INPUT:$input")) {
             val bound = definition.sketches[input]?.let { session.part.featureOrNull(it) }?.takeIf { it.definition is SketchFeature }?.name
             Caption(bound ?: Language.spoken.noSketchIsPicked(), Modifier.weight(1f))
             Box {
-                TextButton(onClick = { open = true }, enabled = sketches.isNotEmpty()) { Text(Language.spoken.pickASketch()) }
-                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                    ClosesOnEscape { open = false }
-                    sketches.forEach { sketch ->
-                        MenuRow(sketch.name, {
-                            open = false
-                            session.bindSketch(feature, input, sketch.id)
-                        })
+                Button(Language.spoken.pickASketch(), { open = true }, kind = ButtonKind.Text, enabled = sketches.isNotEmpty())
+                if (open) {
+                    Menu({ open = false }) {
+                        sketches.map { sketch -> MenuItem(sketch.name) { session.bindSketch(feature, input, sketch.id) } }
                     }
                 }
             }

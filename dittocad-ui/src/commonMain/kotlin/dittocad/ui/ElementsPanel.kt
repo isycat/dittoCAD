@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
@@ -27,17 +26,18 @@ import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
@@ -54,9 +54,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -76,14 +73,15 @@ import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import com.isycat.compose.components.HoverTooltip
 import com.isycat.compose.components.ScrollHintDefaults
 import com.isycat.compose.components.inFrameOfItsOwn
+import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.DittoIcons
+import com.isycat.compose.ditto.InlineEdit
+import com.isycat.compose.ditto.Tooltip
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.Assembly
 import dittocad.model.document.AssemblyId
@@ -105,7 +103,6 @@ import dittocad.model.document.FaceDeleteFeature
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.LoftFeature
@@ -126,8 +123,6 @@ import dittocad.model.evaluation.FaceWay
 import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.Member
 import dittocad.model.evaluation.Names
-import dittocad.model.evaluation.OrderStep
-import dittocad.model.evaluation.TargetChange
 import dittocad.model.evaluation.levels
 import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.sourceOf
@@ -259,14 +254,12 @@ fun ElementsContent(session: Session, openDrawing: (DrawingId) -> Unit = {}) {
     // Searched, the rows found by name, each with the rows it stands in, every one open; the folds themselves stay as they are.
     val listed = remember(session) {
         derivedStateOf(structuralEqualityPolicy()) {
-            val query = folds.search.orEmpty()
+            val query = folds.search
             if (query.isBlank()) session.listRows(opened, folded, folds.openedIn) else session.rowsFound(query)
         }
     }
     val rows = listed.value
     val list = folds.list
-    // The room for fold arrows at the list's own level, only where a row there folds (see RowLead).
-    val gutter = rows.any { it.depth == 0 && it.fold != null }
     // The arrow keys and a Shift-click go by the rows listed, in view or scrolled out of it.
     SideEffect { session.view.shownRows.list(rows.mapNotNull { it.stands }) }
     DisposableEffect(session) { onDispose { session.view.shownRows.list(emptyList()) } }
@@ -297,10 +290,10 @@ fun ElementsContent(session: Session, openDrawing: (DrawingId) -> Unit = {}) {
         list.reveal(index, faded)
     }
     val rootInWindow = remember { RootInWindow() }
-    CompositionLocalProvider(LocalRowCarry provides carry, LocalGutter provides gutter, LocalRootInWindow provides rootInWindow) {
+    CompositionLocalProvider(LocalRowCarry provides carry, LocalRootInWindow provides rootInWindow) {
         var tall by remember { mutableStateOf(0) }
         Column {
-            folds.search?.let { query -> ElementsSearch(folds, query) }
+            ElementsSearch(folds)
             Box(
                 Modifier.onGloballyPositioned {
                     origin = it.positionInWindow()
@@ -322,7 +315,7 @@ fun ElementsContent(session: Session, openDrawing: (DrawingId) -> Unit = {}) {
                             is ListRow.OfVolume -> {
                                 VolumeRowOf(session, row)
                                 // The sketch open lists what it is composed of under its own row, unless folded.
-                                if (row.fold != false) SketchElementRows(session, row.id, leadOf(row.depth + 1, gutter))
+                                if (row.fold != false) SketchElementRows(session, row.id, row.depth + 1)
                             }
                             is ListRow.OfPieces -> PiecesRow(session, row)
                             is ListRow.OfPiece -> PieceRow(session, row)
@@ -392,20 +385,15 @@ private suspend fun LazyListState.reveal(index: Int, faded: Int) {
 @Composable
 private fun DrawingRow(drawing: Drawing, open: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = ROW_HEIGHT).clip(MaterialTheme.shapes.small).clickable(onClick = open)
+        Modifier.fillMaxWidth().heightIn(min = Ditto.sizes.row).clip(MaterialTheme.shapes.small).clickable(onClick = open)
             .testTag("$DRAWING_ROW:${drawing.id}"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RowLead(0, null) {}
         RowIcon(Icons.Outlined.Architecture, MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(
-            drawing.name,
-            style = MaterialTheme.typography.bodyMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        PanelButton(Icons.Outlined.Edit, Language.spoken.open2(), onClick = open)
+        RowWords(name = { RowText(drawing.name) })
+        RowKind(DRAWING_KIND)
+        RowEnd { RowButton(Icons.Outlined.Edit, Language.spoken.open2(), open) }
     }
 }
 
@@ -437,20 +425,20 @@ private fun PartRow(session: Session, row: ListRow.OfPart) {
         opens = opens,
         takes = if (editing) Into(null) else Into(null, part = id),
     ) {
-        RowName(session, Selection.Part(id), name, Modifier.weight(1f), dim = hidden) { session.renamePart(id, it) }
-        // An instance is a part as its source is, marked only as linked to it.
-        row.source?.let { source -> LinkMark(instanceCaption(source)) }
-        // Imported from another document, which alone changes it (report 516): marked so, its document a click away.
-        val openFile = LocalOpenFile.current
-        row.imported?.let { from ->
-            val caption = unread?.let { "$IMPORT_NOT_REFRESHED ${from.name}: $it" } ?: importCaption(from.name)
-            PanelButton(Icons.AutoMirrored.Outlined.OpenInNew, caption, modifier = Modifier.testTag(IMPORT_MARK)) {
-                openFile(from.file)
+        val locked = remember(session, id) { derivedStateOf { session.document.partsById[id]?.locked == true } }.value
+        RowWords(name = { RowName(session, Selection.Part(id), name, dim = hidden) { session.renamePart(id, it) } }) {
+            // An instance is a part as its source is, marked only as linked to it.
+            row.source?.let { source -> LinkMark(instanceCaption(source)) }
+            LockMark(locked)
+            // Imported from another document, which alone changes it (report 516): marked so, its document a click away.
+            val openFile = LocalOpenFile.current
+            row.imported?.let { from ->
+                val caption = unread?.let { "$IMPORT_NOT_REFRESHED ${from.name}: $it" } ?: importCaption(from.name)
+                RowMark(Icons.AutoMirrored.Outlined.OpenInNew, caption, Modifier.testTag(IMPORT_MARK)) { openFile(from.file) }
             }
         }
-        val locked = remember(session, id) { derivedStateOf { session.document.partsById[id]?.locked == true } }.value
-        LockMark(locked)
-        if (!editing && row.imported == null) PanelButton(Icons.Outlined.Edit, Language.spoken.edit()) { session.view.enterPart(id) }
+        RowKind(PART_KIND)
+        if (!editing && row.imported == null) RowButton(Icons.Outlined.Edit, Language.spoken.edit(), { session.view.enterPart(id) })
         RowEnd { Visibility(session, shown, hidden) }
     }
 }
@@ -480,18 +468,18 @@ private fun AssemblyRow(session: Session, row: ListRow.OfAssembly) {
         opens = opens,
         takes = Into(null, members = AssemblyLevel(row.id)),
     ) {
-        RowName(session, stands, row.name, Modifier.weight(1f), dim = hidden) { session.renameAssembly(row.id, it) }
-        row.source?.let { source -> LinkMark(instanceCaption(source)) }
-        if (!row.editing) PanelButton(Icons.Outlined.Edit, Language.spoken.edit(), onClick = opens)
+        RowWords(name = { RowName(session, stands, row.name, dim = hidden) { session.renameAssembly(row.id, it) } }) {
+            row.source?.let { source -> LinkMark(instanceCaption(source)) }
+        }
+        RowKind(ASSEMBLY_KIND)
+        if (!row.editing) RowButton(Icons.Outlined.Edit, Language.spoken.edit(), opens)
         RowEnd { Visibility(session, shown, hidden) }
     }
 }
 
 /** The mark of a row standing for a linked instance, saying what it is an instance of. */
 @Composable
-private fun LinkMark(caption: String) = HoverTooltip(tooltip = { Tip(caption) }) {
-    RowIcon(Icons.Outlined.Link, MaterialTheme.colorScheme.onSurfaceVariant, caption)
-}
+private fun LinkMark(caption: String) = RowMark(Icons.Outlined.Link, caption)
 
 /**
  * A row of the elements panel as it is listed, top to bottom, whether in view or not; compared by value. Every row is
@@ -712,17 +700,15 @@ class TreeFolds {
     /** Where the list is scrolled to. */
     val list = LazyListState()
 
-    /** What the rows are searched for, while the search box stands over them; null while it is put away. */
-    var search: String? by mutableStateOf(null)
+    /** What the rows are searched for, as the field over them holds it. */
+    var search by mutableStateOf("")
 
-    /** How many times the search was asked for: each time, its box takes the keyboard. */
-    var searchAsked by mutableStateOf(0)
-        private set
+    /** Whether the search was asked for, until its field has taken the keyboard. */
+    var searchAsked by mutableStateOf(false)
 
-    /** Opens the search over the rows, as it is, its box taking the keyboard. */
+    /** Gives the search over the rows the keyboard. */
     fun searchElements() {
-        if (search == null) search = ""
-        searchAsked++
+        searchAsked = true
     }
 }
 
@@ -1127,20 +1113,21 @@ private fun ElementRow(session: Session, row: ListRow.OfElement) {
         takes = Into(element.id),
         relation = relation,
     ) {
-        Column(Modifier.weight(1f)) {
-            RowName(session, Selection.Element(element.id), element.name, dim = hidden || empty || state.outside) {
-                session.renameElement(element.id, it)
-            }
-            problem?.takeIf { !open }?.let { RowNote(it) }
+        RowWords(
+            name = {
+                RowName(session, Selection.Element(element.id), element.name, dim = hidden || empty || state.outside, slanted = hidden) {
+                    session.renameElement(element.id, it)
+                }
+            },
+            note = problem?.takeIf { !open },
+            failed = true,
+        ) {
+            // An instance is an element as its source is, marked only as linked to it.
+            state.source?.let { source -> LinkMark(instanceCaption(source)) }
+            LockMark(state.locked)
         }
-        // An instance is an element as its source is, marked only as linked to it.
-        state.source?.let { source ->
-            HoverTooltip(tooltip = { Tip(instanceCaption(source)) }) {
-                RowIcon(Icons.Outlined.Link, MaterialTheme.colorScheme.onSurfaceVariant, instanceCaption(source))
-            }
-        }
-        LockMark(state.locked)
-        PanelButton(Icons.Outlined.Edit, Language.spoken.edit()) { session.view.enter(element.id) }
+        RowKind(ELEMENT)
+        RowButton(Icons.Outlined.Edit, Language.spoken.edit(), { session.view.enter(element.id) })
         RowEnd { Visibility(session, shown, hidden) }
     }
 }
@@ -1270,16 +1257,26 @@ private fun VolumeRow(session: Session, row: ListRow.OfVolume, said: State<Pair<
         takes = takes,
         relation = relation,
     ) {
-        Column(Modifier.weight(1f)) {
-            RowName(session, Selection.Feature(feature.id), shownName(feature, way), dim = why != null || hidden || state.outside) { name ->
-                session.update(feature.id) { it.copy(name = name) }
-            }
-            (why ?: state.retargeted)?.let { RowNote(it) }
+        RowWords(
+            name = {
+                RowName(
+                    session,
+                    Selection.Feature(feature.id),
+                    shownName(feature, way),
+                    why != null || hidden || state.outside,
+                    why != null || hidden,
+                ) { name ->
+                    session.update(feature.id) { it.copy(name = name) }
+                }
+            },
+            note = problem ?: why ?: state.retargeted,
+            failed = failed,
+        ) {
+            // A linked copy, as Clone for each interaction makes, is marked as any instance is (owner, 2026-11-18).
+            state.instanceOf?.let { source -> LinkMark(instanceCaption(source)) } ?: LinkMark(state.linked)
+            LockMark(feature.locked)
         }
-        // A linked copy, as Clone for each interaction makes, is marked as any instance is (owner, 2026-11-18).
-        state.instanceOf?.let { source -> LinkMark(instanceCaption(source)) } ?: LinkMark(state.linked)
-        LockMark(feature.locked)
-        Caption(kindOf(feature, way))
+        RowKind(kindOf(feature, way))
         RowEnd {
             val holds = feature.definition as? FaceConstraintFeature
             when {
@@ -1288,6 +1285,8 @@ private fun VolumeRow(session: Session, row: ListRow.OfVolume, said: State<Pair<
                 // An edit of faces another feature made (moved, turned, drafted, deleted) has no volume of its own whose
                 // eye could ever be used: it leads to the volume it edits instead (regression case 473).
                 feature.definition.facesMoved.isNotEmpty() -> EditedLink(session, feature)
+                // A sketch is drawn on, never a volume to look past: its row has an eye only while it is hidden.
+                sketch && !hidden -> Unit
                 else -> Visibility(session, shown, hidden)
             }
         }
@@ -1345,7 +1344,7 @@ private fun PiecesRow(session: Session, row: ListRow.OfPieces) {
     val shown = session.view.shownBy(row.stands)
     val hidden = session.view.isHidden(shown)
     TreeRow(session, row, PIECE_ROW, Icons.Outlined.Category, Included, toggle) {
-        RowText(row.name, Modifier.weight(1f), dim = hidden)
+        RowWords(name = { RowText(row.name, dim = hidden) })
         RowEnd { Visibility(session, shown, hidden) }
     }
 }
@@ -1377,7 +1376,7 @@ private fun OtherPartRow(session: Session, row: ListRow.InPart) {
     }
     Row(
         Modifier.fillMaxWidth()
-            .heightIn(min = ROW_HEIGHT)
+            .heightIn(min = Ditto.sizes.row)
             .testTag(tag)
             .clip(MaterialTheme.shapes.small)
             .pointerTarget()
@@ -1385,46 +1384,48 @@ private fun OtherPartRow(session: Session, row: ListRow.InPart) {
                 session.view.enterPart(row.part)
                 shown.stands?.let(session.view::select)
             }
-            .padding(horizontal = ROW_PADDING),
+            .padding(end = ROW_PADDING),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RowLead(row.depth, row.fold, toggle)
         Icon(
             iconPainter(icon),
             feature?.let(::wordOf),
-            Modifier.padding(horizontal = 6.dp).size(ROW_ICON).testTag(ROW_KIND_ICON),
+            Modifier.padding(horizontal = TREE_GAP).size(ROW_ICON).testTag(ROW_KIND_ICON),
             tint = tint,
         )
-        RowText(name, Modifier.weight(1f), dim = feature?.suppressed == true)
-        feature?.let { Caption(kindOf(it)) }
+        RowWords(name = { RowText(name, dim = feature?.suppressed == true) })
+        RowKind(if (shown is ListRow.OfElement) ELEMENT else feature?.let { kindOf(it) }.orEmpty())
         RowEnd {}
     }
 }
 
 /**
- * A half of a blend a cut divided: the blend's own icon, as it is a blend, and at its end the link to the blend's size,
- * which unlinks it to a size of its own, or links it back, the size it had kept.
+ * A half of a blend a cut divided: the blend's own icon, as it is a blend, under its name whose size it has, at its end
+ * that size, and after its name the link to the blend's size, which unlinks it to a size of its own, or links it back,
+ * the size it had kept.
  */
 @Composable
 private fun HalfRow(session: Session, row: ListRow.OfHalf) {
     val feature = session.part.featureOrNull(row.blend) ?: return
     val blend = feature.name
     TreeRow(session, row, HALF_ROW, iconOf(feature), tintOf(feature), toggle = {}) {
-        RowText(row.name, Modifier.weight(1f), dim = feature.suppressed)
-        RowEnd {
-            val said = if (row.linked) Language.spoken.linkedToUnlinkToGiveIt(blend) else Language.spoken.itsOwnSizeLinkItTo(blend)
-            HoverTooltip(tooltip = { Tip(said) }) {
-                PanelButton(
-                    if (row.linked) Icons.Outlined.Link else Icons.Outlined.LinkOff,
-                    said,
-                    modifier = Modifier.testTag(if (row.linked) HALF_LINKED else HALF_UNLINKED),
-                ) {
-                    session.blendHalvesOf(row.blend).firstOrNull { it.at == row.at }?.let { half ->
-                        if (half.linked) session.unlinkHalf(half) else session.relinkHalf(half)
-                    }
+        RowWords(
+            name = { RowText(row.name, dim = feature.suppressed) },
+            note = if (row.linked) Language.spoken.linkedToBlend(blend) else Language.spoken.itsOwnSize(),
+        ) {
+            RowMark(
+                if (row.linked) Icons.Outlined.Link else Icons.Outlined.LinkOff,
+                if (row.linked) Language.spoken.linkedToUnlinkToGiveIt(blend) else Language.spoken.itsOwnSizeLinkItTo(blend),
+                Modifier.testTag(if (row.linked) HALF_LINKED else HALF_UNLINKED),
+            ) {
+                session.blendHalvesOf(row.blend).firstOrNull { it.at == row.at }?.let { half ->
+                    if (half.linked) session.unlinkHalf(half) else session.relinkHalf(half)
                 }
             }
         }
+        RowKind((feature.definition as? BlendFeature)?.sizeAt(row.at).orEmpty())
+        RowEnd {}
     }
 }
 
@@ -1435,29 +1436,27 @@ private fun PieceRow(session: Session, row: ListRow.OfPiece) {
     val shown = session.view.shownBy(row.stands)
     val hidden = session.view.isHidden(shown)
     TreeRow(session, row, PIECE_ROW, Icons.Outlined.ViewInAr, Included, toggle) {
-        RowText(row.name, Modifier.weight(1f), dim = hidden)
+        RowWords(name = { RowText(row.name, dim = hidden) })
         RowEnd { Visibility(session, shown, hidden) }
     }
 }
 
 /**
- * The room before a row's icon, the same for every row of a level whatever it is: a step for each level it is in, and at
- * the list's own level a step for fold arrows only where a row there folds ([LocalGutter]), so a list of which nothing
- * folds starts at its edge. A row that holds rows has its fold arrow [fold] in the last step, under the icon of the row
- * it is in; so each level's icons stand one step in from those of the level it is in (owner, 2026-11-18).
+ * The room before a row's icon, the same for every row of a level whatever it is: a step for each level it is in, then
+ * the room of a fold arrow, kept on every row; so each level's icons stand one step in from those of the level it is in
+ * (owner, 2026-11-18). A row that holds rows has its fold arrow [fold] there.
  */
 @Composable
-private fun RowLead(depth: Int, fold: Boolean?, toggle: () -> Unit) {
-    Box(Modifier.width(leadOf(depth, LocalGutter.current)).testTag(ROW_LEAD), contentAlignment = Alignment.CenterEnd) {
+internal fun RowLead(depth: Int, fold: Boolean?, toggle: () -> Unit) {
+    Box(Modifier.width(leadOf(depth)).testTag(ROW_LEAD), contentAlignment = Alignment.CenterEnd) {
         if (fold != null) FoldButton(fold, toggle)
     }
 }
 
-/** How far a row [depth] levels in stands from the list's edge to its icon, with or without the list's own [gutter]. */
-internal fun leadOf(depth: Int, gutter: Boolean) = STEP * depth + if (gutter) STEP else 0.dp
-
-/** Whether the list's own level keeps room for fold arrows: only where a row there folds. */
-private val LocalGutter = staticCompositionLocalOf { false }
+/** How far a row [depth] levels in stands from the list's edge to where its icon's room starts. */
+@Composable
+@ReadOnlyComposable
+internal fun leadOf(depth: Int): Dp = Ditto.sizes.indent * depth + FOLD_ROOM
 
 /** Where the root of the panel's composition is in the window: found once by the panel, read by each row. */
 private class RootInWindow {
@@ -1469,15 +1468,8 @@ private val LocalRootInWindow = staticCompositionLocalOf { RootInWindow() }
 /** Folds or opens an element's row, in the room before its icon. */
 @Composable
 private fun FoldButton(open: Boolean, toggle: () -> Unit) {
-    val chevron = if (open) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Outlined.KeyboardArrowRight
-    PanelButton(
-        chevron,
-        if (open) Language.spoken.fold() else Language.spoken.unfold(),
-        size = STEP,
-        iconSize = FOLD_ICON,
-        modifier = Modifier.testTag(ROW_FOLD),
-        onClick = toggle,
-    )
+    val chevron = if (open) DittoIcons.KeyboardArrowDown else DittoIcons.KeyboardArrowRight
+    RowButton(chevron, if (open) Language.spoken.fold() else Language.spoken.unfold(), toggle, Modifier.testTag(ROW_FOLD))
 }
 
 /**
@@ -1487,10 +1479,7 @@ private fun FoldButton(open: Boolean, toggle: () -> Unit) {
  */
 @Composable
 private fun LockMark(locked: Boolean) {
-    if (!locked) return
-    HoverTooltip(tooltip = { Tip(LOCKED_TIP) }) {
-        Box(Modifier.testTag(LOCK_MARK)) { RowIcon(Icons.Outlined.Lock, MaterialTheme.colorScheme.onSurfaceVariant, LOCKED_TIP) }
-    }
+    if (locked) RowMark(Icons.Outlined.Lock, LOCKED_TIP, Modifier.testTag(LOCK_MARK))
 }
 
 /**
@@ -1499,17 +1488,21 @@ private fun LockMark(locked: Boolean) {
  */
 @Composable
 private fun RowEnd(content: @Composable () -> Unit) {
-    Box(Modifier.width(BUTTON).testTag(ROW_END), contentAlignment = Alignment.Center) { content() }
+    Box(Modifier.width(ROW_BUTTON).testTag(ROW_END), contentAlignment = Alignment.Center) { content() }
 }
 
 /** Selects the faces [faces] name, lit in the viewport and their rows lit, as a click on them there would. */
 @Composable
 private fun AttachedLink(session: Session, faces: List<FaceReference>) {
-    PanelButton(Icons.Outlined.Link, Language.spoken.showWhatItHolds()) {
-        val names = faces.map { it.value }.toSet()
-        val found = session.view.shown.faces.filter { key -> !ofAnotherPart(key.body) && key.origins.any { it.value in names } }
-        if (found.isNotEmpty()) session.view.select(Selection.Faces(found))
-    }
+    RowButton(
+        Icons.Outlined.Link,
+        Language.spoken.showWhatItHolds(),
+        {
+            val names = faces.map { it.value }.toSet()
+            val found = session.view.shown.faces.filter { key -> !ofAnotherPart(key.body) && key.origins.any { it.value in names } }
+            if (found.isNotEmpty()) session.view.select(Selection.Faces(found))
+        },
+    )
 }
 
 /**
@@ -1518,14 +1511,19 @@ private fun AttachedLink(session: Session, faces: List<FaceReference>) {
  */
 @Composable
 private fun EditedLink(session: Session, feature: Feature) {
-    PanelButton(Icons.Outlined.Link, EDITED_LINK_TITLE, modifier = Modifier.testTag(EDITED_LINK)) {
-        val makers = feature.definition.facesMoved.map { makerOf(FaceName(it.value)) }.distinct().filter { it != feature.id }
-        when (makers.size) {
-            0 -> Unit
-            1 -> session.view.select(Selection.Feature(makers.single()))
-            else -> session.view.select(Selection.Rows(makers.map(Selection::Feature)))
-        }
-    }
+    RowButton(
+        Icons.Outlined.Link,
+        EDITED_LINK_TITLE,
+        {
+            val makers = feature.definition.facesMoved.map { makerOf(FaceName(it.value)) }.distinct().filter { it != feature.id }
+            when (makers.size) {
+                0 -> Unit
+                1 -> session.view.select(Selection.Feature(makers.single()))
+                else -> session.view.select(Selection.Rows(makers.map(Selection::Feature)))
+            }
+        },
+        modifier = Modifier.testTag(EDITED_LINK),
+    )
 }
 
 /**
@@ -1534,11 +1532,12 @@ private fun EditedLink(session: Session, feature: Feature) {
  */
 @Composable
 private fun Visibility(session: Session, shown: Showing, hidden: Boolean) {
-    PanelButton(
+    RowButton(
         if (hidden) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
         if (hidden) Language.spoken.show() else Language.spoken.hide(),
+        { session.view.toggleHidden(shown) },
         enabled = !shown.isEmpty(),
-    ) { session.view.toggleHidden(shown) }
+    )
 }
 
 /**
@@ -1572,8 +1571,17 @@ private fun TreeRow(
     val colors = MaterialTheme.colorScheme
     // Read so that the selection found anew, as each step of a drag makes it, composes the row again only where whether it
     // is selected, or holds what is picked, changed.
-    val selected = remember(session, stands) {
+    val selected by remember(session, stands) {
         derivedStateOf(structuralEqualityPolicy()) { session.view.selection.showsRow(stands) }
+    }
+    // Rows picked one under another are one block, all but square where they meet.
+    val round = Ditto.sizes.fieldRadius
+    val shape = remember(session, stands, round) {
+        derivedStateOf(structuralEqualityPolicy()) {
+            val picked = session.view.selection
+            fun joins(by: Int) = selected && session.view.shownRows.step(stands, by)?.let(picked::showsRow) == true
+            blockShape(round, above = joins(-1), below = joins(1))
+        }
     }.value
     val carry = LocalRowCarry.current
     val carried = carry?.carried == stands
@@ -1587,11 +1595,13 @@ private fun TreeRow(
     val doubleClick = LocalViewConfiguration.current.doubleTapTimeoutMillis
     val scope = rememberCoroutineScope()
     val menu = LocalRowMenu.current
-    val gutter = LocalGutter.current
+    val lead = leadOf(row.depth)
     val rootInWindow = LocalRootInWindow.current
+    // Its name edited in it, the row is a place to type and no button round it.
+    val renamed by remember(session, stands) { derivedStateOf { session.view.renaming == stands } }
     Row(
         Modifier.fillMaxWidth()
-            .heightIn(min = ROW_HEIGHT)
+            .heightIn(min = Ditto.sizes.row)
             .testTag(tag)
             .zIndex(if (carried) 1f else 0f)
             // Where the row stands and what the pointer does on it are read before it is drawn where it is carried, so
@@ -1603,9 +1613,9 @@ private fun TreeRow(
                 if (takes != null && !carried) carry?.stands(takes, it.boundsInRoot().translate(rootInWindow.offset))
                 if (carries && !carried) carry?.row(stands, it.boundsInRoot().translate(rootInWindow.offset))
             }
-            .pointerSteps(Triple(stands, row.depth, gutter)) { step ->
+            .pointerSteps(stands to lead) { step ->
                 val deadZone = CARRY_DEAD_ZONE.toPx()
-                val arrowEnd = (ROW_PADDING + leadOf(row.depth, gutter)).toPx()
+                val arrowEnd = lead.toPx()
                 when (step.kind) {
                     StepKind.ENTER -> session.view.pointing = stands
                     StepKind.EXIT -> if (session.view.pointing == stands) session.view.pointing = null
@@ -1647,9 +1657,10 @@ private fun TreeRow(
                     else -> Unit
                 }
             }
-            .graphicsLayer { translationY = if (carried) carry.by.y else 0f }
+            // A layer of its own only while it is carried.
+            .then(if (carried) Modifier.graphicsLayer { translationY = carry.by.y } else Modifier)
             // Lit under the pointer in the shape it is lit in when selected (regression case 236).
-            .clip(MaterialTheme.shapes.small)
+            .clip(shape)
             .background(
                 when {
                     target -> colors.primaryContainer
@@ -1658,7 +1669,7 @@ private fun TreeRow(
                     holds -> colors.secondaryContainer.copy(alpha = HOLDS_PICK)
                     else -> Color.Transparent
                 },
-                MaterialTheme.shapes.small,
+                shape,
             )
             // A bar at its start where the row selected at its level builds on it, or it builds on that row.
             .drawBehind {
@@ -1669,122 +1680,93 @@ private fun TreeRow(
                 }
                 bar?.let { drawRect(it, size = Size(RELATION_BAR.toPx(), size.height)) }
             }
-            .pointerTarget()
-            .clickable {
-                press.renameLater?.cancel()
-                val pickable = pickedTogether(stands, stands)
-                if (!(press.ranging && pickable)) session.view.shownRows.anchor = stands
-                when {
-                    // The cut tool open takes a plane's or a sketch's row as what it cuts with.
-                    session.cutWithRow(stands) -> press.lastPress = null
-                    press.ranging && pickable -> {
-                        press.lastPress = null
-                        session.pickRowsTo(stands, keeping = press.toggling)
+            .then(
+                if (renamed) {
+                    Modifier
+                } else {
+                    Modifier.pointerTarget().clickable {
+                        press.renameLater?.cancel()
+                        val pickable = pickedTogether(stands, stands)
+                        if (!(press.ranging && pickable)) session.view.shownRows.anchor = stands
+                        when {
+                            // The cut tool open takes a plane's or a sketch's row as what it cuts with.
+                            session.cutWithRow(stands) -> press.lastPress = null
+                            press.ranging && pickable -> {
+                                press.lastPress = null
+                                session.pickRowsTo(stands, keeping = press.toggling)
+                            }
+                            press.toggling && pickable -> {
+                                press.lastPress = null
+                                session.view.select(
+                                    toggledRow(session.view.selection, stands, { it in session.evaluation.datums }, session::isProfileRow),
+                                )
+                            }
+                            press.again && opens != null -> {
+                                press.lastPress = null
+                                opens()
+                            }
+                            press.wasSelected && !press.again && session.view.renaming == null -> press.renameLater = scope.launch {
+                                delay(doubleClick)
+                                // Only while it is still what is picked: another row picked meanwhile, with Ctrl say, is not
+                                // a slow second click on this one.
+                                if (session.view.selection == stands) session.view.renaming = stands
+                            }
+                            else -> session.view.select(session.besideWaiting(stands))
+                        }
                     }
-                    press.toggling && pickable -> {
-                        press.lastPress = null
-                        session.view.select(
-                            toggledRow(session.view.selection, stands, { it in session.evaluation.datums }, session::isProfileRow),
-                        )
-                    }
-                    press.again && opens != null -> {
-                        press.lastPress = null
-                        opens()
-                    }
-                    press.wasSelected && !press.again && session.view.renaming == null -> press.renameLater = scope.launch {
-                        delay(doubleClick)
-                        // Only while it is still what is picked: another row picked meanwhile, with Ctrl say, is not
-                        // a slow second click on this one.
-                        if (session.view.selection == stands) session.view.renaming = stands
-                    }
-                    else -> session.view.select(session.besideWaiting(stands))
-                }
-            }
-            .padding(horizontal = ROW_PADDING),
+                },
+            )
+            .padding(end = ROW_PADDING),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RowLead(row.depth, row.fold, toggle)
         val kindIcon = @Composable {
-            Icon(iconPainter(icon), iconWord, Modifier.padding(horizontal = 6.dp).size(ROW_ICON).testTag(ROW_KIND_ICON), tint = tint)
+            Icon(iconPainter(icon), iconWord, Modifier.padding(horizontal = TREE_GAP).size(ROW_ICON).testTag(ROW_KIND_ICON), tint = tint)
         }
-        if (failed == null) kindIcon() else HoverTooltip(tooltip = { Tip(failed) }, content = kindIcon)
-        content()
+        if (failed == null) kindIcon() else Tooltip(failed, content = kindIcon)
+        CompositionLocalProvider(LocalContentColor provides if (selected) colors.onSecondaryContainer else colors.onSurface) { content() }
     }
 }
 
 @Composable
-private fun RowIcon(icon: ImageVector, tint: Color, description: String? = null) =
-    Icon(iconPainter(icon), description, Modifier.padding(horizontal = 6.dp).size(ROW_ICON), tint = tint)
+private fun RowIcon(icon: ImageVector, tint: Color) =
+    Icon(iconPainter(icon), null, Modifier.padding(horizontal = TREE_GAP).size(ROW_ICON), tint = tint)
 
 /**
- * A row's [name], or, while [stands] is being renamed, a field holding it, all selected to type over: Enter or leaving
- * takes what is typed through [rename], Escape keeps the name.
+ * A row's [name], or, while [stands] is being renamed, the name edited where it stands, all selected to type over: Enter
+ * or leaving takes what is typed through [rename], Escape keeps the name.
  */
 @Composable
 private fun RowName(
     session: Session,
     stands: Selection,
     name: String,
-    modifier: Modifier = Modifier,
     dim: Boolean = false,
+    slanted: Boolean = dim,
     rename: (String) -> Unit,
 ) {
-    if (session.view.renaming != stands) return RowText(name, modifier, dim)
-    // Each time it opens, from the name as it is now, never one held from before (an undo between): and what was not
-    // typed in it is never taken, the field left by a click elsewhere included.
-    var value by remember(stands, name) { mutableStateOf(TextFieldValue(name, TextRange(0, name.length))) }
-    var typed by remember(stands, name) { mutableStateOf(false) }
-    var focused by remember { mutableStateOf(false) }
-    val focus = remember { FocusRequester() }
-    fun done(take: Boolean) {
-        if (session.view.renaming != stands) return
-        session.view.renaming = null
-        value.text.trim().takeIf { take && typed && it.isNotEmpty() && it != name }?.let(rename)
-    }
-    LaunchedEffect(Unit) { focus.requestFocus() }
-    // Gone with the name taken, the field gives the keyboard back to the window, so its keys keep working.
-    val home = LocalHome.current
+    if (session.view.renaming != stands) return RowText(name, dim = dim, slanted = slanted)
     // Something else picked, a row clicked beside it or one added with Ctrl, ends it, as a click away does: what was
     // typed is taken, and the keyboard goes back to the window.
+    val home = LocalHome.current
     val picked = session.view.selection
     val pickedAtOpen = remember { picked }
-    LaunchedEffect(picked) {
-        if (picked != pickedAtOpen) {
-            done(take = true)
-            home?.requestFocus()
-        }
-    }
-    val keys = Modifier.valueKeys(
-        home,
-        take = {
-            done(take = true)
-            home?.requestFocus()
-        },
-        putBack = { done(take = false) },
-    )
-    Field(
-        value,
+    val keys = remember { NameKeys() }
+    LaunchedEffect(picked) { if (picked != pickedAtOpen) home?.requestFocus() }
+    InlineEdit(
+        name,
+        { to -> if (to != name) rename(to) },
         {
-            if (it.text != value.text) typed = true
-            value = it
+            if (session.view.renaming == stands) session.view.renaming = null
+            if (keys.left) home?.requestFocus()
         },
-        modifier.padding(end = 4.dp).focusRequester(focus).then(keys).testTag(ROW_RENAME).onFocusChanged { state ->
-            if (focused && !state.isFocused) done(take = true)
-            focused = state.isFocused
-        },
+        Modifier.typingField { it.hasFocus }.endsAsNames(keys).testTag(ROW_RENAME),
     )
 }
 
-private val ROW_HEIGHT = 32.dp
-private val ROW_ICON = 18.dp
+/** The room of a fold arrow with the row's own start before it. */
+private val FOLD_ROOM = 20.dp
 
-// A level in the tree: what is inside an element stands this far right of it, its fold button in that room.
-private val STEP = 22.dp
-
-/** The room at either end of a row, before its lead. */
-private val ROW_PADDING = 2.dp
-
-private val FOLD_ICON = 16.dp
 private val PLACE_LINE = 2.dp
 
 // The width of the bar marking how a row stands to the one selected.

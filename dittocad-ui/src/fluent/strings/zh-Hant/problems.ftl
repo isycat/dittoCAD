@@ -577,6 +577,7 @@ problem-the-faces-round-them-do = 它們周圍的面沒有封住它們留下的�
 problem-the-file-ends-inside-an = 檔案在一個實體內部結束
 problem-the-fillet-would-stop-partway = 圓角{ $a1 }會在其所圓化的邊中途停止，{ $a2 }與{ $a3 }在其後尖銳相接
 problem-the-fillet-is-too-large = 圓角對這條邊來說太大：其球觸及旁邊的{ $a1 }條邊
+problem-the-fillet-leaves-a-side = 圓角使其切削體的一個側面折回緊貼實體
 problem-the-fillet-passes-over-onto = 圓角越過{ $a1 }到達{ $a2 }，這是一個更小的圓角，在其後繼續
 problem-the-fillet-runs-on-into = 圓角延續進入一個{ $a1 }的圓弧面，不比圓角寬，無法在那裡終止
 problem-the-fillet-s-ball-does = 圓角的球無法沿整條邊放入{ $a1 }與{ $a2 }之間

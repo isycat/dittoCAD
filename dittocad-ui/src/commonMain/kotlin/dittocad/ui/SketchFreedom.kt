@@ -1,22 +1,23 @@
 package dittocad.ui
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Straighten
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -25,6 +26,9 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.Button
+import com.isycat.compose.ditto.ButtonKind
+import com.isycat.compose.ditto.IconButton
 import dittocad.model.document.SketchConstraint
 import dittocad.model.evaluation.SolvedSketch
 
@@ -58,51 +62,56 @@ fun freedomText(solved: SolvedSketch): String = when {
  */
 @Composable
 fun SketchFreedom(session: Session, solved: SolvedSketch, modifier: Modifier = Modifier) {
-    var listed by remember { mutableStateOf(false) }
+    // Kept with the sketch: what is picked from the list stands in panels of its own, the list still open.
+    val mode = session.view.sketch
     val colors = MaterialTheme.colorScheme
     val free = freeItems(session, solved)
     val troubled = solved.conflicting.ifEmpty { solved.redundant }
     val colour = when {
         solved.conflicting.isNotEmpty() -> colors.error
         free.isEmpty() -> colors.onSurfaceVariant
-        else -> colors.primary
+        else -> WarningColour
     }
     val opens = free.isNotEmpty() || troubled.isNotEmpty()
-    val pick = if (opens) Modifier.pointerHoverIcon(PointerIcon.Hand).pointerTarget().clickable { listed = true } else Modifier
+    val pick = if (opens) Modifier.pointerHoverIcon(PointerIcon.Hand).pointerTarget().clickable { mode.listingFreedom = true } else Modifier
     val close = {
-        session.view.sketch.hovered = null
-        session.view.sketch.showingFreedom = false
-        listed = false
+        mode.hovered = null
+        mode.showingFreedom = false
+        mode.listingFreedom = false
     }
-    Box(modifier.testTag(SKETCH_FREEDOM).then(pick).padding(vertical = 4.dp)) {
-        Column {
-            Text(freedomText(solved), style = MaterialTheme.typography.bodyMedium, color = colour)
-            if (solved.conflicting.isEmpty() && solved.redundant.isNotEmpty()) {
-                Caption(repeatsText(solved.redundant.size))
+    val feature = mode.feature
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f).testTag(SKETCH_FREEDOM).then(pick)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(FREEDOM_RING).border(2.dp, colour, CircleShape))
+                Column {
+                    Text(freedomText(solved), style = MaterialTheme.typography.bodyMedium)
+                    if (solved.conflicting.isEmpty() && solved.redundant.isNotEmpty()) Caption(repeatsText(solved.redundant.size))
+                }
+            }
+            when {
+                !mode.listingFreedom -> Unit
+                troubled.isNotEmpty() && (solved.conflicting.isNotEmpty() || free.isEmpty()) ->
+                    ConflictList(session, solved, troubled, close)
+                free.isNotEmpty() -> {
+                    SideEffect { mode.showingFreedom = true }
+                    FreeList(session, solved, free, close)
+                }
             }
         }
-        when {
-            !listed -> Unit
-            troubled.isNotEmpty() && (solved.conflicting.isNotEmpty() || free.isEmpty()) ->
-                ConflictList(session, solved, troubled, close)
-            free.isNotEmpty() -> {
-                SideEffect { session.view.sketch.showingFreedom = true }
-                FreeList(session, solved, free, close)
-            }
-        }
-    }
-    val feature = session.view.sketch.feature
-    if (free.isNotEmpty() && solved.conflicting.isEmpty() && feature != null) {
-        InspectorButtons {
-            InspectorAction(
-                FULLY_DEFINE,
-                Icons.Outlined.Straighten,
-                tip = Language.spoken.dimensionEveryFreePointFromThe(),
-                modifier = Modifier.testTag(FULLY_DEFINE),
-            ) { session.fullyDefine(feature) }
+        if (free.isNotEmpty() && solved.conflicting.isEmpty() && feature != null) {
+            Button(FULLY_DEFINE, {
+                session.fullyDefine(feature)
+            }, icon = Icons.Outlined.Straighten, tip = Language.spoken.dimensionEveryFreePointFromThe())
         }
     }
 }
+
+// How wide the lists of what is free and of what conflicts are.
+private val FREEDOM_LIST = 340.dp
+
+// The ring before how defined the sketch is, in its state's colour.
+private val FREEDOM_RING = 10.dp
 
 /** How many constraints repeat what the others already hold, in words. */
 fun repeatsText(count: Int): String = if (count ==
@@ -120,8 +129,7 @@ private fun FreeList(session: Session, solved: SolvedSketch, free: List<SketchIt
     val feature = mode.feature ?: return
     val sketch = sketchOf(session, feature) ?: return
     val names = SketchNames(sketch, solved)
-    DropdownMenu(expanded = true, onDismissRequest = close) {
-        ClosesOnEscape(close)
+    OpenPopover(close, Modifier.width(FREEDOM_LIST)) {
         free.forEach { item ->
             val (name, how) = when (item) {
                 is SketchItem.Point -> names.point(item.id) to solved.freedom.motions[item.id]?.let(::motionText)
@@ -135,7 +143,7 @@ private fun FreeList(session: Session, solved: SolvedSketch, free: List<SketchIt
                 else -> null
             }
             Row(
-                Modifier.fillMaxWidth().testTag(FREE_ROW).padding(horizontal = 12.dp, vertical = 4.dp)
+                Modifier.fillMaxWidth().testTag(FREE_ROW).padding(vertical = 4.dp)
                     .pointerPresses(item) { step ->
                         when (step.kind) {
                             StepKind.ENTER -> mode.hovered = item
@@ -152,12 +160,16 @@ private fun FreeList(session: Session, solved: SolvedSketch, free: List<SketchIt
                     how?.let { Caption(it) }
                 }
                 fix?.let { change ->
-                    TextButton({ session.editSketch(feature, change) }) { Text(Language.spoken.dimension()) }
+                    Button(Language.spoken.dimension(), { session.editSketch(feature, change) }, kind = ButtonKind.Text)
                 }
                 if (item is SketchItem.Point) {
-                    TextButton({
-                        session.editSketch(feature) { it.constrained(SketchConstraint.Fixed(item.id)) }
-                    }) { Text(Language.spoken.fix()) }
+                    Button(
+                        Language.spoken.fix(),
+                        {
+                            session.editSketch(feature) { it.constrained(SketchConstraint.Fixed(item.id)) }
+                        },
+                        kind = ButtonKind.Text,
+                    )
                 }
             }
         }
@@ -172,8 +184,7 @@ private fun ConflictList(session: Session, solved: SolvedSketch, listed: Collect
     val feature = mode.feature ?: return
     val sketch = sketchOf(session, feature) ?: return
     val names = SketchNames(sketch, solved)
-    DropdownMenu(expanded = true, onDismissRequest = close) {
-        ClosesOnEscape(close)
+    OpenPopover(close, Modifier.width(FREEDOM_LIST)) {
         Caption(
             if (solved.unsettled) {
                 Language.spoken.dragTheirPointsNearerWhereThese()
@@ -182,13 +193,13 @@ private fun ConflictList(session: Session, solved: SolvedSketch, listed: Collect
             } else {
                 Language.spoken.theseHoldAlreadyDeletingOneChanges()
             },
-            Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            Modifier.padding(vertical = 4.dp),
         )
         listed.sorted().forEach { index ->
             val constraint = sketch.constraints.getOrNull(index) ?: return@forEach
             val item = SketchItem.Constraint(index)
             Row(
-                Modifier.fillMaxWidth().testTag(CONFLICT_ROW).padding(horizontal = 12.dp, vertical = 4.dp)
+                Modifier.fillMaxWidth().testTag(CONFLICT_ROW).padding(vertical = 4.dp)
                     .pointerPresses(item) { step ->
                         when (step.kind) {
                             StepKind.ENTER -> mode.hovered = item
@@ -209,10 +220,14 @@ private fun ConflictList(session: Session, solved: SolvedSketch, listed: Collect
                         }
                     },
                 )
-                PanelButton(Icons.Outlined.Delete, DELETE_TITLE, onClick = {
-                    mode.hovered = null
-                    session.withoutConstraint(feature, index)
-                })
+                IconButton(
+                    Icons.Outlined.Delete,
+                    DELETE_TITLE,
+                    {
+                        mode.hovered = null
+                        session.withoutConstraint(feature, index)
+                    },
+                )
             }
         }
     }

@@ -19,7 +19,7 @@ import dittocad.ui.SKIP_OVERLAP_CHECK
 import dittocad.ui.Selection
 import dittocad.ui.Session
 import dittocad.ui.WARNINGS
-import dittocad.ui.WARNING_ROW
+import dittocad.ui.WARNINGS_MENU
 import dittocad.ui.change
 import dittocad.ui.question
 import dittocad.viewport.Backdrop
@@ -60,12 +60,11 @@ internal fun UiRun.assemblyReports(session: Session): String {
     }
     val sign = step("the warning sign") { nodesTagged(WARNINGS).first().boundsInRoot }
     clickAt(sign.center, "the warning sign")
-    if (!settles("the warnings' rows") { nodesTagged(WARNING_ROW).isNotEmpty() }) {
+    if (!settles("the warnings' rows") { nodesTagged("$WARNINGS_MENU:", prefix = true).isNotEmpty() }) {
         fail("$name: the warning sign opened no rows")
     }
-    // Each row once: the nodes under a row are listed with it.
     val rows = step("counting the warnings' rows") {
-        nodesTagged(WARNING_ROW).count { it.config.getOrNull(SemanticsProperties.TestTag) == WARNING_ROW }
+        nodesTagged("$WARNINGS_MENU:", prefix = true).size
     }
     clickAt(sign.center, "the warning sign again, to close its list")
     // What follows reads the inspector, which shows a pick whatever the search for collisions has come to: it goes on

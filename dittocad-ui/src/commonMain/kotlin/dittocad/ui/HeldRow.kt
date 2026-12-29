@@ -1,14 +1,9 @@
 package dittocad.ui
 
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.platform.testTag
+import com.isycat.compose.ditto.MenuItem
 import dittocad.kernel.geometry.Plane
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.FeatureId
@@ -206,30 +201,8 @@ private fun Session.listed(region: Input.Region, take: (Boolean) -> Unit): HeldR
 private fun Session.listed(sketch: FeatureId, take: (Boolean) -> Unit): HeldRow =
     HeldRow(nameOf(sketch), light = { on -> view.through?.sketch = sketch.takeIf { on } }, take)
 
-/** The rows of what [through] lists beside the model's own, said as [names]: pointed at, lit; clicked, picked, Shift adding it. */
-@Composable
-internal fun HeldRows(session: Session, through: Through, names: List<String>, close: () -> Unit) {
-    through.listed.forEachIndexed { index, listed ->
-        var adding by remember { mutableStateOf(false) }
-        MenuRow(
-            names[index],
-            onClick = {
-                listed.light(false)
-                // Closed first: what is chosen may open a tool, whose own list is another.
-                close()
-                listed.take(adding)
-            },
-            modifier = Modifier.testTag("$HELD_ROW:$index").pointerPresses(listed, PointerEventPass.Initial) { step ->
-                when (step.kind) {
-                    StepKind.ENTER -> listed.light(true)
-                    StepKind.EXIT -> if (session.view.through === through) listed.light(false)
-                    StepKind.PRESS -> adding = step.keyboardModifiers.addsToSelection
-                    else -> Unit
-                }
-            },
-        )
-    }
-}
-
-/** Marks each region, sketch or place in the list under a held press, by its place among them. */
-const val HELD_ROW = "held-row"
+/** [listed] in the list of what is under the press, said as [name]: lit, it lights on the model; chosen, picked, Shift [adding] it. */
+internal fun Session.menuItemOf(through: Through, listed: HeldRow, name: String, adding: Boolean): MenuItem = MenuItem(name, onLit = {
+    lightNothing(through)
+    listed.light(true)
+}) { listed.take(adding) }

@@ -1,32 +1,27 @@
 package dittocad.ui
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.NonRestartableComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -34,22 +29,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.pointer.isPrimaryPressed
-import androidx.compose.ui.input.pointer.isSecondaryPressed
-import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.isycat.compose.components.HoverTooltip
+import com.isycat.compose.ditto.ContextMenu
+import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.DittoIcons
+import com.isycat.compose.ditto.Field
+import com.isycat.compose.ditto.FieldButton
+import com.isycat.compose.ditto.IconButton
+import com.isycat.compose.ditto.IconSize
+import com.isycat.compose.ditto.InlineEdit
+import com.isycat.compose.ditto.MenuItem
+import com.isycat.compose.ditto.Refusal
 import dittocad.code.ExactQuantity
 import dittocad.code.Expression
 import dittocad.code.parseMaths
@@ -65,28 +62,49 @@ import dittocad.model.document.Parameter
  * millimetres unless the chip is clicked to degrees or a plain number.
  */
 @Composable
-fun ParametersSection(session: Session, scope: ParameterScope = ParameterScope.OfPart(session.active)) {
+@NonRestartableComposable
+internal fun PanelStack.ParametersSection(session: Session, scope: ParameterScope = ParameterScope.OfPart(session.active)) {
     val values = session.valuesFor(scope)
     val exact = session.exactFor(scope)
     var adding by remember(scope) { mutableStateOf(false) }
     val naming = remember { FocusRequester() }
     val ofDocument = scope == ParameterScope.OfDocument
-    Heading(if (ofDocument) Language.spoken.documentParameters() else Language.spoken.parameters()) {
-        Box(Modifier.testTag(if (ofDocument) ADD_DOCUMENT_PARAMETER else ADD_PARAMETER)) {
-            PanelButton(Icons.Outlined.Add, if (ofDocument) Language.spoken.addDocumentParameter() else Language.spoken.addParameter()) {
-                if (adding) naming.requestFocus() else adding = true
-            }
+    val title = if (ofDocument) Language.spoken.documentParameters() else Language.spoken.parameters()
+    // A name asked for unfolds what holds it.
+    val places = LocalPanelPlaces.current
+    LaunchedEffect(session.view.goingTo) {
+        if (session.parametersOf(scope).any { it.name == session.view.goingTo }) {
+            places?.show(if (ofDocument) Panel.DOCUMENT_PARAMETERS else Panel.PARAMETERS)
         }
     }
-    session.parametersOf(scope).forEach { ParameterRow(session, scope, it, values, exact) }
-    if (adding) NewParameterRow(session, scope, values, exact, naming) { adding = false }
+    InspectorSection(if (ofDocument) Panel.DOCUMENT_PARAMETERS else Panel.PARAMETERS, title, actions = {
+        Box(Modifier.testTag(if (ofDocument) ADD_DOCUMENT_PARAMETER else ADD_PARAMETER)) {
+            IconButton(
+                Icons.Outlined.Add,
+                if (ofDocument) Language.spoken.addDocumentParameter() else Language.spoken.addParameter(),
+                {
+                    if (adding) naming.requestFocus() else adding = true
+                },
+            )
+        }
+    }) {
+        val all = session.parametersOf(scope)
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            all.forEachIndexed { at, parameter ->
+                ParameterRow(session, scope, parameter, pieceShape(at == 0, at == all.lastIndex && !adding), values, exact)
+            }
+            if (adding) NewParameterRow(session, scope, pieceShape(all.isEmpty(), last = true), values, exact, naming) { adding = false }
+        }
+    }
 }
 
+/** A parameter's piece of the list: its name, its value with what is done to it at its end, its lock, and its range once open. */
 @Composable
 private fun ParameterRow(
     session: Session,
     scope: ParameterScope,
     parameter: Parameter,
+    shape: Shape,
     values: Map<String, Quantity>,
     exact: Map<String, ExactQuantity>,
 ) {
@@ -100,50 +118,40 @@ private fun ParameterRow(
             session.view.goingTo = null
         }
     }
-    // Why the name being typed over it cannot be taken, shown under the row while it is renamed.
-    var renameProblem by remember { mutableStateOf<String?>(null) }
     // Its least and most values, opened from its name as an accordion (owner, 2026-11-30).
     var ranged by remember(parameter.name) { mutableStateOf(false) }
-    Column(Modifier.hoverable(pointer).testTag("$PARAMETER_ROW:${parameter.name}")) {
-        NumberField(
-            parameter.name,
-            parameter.expression,
-            // A bare number keeps the parameter what it is: a length stays a length.
-            expressionCheck(
-                values - parameter.name,
-                values[parameter.name]?.dimension?.takeIf { it != Dimension.NONE },
-                exact - parameter.name,
-            ),
-            { session.setParameter(scope, parameter.name, it) },
-            Modifier.focusRequester(focus),
-            name = { place -> ParameterName(session, scope, parameter, place, { ranged = !ranged }) { renameProblem = it } },
-            slider = session.parameterSlider(scope, parameter, values),
-            // Remove and the lock, and Resolve where it is worked out: the value never has less room than they take.
-            actionWidth = IN_FIELD_ROOM * (if (isNumber(parameter.expression)) 2 else 3),
-            action = {
-                // Their room is kept while they are hidden, so the field never changes size as the pointer comes and goes.
-                if (!isNumber(parameter.expression)) {
-                    InFieldButton(Icons.Outlined.Calculate, "Resolve ${parameter.name}", pointed) {
-                        session.resolveParameter(scope, parameter.name)
-                    }
-                }
-                InFieldButton(Icons.Outlined.Close, "Remove ${parameter.name}", pointed) {
-                    session.removeParameter(scope, parameter.name)
-                }
-                // Last, so the buttons that come under the pointer open to its left and it never moves from under it.
-                ParameterLock(session, scope, parameter)
-            },
-        )
-        if (ranged) ParameterRange(session, scope, parameter, values, exact)
-        renameProblem?.let {
-            Text(
-                it,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(start = LABEL_WIDTH, bottom = 3.dp).testTag(PARAMETER_RENAME_PROBLEM),
-            )
-        }
+    // A bare number keeps the parameter what it is: a length stays a length.
+    val check = remember(values, exact, parameter.name) {
+        val dimension = values[parameter.name]?.dimension?.takeIf { it != Dimension.NONE }
+        expressionCheck(values - parameter.name, dimension, exact - parameter.name)
     }
+    Column(Modifier.background(Ditto.raised, shape).hoverable(pointer).testTag("$PARAMETER_ROW:${parameter.name}")) {
+        PieceLine {
+            ParameterName(session, scope, parameter, Modifier.weight(NAME_SHARE)) { ranged = !ranged }
+            val slides = parameterLimits(parameter, values)
+            ValueField(
+                parameter.name,
+                parameter.expression,
+                check,
+                { session.setParameter(scope, parameter.name, it) },
+                Modifier.weight(VALUE_SHARE).focusRequester(focus),
+                limits = slides,
+                step = slides?.let { detentStep(detentStep(it.max - it.min)) } ?: 1.0,
+                trail = if (pointed) ({ ParameterActions(session, scope, parameter) }) else null,
+            )
+            ParameterLock(session, scope, parameter)
+        }
+        if (ranged) ParameterRange(session, scope, parameter, values, exact)
+    }
+}
+
+/** What the pointer over a parameter offers in its field: Resolve where it is worked out, and Remove. */
+@Composable
+private fun ParameterActions(session: Session, scope: ParameterScope, parameter: Parameter) {
+    if (!isNumber(parameter.expression)) {
+        FieldButton(Icons.Outlined.Calculate, "Resolve ${parameter.name}") { session.resolveParameter(scope, parameter.name) }
+    }
+    FieldButton(DittoIcons.Close, "Remove ${parameter.name}") { session.removeParameter(scope, parameter.name) }
 }
 
 /** How a bare number in a new parameter is taken: the chip beside it says, and a click moves it on to the next. */
@@ -166,27 +174,27 @@ private enum class NewUnit(val dimension: Dimension?) {
 private fun NewParameterRow(
     session: Session,
     scope: ParameterScope,
+    shape: Shape,
     values: Map<String, Quantity>,
     exact: Map<String, ExactQuantity>,
     naming: FocusRequester,
     closes: () -> Unit,
 ) {
-    var name by remember { mutableStateOf("") }
+    // The name is put right as its field is left, so the caret never jumps while it is typed.
+    var typedName by remember { mutableStateOf("") }
+    val name = nameFrom(typedName)
     var value by remember { mutableStateOf("") }
     var unit by remember { mutableIntStateOf(0) }
     val valuing = remember { FocusRequester() }
     LaunchedEffect(Unit) { naming.requestFocus() }
     val kind = NewUnit.entries[unit]
     val check = value.takeIf { it.isNotBlank() }?.let { expressionCheck(values, kind.dimension, exact)(it) }
-    val problem = when {
-        session.parametersOf(scope).any { it.name == name } -> Language.spoken.isAlreadyAParameter(name)
-        else -> (check as? FieldCheck.Invalid)?.reason
-    }
+    val taken = Language.spoken.isAlreadyAParameter(name).takeIf { session.parametersOf(scope).any { it.name == name } }
 
     // Whether it was added, the row then gone.
     fun add(): Boolean {
         val valid = check as? FieldCheck.Valid
-        val adds = valid != null && name.isNotEmpty() && problem == null
+        val adds = valid != null && name.isNotEmpty() && taken == null
         if (valid != null && adds) {
             session.setParameter(scope, name, valid.definition)
             closes()
@@ -195,38 +203,39 @@ private fun NewParameterRow(
     }
 
     val home = LocalHome.current
-    fun keys(enter: () -> Unit) = Modifier.valueKeys(home, take = { enter() }, putBack = closes)
+
+    // Until it is added, Enter leaves the keyboard in the row.
+    fun keys(enter: () -> Unit) = Modifier.valueKeys(home, take = { enter() }, putBack = closes, refused = { true })
     var held by remember { mutableStateOf(false) }
     val leaving = Modifier.onFocusChanged { state ->
         if (held && !state.hasFocus) if (name.isEmpty() && value.isBlank()) closes() else add()
         held = state.hasFocus
     }
-    Column(Modifier.fillMaxWidth().padding(vertical = 3.dp).then(leaving)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    Box(Modifier.background(Ditto.raised, shape).then(leaving)) {
+        PieceLine {
             Field(
-                name,
-                { typed -> name = nameFrom(typed) },
-                Modifier.width(LABEL_WIDTH).padding(end = 8.dp).focusRequester(naming).testTag(NEW_PARAMETER_NAME)
-                    .then(keys { valuing.requestFocus() }),
-                invalid = session.parametersOf(scope).any { it.name == name },
+                typedName,
+                { typedName = it },
+                Language.spoken.name(),
+                Modifier.weight(NAME_SHARE).focusRequester(naming).testTag(NEW_PARAMETER_NAME).typingField { it.hasFocus }
+                    .onFocusChanged { if (!it.hasFocus) typedName = name }.then(keys { valuing.requestFocus() }),
                 placeholder = Language.spoken.name(),
+                error = taken,
+                live = true,
             )
             Field(
                 value,
                 { value = it },
-                Modifier.weight(1f).focusRequester(valuing).testTag(NEW_PARAMETER_VALUE).then(keys { if (add()) home?.requestFocus() }),
-                invalid = check is FieldCheck.Invalid,
+                Language.spoken.value(),
+                Modifier.weight(VALUE_SHARE).focusRequester(valuing).testTag(NEW_PARAMETER_VALUE).typingField { it.hasFocus }
+                    .then(keys { if (add()) home?.requestFocus() }),
                 placeholder = Language.spoken.value(),
-                trailing = (check as? FieldCheck.Valid)?.shown?.let { "= $it" },
-                end = { UnitChip(kind) { unit = (unit + 1) % NewUnit.entries.size } },
-            )
-        }
-        problem?.let {
-            Text(
-                it,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(start = LABEL_WIDTH, top = 2.dp),
+                error = (check as? FieldCheck.Invalid)?.reason,
+                live = true,
+                trail = {
+                    (check as? FieldCheck.Valid)?.shown?.takeIf { !isNumber(value) }?.let { Caption("= $it") }
+                    UnitChip(kind) { unit = (unit + 1) % NewUnit.entries.size }
+                },
             )
         }
     }
@@ -245,24 +254,13 @@ private fun nameFrom(typed: String): String =
 private fun ParameterLock(session: Session, scope: ParameterScope, parameter: Parameter) {
     val drivable = parameter.drivable
     val description = if (drivable) unlockedTip(parameter.name) else lockedTip(parameter.name)
-    val colors = MaterialTheme.colorScheme
-    HoverTooltip(tooltip = { Tip(description) }) {
-        // As large as the field lets it be, without making it taller; locked in the accent locks are drawn in, open in the
-        // colour a value that changes is.
-        Box(
-            Modifier.testTag("$PARAMETER_LOCK:${parameter.name}").padding(start = 4.dp).size(IN_FIELD).clip(CircleShape)
-                .pointerTarget().clickable { session.setParameterDrivable(scope, parameter.name, !drivable) }
-                .pointerHoverIcon(PointerIcon.Hand).semantics { contentDescription = description },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                if (drivable) Icons.Outlined.LockOpen else Icons.Outlined.Lock,
-                null,
-                Modifier.size(LOCK_ICON),
-                tint = if (drivable) colors.primary else colors.onSurface,
-            )
-        }
-    }
+    IconButton(
+        if (drivable) Icons.Outlined.LockOpen else DittoIcons.Lock,
+        description,
+        { session.setParameterDrivable(scope, parameter.name, !drivable) },
+        Modifier.testTag("$PARAMETER_LOCK:${parameter.name}"),
+        size = IconSize.Small,
+    )
 }
 
 /** What a locked parameter's lock says. */
@@ -273,22 +271,6 @@ internal fun unlockedTip(name: String): String = Language.spoken.drivableDraggin
 
 /** Tags each parameter's lock, by the parameter's name after a colon. */
 const val PARAMETER_LOCK = "parameter-lock"
-
-/** A button small enough to sit inside a field without making it taller. */
-@Composable
-private fun InFieldButton(icon: ImageVector, description: String, shown: Boolean, onClick: () -> Unit) {
-    // Hidden, it keeps its room and is nothing to point at or click.
-    if (!shown) return Spacer(Modifier.padding(start = 4.dp).size(IN_FIELD))
-    HoverTooltip(tooltip = { Tip(description) }) {
-        Box(
-            Modifier.padding(start = 4.dp).size(IN_FIELD).clip(CircleShape).pointerTarget().clickable(onClick = onClick)
-                .pointerHoverIcon(PointerIcon.Hand).semantics { contentDescription = description },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, null, Modifier.size(IN_FIELD_ICON), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
 
 @Composable
 private fun UnitChip(unit: NewUnit, onClick: () -> Unit) {
@@ -317,14 +299,10 @@ const val NEW_PARAMETER_VALUE = "new-parameter-value"
 const val UNIT_CHIP = "unit-chip"
 
 private val CHIP_HEIGHT = 22.dp
-private val IN_FIELD = 20.dp
 
-// What each button in a field takes, with the gap before it.
-private val IN_FIELD_ROOM = IN_FIELD + 4.dp
-private val IN_FIELD_ICON = 14.dp
-
-// A parameter's lock, larger than the field's other buttons, in the same room.
-private val LOCK_ICON = 18.dp
+// How a line's room is shared between the name and the value.
+private const val NAME_SHARE = 0.4f
+private const val VALUE_SHARE = 0.6f
 
 /** Whether [expression] is a number as typed, with its unit and sign: nothing is left to resolve in it. */
 private fun isNumber(expression: String): Boolean = parseMaths(expression).valueOrNull().let { read ->
@@ -332,122 +310,57 @@ private fun isNumber(expression: String): Boolean = parseMaths(expression).value
 }
 
 /**
- * A parameter's name, with its own menu on the right button, as everything named has (regression case 278): Rename, which
- * turns the name into a field holding it selected, checked as it is typed, taken by Enter or by leaving it, and put
- * back by Escape; Resolve, where its value is an expression; and Remove. A click on the name opens or closes its min and max ([toggle]); a double click on it renames it as
- * Rename does (report 348). Why a typed name cannot be taken goes to [problem] as it is typed, null while it can.
+ * A parameter's name, with its own menu on the right button, as everything named has (regression case 278): Rename,
+ * which edits the name where it stands, Resolve where its value is an expression, and Remove. A click on the name opens
+ * or closes its range ([toggle]); a double click renames it as Rename does (report 348).
  */
 @Composable
-private fun ParameterName(
-    session: Session,
-    scope: ParameterScope,
-    parameter: Parameter,
-    modifier: Modifier,
-    toggle: () -> Unit,
-    problem: (String?) -> Unit,
-) {
-    var menu by remember { mutableStateOf(false) }
+private fun ParameterName(session: Session, scope: ParameterScope, parameter: Parameter, modifier: Modifier, toggle: () -> Unit) {
     var renaming by remember { mutableStateOf(false) }
     if (renaming) {
-        return ParameterRenameField(session, scope, parameter.name, modifier, problem) {
-            renaming = false
-            problem(null)
-        }
+        val from = parameter.name
+        return InlineEdit(
+            from,
+            { to -> if (to != from) session.renameParameter(scope, from, to) },
+            { renaming = false },
+            modifier.typingField { it.hasFocus }.testTag(PARAMETER_RENAME),
+            height = FIELD_HEIGHT,
+            check = { to -> if (to == from) null else session.parameterRenameProblem(scope, from, to)?.let(::Refusal) },
+        )
     }
     // When the last press of the main button came: a second soon after it makes a double click.
     val lastPress = remember { arrayOfNulls<Long>(1) }
     val opens = Modifier.pointerPresses(Unit) { step ->
-        if (step.kind != StepKind.PRESS) return@pointerPresses
-        if (step.buttons.isSecondaryPressed) {
+        if (step.kind != StepKind.PRESS || !step.buttons.isPrimaryPressed) return@pointerPresses
+        val at = step.uptimeMillis
+        val twice = lastPress[0]?.let { at - it <= viewConfiguration.doubleTapTimeoutMillis } == true
+        lastPress[0] = at.takeIf { !twice }
+        // The first click of the two opened or closed its range: a double click only renames.
+        toggle()
+        if (twice) {
             step.consume()
-            menu = true
-        } else if (step.buttons.isPrimaryPressed) {
-            val at = step.uptimeMillis
-            if (lastPress[0]?.let { at - it <= viewConfiguration.doubleTapTimeoutMillis } == true) {
-                step.consume()
-                lastPress[0] = null
-                // The first click of the two opened or closed its min and max: a double click only renames.
-                toggle()
-                renaming = true
-            } else {
-                lastPress[0] = at
-                toggle()
-            }
+            renaming = true
         }
     }
-    Box(modifier.then(opens).testTag("$PARAMETER_NAME:${parameter.name}")) {
-        Text(parameter.name, style = MaterialTheme.typography.bodyMedium)
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            ClosesOnEscape { menu = false }
-            MenuRow(Language.spoken.rename(), {
-                menu = false
-                renaming = true
-            }, leading = { Icon(Icons.Outlined.DriveFileRenameOutline, null, Modifier.size(MENU_ICON)) })
-            if (!isNumber(parameter.expression)) {
-                MenuRow(Language.spoken.resolve(), {
-                    menu = false
-                    session.resolveParameter(scope, parameter.name)
-                }, leading = {
-                    Icon(Icons.Outlined.Calculate, null, Modifier.size(MENU_ICON))
-                })
-            }
-            MenuRow(Language.spoken.remove(), {
-                menu = false
-                session.removeParameter(scope, parameter.name)
-            }, leading = {
-                Icon(Icons.Outlined.Close, null, Modifier.size(MENU_ICON))
-            })
-        }
-    }
-}
-
-/** [from]'s name in a field, all of it selected, to rename the parameter to what is typed where that is a name it can take. */
-@Composable
-private fun ParameterRenameField(
-    session: Session,
-    scope: ParameterScope,
-    from: String,
-    modifier: Modifier,
-    shows: (String?) -> Unit,
-    done: () -> Unit,
-) {
-    var value by remember { mutableStateOf(TextFieldValue(from, TextRange(0, from.length))) }
-    val focus = remember { FocusRequester() }
-    var focused by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { focus.requestFocus() }
-    val to = value.text.trim()
-    val problem = if (to == from) null else session.parameterRenameProblem(scope, from, to)
-    LaunchedEffect(problem) { shows(problem) }
-    // Once taken or put back, the field is done with: the focus it loses as it goes takes nothing (Escape renamed).
-    var over by remember { mutableStateOf(false) }
-    fun finish(taking: Boolean) {
-        if (over) return
-        over = true
-        if (taking && to != from && problem == null) session.renameParameter(scope, from, to)
-        done()
-    }
-    fun take() = finish(taking = true)
-    val home = LocalHome.current
-    Field(
-        value,
-        { value = it },
-        modifier.focusRequester(focus).valueKeys(
-            home,
-            take = { if (problem == null) take() },
-            putBack = { finish(taking = false) },
-            refused = { problem != null },
+    val menu = {
+        listOfNotNull(
+            MenuItem(Language.spoken.rename(), DittoIcons.Edit) { renaming = true },
+            MenuItem(Language.spoken.resolve(), Icons.Outlined.Calculate) { session.resolveParameter(scope, parameter.name) }
+                .takeIf { !isNumber(parameter.expression) },
+            MenuItem(Language.spoken.remove(), DittoIcons.Delete, deletes = true) { session.removeParameter(scope, parameter.name) },
         )
-            .testTag(PARAMETER_RENAME)
-            .onFocusChanged { state ->
-                // Leaving takes the name where it can be taken, and puts it back where it cannot.
-                if (focused && !state.isFocused) finish(taking = problem == null)
-                focused = state.isFocused
-            },
-        FieldLook(invalid = problem != null),
-    )
+    }
+    ContextMenu(menu, modifier.testTag("$PARAMETER_NAME:${parameter.name}")) {
+        Text(
+            parameter.name,
+            opens.fillMaxWidth(),
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
 
-/** Marks a parameter's name, with its menu, the field it is renamed in, and why what is typed there cannot be taken. */
+/** Marks a parameter's name, with its menu, and the field it is renamed in. */
 const val PARAMETER_NAME = "parameter-name"
 const val PARAMETER_RENAME = "parameter-rename"
-const val PARAMETER_RENAME_PROBLEM = "parameter-rename-problem"

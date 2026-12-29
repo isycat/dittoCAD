@@ -77,9 +77,6 @@ val LocalOpenFile = staticCompositionLocalOf<(String) -> Unit> { {} }
 /** The window's files: asked for what a control needs of them, as importing or finding an imported part's file. */
 val LocalPartFiles = staticCompositionLocalOf<PartFiles?> { null }
 
-/** The tag of an imported part's title in the inspector, which opens its document. */
-const val IMPORTED_FROM = "imported-from"
-
 /** What an imported part's failure begins with, before the name of its file. */
 val IMPORT_NOT_REFRESHED: String get() = Language.spoken.couldNotRefreshFrom()
 

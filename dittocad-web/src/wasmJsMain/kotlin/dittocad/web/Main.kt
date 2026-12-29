@@ -12,8 +12,8 @@ import dittocad.ui.StoragePreferences
 import dittocad.ui.UndeliveredKeys
 import dittocad.ui.Workspace
 import dittocad.ui.dittoHostSettings
-import dittocad.ui.dittoPanels
 import dittocad.ui.dittoProgram
+import dittocad.ui.overPanelsPlaces
 import dittocad.ui.takePinches
 import kotlinx.browser.document
 import kotlinx.browser.window
@@ -43,7 +43,8 @@ fun main() {
         modelDrawing = surface,
         motion = WebHidMotion.input(),
         hostKeymap = settings.keymap,
-        hostPanels = dittoPanels(store),
+        panelsBefore = overPanelsPlaces(store),
+        interfaceSettings = settings.interfaceSettings,
     )
     // Leaving the page asks first, as the browser does, when a part has changes not saved.
     window.addEventListener("beforeunload") { event -> if (workspace.documents.any(Session::dirty)) event.preventDefault() }

@@ -1,10 +1,19 @@
 package dittocad.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.HorizontalRule
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.NonRestartableComposable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import com.isycat.compose.components.SquareButton
+import com.isycat.compose.ditto.DittoIcons
+import com.isycat.compose.ditto.FieldButton
+import com.isycat.compose.ditto.PropertyRow
+import com.isycat.compose.ditto.ReferenceField
 import dittocad.code.units.Dimension
 import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
@@ -22,17 +31,23 @@ import dittocad.model.evaluation.Names
 
 /**
  * The adjustments of faces [holders] hold, each a rotation or a location of a face, attributes of what the holder
- * makes or of the extension or cut it is: those of the faces [shows] takes, under one heading, each a card of its own,
- * headed by what it is and a link to its face (report 672).
+ * makes or of the extension or cut it is: those of the faces [shows] takes, each a piece of one list, named by what it
+ * is with a link to its face (report 672); [after] stands under them.
  */
 @Composable
-internal fun FaceAdjustments(session: Session, holders: List<Feature>, shows: (FaceReference, BodyId?) -> Boolean) {
-    val any = holders.any { holder ->
-        holder.rotationsHeld.any { shows(it.face, it.body) } || holder.locationsHeld.any { shows(it.face, it.body) }
+@NonRestartableComposable
+internal fun PanelStack.FaceAdjustments(
+    session: Session,
+    holders: List<Feature>,
+    shows: (FaceReference, BodyId?) -> Boolean,
+    after: @Composable ColumnScope.() -> Unit = {},
+) {
+    val pieces = holders.flatMap { adjustmentsOf(session, it, shows) }
+    if (pieces.isEmpty()) return
+    InspectorSection(Panel.FACE_ADJUSTMENTS, FACE_ADJUSTMENTS) {
+        Pieces(pieces)
+        after()
     }
-    if (!any) return
-    Heading(FACE_ADJUSTMENTS)
-    holders.forEach { FaceAdjustmentItems(session, it, shows) }
 }
 
 /**
@@ -40,41 +55,63 @@ internal fun FaceAdjustments(session: Session, holders: List<Feature>, shows: (F
  * round face's axis it was picked about, X, Y or Z through a point, or a construction line of the part, and how far;
  * for a location, where the face stands.
  */
-@Composable
-private fun FaceAdjustmentItems(session: Session, holder: Feature, shows: (FaceReference, BodyId?) -> Boolean) {
-    holder.rotationsHeld.forEachIndexed { index, rotation ->
-        if (!shows(rotation.face, rotation.body)) return@forEachIndexed
-        val set = { changed: FaceRotation ->
-            session.update(holder.id) { it.holding(it.rotationsHeld.mapIndexed { at, old -> if (at == index) changed else old }) }
+private fun adjustmentsOf(
+    session: Session,
+    holder: Feature,
+    shows: (FaceReference, BodyId?) -> Boolean,
+): List<@Composable ColumnScope.() -> Unit> {
+    val rotations = holder.rotationsHeld.withIndex().filter { (_, rotation) -> shows(rotation.face, rotation.body) }
+    val locations = holder.locationsHeld.withIndex().filter { (_, location) -> shows(location.face, location.body) }
+    return rotations.map { (index, rotation) ->
+        val held: ((List<FaceRotation>) -> List<FaceRotation>) -> Unit = { change ->
+            session.update(holder.id) { it.holding(change(it.rotationsHeld)) }
         }
-        // Each an item of its own: deleted, its face stands unrotated (report 664).
-        val deleted = { session.update(holder.id) { it.holding(it.rotationsHeld.filterIndexed { at, _ -> at != index }) } }
-        InspectorItem(ROTATION_OF, deleted, faceLink(session, rotation.face, rotation.body)) {
-            FaceRotationEditor(session, holder.id, index, rotation, set)
-        }
-    }
-    holder.locationsHeld.forEachIndexed { index, location ->
-        if (!shows(location.face, location.body)) return@forEachIndexed
-        val placed = { next: List<FaceLocation> -> session.change(session.part.locatingIn(holder.id, next)) }
-        // Deleted, its face stands where what made it put it.
-        InspectorItem(LOCATION_OF, { placed(holder.locationsHeld - location) }, faceLink(session, location.face, location.body)) {
-            XyzField(
-                Language.spoken.location(),
-                location.location,
-                expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH),
-            ) {
-                    axis,
-                    written,
-                ->
-                val moved = location.copy(location = location.location.mapIndexed { at, old -> if (at == axis) written else old })
-                placed(holder.locationsHeld.mapIndexed { at, old -> if (at == index) moved else old })
+        val piece: @Composable ColumnScope.() -> Unit = {
+            // Deleted, its face stands unrotated (report 664).
+            AdjustmentHead(session, ROTATION_OF, rotation.face, rotation.body) {
+                held { all -> all.filterIndexed { at, _ -> at != index } }
+            }
+            PieceRows {
+                FaceRotationEditor(session, holder.id, index, rotation) { changed ->
+                    held { all -> all.mapIndexed { at, old -> if (at == index) changed else old } }
+                }
             }
         }
+        piece
+    } + locations.map { (index, location) ->
+        val placed = { next: List<FaceLocation> -> session.change(session.part.locatingIn(holder.id, next)) }
+        val piece: @Composable ColumnScope.() -> Unit = {
+            // Deleted, its face stands where what made it put it.
+            AdjustmentHead(session, LOCATION_OF, location.face, location.body) { placed(holder.locationsHeld - location) }
+            PieceRows {
+                val check = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
+                XyzField(Language.spoken.location(), location.location, check) { axis, written ->
+                    val moved = location.copy(location = location.location.mapIndexed { at, old -> if (at == axis) written else old })
+                    placed(holder.locationsHeld.mapIndexed { at, old -> if (at == index) moved else old })
+                }
+            }
+        }
+        piece
     }
 }
 
+/** The line an adjustment is headed by: [what] it is, a link to its face, and a cross that takes it away. */
+@Composable
+private fun AdjustmentHead(session: Session, what: String, face: FaceReference, body: BodyId?, onDelete: () -> Unit) =
+    PieceLine(Modifier.testTag(INSPECTOR_ITEM)) {
+        Caption(what)
+        Box(Modifier.weight(1f)) { FaceLink(session, face, body) }
+        FieldButton(DittoIcons.Close, DELETE_TITLE, Modifier.testTag(ITEM_DELETE), onClick = onDelete)
+    }
+
+/** Marks the line each face adjustment is headed by, its link to the face and its cross. */
+const val INSPECTOR_ITEM = "inspector-item"
+const val ITEM_LINK = "item-link"
+const val ITEM_DELETE = "item-delete"
+
 /** [face] by its name, a link that picks it on the model, as every name of a thing in the inspector is. */
-private fun faceLink(session: Session, face: FaceReference, body: BodyId?): @Composable () -> Unit = {
+@Composable
+private fun FaceLink(session: Session, face: FaceReference, body: BodyId?) {
     val words = Names.ofFace(session.part, face.value, session.evaluation)
     val key = watched(session, face, body) { session.faceKeyOf(face, body) }
     if (key == null) {
@@ -113,7 +150,7 @@ private fun FaceRotationEditor(session: Session, holder: FeatureId, index: Int, 
     val scope = parametersInScope(session)
     val view = session.view
     val picking = view.pickingFace == holder && view.pickingAxisOf == index
-    val pick = PickOnModel(PICK_AXIS_LINE, PICK_AXIS_LINE, picking) {
+    val pick = {
         if (picking) {
             view.pickingFace = null
         } else {
@@ -122,17 +159,23 @@ private fun FaceRotationEditor(session: Session, holder: FeatureId, index: Int, 
         }
     }
     val principal = rotation.about as? RotationAxis.Principal
-    PickField(Language.spoken.axis(), turnAxisName(session, rotation.about), pick) {
-        Axis.entries.forEach { axis ->
-            val chosen = {
-                if (picking) view.pickingFace = null
-                set(rotation.copy(about = principal?.copy(axis = axis) ?: RotationAxis.Principal(axis)))
-            }
-            val tagged = Modifier.testTag("$AXIS_BUTTON:${axis.name}")
-            SquareButton(axis.name, tagged, selected = principal?.axis == axis, onClick = chosen) { tint ->
-                Text(axis.name, style = MaterialTheme.typography.labelLarge, color = tint)
-            }
-        }
+    PropertyRow(Language.spoken.axis()) {
+        val name = turnAxisName(session, rotation.about)
+        ReferenceField(
+            name.takeUnless { picking },
+            pick,
+            Language.spoken.axis(),
+            Modifier.weight(1f).testTag("$PICK_FIELD:${Language.spoken.axis()}"),
+            icon = Icons.Outlined.HorizontalRule,
+            placeholder = PICK_AXIS_LINE,
+            open = picking,
+        )
+    }
+    // The model's axes have no place to be clicked on it: they are chosen here.
+    Choice("", Axis.entries, principal?.axis, { it?.name.orEmpty() }, colour = { it?.let(::colourOf) ?: Color.Unspecified }) { axis ->
+        if (picking) view.pickingFace = null
+        val chosen = checkNotNull(axis)
+        set(rotation.copy(about = principal?.copy(axis = chosen) ?: RotationAxis.Principal(chosen)))
     }
     principal?.let { through ->
         XyzField(Language.spoken.through(), through.origin, expressionCheck(scope, Dimension.LENGTH)) { at, written ->
@@ -142,8 +185,8 @@ private fun FaceRotationEditor(session: Session, holder: FeatureId, index: Int, 
     NumberField(Language.spoken.angle(), rotation.angle, expressionCheck(scope, Dimension.ANGLE), { set(rotation.copy(angle = it)) })
 }
 
-/** Marks a face rotation's X, Y and Z buttons, by the axis. */
-const val AXIS_BUTTON = "axis-button"
+/** Marks a field that takes a pick on the model, after its label. */
+const val PICK_FIELD = "pick-field"
 
 /** What [axis] is called in the inspector: the edge or the axis it was made about, X, Y or Z, or its construction line's name. */
 internal fun turnAxisName(session: Session, axis: RotationAxis): String = when (axis) {

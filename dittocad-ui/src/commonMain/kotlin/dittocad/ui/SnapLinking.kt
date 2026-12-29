@@ -39,15 +39,19 @@ import dittocad.model.evaluation.reads
 import kotlin.math.abs
 
 /** The answers "Create link?" takes: Always and Never also set how later snaps link. */
-enum class LinkAnswer(val marked: String) {
-    ALWAYS("&Always"),
-    YES("&Yes"),
-    NO("&No"),
-    NEVER("Ne&ver"),
+enum class LinkAnswer {
+    NEVER,
+    NO,
+    ALWAYS,
+    YES,
     ;
 
-    /** The answer as it reads, without the mark before its letter. */
-    val label: String get() = marked.replace("&", "")
+    val label: String get() = when (this) {
+        NEVER -> Language.spoken.never()
+        NO -> Language.spoken.no()
+        ALWAYS -> Language.spoken.always()
+        YES -> Language.spoken.yes()
+    }
 }
 
 /** What a snap brought a handle to: [point], on what [on] says, and for a principal plane, which [plane]. */

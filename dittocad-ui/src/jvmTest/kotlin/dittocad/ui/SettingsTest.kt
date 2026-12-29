@@ -5,8 +5,6 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -28,7 +26,6 @@ class SettingsTest {
         setContent { DittoScreen(workspace) }
         onNodeWithTag(ORTHO_LOCK).assertExists()
         onNodeWithTag(OFFER_VALUES).assertExists()
-        onAllNodesWithTag(KEY_ROW).assertCountEquals(0)
         onNodeWithText("Keyboard").performClick()
         val keys = SemanticsMatcher("a command's keys on the host's keys page") {
             it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("keys ${CadKeys.CONTEXT.id}/") == true
@@ -50,7 +47,7 @@ class SettingsTest {
         onNodeWithTag(ORTHO_LOCK).performClick()
         assertTrue(session.view.camera.orthoWhenFaceOn, "the switch turns it on for the parts open")
         assertEquals(5 * PI / 180, session.view.camera.faceOnWithin, 1e-12, "within five degrees at first")
-        val within = onNodeWithTag("$NUMBER_FIELD:Within")
+        val within = numberField("Within")
         within.performTextReplacement("50")
         within.performKeyInput { pressKey(Key.Enter) }
         waitForIdle()

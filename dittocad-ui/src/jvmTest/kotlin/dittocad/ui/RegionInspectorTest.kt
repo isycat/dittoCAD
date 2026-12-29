@@ -2,9 +2,11 @@ package dittocad.ui
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.ExtrudeFeature
@@ -57,8 +59,8 @@ class RegionInspectorTest {
         part.view.sketch.picked = listOf(SketchItem.Region(holed.name))
         setContent { DittoScreen(workspace) }
         waitForIdle()
-        fun shows(text: String) = onNode(hasText(drawn(text)) and hasAnyAncestor(hasTestTag(REGIONS_SECTION))).assertExists(text)
-        shows("Region")
+        fun shows(text: String) = onNode(reads(text) and inInspector()).assertExists(text)
+        onAllNodes(hasText("Region")).onFirst().assertIsDisplayed()
         // Drawn by clicks, its sizes are where the pointer fell, to four places: near 30 by 20 and 4, not exactly.
         val measured = measuresOf(listOf(holed))
         assertEquals(30.0 * 20 - PI * 16, measured.area, 0.05)

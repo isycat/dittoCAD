@@ -4,7 +4,6 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.click
-import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
@@ -44,8 +43,8 @@ class GroupCommandsTest {
         }
         waitForIdle()
         assertEquals(Selection.Rows(listOf(Selection.Feature(plate), Selection.Element(boss))), bracket.view.selection)
-        onNode(hasContentDescription("Combine (Ctrl+G)")).assertExists()
-        onNode(hasContentDescription("Ungroup (Ctrl+Shift+G)")).assertExists()
+        onNode(namedAction("Combine")).assertExists()
+        onNode(namedAction("Ungroup")).assertExists()
         assertTrue(workspace.runKeys("Ctrl+G"))
         waitForIdle()
         val group = bracket.part.elements.single { it.id != boss }

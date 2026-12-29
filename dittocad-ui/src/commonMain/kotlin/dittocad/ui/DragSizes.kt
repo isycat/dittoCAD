@@ -14,6 +14,8 @@ internal fun dragSize(session: Session, shown: List<DrivenSize>): List<Annotatio
 }
 
 private fun dragSize(session: Session, drag: LiveDrag): List<Annotation> {
+    // A scale is no distance: the heads-up place says it.
+    if (drag.handle.scales) return emptyList()
     // An origin is none of a feature's sizes: its coordinate shows while it moves, wherever the selection is.
     if (session.view.selection is Selection.Feature && drag.handle.gizmoAxis == null) return emptyList()
     val text = drag.handle.parameter?.let { "$it = ${sizeText(drag.handle, drag.length)}" } ?: sizeText(drag.handle, drag.length)

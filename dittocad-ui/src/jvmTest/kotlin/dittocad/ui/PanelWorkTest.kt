@@ -41,7 +41,7 @@ class PanelWorkTest {
         }
         println("PROBE ${PanelWork.by}")
         assertEquals(before, PanelWork.inspector, "the face's own inspector composed again for edits of another volume: ${PanelWork.by}")
-        assertEquals(null, PanelWork.by["InspectorContent"], "nor the inspector round it")
+        assertEquals(null, PanelWork.by["InspectorPanels"], "nor the inspector round it")
     }
 
     @Test
@@ -104,8 +104,7 @@ class PanelWorkTest {
         listOf("DittoTitleBar", "PartActions", "PartRow", "ElementsContent", "ElementRow", "VolumeRow", "TreeRow").forEach {
             assertEquals(null, PanelWork.by[it], "$it composed: ${PanelWork.by}")
         }
-        // The inspector's frame composes nothing again: what it shows of the face found anew is all that does.
-        assertEquals(null, PanelWork.by["InspectorContent"], "inspectors composed: ${PanelWork.by}")
+        // What the inspector shows of the face found anew is all that composes, once a step.
         assertEquals(STEPS, PanelWork.by["Inspected"], "inspectors composed: ${PanelWork.by}")
     }
 

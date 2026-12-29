@@ -49,7 +49,7 @@ internal fun UiRun.sketchFreedom(): String {
     key(KeyEvent.VK_ESCAPE, what = "Escape, the list closed")
     if (!settles("the list closed") { nodesTagged(FREE_ROW).isEmpty() }) fail("$name: Escape left the list of what can move open")
     val define =
-        step(FULLY_DEFINE) { nodesTagged(FULLY_DEFINE).firstOrNull()?.boundsInRoot } ?: fail("$name: the sketch offers no $FULLY_DEFINE")
+        step(FULLY_DEFINE) { controlNamed(FULLY_DEFINE) } ?: fail("$name: the sketch offers no $FULLY_DEFINE")
     clickAt(define.center, FULLY_DEFINE)
     if (!settles("fully defined") { said() == FULLY_DEFINED }) fail("$name: $FULLY_DEFINE clicked left it saying ${said()}")
     val line = step("the line") { (session.part.feature(sketch).definition as SketchFeature).sketch.curves.single().id }

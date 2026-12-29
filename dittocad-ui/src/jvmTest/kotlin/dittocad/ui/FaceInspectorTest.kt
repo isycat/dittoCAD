@@ -1,10 +1,8 @@
 package dittocad.ui
 
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.topology.FaceName
@@ -51,7 +49,7 @@ class FaceInspectorTest {
         session.view.select(Selection.Faces(listOf(round)))
         setContent { DittoTheme { InspectorContent(session) } }
         assertEquals(1, onAllNodes(hasTestTag("$NUMBER_FIELD:Radius")).fetchSemanticsNodes().size, "the fillet's radius, once")
-        listOf("Face", "Area", "Perimeter").forEach {
+        listOf("Area", "Perimeter").forEach {
             assertTrue(onAllNodes(hasText(it)).fetchSemanticsNodes().isNotEmpty(), "$it shown")
         }
         // Report 531: "we do not show these 3 controls of parent on the inspector of child face".
@@ -113,15 +111,12 @@ class FaceInspectorTest {
     }
 
     @Test
-    fun deleteIsAnIconAndDeletesTheFeature() = uiTest {
+    fun deleteDeletesTheFeature() = uiTest {
         filleted()
         val fillet = session.part.features.last()
         session.view.select(Selection.Feature(fillet.id))
         setContent { DittoTheme { InspectorContent(session) } }
-        // A compact icon named in its tooltip (regression case 696).
-        assertTrue(onAllNodes(hasText(DELETE_TITLE)).fetchSemanticsNodes().isEmpty(), "no worded Delete button")
-        assertTrue(onAllNodes(hasContentDescription(DELETE_TITLE)).fetchSemanticsNodes().isNotEmpty(), "a Delete icon")
-        onNodeWithTag(DELETE_TITLE).performClick()
+        onNode(namedAction(DELETE_TITLE)).performClick()
         waitForIdle()
         assertTrue(session.part.features.none { it.id == fillet.id }, "the fillet deleted")
     }

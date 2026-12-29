@@ -11,7 +11,6 @@ import dittocad.ui.ANNOUNCED
 import dittocad.ui.Commands
 import dittocad.ui.DrawingCommands
 import dittocad.ui.ELEMENTS_LIST
-import dittocad.ui.HEADS_UP
 import dittocad.ui.Selection
 import dittocad.ui.Session
 import dittocad.ui.Tab
@@ -266,8 +265,8 @@ internal fun UiRun.standardKeys(): String {
 internal const val TOOL_LIFE_CHECK = "tool-life"
 
 /**
- * `tool-life` (docs/ux-standards.md §11): a new document's box, nothing picked. Shell chosen by name opens and says at
- * the heads-up place what to pick; a click on the top opens the shell as a tool, never finished by the click alone,
+ * `tool-life` (docs/ux-standards.md §11): a new document's box, nothing picked. Shell chosen by name opens and says in
+ * its panel what to pick; a click on the top opens the shell as a tool, never finished by the click alone,
  * and Enter applies it as one undo step. Draft opened on a side and Escape: nothing made, no step. Opened once more and another tab brought to
  * front: the draft is applied as it stood, never left open half done.
  */
@@ -279,11 +278,10 @@ internal fun UiRun.toolLife(): String {
     if (!step("Shell by name") { workspace.runCommand(Commands.SHELL) }) fail("$name: Shell with nothing picked does not open")
     if (step("Shell waiting") { session.view.waiting } == null) fail("$name: Shell with nothing picked does not wait for picks")
     if (!settles("what it waits for said") {
-            nodesTagged(HEADS_UP).isNotEmpty() &&
-                textsByLayer.values.flatten().any { it.startsWith("Pick") }
+            inspectorNodes().flatMap(::textsOf).any { it.startsWith("Pick the") }
         }
     ) {
-        fail("$name: Shell waiting for picks says nothing at the heads-up place")
+        fail("$name: Shell waiting for picks says nothing in its panel")
     }
     val top = step("the box's top") { topOf(session, box) } ?: fail("$name: the box has no top")
     val at = step("the top's middle") {

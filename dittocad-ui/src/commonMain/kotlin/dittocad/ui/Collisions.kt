@@ -18,6 +18,7 @@ import dittocad.model.evaluation.CollisionAnswer
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Interference
 import dittocad.model.evaluation.PartBoxes
+import dittocad.model.evaluation.PartPairs
 import dittocad.model.evaluation.changedFrom
 import dittocad.model.evaluation.overlapThresholdOf
 import dittocad.viewport.InPart
@@ -173,34 +174,68 @@ internal fun Session.collisionsOf(part: PartId?): List<String> =
  * compared.
  */
 internal class Colliding private constructor(
-    private val kept: Map<Pair<PartId, PartId>, Kept>,
-    val uncompared: List<Uncompared>,
-    // The parts' boxes the pairs were found by: a later search holds only the parts made anew or moved against them.
     private val boxes: PartBoxes,
+    private val threshold: String,
+    private val kept: PartPairs<Kept> = PartPairs.empty(),
+    val collisions: PartPairs<Collision> = PartPairs.empty(),
+    val thinner: PartPairs<Collision> = PartPairs.empty(),
+    val uncompared: PartPairs<Uncompared> = PartPairs.empty(),
+    private val waiting: PartPairs<Pair<PartId, PartId>> = PartPairs.empty(),
+    private val measuring: PartPairs<Pair<PartId, PartId>> = PartPairs.empty(),
+    private val pending: PartPairs<Int> = PartPairs.empty(),
 ) {
-    val collisions: List<Collision> = kept.mapNotNull { (pair, kept) ->
-        when (val answer = kept.answer) {
-            is CollisionAnswer.Compared -> answer.collision
-            // Surely a collision, how much not yet measured: said to overlap, its volume and overlap to come.
-            CollisionAnswer.Overlapping -> Collision(pair.first, pair.second, Double.NaN, emptyList(), Double.NaN)
-            else -> null
-        }
-    }
+    private fun answerOf(pair: Pair<PartId, PartId>): Kept? = boxes.keyOf(pair)?.let(kept::valueAt)
 
-    /** Where parts overlap no thicker than the document's overlap warning threshold: not warned of, but counted. */
-    val thinner: List<Collision> = kept.values.mapNotNull { (it.answer as? CollisionAnswer.Compared)?.thinner }
-
-    /**
-     * [collision]'s overlap meshed, as the search drew it: the very same list while its pair's answer stands, however many
-     * searches since, so what the view draws of it is made again only where it changed.
-     */
-    fun overlapOf(collision: Collision): List<SceneBody> = kept.values.firstOrNull { kept ->
+    /** The overlap meshed when its pair was answered, shared while the answer stands. */
+    fun overlapOf(collision: Collision): List<SceneBody> = answerOf(collision.a to collision.b)?.takeIf { kept ->
         (kept.answer as? CollisionAnswer.Compared)?.let { it.collision == collision || it.thinner == collision } == true
     }?.drawn.orEmpty()
 
-    // Whether [pairs] are the very answers kept here, and no other.
-    private fun holds(pairs: Map<Pair<PartId, PartId>, Kept>): Boolean =
-        pairs.size == kept.size && pairs.all { (pair, found) -> kept[pair] === found }
+    private fun withBoxes(boxes: PartBoxes) =
+        Colliding(boxes, threshold, kept, collisions, thinner, uncompared, waiting, measuring, pending)
+
+    private fun partKey(part: PartId) = checkNotNull(boxes.keyOf(part to part))
+
+    private fun PartPairs<Int>.counting(part: PartId, change: Int): PartPairs<Int> {
+        val key = partKey(part)
+        val count = (valueAt(key) ?: 0) + change
+        return with(key, count.takeUnless { it == 0 })
+    }
+
+    // One edit updates all ordered views together, including the queues a later search resumes.
+    private fun replacing(key: Long, pair: Pair<PartId, PartId>?, result: Kept?): Colliding {
+        val answer = result?.answer
+        val collision = when (answer) {
+            is CollisionAnswer.Compared -> answer.collision
+            CollisionAnswer.Overlapping -> checkNotNull(pair).let { (a, b) -> Collision(a, b, Double.NaN, emptyList(), Double.NaN) }
+            else -> null
+        }
+        val unknown = when {
+            pair == null -> null
+            answer == null -> Uncompared(pair.first, pair.second, null)
+            answer is CollisionAnswer.Refused -> Uncompared(pair.first, pair.second, answer.failure)
+            else -> null
+        }
+        val was = waiting.valueAt(key) ?: measuring.valueAt(key)
+        val now = pair?.takeIf { answer == null || answer == CollisionAnswer.Overlapping }
+        val needed = when {
+            was == now -> pending
+            was != null -> pending.counting(was.first, -1).counting(was.second, -1)
+            now != null -> pending.counting(now.first, 1).counting(now.second, 1)
+            else -> pending
+        }
+        return Colliding(
+            boxes,
+            threshold,
+            kept.with(key, result),
+            collisions.with(key, collision),
+            thinner.with(key, (answer as? CollisionAnswer.Compared)?.thinner),
+            uncompared.with(key, unknown),
+            waiting.with(key, pair?.takeIf { answer == null }),
+            measuring.with(key, pair?.takeIf { answer == CollisionAnswer.Overlapping }),
+            needed,
+        )
+    }
 
     /** A pair's answer with what it read, and its overlap meshed as the view draws it. */
     private class Kept(
@@ -258,26 +293,21 @@ internal class Colliding private constructor(
          * The pairs of parts whose boxes meet, with what [before] answered of them, found by the first [step]: behind
          * the engine, never on the window's thread, where the RC buggy's took a gigabyte as its result came in.
          */
-        private class Asking(
-            val from: Colliding?,
-            val candidates: Interference.Candidates,
-            val answers: MutableMap<Pair<PartId, PartId>, Kept>,
-        ) {
-            // The pairs to ask, the least likely work first: the cheap pairs answered before the costly hold them up.
+        private class Asking(val candidates: Interference.Candidates, initial: Colliding) {
+            @Volatile
+            var found = initial
+
+            // Equal work keeps document order.
             val ask = ArrayDeque(
-                candidates.pairs.filterNot { it in answers }
-                    .map { it to candidates.likelyWork(it) }
+                initial.waiting.map { it to candidates.likelyWork(it) }
                     .sortedBy { it.second }
                     .map { it.first },
             )
 
-            // The pairs surely colliding, how much still to be measured: once every pair has its answer.
-            val measure = ArrayDeque(candidates.pairs.filter { answers[it]?.answer == CollisionAnswer.Overlapping })
+            var measure = initial.measuring
 
-            // How many pairs left to ask each part is in: at none, what was placed of it is let go.
-            val pending = HashMap<PartId, Int>().also { counts ->
-                (ask + measure).forEach { (a, b) -> listOf(a, b).forEach { counts[it] = (counts[it] ?: 0) + 1 } }
-            }
+            // Only a pair without a yes or no still needs meshes to decide whether to intersect.
+            val testing = ask.flatMapTo(HashSet()) { it.toList() }
 
             // The parts no pair left reads, in the order they came to it, and how far each worker has let go of them.
             val gone = ArrayList<PartId>()
@@ -299,18 +329,40 @@ internal class Colliding private constructor(
                 from?.boxes,
                 madeFrom,
             )
-            val answers = candidates.pairs.mapNotNull { pair ->
-                from?.kept?.get(pair)?.takeIf { it.reads(madeOf(pair), placedOf(pair), threshold) }?.let { pair to it }
-            }.toMap(LinkedHashMap())
-            Asking(from, candidates, answers)
+            Asking(candidates, carried(candidates.boxes, from))
         }
+
+        /** How many pair entries were visited to carry answers across this edit. */
+        internal var pairsVisited = 0
+            private set
+
+        private fun carried(boxes: PartBoxes, from: Colliding?): Colliding {
+            val changes = boxes.changedPairs
+            val use = from?.takeIf { it.threshold == threshold }
+            fun keep(current: Colliding, key: Long, pair: Pair<PartId, PartId>): Colliding {
+                pairsVisited++
+                val answer = use?.answerOf(pair)?.takeIf { it.reads(madeOf(pair), placedOf(pair), threshold) }
+                return current.replacing(key, pair, answer)
+            }
+            if (use == null || changes == null) {
+                return boxes.pairs.fold(Colliding(boxes, threshold)) { current, pair ->
+                    keep(current, checkNotNull(boxes.keyOf(pair)), pair)
+                }
+            }
+            // Drop old positions before filling any new one, as a place may now belong to another part.
+            val left = changes.previous.keys.fold(use) { current, key ->
+                pairsVisited++
+                current.replacing(key, null, null)
+            }
+            return changes.current.entries.fold(left.withBoxes(boxes)) { current, (key, pair) -> keep(current, key, pair) }
+        }
+
         private val asking: Asking by pairsFound
 
         /** Whether its pairs are found: by its first [step], or by what asks after them first. */
         internal val begun: Boolean get() = pairsFound.isInitialized()
 
         private val candidates get() = asking.candidates
-        private val answers get() = asking.answers
         private val ask get() = asking.ask
         private val measure get() = asking.measure
 
@@ -369,13 +421,13 @@ internal class Colliding private constructor(
         internal val partsHeld: Int get() = if (begun) candidates.boxes.partsHeld else 0
 
         /**
-         * How many bodies of the parts its pairs left to ask read have no mesh yet, each intersected exactly with every
+         * How many bodies in pairs needing a yes or no have no mesh yet, each intersected exactly with every
          * body its box meets: found from those parts alone, never from every part, and none before its pairs are found.
          */
         internal fun unmeshed(): Int = if (!begun) {
             0
         } else {
-            asking.pending.keys.sumOf { part ->
+            asking.testing.sumOf { part ->
                 partsTallied++
                 made(part).bodies.values.count { meshOf(part, it.solid) == null }
             }
@@ -396,7 +448,8 @@ internal class Colliding private constructor(
         fun uncounted(): Int = (asked - counted).also { counted = asked }
 
         /** Whether every pair has its answer, and every collision wanted measured is ([measuringAll]), or the search was dropped. */
-        val done: Boolean get() = !wanted || (ask.isEmpty() && inFlight.isEmpty() && measure.none { measuringAll || it in firstMeasures })
+        val done: Boolean get() = !wanted ||
+            (ask.isEmpty() && inFlight.isEmpty() && if (measuringAll) measure.isEmpty() else shown() == null)
 
         /** Whether every pair has its yes or no, and only collisions' measures are left: what is found so far is worth showing. */
         val settling: Boolean get() = ask.isEmpty() && inFlight.values.none { it.second == ASK }
@@ -466,16 +519,23 @@ internal class Colliding private constructor(
          * then, where every collision is wanted measured ([measuringAll]), the one likely the least work.
          */
         private fun next(): Pair<Pair<PartId, PartId>, Int>? {
-            val first = firstMeasures
-            val shown = measure.firstOrNull { it in first }
+            val shown = shown()
             val pair = shown ?: ask.firstOrNull() ?: measure.takeIf { measuringAll }?.minByOrNull { pair ->
                 measureWork.getOrPut(pair) { candidates.likelyWork(pair) }
             }
             val stage = if (shown == null && pair != null && ask.firstOrNull() == pair) ASK else MEASURE
-            return pair?.let { (if (stage == ASK) ask.removeFirst() else it.also(measure::remove)) to stage }
+            if (pair == null) return null
+            if (stage == ASK) ask.removeFirst() else asking.measure = measure.with(checkNotNull(candidates.boxes.keyOf(pair)), null)
+            return pair to stage
         }
 
-        private fun queueOf(stage: Int): ArrayDeque<Pair<PartId, PartId>> = if (stage == ASK) ask else measure
+        private fun shown(): Pair<PartId, PartId>? {
+            val first = firstMeasures
+            if (first.isEmpty()) return null
+            return first.mapNotNull(candidates.boxes::keyOf).filter { measure.valueAt(it) != null }.minOrNull()?.let(measure::valueAt)
+        }
+
+        private fun queueOf(stage: Int): List<Pair<PartId, PartId>> = if (stage == ASK) ask else measure
 
         /**
          * Starts the [worker]-th asking [pair], of [stage]'s pairs. One begun where fewer pairs are left to begin than
@@ -499,8 +559,10 @@ internal class Colliding private constructor(
             // Stopped: what was asked is let go.
             if (answer == CollisionAnswer.Dropped) return worker
             answered = pair
-            if (answer == CollisionAnswer.Overlapping && wanted) measure += pair
-            answers[pair] = Kept(madeOf(pair), placedOf(pair), threshold, answer, drawn(answer))
+            val key = checkNotNull(candidates.boxes.keyOf(pair))
+            if (answer == CollisionAnswer.Overlapping && wanted) asking.measure = measure.with(key, pair)
+            val result = Kept(madeOf(pair), placedOf(pair), threshold, answer, drawn(answer))
+            asking.found = asking.found.replacing(key, pair, result)
             goneOver++
             if (answer != CollisionAnswer.Overlapping) ended(pair)
             if (((answer as? CollisionAnswer.Compared)?.collision != null && stage != MEASURE) ||
@@ -514,9 +576,8 @@ internal class Colliding private constructor(
         // [pair] answered for good: a part no pair left reads has what was placed of it once for every worker let go.
         private fun ended(pair: Pair<PartId, PartId>) {
             for (part in listOf(pair.first, pair.second)) {
-                val left = (asking.pending[part] ?: continue) - 1
-                asking.pending[part] = left
-                if (left > 0) continue
+                val found = asking.found
+                if (found.pending.valueAt(found.partKey(part)) != null) continue
                 asking.gone += part
                 candidates.letGo(part)
                 goneOver++
@@ -576,8 +637,8 @@ internal class Colliding private constructor(
             }
         }
 
-        /** What is found so far, the pairs still to be asked said to be so; what it began from itself where nothing it found has changed. */
-        fun found(): Colliding = foundOf(answers)
+        /** The immutable result as the last answer left it. */
+        fun found(): Colliding = asking.found.also { looked++ }
 
         /**
          * What to show now, [shown] being what is shown: what is found, where its collisions differ from those shown or all
@@ -589,7 +650,7 @@ internal class Colliding private constructor(
             // all that is found is not made anew for each pair asked, every pair's answer looked over each time (the RC
             // buggy's, on the window's thread, after each of its pairs).
             if (!done && shown === comparedWith && collisionsFound == comparedAt) return null
-            return found().takeIf { done || it.collisions != shown?.collisions }.also {
+            return found().takeIf { done || shown == null || !it.collisions.sameEntriesAs(shown.collisions) }.also {
                 comparedWith = it ?: shown
                 comparedAt = collisionsFound
             }
@@ -607,25 +668,11 @@ internal class Colliding private constructor(
          * answered since the collisions were last shown, and steady edits kept the search from ever finishing. Before its
          * pairs are found, what it began from.
          */
-        fun soFar(): Colliding? = if (begun) foundOf(answers) else previous?.soFar() ?: before
+        fun soFar(): Colliding? = if (begun) asking.found else previous?.soFar() ?: before
 
-        /** How many times what is found was made from every pair's answer: work, counted. */
+        /** How many times the view asked for a snapshot. */
         internal var looked = 0
             private set
-
-        private fun foundOf(answers: Map<Pair<PartId, PartId>, Kept>): Colliding {
-            looked++
-            val pairs = candidates.pairs.filter { it in answers }.associateWith { answers.getValue(it) }
-            asking.from?.takeIf { pairs.size == candidates.pairs.size && it.holds(pairs) }?.let { return it }
-            val uncompared = candidates.pairs.mapNotNull { pair ->
-                when (val answer = answers[pair]?.answer) {
-                    null -> Uncompared(pair.first, pair.second, null)
-                    is CollisionAnswer.Refused -> Uncompared(pair.first, pair.second, answer.failure)
-                    else -> null
-                }
-            }
-            return Colliding(pairs, uncompared, candidates.boxes)
-        }
     }
 
     private companion object {

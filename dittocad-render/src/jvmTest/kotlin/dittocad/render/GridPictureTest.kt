@@ -8,6 +8,9 @@ import dittocad.viewport.Camera
 import dittocad.viewport.Framing
 import dittocad.viewport.GridLine
 import dittocad.viewport.GridLines
+import dittocad.viewport.GridShown
+import dittocad.viewport.GroundCircle
+import dittocad.viewport.GroundField
 import dittocad.viewport.Look
 import dittocad.viewport.ModelFrame
 import dittocad.viewport.Projection
@@ -17,6 +20,7 @@ import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
 import org.jetbrains.skia.Bitmap
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.test.Test
@@ -63,9 +67,9 @@ class GridPictureTest {
         1f,
     )
 
-    private fun drawn(camera: Camera): IntArray {
+    private fun drawn(camera: Camera, grid: GridLines = this.grid): IntArray {
         val frame = ModelFrame(scene, emptyList(), look, Framing(camera, WIDTH, HEIGHT), Backdrop(BACKGROUND, grid), emptyList())
-        val bytes = checkNotNull(Bitmap.makeFromImage(ReadbackImage().imageOf(frame)).readPixels())
+        val bytes = checkNotNull(Bitmap.makeFromImage(ReadbackImage().pictureOf(frame)).readPixels())
         return IntArray(WIDTH * HEIGHT) { i ->
             (bytes[4 * i + 2].toInt() and 0xff shl 16) or (bytes[4 * i + 1].toInt() and 0xff shl 8) or (bytes[4 * i].toInt() and 0xff)
         }
@@ -128,6 +132,24 @@ class GridPictureTest {
         val over = pixelsWhere(camera) { ground, box -> box < ground }
         assertTrue(over.size > 500, "the box covers the ground over ${over.size} pixels")
         assertEquals(0, over.count { lit(rgb[it]) }, "pixels of the grid's lines drawn over the box in front of the ground")
+    }
+
+    /** Shown round a part, its lines end where the part's field does: straight down, only the picture's middle has any. */
+    @Test
+    fun inAFieldTheLinesEndWithIt() {
+        val field = GroundField.of(GroundCircle(SIZE.x / 2, SIZE.y / 2, 10.0))
+        val round = GridLines(grid.lines, grid.centre, grid.reach, grid.width, GridShown(field))
+        val camera = Camera(target = Vec3(40.0, 20.0, 0.0), distance = 500.0, yaw = 0.0, pitch = 1.5, projection = Projection.ORTHOGRAPHIC)
+        val rgb = drawn(camera, round)
+        val brightest = { away: ClosedFloatingPointRange<Double> ->
+            rgb.indices.filter { at ->
+                val ray = camera.ray(at % WIDTH + 0.5, at / WIDTH + 0.5, WIDTH, HEIGHT)
+                val ground = ray.origin + ray.direction * (-ray.origin.z / ray.direction.z)
+                hypot(ground.x - 40.0, ground.y - 20.0) in away
+            }.maxOf { rgb[it] and 0xff }
+        }
+        assertTrue(brightest(45.0..55.0) > 100, "lines well inside the field: ${brightest(45.0..55.0)}")
+        assertTrue(brightest(84.0..120.0) <= BACKGROUND.blue + 1, "none beyond it: ${brightest(84.0..120.0)}")
     }
 
     /** In an orthographic view, the grid is not clipped at the model's depth bounds near the top or bottom of the view. */

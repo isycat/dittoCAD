@@ -4,7 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import dittocad.kernel.math.Vec2
@@ -168,11 +168,9 @@ class SketchWaysTest {
         part.newSketch()
         setContent { DittoScreen(workspace) }
         waitForIdle()
-        val circle = SketchCommands.toolCommand(SketchTool.CIRCLE)
-        onNodeWithContentDescription(SketchTool.CIRCLE.title + keysOf(workspace, circle)).performTouchInput { longClick() }
+        onNodeWithContentDescription(SketchTool.CIRCLE.title).performTouchInput { longClick() }
         waitForIdle()
-        assertEquals(SketchWays.of(SketchTool.CIRCLE), workspace.holdMenus.open, "a held press opens the circle's ways")
-        onNodeWithTag("Circle from 3 points").performClick()
+        onNodeWithText("Circle from 3 points").performClick()
         waitForIdle()
         assertEquals(SketchTool.CIRCLE_3_POINTS, part.view.sketch.tool)
     }

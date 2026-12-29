@@ -59,7 +59,7 @@ class FinishPictureTest {
         }
 
     private fun drawn(name: String, vararg bodies: SceneBody): Pixels =
-        ReadbackImage().imageOf(frameOf(*bodies)).pixels().also { writeImage("finish-$name", it) }
+        ReadbackImage().pictureOf(frameOf(*bodies)).pixels().also { writeImage("finish-$name", it) }
 
     private fun body(colour: Rgb, finish: Finish = Finish.PLAIN) = SceneBody("slab", shining, mesh, colour, finish = finish)
 
@@ -83,7 +83,7 @@ class FinishPictureTest {
     @Test
     fun aPlainFinishIsDrawnAsAColourAloneIs() {
         assertTrue(face.size > 2000, "the face covers ${face.size} pixels")
-        val alone = ReadbackImage().imageOf(frameOf(SceneBody("slab", shining, mesh, GREY))).pixels()
+        val alone = ReadbackImage().pictureOf(frameOf(SceneBody("slab", shining, mesh, GREY))).pixels()
         val plain = drawn("plain", body(GREY, Finish(metallic = 0.0, roughness = 0.5)))
         assertEquals(0, face.count { alone[it.first, it.second] != plain[it.first, it.second] })
         // The painter's highlight, a tenth of white, on a face turned to throw it at the eye.
@@ -94,7 +94,7 @@ class FinishPictureTest {
     @Test
     fun aBlackFaceIsLitAsTheGreyItsBlackLevelSays() {
         val matt = Finish(roughness = 1.0)
-        fun at(level: Float) = ReadbackImage().imageOf(frameOf(body(BLACK, matt), blackLevel = level)).pixels().brightness()
+        fun at(level: Float) = ReadbackImage().pictureOf(frameOf(body(BLACK, matt), blackLevel = level)).pixels().brightness()
         val (none, standard, most) = listOf(0f, BLACK_LEVEL, BLACK_LEVEL_MOST).map(::at)
         assertTrue(none < standard && standard < most, "brighter as the level rises: $none, $standard, $most")
         assertTrue(none <= NO_LIFT, "with none, black stays black but for its gloss: $none")
@@ -191,7 +191,7 @@ class FinishPictureTest {
         val away = slab((halfway + camera.right * 0.25).normalized())
         val awayMesh = Tessellator(0.02).mesh(away).orThrow()
         fun brightest(finish: Finish): Int {
-            val seen = ReadbackImage().imageOf(frameOf(SceneBody("slab", away, awayMesh, DIM, finish = finish))).pixels()
+            val seen = ReadbackImage().pictureOf(frameOf(SceneBody("slab", away, awayMesh, DIM, finish = finish))).pixels()
             return (0 until high).maxOf { y -> (0 until wide).maxOf { x -> seen[x, y] and 0xff } }
         }
         assertTrue(brightest(Finish(roughness = 0.2)) < brightest(Finish.PLAIN), "a highlight drawn in is gone sooner as a face turns away")
@@ -202,9 +202,9 @@ class FinishPictureTest {
         val far = Frame(halfway * -14.0 + Vec3(-30.0, -30.0, 0.0), Vec3.X, Vec3.Y)
         val behind = Solids.box(Vec3(60.0, 60.0, 2.0), "wall", far).orThrow()
         val wall = SceneBody("wall", behind, Tessellator(0.02).mesh(behind).orThrow(), Rgb(230, 60, 60))
-        val opaque = ReadbackImage().imageOf(frameOf(wall, body(GREY, Finish(roughness = 1.0)))).pixels()
+        val opaque = ReadbackImage().pictureOf(frameOf(wall, body(GREY, Finish(roughness = 1.0)))).pixels()
         val glass = drawn("glass", wall, body(GREY, Finish(roughness = 1.0, opacity = 0.4)))
-        val bare = ReadbackImage().imageOf(frameOf(wall)).pixels()
+        val bare = ReadbackImage().pictureOf(frameOf(wall)).pixels()
         val mixed = face.count { at ->
             val (through, front, back) = Triple(glass.channels(at)[0], opaque.channels(at)[0], bare.channels(at)[0])
             through in (minOf(front, back) + 1) until maxOf(front, back)

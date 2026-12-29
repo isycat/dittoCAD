@@ -5,6 +5,7 @@ import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.JoinInner
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.ViewInAr
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
@@ -206,7 +207,7 @@ enum class OnModel(private val wordSaid: () -> String, private val pickSaid: () 
     val waiting: String get() = waitingSaid()
 }
 
-/** A pick on the model a [SelectField] also takes: what its row says, whether it waits for one now, and what starts or stops it. */
+/** A pick on the model a [ListChoice] also takes: what its row says, whether it waits for one now, and what starts or stops it. */
 class PickOnModel(val title: String, val waiting: String, val picking: Boolean, val toggle: () -> Unit)
 
 /** What a feature's volume does, as its Type offers it. */
@@ -219,6 +220,9 @@ enum class Makes(private val labelSaid: () -> String, val icon: ImageVector) {
 
     /** The words, in the language spoken now. */
     val label: String get() = labelSaid()
+
+    /** The colour its icon is drawn in: green adds, red takes away. */
+    val colour: Color get() = if (this == NEW_BODY || this == ADD) Included else CutRed
 
     /** The operation it is, acting on [scope]. */
     fun operation(scope: TargetScope): dittocad.model.document.Operation = when (this) {

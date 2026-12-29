@@ -47,13 +47,22 @@ class InspectorOrderTest {
             view.select(pick)
             waitForIdle()
             val order = buildList { walk(onRoot(useUnmergedTree = true).fetchSemanticsNode(), this) }
-            val firstReading = order.indexOfFirst { it == Kind.Reading }
             val readings = order.count { it == Kind.Reading }
-            if (firstReading >= 0 && order.drop(firstReading).any { it is Kind.Control }) {
-                "$pick: ${order.drop(firstReading).filterIsInstance<Kind.Control>().map { it.label }} under a reading"
-            } else {
-                null
-            }.also { if (pick is Selection.Faces && pick.faces.size == 1) assertTrue(readings > 0, "$pick shows what it measures") }
+            // Each panel ends with what it measures, whatever the next one starts with.
+            val under = order.fold(false to emptyList<String>()) { (measured, found), next ->
+                when (next) {
+                    Kind.Panel -> false to found
+                    Kind.Reading -> true to found
+                    is Kind.Control -> measured to if (measured) found + next.label else found
+                }
+            }.second
+            under.takeIf { it.isNotEmpty() }?.let { "$pick: $it under a reading" }.also {
+                if (pick is Selection.Faces &&
+                    pick.faces.size == 1
+                ) {
+                    assertTrue(readings > 0, "$pick shows what it measures")
+                }
+            }
         }
         assertTrue(wrong.isEmpty(), wrong.joinToString("\n"))
     }
@@ -61,12 +70,16 @@ class InspectorOrderTest {
     private sealed interface Kind {
         data object Reading : Kind
 
+        data object Panel : Kind
+
         data class Control(val label: String) : Kind
     }
 
     private fun walk(node: SemanticsNode, into: MutableList<Kind>) {
         val config = node.config
         val tag = config.getOrNull(SemanticsProperties.TestTag)
+        // A panel, from its heading on, which stands beside the group's rows.
+        if (node.children.any { it.holdsAGroup() }) into += Kind.Panel
         when {
             tag == READING -> into += Kind.Reading
             // A link that only picks something else is not a control.
@@ -76,6 +89,9 @@ class InspectorOrderTest {
             else -> node.children.forEach { walk(it, into) }
         }
     }
+
+    private fun SemanticsNode.holdsAGroup(): Boolean =
+        config.getOrNull(SemanticsProperties.TestTag)?.startsWith(INSPECTOR_SECTION) == true || children.any { it.holdsAGroup() }
 
     private fun labelOf(node: SemanticsNode): String = node.config.getOrNull(SemanticsProperties.TestTag)
         ?: node.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString()

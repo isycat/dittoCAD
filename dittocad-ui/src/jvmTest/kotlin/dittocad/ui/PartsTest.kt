@@ -6,9 +6,6 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
-import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -31,7 +28,7 @@ class PartsTest {
     private fun sample() = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
 
     private fun ComposeUiTest.texts(tag: String) =
-        onAllNodesWithTag(tag).fetchSemanticsNodes().map { node -> node.config[SemanticsProperties.Text].joinToString(" ") { it.text } }
+        onAllNodesWithTag(tag).fetchSemanticsNodes().map { node -> node.config[SemanticsProperties.Text].first().text }
 
     /** Where [point] of the model is in the model view, as it is drawn now. */
     private fun ComposeUiTest.onModel(session: Session, point: Vec3): Offset {
@@ -87,7 +84,7 @@ class PartsTest {
         setContent { DittoScreen(workspace) }
         onNodeWithTag(PART_ROW).performClick()
         assertEquals(Selection.Part(first), session.view.selection, "a click on its row selects it")
-        onNode(hasText("Part 1") and hasAnyAncestor(hasTestTag("$PANEL_TITLE:${Panel.INSPECTOR.title}"))).assertExists()
+        onNode(inspectorTitled("Part 1")).assertExists()
         assertEquals(session.scene.faces.size, highlightedFaces(session, session.view.selection).size, "every face of it is lit")
         // Out of the part, the document is looked at whole, and a click on the model picks a part.
         session.view.select(Selection.Empty)
@@ -97,7 +94,7 @@ class PartsTest {
         onNodeWithContentDescription("model view").performMouseInput { click(plateTop) }
         waitForIdle()
         assertEquals(Selection.Part(first), session.view.selection, "a click on the model selects the part")
-        onNode(hasText("Part 1") and hasAnyAncestor(hasTestTag("$PANEL_TITLE:${Panel.INSPECTOR.title}"))).assertExists()
+        onNode(inspectorTitled("Part 1")).assertExists()
         onNodeWithContentDescription("model view").performMouseInput { doubleClick(plateTop) }
         waitForIdle()
         assertTrue(session.view.inPart, "a double click opens it")

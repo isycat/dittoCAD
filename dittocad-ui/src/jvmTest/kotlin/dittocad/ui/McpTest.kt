@@ -267,7 +267,7 @@ class McpTest {
             workspace.mcp,
             2,
             "run_feature_pattern",
-            """{"count":"4","spacing":"90 mm","rows":"Several (grid)","rows_along":"Z","row_count":"3","row_spacing":"50 mm"}""",
+            """{"count":"4","spacing":"90 mm","rows":"Grid","rows_along":"Z","row_count":"3","row_spacing":"50 mm"}""",
         )
         assertFalse(ran.getValue("isError").jsonPrimitive.boolean, "$ran")
         val pattern = session.part.features.last().definition as PatternFeature

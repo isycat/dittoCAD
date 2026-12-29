@@ -1,7 +1,7 @@
 package dittocad.ui
 
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import dittocad.revision.BUILD_REVISION
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -14,8 +14,7 @@ class BuildRevisionTest {
     fun theStartPageShowsTheRevisionThisBuildIsMadeFrom() = uiTestV1 {
         val workspace = Workspace()
         setContent { DittoScreen(workspace) }
-        val shown = onAllNodesWithTag(BUILD_REVISION_TAG).fetchSemanticsNodes().size
-        assertEquals(if (BUILD_REVISION.isEmpty()) 0 else 1, shown)
+        if (BUILD_REVISION.isNotEmpty()) assertEquals(1, onAllNodesWithText(BUILD_REVISION).fetchSemanticsNodes().size)
     }
 
     @Test

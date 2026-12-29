@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -16,13 +17,11 @@ import androidx.compose.ui.test.performMultiModalInput
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.ExtrudeFeature
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.numbers.Notation
 import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
 import dittocad.viewport.EdgeKey
-import dittocad.viewport.FaceKey
 import dittocad.viewport.Picking
 import dittocad.viewport.VertexKey
 import kotlin.math.PI
@@ -99,8 +98,7 @@ class EdgesAndVerticesTest {
         Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         // Once, as the title, with the volume they are of linked (owner, 2026-11-24).
-        onAllNodesWithText("3 edges of ").assertCountEquals(1)
-        onAllNodesWithText("3 edges").assertCountEquals(0)
+        onAllNodesWithText("3 edges").assertCountEquals(1)
         onNodeWithText("Total length").assertExists()
     }
 
@@ -171,12 +169,12 @@ class EdgesAndVerticesTest {
         waitForIdle()
         assertEquals(Selection.Edges(listOf(topFront)), sample.view.selection)
         // Titled without an article, wrapping, its volume a link (owner, 2026-11-16); where it runs and its faces below.
-        onNodeWithText("Edge between top and front faces of ").assertExists()
+        onNodeWithText("Edge between top and front faces of plate").assertExists()
         onNodeWithTag(MADE_BY).assertTextEquals("plate")
         listOf("Direction", "Start", "End", "Faces").forEach { onNodeWithText(it).assertExists() }
         assertEquals(2, onAllNodes(hasTestTag(FACE_LINK)).fetchSemanticsNodes().size, "the two faces it lies between")
         onNodeWithText("Length").assertExists()
-        onNodeWithText(drawn("70 mm")).assertExists()
+        onAllNodes(reads("70 mm"), useUnmergedTree = true).onFirst().assertExists()
         model.performMultiModalInput {
             key { keyDown(Key.ShiftLeft) }
             mouse { click(at(sample.view.camera, Vec3(0.0, 20.0, 20.0), width, height)) }

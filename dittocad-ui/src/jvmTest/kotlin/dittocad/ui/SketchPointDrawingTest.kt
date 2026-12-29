@@ -1,7 +1,6 @@
 package dittocad.ui
 
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.hasContentDescription
 import dittocad.kernel.math.Vec2
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
@@ -73,10 +72,10 @@ class SketchPointDrawingTest {
         uiTest {
             setContent { DittoScreen(workspace) }
             waitForIdle()
-            assertEquals(1, onAllNodes(hasContentDescription(PointDrawing.LINE.title, substring = true)).fetchSemanticsNodes().size)
+            inBar(PointDrawing.LINE.title).assertExists()
             part.view.sketch.pick(null, adding = false)
             waitForIdle()
-            assertEquals(0, onAllNodes(hasContentDescription(PointDrawing.LINE.title, substring = true)).fetchSemanticsNodes().size)
+            onNode(namedAction(PointDrawing.LINE.title)).assertDoesNotExist()
         }
     }
 }

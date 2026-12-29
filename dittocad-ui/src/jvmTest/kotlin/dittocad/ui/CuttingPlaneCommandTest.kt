@@ -3,6 +3,9 @@ package dittocad.ui
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -181,7 +184,8 @@ class CuttingPlaneCommandTest {
         onNodeWithText("bar 1").assertExists()
         onNodeWithText("bar 2").assertExists()
         // The switch may sit under what floats over the window's foot in the test's small window: its click is asked of it.
-        onNodeWithTag("$SWITCH_FIELD:$SEPARATE_VOLUMES").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        onAllNodes(isToggleable() and hasAnyAncestor(hasTestTag("$SWITCH_FIELD:$SEPARATE_VOLUMES")))[0]
+            .performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         waitForIdle()
         assertFalse(session.part.feature(FeatureId("F2")).apart, "the Separate volumes switch beside the cut's type")
         assertEquals(setOf(BodyId("F1")), session.evaluation.bodies.keys, "the pieces one volume again")

@@ -48,8 +48,8 @@ class FailingToolStaysTest {
     }
 
     private fun ComposeUiTest.typeRadius(radius: String) {
-        onNode(inInspector("Radius")).performTextReplacement(radius)
-        onNode(inInspector("Radius")).performKeyInput { pressKey(Key.Enter) }
+        typedIn(inInspector("Radius")).performTextReplacement(radius)
+        typedIn(inInspector("Radius")).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
     }
 
@@ -128,7 +128,7 @@ class FailingToolStaysTest {
     }
 }
 
-private fun radiusField() = androidx.compose.ui.test.hasTestTag("$NUMBER_FIELD:Radius") and androidx.compose.ui.test.isFocused()
+private fun radiusField() = textOf(androidx.compose.ui.test.hasTestTag("$NUMBER_FIELD:Radius")) and androidx.compose.ui.test.isFocused()
 
 private fun inInspector(label: String) = androidx.compose.ui.test.hasTestTag("$NUMBER_FIELD:$label") and
     !androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag(SIZE_EDITOR))

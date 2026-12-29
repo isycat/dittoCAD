@@ -41,9 +41,9 @@ internal fun UiRun.tangentPick(): String {
     if (!step("Fillet") { workspace.runCommand(Commands.FILLET) }) fail("$name: Fillet does not open with nothing picked")
     val tag = "$SWITCH_FIELD:$SELECT_TANGENT"
     fun switch() = nodesTagged(tag).firstOrNull()?.boundsInRoot
-    if (!settles("the switch in the fillet tool") { switch() != null }) fail("$name: the fillet tool shows no \"$SELECT_TANGENT\"")
+    val shown = standing("the switch in the fillet tool") { switch() } ?: fail("$name: the fillet tool shows no \"$SELECT_TANGENT\"")
     val before = step("the part") { session.part }
-    clickAt(step("the switch") { switch()!!.center }, SELECT_TANGENT)
+    clickAt(shown.center, SELECT_TANGENT)
     if (!step("reading the switch") { session.view.selectTangentEdges }) fail("$name: a click on \"$SELECT_TANGENT\" left it off")
     if (step("the part again") { session.part } != before) fail("$name: switching it on changed the part")
     val block = step("the block") { session.part.features.first().id.value }

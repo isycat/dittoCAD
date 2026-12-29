@@ -33,7 +33,7 @@ internal fun UiRun.mateDistance(): String {
         workspace.places.inspectorAlways(true)
         session.view.select(Selection.Empty)
     }
-    clickInInspector("Distance")
+    chooseInInspector("Joint", "Distance")
     if (!settles("the joint a distance") { session.document.joints.singleOrNull()?.holds == JointKind.DISTANCE }) {
         fail("$name: Distance chosen left the joint ${session.document.joints.map { it.holds }}")
     }

@@ -577,6 +577,7 @@ problem-the-faces-round-them-do = 그 둘레의 면들이 그것이 남긴 틈�
 problem-the-file-ends-inside-an = 파일이 엔티티 도중에 끝납니다
 problem-the-fillet-would-stop-partway = 필릿 { $a1 }은(는) 둥글게 하는 모서리의 중간에서 멈추며, { $a2 }와(과) { $a3 }은(는) 그 너머에서 날카롭게 만납니다
 problem-the-fillet-is-too-large = 필릿이 이 모서리에 비해 너무 큽니다: 공이 옆의 모서리 { $a1 }개에 닿습니다
+problem-the-fillet-leaves-a-side = 필릿이 커터의 옆면이 바디에 맞닿아 접힌 채로 남습니다
 problem-the-fillet-passes-over-onto = 필릿이 { $a1 }을(를) 넘어 { $a2 }(으)로 이어집니다. { $a2 }은(는) 더 작은 둥근 면이며 그 뒤에도 계속됩니다
 problem-the-fillet-runs-on-into = 필릿이 필릿보다 넓지 않은 { $a1 }의 둥근 면으로 이어져 그곳에서 끝날 수 없습니다
 problem-the-fillet-s-ball-does = 필릿의 공이 모서리 전체에 걸쳐 { $a1 }와(과) { $a2 } 사이에 들어가지 않습니다

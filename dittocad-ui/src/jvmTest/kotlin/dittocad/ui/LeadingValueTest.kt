@@ -9,7 +9,6 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
@@ -27,7 +26,6 @@ import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.MirrorFeature
@@ -88,7 +86,7 @@ class LeadingValueTest {
     }
 
     private fun ComposeUiTest.onModel(label: String) =
-        onNode(hasTestTag("$NUMBER_FIELD:$label") and hasAnyAncestor(hasTestTag(SIZE_EDITOR)))
+        typedIn(hasTestTag("$NUMBER_FIELD:$label") and hasAnyAncestor(hasTestTag(SIZE_EDITOR)))
 
     private fun selected(range: TextRange) = SemanticsMatcher("its value selected") {
         it.config[SemanticsProperties.TextSelectionRange] ==
@@ -97,7 +95,7 @@ class LeadingValueTest {
 
     @Test
     fun aFilletOpensItsRadiusOnTheModelSelectedTypingReplacesItAndOneUndoTakesBoth() = uiTest {
-        Panel.entries.forEach { workspace.panels[it] = workspace.panels[it].copy(collapsed = true) }
+        workspace.foldPanels()
         setContent { DittoScreen(workspace) }
         val before = session.document
         pickTopEdge()
@@ -114,7 +112,7 @@ class LeadingValueTest {
 
     @Test
     fun enterInTheRadiusAFilletOpensWithKeepsItAndClosesItsTool() = uiTest {
-        Panel.entries.forEach { workspace.panels[it] = workspace.panels[it].copy(collapsed = true) }
+        workspace.foldPanels()
         setContent { DittoScreen(workspace) }
         pickTopEdge()
         workspace.runCommand(Commands.FILLET)
@@ -129,7 +127,7 @@ class LeadingValueTest {
     @Test
     fun oneEscapeInTheRadiusTheFilletOpensWithTakesTheFilletBackAndLeavesIt() = uiTest {
         // Escape discards and exits (owner): not the field first and the fillet on a second press.
-        Panel.entries.forEach { workspace.panels[it] = workspace.panels[it].copy(collapsed = true) }
+        workspace.foldPanels()
         setContent { DittoScreen(workspace) }
         val before = session.document
         val steps = session.historyLength
@@ -152,9 +150,9 @@ class LeadingValueTest {
         // As where its size stands nowhere on the model: the viewport found none to open.
         session.view.opening = Opening(shell, SizeField.THICKNESS, onModel = false)
         waitForIdle()
-        onNodeWithTag("$NUMBER_FIELD:Thickness").assertIsFocused().assert(selected(TextRange(0, 1)))
-        onNodeWithTag("$NUMBER_FIELD:Thickness").performTextInput("3")
-        onNodeWithTag("$NUMBER_FIELD:Thickness").performKeyInput { pressKey(Key.Enter) }
+        numberText("Thickness").assertIsFocused().assert(selected(TextRange(0, 1)))
+        numberField("Thickness").performTextInput("3")
+        numberField("Thickness").performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals("3 mm", (session.part.feature(shell).definition as ShellFeature).thickness)
         session.undo()

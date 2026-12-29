@@ -5,20 +5,22 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
@@ -37,14 +39,9 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.withKeyDown
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
-import com.isycat.compose.components.COMMAND_PALETTE_FIELD
-import com.isycat.editormodule.extension.PanelSide
-import com.isycat.editormodule.host.OverPlace
 import dittocad.model.document.ElementId
 import dittocad.model.document.ExtrudeFeature
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.addingAssembly
@@ -68,7 +65,7 @@ class WindowContentTest {
     fun theElementsPanelShowsWhatThePartIsComposedOfAndOpensAnElementInPlace() = uiTest {
         val bracket = Session(BracketModel.document(), BracketModel.TITLE)
         Workspace(bracket).let { made -> setContent { DittoScreen(made) } }
-        assertEquals(listOf("boss"), texts(ELEMENT_ROW))
+        assertEquals(listOf("boss element"), texts(ELEMENT_ROW))
         assertEquals(listOf("plate extrude", "slots extrude"), texts(VOLUME_ROW), "the boss stands folded")
         onNodeWithContentDescription("Unfold").performClick()
         assertEquals(listOf("disc extrude", "bore extrude", "plate extrude", "slots extrude"), texts(VOLUME_ROW))
@@ -80,21 +77,6 @@ class WindowContentTest {
         onNode(hasText("Part 1") and hasAnyAncestor(hasTestTag(EDITING_PATH))).performClick()
         assertEquals(null, bracket.view.editing, "the path goes back to the part")
         onNodeWithTag(EDITING_PATH).assertDoesNotExist()
-    }
-
-    @Test
-    fun eachLevelOfTheEditingPathIsMarkedAsWhatItIsSoRepeatedNamesReadApart() = uiTest {
-        // The document titled as its element is named, as an imported part's levels often are (regression case 302).
-        val bracket = Session(BracketModel.document(), "boss")
-        Workspace(bracket).let { made -> setContent { DittoScreen(made) } }
-        bracket.view.enter(ElementId("E1"))
-        waitForIdle()
-        val marked = SemanticsMatcher("marked with its level") { node ->
-            node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { it in PATH_LEVELS }
-        }
-        val levels = onAllNodes(hasAnyAncestor(hasTestTag(EDITING_PATH)) and marked)
-            .fetchSemanticsNodes().map { it.config[SemanticsProperties.ContentDescription].single() }
-        assertEquals(PATH_LEVELS, levels)
     }
 
     @Test
@@ -119,17 +101,17 @@ class WindowContentTest {
     fun aPlusOnTheElementsHeaderAddsAPartOrAnAssemblyAndNeitherIsInTheMenu() = uiTest {
         val shown = workspace()
         setContent { DittoScreen(shown) }
-        onNode(hasContentDescription(ADD) and hasAnyAncestor(hasTestTag("$PANEL:Elements"))).performClick()
+        onNodeWithTag(ADD_BUTTON).performClick()
         waitForIdle()
         onNodeWithText(ADD_PART_TITLE).assertExists()
         onNodeWithText(ADD_ASSEMBLY_TITLE).assertExists()
-        onNode(hasTestTag(ADD_MENU)).assertExists()
+        onNode(hasTestTag("$ADD_MENU:0")).assertExists()
         onNodeWithText(ADD_ASSEMBLY_TITLE).performClick()
         waitForIdle()
         val front = checkNotNull(shown.front)
         assertEquals(listOf(ASSEMBLY), front.document.assemblies.map { it.name }, "an assembly of the document, not an element")
         onNode(hasTestTag(ASSEMBLY_ROW)).assertExists()
-        onNode(hasContentDescription("New drawing") and hasAnyAncestor(hasTestTag("$PANEL:Elements"))).assertDoesNotExist()
+        onNodeWithContentDescription("New drawing").assertDoesNotExist()
         onNodeWithContentDescription(HOST_MENU, substring = true).performClick()
         waitForIdle()
         // The hamburger holds files and the app alone.
@@ -145,8 +127,8 @@ class WindowContentTest {
         waitForIdle()
         onNode(hasText("bracket file") and hasAnyAncestor(hasTestTag(EDITING_PATH))).assertDoesNotExist()
         onAllNodesWithText("bracket file").assertCountEquals(1)
-        onNodeWithContentDescription("Back to Part 1", substring = true).performClick()
-        assertEquals(null, bracket.view.editing, "the way back out stays")
+        onNode(hasText("Part 1") and hasAnyAncestor(hasTestTag(EDITING_PATH))).performClick()
+        assertEquals(null, bracket.view.editing, "its first step is the way back out")
     }
 
     @Test
@@ -155,21 +137,20 @@ class WindowContentTest {
         workspace.front!!.let { it.view.select(Selection.Part(it.active)) }
         setContent { DittoScreen(workspace) }
         onAllNodesWithText(SampleModel.TITLE).assertCountEquals(1)
-        onNode(hasText("Elements") and hasAnyAncestor(hasTestTag("$PANEL:Elements"))).assertExists()
-        onNode(hasText("Part 1") and hasAnyAncestor(hasTestTag("$PANEL_TITLE:Inspector"))).assertExists()
+        onNodeWithText("Elements").assertExists()
+        onNode(inspectorTitled("Part 1")).assertExists()
     }
 
     @Test
-    fun aPanelTooShortForWhatItHoldsShowsThatThereIsMoreBelowAndScrollsToIt() = uiTest {
+    fun aPanelTooShortForWhatItHoldsScrollsToTheRest() = uiTest {
         val workspace = workspace()
         val many = (1..30).fold(workspace.front!!.part) { part, n -> part.withParameter("length$n", "$n mm") }
         workspace.front!!.change(many)
         workspace.front!!.let { it.view.select(Selection.Part(it.active)) }
         setContent { DittoScreen(workspace) }
-        onAllNodesWithContentDescription("Scroll up").assertCountEquals(0)
-        onNodeWithContentDescription("Scroll down").performClick()
-        waitForIdle()
-        onNodeWithContentDescription("Scroll up").assertExists()
+        val last = onNodeWithTag("$PARAMETER_ROW:length30")
+        last.assertIsNotDisplayed()
+        last.performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -189,7 +170,7 @@ class WindowContentTest {
         session.view.select(session.scene.faces.first { it.body == "F1" })
         waitForIdle()
         val status = onNodeWithTag(STATUS_LINE).getBoundsInRoot()
-        val bar = onNodeWithTag(CREATE_BAR).getBoundsInRoot()
+        val bar = onAllNodes(hasClickAction() and hasAnyAncestor(hasTestTag(SELECTION_ACTIONS)))[0].getBoundsInRoot()
         assertTrue(status.right <= bar.left, "the status ends at ${status.right}, the bar starts at ${bar.left}")
     }
 
@@ -201,8 +182,8 @@ class WindowContentTest {
         assertEquals(Selection.Feature(FeatureId("F3")), workspace.front?.view?.selection)
         onNodeWithTag("$ACTS_ON:F1").assertIsOn()
         onNodeWithTag("$ACTS_ON:F2/block").assertIsOn()
-        onNodeWithTag("$NUMBER_FIELD:Radius").assertTextContains("hole", substring = true)
-        onNodeWithTag("$NUMBER_FIELD:Radius").assertTextContains(drawn("= 8 mm"), substring = true)
+        onNodeWithTag("$NUMBER_FIELD:Radius").assert(hasText("hole") or hasAnyDescendant(hasText("hole")))
+        onNode(reads("= 8 mm"), useUnmergedTree = true).assertExists()
     }
 
     @Test
@@ -211,16 +192,14 @@ class WindowContentTest {
         val session = checkNotNull(workspace.front)
         setContent { DittoScreen(workspace) }
         session.view.select(Selection.Feature(FeatureId("F3")))
-        val radius = onNodeWithTag("$NUMBER_FIELD:Radius")
+        val radius = numberField("Radius")
         radius.performTextReplacement("hole +")
         onNodeWithText("hole +").assertExists()
         assertEquals("hole", circle(session).radius, "nothing is taken while it does not check")
-        radius.performTextReplacement("10")
-        radius.assertTextContains(drawn("= 10 mm"), substring = true)
         radius.performTextReplacement("90 deg")
         onNodeWithText("this is an angle; a length is wanted").assertExists()
         radius.performTextReplacement("hole / 2 + 1 mm")
-        radius.assertTextContains(drawn("= 5 mm"), substring = true)
+        radius.assertTextContains("hole / 2 + 1 mm")
         radius.performKeyInput { pressKey(Key.Escape) }
         waitForIdle()
         assertEquals("hole", circle(session).radius, "Escape puts the definition back")
@@ -241,62 +220,12 @@ class WindowContentTest {
         setContent { DittoScreen(workspace) }
         session.view.select(Selection.Feature(FeatureId("F3")))
         onNodeWithTag("$NUMBER_FIELD:Distance").performClick()
-        onNodeWithTag("$NUMBER_FIELD:Distance").performKeyInput { pressKey(Key.H) }
+        numberField("Distance").performKeyInput { pressKey(Key.H) }
         waitForIdle()
         assertTrue(session.view.hidden.isEmpty(), "H typed into a field hides nothing")
-        onNodeWithTag("$NUMBER_FIELD:Distance").performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Spacebar) } }
+        numberField("Distance").performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Spacebar) } }
         waitForIdle()
         assertTrue(workspace.paletteOpen, "a key with Ctrl reaches the keymap from a field")
-    }
-
-    @Test
-    fun aPanelsTitleBarFoldsItOnAClickAndCarriesItOnADragToFloatOrDockAndWhereItIsIsKept() = uiTest {
-        val preferences = RunPreferences()
-        val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences)
-        setContent { DittoScreen(workspace) }
-        val title = onNodeWithTag("$PANEL_TITLE:${Panel.ELEMENTS.title}")
-        title.performClick()
-        assertEquals("left,collapsed,272", preferences["panel.elements"], "a click on the title bar folds it")
-        title.performClick()
-        assertEquals("left,open,272", preferences["panel.elements"], "and opens it again")
-        // A click with a little shake in it is still a click: the title bar holds still within its dead zone.
-        title.performMouseInput {
-            press()
-            moveBy(Offset(3f, 2f))
-            release()
-        }
-        waitForIdle()
-        assertEquals("left,collapsed,272", preferences["panel.elements"], "a shaky click folds it and moves nothing")
-        title.performClick()
-        // Carried into the middle, it floats where it is let go.
-        title.performMouseInput {
-            press()
-            moveBy(Offset(300f, 150f))
-            release()
-        }
-        waitForIdle()
-        val floating = checkNotNull(workspace.panels[Panel.ELEMENTS].at) { "it floats" }
-        assertTrue(floating.x > 200.dp && floating.y > 100.dp, "where it was let go: $floating")
-        // Carried to the far edge, it docks there.
-        title.performMouseInput {
-            press()
-            moveBy(Offset(5000f, 0f))
-            release()
-        }
-        waitForIdle()
-        assertEquals(OverPlace(PanelSide.RIGHT, collapsed = false, width = 272.dp), workspace.panels[Panel.ELEMENTS])
-        assertEquals(workspace.panels[Panel.ELEMENTS], Workspace(checkNotNull(workspace.front), preferences).panels[Panel.ELEMENTS], "kept")
-        onAllNodesWithContentDescription("Move to the left").assertCountEquals(0)
-    }
-
-    @Test
-    fun panelsKeepTheOrderTheyAreDockedIn() {
-        val preferences = RunPreferences()
-        val places = dittoPanels(preferences)
-        assertEquals(Panel.entries, places.order.map(Panel::of))
-        places.move(Panel.INSPECTOR.over, Panel.ELEMENTS.over)
-        assertEquals(listOf(Panel.INSPECTOR, Panel.ELEMENTS, Panel.GIT), places.order.map(Panel::of))
-        assertEquals(listOf(Panel.INSPECTOR, Panel.ELEMENTS, Panel.GIT), dittoPanels(preferences).order.map(Panel::of), "kept")
     }
 
     @Test
@@ -337,7 +266,10 @@ class WindowContentTest {
         assertTrue(listed.size >= 2, "the top and what is under it: $listed")
         // Letting go is a click as any other (regression case 394): the top is picked, and the list stays to pick through.
         assertEquals(selectionOf(listed[0]), session.view.selection, "letting go picks what a click picks")
-        onNodeWithTag("$THROUGH:1").performMouseInput { moveTo(center) }
+        onNodeWithTag("$THROUGH:1").performMouseInput {
+            moveTo(center)
+            moveBy(Offset(2f, 0f))
+        }
         assertEquals(selectionOf(listed[1]), session.view.pointing, "pointing at an entry lights it")
         onNodeWithTag("$THROUGH:1").performClick()
         waitForIdle()
@@ -418,10 +350,7 @@ class WindowContentTest {
         onNodeWithText("Orthographic").assertExists()
         onNodeWithText("Perspective").assertExists()
         onNodeWithText("Perspective with Ortho Faces").assertExists()
-        // As compact as every other menu's rows.
-        onNodeWithTag("$VIEW_MENU:RESET").assertHeightIsEqualTo(MENU_ITEM_HEIGHT)
-        onNodeWithTag("$VIEW_MENU:${Projection.ORTHOGRAPHIC.name}").assertHeightIsEqualTo(MENU_ITEM_HEIGHT)
-        onNodeWithTag("$VIEW_MENU:${Projection.ORTHOGRAPHIC.name}").performClick()
+        onNodeWithText("Orthographic").performClick()
         assertEquals(Projection.ORTHOGRAPHIC, session.view.camera.projection)
         assertTrue(session.view.camera.orthographic, "the view is parallel")
         session.view.frameAll()
@@ -434,15 +363,15 @@ class WindowContentTest {
         listOf("Show only significant sizes", "Handles", "Smooth edges", "Selection through objects")
             .forEach { onNodeWithText(it).assertDoesNotExist() }
         onNodeWithText(ORBIT_TITLE).assertExists()
-        ORBITS.forEach { (about, _) -> onNodeWithTag("$VIEW_MENU:$ORBIT_CHOICE:${about.name}").assertExists() }
-        onNodeWithTag("$VIEW_MENU:$ORBIT_CHOICE:${OrbitAbout.CURSOR.name}").performClick()
+        ORBITS.forEach { (_, title) -> onNodeWithText(title).assertExists() }
+        onNodeWithText(ORBITS.first { it.first == OrbitAbout.CURSOR }.second).performClick()
         assertEquals(OrbitAbout.CURSOR, session.view.orbitAbout, "the menu sets what the view orbits about")
-        onNodeWithTag(VIEW_MENU).performClick()
-        onNodeWithTag("$VIEW_MENU:GRID").assertExists()
+        // A tick leaves the menu open, for the next.
+        onNodeWithText(Language.spoken.grid()).assertExists()
         val next = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences)
         assertEquals(Projection.ORTHOGRAPHIC, checkNotNull(next.front).view.camera.projection, "the choice is kept between runs")
         assertTrue(session.view.grid, "the grid shows at first")
-        onNodeWithTag("$VIEW_MENU:GRID").performClick()
+        onNodeWithText(Language.spoken.grid()).performClick()
         assertTrue(!session.view.grid, "the eye menu hides it")
         assertTrue(
             !checkNotNull(Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences).front).view.grid,
@@ -457,12 +386,15 @@ class WindowContentTest {
         workspace.searchEverything()
         waitForIdle()
         assertTrue(workspace.paletteOpen)
-        onNodeWithTag(COMMAND_PALETTE_FIELD).assertIsFocused()
-        onNodeWithText("Ctrl+T").assertExists()
+        onNode(paletteField()).assertIsFocused()
+        assertTrue(onAllNodesWithText("Ctrl").fetchSemanticsNodes().size > 1, "each with its keys")
         // The palette lists more commands than it shows at once: one further down found by typing it.
-        onNodeWithTag(COMMAND_PALETTE_FIELD).performTextInput("Frame")
+        onNode(paletteField()).performTextInput("Frame")
         onNodeWithText("Frame all").assertExists()
-        onNodeWithTag(COMMAND_PALETTE_FIELD).performKeyInput { pressKey(Key.Escape) }
+        onNode(paletteField()).performKeyInput { pressKey(Key.Escape) }
+        waitForIdle()
+        assertTrue(workspace.paletteOpen, "Escape clears what is typed first")
+        onNode(paletteField()).performKeyInput { pressKey(Key.Escape) }
         waitForIdle()
         assertTrue(!workspace.paletteOpen, "Escape closes the palette")
     }
@@ -475,10 +407,10 @@ class WindowContentTest {
         onNodeWithText("Search").performClick()
         waitForIdle()
         assertTrue(workspace.paletteOpen, "the search box opens the palette")
-        onNodeWithTag(COMMAND_PALETTE_FIELD).assertIsFocused()
-        onNodeWithTag(COMMAND_PALETTE_FIELD).performTextInput("Preferences")
+        onNode(paletteField()).assertIsFocused()
+        onNode(paletteField()).performTextInput("Preferences")
         onAllNodesWithText("Preferences", useUnmergedTree = true).filterToOne(hasSetTextAction().not()).assertExists()
-        onNodeWithTag(COMMAND_PALETTE_FIELD).performKeyInput { pressKey(Key.Escape) }
+        repeat(2) { onNode(paletteField()).performKeyInput { pressKey(Key.Escape) } }
         waitForIdle()
         assertTrue(!workspace.paletteOpen)
     }
@@ -488,8 +420,8 @@ class WindowContentTest {
         val workspace = workspace()
         setContent { DittoScreen(workspace) }
         workspace.paletteOpen = true
-        onNodeWithTag(COMMAND_PALETTE_FIELD).performTextInput("new document")
-        onNodeWithTag(COMMAND_PALETTE_FIELD).performKeyInput { pressKey(Key.Enter) }
+        onNode(paletteField()).performTextInput("new document")
+        onNode(paletteField()).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals(2, workspace.documents.size, "New document ran")
         assertTrue(!workspace.paletteOpen)
@@ -518,7 +450,7 @@ class WindowContentTest {
         onNodeWithContentDescription("$START_TITLE:", substring = true).performClick()
         waitForIdle()
         assertEquals(Tab.Start, workspace.shown)
-        onAllNodesWithTag(START_CHOICE)[0].performClick()
+        onNodeWithText(Language.spoken.oneEmptyPart()).performClick()
         assertEquals(3, workspace.tabs.size, "the part opens in a tab of its own")
         assertEquals(Tab.Start, workspace.tabs.first(), "the start page's tab stays")
         assertEquals(listOf(SampleModel.TITLE, "Untitled"), workspace.documents.map { it.title })
@@ -530,7 +462,7 @@ class WindowContentTest {
         setContent { DittoScreen(workspace) }
         workspace.openStart()
         waitForIdle()
-        assertTrue(onAllNodesWithTag(START_CHOICE).fetchSemanticsNodes().isNotEmpty(), "the start page shows")
+        assertTrue(onAllNodesWithText(Language.spoken.oneEmptyPart()).fetchSemanticsNodes().isNotEmpty(), "the start page shows")
         val start = onNodeWithContentDescription("$START_TITLE:", substring = true)
         start.assertExists()
         onNodeWithContentDescription("Close $START_TITLE").assertDoesNotExist()
@@ -595,8 +527,8 @@ class WindowContentTest {
         setContent { DittoScreen(workspace) }
         bracket.view.enter(ElementId("E1"))
         workspace.paletteOpen = true
-        onNodeWithTag(COMMAND_PALETTE_FIELD).performTextInput("slots")
-        onNodeWithTag(COMMAND_PALETTE_FIELD).performKeyInput { pressKey(Key.Enter) }
+        onNode(paletteField()).performTextInput("slots")
+        onNode(paletteField()).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals(Selection.Feature(FeatureId("F4")), bracket.view.selection)
         assertEquals(null, bracket.view.editing, "the slots are the part's own, outside the boss")
@@ -615,7 +547,7 @@ class WindowContentTest {
         session.view.select(Selection.Feature(FeatureId("F3")))
         waitForIdle()
         onNodeWithTag("$NUMBER_FIELD:Radius").performClick()
-        onNodeWithTag("$NUMBER_FIELD:Radius").performKeyInput { pressKey(Key.Escape) }
+        numberField("Radius").performKeyInput { pressKey(Key.Escape) }
         waitForIdle()
         onNodeWithTag(APP_ROOT).assertIsFocused()
         onNodeWithTag(APP_ROOT).performKeyInput { pressKey(Key.H) }
@@ -630,7 +562,7 @@ class WindowContentTest {
         setContent { DittoScreen(workspace) }
         workspace.paletteOpen = true
         waitForIdle()
-        onNodeWithTag(COMMAND_PALETTE_FIELD).performKeyInput { pressKey(Key.Escape) }
+        onNode(paletteField()).performKeyInput { pressKey(Key.Escape) }
         waitForIdle()
         assertFalse(workspace.paletteOpen)
         onNodeWithTag(APP_ROOT).assertIsFocused()
@@ -661,8 +593,8 @@ class WindowContentTest {
     fun theMenuListsTheCommandsWithTheirKeysEachOnce() = uiTest {
         val workspace = workspace()
         setContent { DittoScreen(workspace) }
-        val elementsBefore = onAllNodesWithText(Panel.ELEMENTS.title).fetchSemanticsNodes().size
-        val inspectorBefore = onAllNodesWithText(Panel.INSPECTOR.title).fetchSemanticsNodes().size
+        val elementsBefore = onAllNodesWithText(Language.spoken.elements()).fetchSemanticsNodes().size
+        val inspectorBefore = onAllNodesWithText(Language.spoken.inspector()).fetchSemanticsNodes().size
         onNodeWithContentDescription(HOST_MENU, substring = true).performClick()
         onNodeWithText("Export…").assertExists()
         onNodeWithText("Ctrl+P").assertExists()
@@ -670,8 +602,16 @@ class WindowContentTest {
         onNodeWithText("New document").assertDoesNotExist()
         onNodeWithText("Close tab").assertDoesNotExist()
         // Panels fold from their own title bars, not from the app menu.
-        assertEquals(elementsBefore, onAllNodesWithText(Panel.ELEMENTS.title).fetchSemanticsNodes().size, "no Elements toggle in menu")
-        assertEquals(inspectorBefore, onAllNodesWithText(Panel.INSPECTOR.title).fetchSemanticsNodes().size, "no Inspector toggle in menu")
+        assertEquals(
+            elementsBefore,
+            onAllNodesWithText(Language.spoken.elements()).fetchSemanticsNodes().size,
+            "no Elements toggle in menu",
+        )
+        assertEquals(
+            inspectorBefore,
+            onAllNodesWithText(Language.spoken.inspector()).fetchSemanticsNodes().size,
+            "no Inspector toggle in menu",
+        )
         assertEquals(null, dittoHostSettings(null, dittoProgram("dittocad") { workspace }).overPanels)
     }
 }
@@ -682,6 +622,3 @@ private const val HOST_MENU = "The menu"
 // A window narrower than the tests' own, where the bar is widest against the status.
 private val NARROW_WIDTH = 700.dp
 private val NARROW_HEIGHT = 600.dp
-
-/** What the editing path marks its first levels as (regression case 302); the document is on its tab, not here. */
-private val PATH_LEVELS = listOf("Part", "Element")

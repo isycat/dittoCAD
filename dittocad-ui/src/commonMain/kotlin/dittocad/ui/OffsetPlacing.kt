@@ -107,9 +107,3 @@ private fun pointerSide(source: SketchCurve, at: Vec2, solved: SolvedSketch): Bo
 
 // An offset narrower than this, a pointer on the curve itself, is not followed.
 private const val SMALLEST = 1e-3
-
-/** Cancels the sketch tool in use, as a right click does: an offset being placed is taken back; true where a tool was in use. */
-fun Session.cancelOffsetAndStop(): Boolean {
-    cancelOffset()
-    return view.sketch.stopTool()
-}

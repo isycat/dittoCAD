@@ -1,5 +1,11 @@
 package dittocad.ui
 
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
+
 /**
  * Where in each of [labels], rows of one menu in order, the letter that picks it stands (docs/ux-standards.md §4): the
  * first letter of the first word whose first letter no row before it took, else the first letter of it no row before it
@@ -46,3 +52,17 @@ fun mnemonicsOf(labels: List<String>): List<Int?> {
 
 /** [label] with its letter at [at] marked by an `&` before it, as an answer's or a hold menu row's is; as it is for none. */
 fun markedAt(label: String, at: Int?): String = if (at == null) label else label.substring(0, at) + "&" + label.substring(at)
+
+/** [marked] as it reads, the letter after its `&` underlined, as every answer's and menu row's key is shown. */
+fun underlinedMark(marked: String): AnnotatedString = buildAnnotatedString {
+    val at = marked.indexOf(MARK)
+    if (at < 0 || at + 1 >= marked.length) {
+        append(marked.replace(MARK, ""))
+    } else {
+        append(marked.substring(0, at))
+        withStyle(SpanStyle(textDecoration = TextDecoration.Underline)) { append(marked[at + 1]) }
+        append(marked.substring(at + 2))
+    }
+}
+
+private const val MARK = "&"

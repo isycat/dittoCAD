@@ -52,7 +52,7 @@ class OutlineRegionsTest {
     /** The face's outline used, and inside it a circle of radius about 4 left of the middle and a rectangle right of it. */
     private fun drawn(): Vec2 {
         part.newSketch(faceLink = FaceLink(BodyId(plate.value), "${plate.value}.top"))
-        assertTrue(workspace.answerQuestion("U"), "a sketch started on a face asks to use its outline, and U says so")
+        assertTrue(workspace.answerQuestion("Enter"), "a sketch started on a face asks to use its outline, and Enter says so")
         val middle = middle()
         workspace.runKeys("C")
         pointer().click(pixel(middle + Vec2(-8.3, 1.7)), adding = false)

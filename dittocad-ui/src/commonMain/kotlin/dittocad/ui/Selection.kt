@@ -175,8 +175,13 @@ private fun changedStanding(body: SceneBody, feature: FeatureId, changed: Set<St
 }
 
 /** The faces [shown] draws of the bodies [drawing] holds of [parts], in the order they are drawn. */
-private fun facesOfParts(shown: Scene, drawing: Drawing, parts: Set<PartId>): List<FaceKey> =
-    shown.bodies.map { it.id }.distinct().filter { drawing.partOf(it) in parts }.flatMap(shown::facesOf)
+private fun facesOfParts(shown: Scene, drawing: Drawing, parts: Set<PartId>): List<FaceKey> {
+    val ownTools = if (drawing.active in parts) drawing.tools.map { it.id } else emptyList()
+    val ids = (parts.flatMap { part -> drawing.bodiesOf(part).map { it.value } } + ownTools).distinct()
+    return ids.mapNotNull { id -> shown.indexOf(id)?.let { it to id } }
+        .sortedBy { it.first }
+        .flatMap { (_, id) -> shown.facesOf(id) }
+}
 
 /**
  * The box about what [selection] picks as [session]'s view shows it: its faces' meshes, its edges, its vertices; null

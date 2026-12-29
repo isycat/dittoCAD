@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import toolkit.appshell.InterfaceSettings
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -34,13 +35,18 @@ class LanguageTest {
     }
 
     @Test
-    fun `the choice applies at once and is kept`() {
+    fun `the language is the host's choice, and one kept before is carried over to it`() {
+        offerLanguages()
+        val settings = InterfaceSettings(null)
+        settings.chooseLanguage("sv")
+        Workspace(interfaceSettings = settings)
+        assertEquals(Language.Swedish, Language.current)
         val preferences = RunPreferences()
-        LanguageChoice(preferences).choose(Language.Swedish)
-        assertEquals(Language.Swedish, Language.current)
-        Language.speak(Language.English)
-        LanguageChoice(preferences)
-        assertEquals(Language.Swedish, Language.current)
+        preferences["language"] = "ja"
+        Workspace(preferences = preferences, interfaceSettings = settings)
+        assertEquals(Language.Japanese, Language.current)
+        assertEquals("ja" to null, settings.language to preferences["language"])
+        settings.chooseLanguage(null)
     }
 
     @Test

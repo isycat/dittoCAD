@@ -72,7 +72,7 @@ class MovingIntoElementsTest {
         val before = bracket.part
         val slotsRow = onNode(hasTestTag(VOLUME_ROW) and hasText("slots", substring = true))
         // Onto its own row's place, a volume of the part already: nothing moves.
-        carry(slotsRow, onNode(hasTestTag(VOLUME_ROW) and hasText("plate", substring = true)))
+        carry(slotsRow, slotsRow)
         assertEquals(before, bracket.part)
         slotsRow.performMouseInput {
             moveTo(center)

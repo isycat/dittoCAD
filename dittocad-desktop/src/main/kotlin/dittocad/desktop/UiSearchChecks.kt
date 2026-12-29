@@ -2,12 +2,9 @@ package dittocad.desktop
 
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
-import com.isycat.compose.components.QUICK_NUMBER
 import dittocad.ui.Commands
 import dittocad.ui.ELEMENTS_LIST
 import dittocad.ui.ELEMENTS_SEARCH
-import dittocad.ui.SETTINGS_PAGE
-import dittocad.ui.SETTINGS_SEARCH
 import dittocad.ui.Tab
 import dittocad.ui.available
 import dittocad.ui.change
@@ -39,11 +36,9 @@ internal fun UiRun.searchAndQuickActions(): String {
         fail("$name: \"box\" searched lists ${step("reading the rows") { textsUnder(ELEMENTS_LIST) }}")
     }
     step("opening the settings") { workspace.openSettings() }
-    if (!settles("the settings' search taking the keyboard") { focused(SETTINGS_SEARCH) }) {
-        fail("$name: the settings open with their search without the keyboard")
-    }
+    searchSettings()
     typed("grid")
-    if (!settles("the Grid setting alone") { allTexts().let { "Grid" in it && "Hold time" !in it } }) {
+    if (!settles("the Grid setting alone") { textsShown().let { "Grid" in it && "Hold time" !in it } }) {
         fail("$name: \"grid\" searched in the settings does not show Grid alone")
     }
     // Back on the model, where Frame all can run: on the settings it stands greyed, as nothing can frame there.
@@ -53,7 +48,7 @@ internal fun UiRun.searchAndQuickActions(): String {
         workspace.quickActions.add(Commands.FRAME_ALL)
         workspace.paletteOpen = true
     }
-    if (!settles("the quick action numbered 1") { nodesTagged("$QUICK_NUMBER:1").isNotEmpty() }) {
+    if (!settles("the quick action numbered 1") { "1" in textsShown() }) {
         fail("$name: the palette shows no quick action numbered 1")
     }
     if (!step("reading Frame all") { workspace.available(Commands.FRAME_ALL) }) fail("$name: Frame all cannot run on the model")
@@ -66,5 +61,21 @@ internal fun UiRun.typed(text: String) = text.forEach { char -> key(KeyEvent.get
 
 internal fun UiRun.focused(tag: String): Boolean = nodesTagged(tag).any { it.config.getOrNull(SemanticsProperties.Focused) == true }
 
-// Every text the settings show: the search's box and what it finds.
-private fun UiRun.allTexts(): List<String> = textsUnder(SETTINGS_PAGE)
+/** Whether what is named [called] for a screen reader has the keyboard. */
+internal fun UiRun.focusedNamed(called: String): Boolean = nodes.any {
+    called in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() &&
+        it.config.getOrNull(SemanticsProperties.Focused) == true
+}
+
+/** Clicks the search over the settings, at the top of the list of Preferences' pages, once it shows, for what is typed next. */
+internal fun UiRun.searchSettings() {
+    fun box() = nodes.firstOrNull { SETTINGS_SEARCH_NAME in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
+    if (!settles("the settings' search shown") { box() != null }) fail("$name: the settings open with no search")
+    clickAt(step("the settings' search") { box()!!.boundsInRoot.center }, "the settings' search")
+    if (!settles("the settings' search taking the keyboard") { box()?.config?.getOrNull(SemanticsProperties.Focused) == true }) {
+        fail("$name: the settings' search clicked has no keyboard")
+    }
+}
+
+// What the host calls its search over Preferences.
+private const val SETTINGS_SEARCH_NAME = "Search settings"

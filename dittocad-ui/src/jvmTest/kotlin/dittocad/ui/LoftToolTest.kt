@@ -74,7 +74,7 @@ class LoftToolTest {
         val (id, _) = loft()
         assertMade(id)
         assertEquals(id, session.view.operation, "open as a tool")
-        assertEquals(LOFT_SAYS, session.openTool()?.says)
+        assertEquals(OPERATION_SAYS, session.openTool()?.says)
         session.applyTool()
         val volume = MassProperties.of(session.evaluation.solids.getValue(BodyId(id.value))).volume
         assertTrue(abs(volume - PI * 20 / 3 * (100 + 25 + 50)) < 1e-6, "a cone frustum: $volume")

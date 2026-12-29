@@ -1,19 +1,12 @@
 package dittocad.ui
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.DragIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
@@ -24,17 +17,21 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.isycat.compose.components.HoverTooltip
+import com.isycat.compose.ditto.ActionBar
+import com.isycat.compose.ditto.BarPlace
+import com.isycat.compose.ditto.Tool
+import com.isycat.editormodule.host.ActionBarPiece
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.drop
 
 /** Whether the action bar has anything to offer in [session] now: a sketch's tools, what can be made, or the selection's actions. */
 fun actionBarShows(workspace: Workspace, session: Session): Boolean =
@@ -58,7 +55,7 @@ internal class Offers {
         val selection = session?.view?.selection
         kept?.takeIf { session?.gesturing == true && it.first === session && it.second == selection }?.let { return it.third }
         asked++
-        return workspace.commands.filter { it.onBar(workspace) }.map { it to it.lookIn(workspace) }.also {
+        return workspace.commands.filter { it.onBar(workspace) }.map { it to it.offeredLook(workspace) }.also {
             kept = if (session != null && selection != null) Triple(session, selection, it) else null
         }
     }
@@ -66,98 +63,115 @@ internal class Offers {
 
 /**
  * The one action bar (regression case 169), only what fits what is being done: in a sketch, the sketch's tools; elsewhere,
- * what can be made in the part being edited, then the selection's actions where something is selected. It stands
- * where the panels keep it, at the bottom's middle at first, and its grip carries it to any corner or the top's middle,
- * as the view cube is carried.
+ * what can be made in the part being edited, then the selection's actions where something is selected. It fills the
+ * view and stands where [ViewPlaces.bar] keeps it, at the bottom's middle at first; its grip docks it at any edge or
+ * leaves it anywhere. [keepsClear] is what lies along the view's sides, which it stands inside of there.
  */
 @Composable
-fun DockedActionBar(workspace: Workspace, session: Session) {
+fun DockedActionBar(workspace: Workspace, session: Session, keepsClear: PaddingValues, modifier: Modifier = Modifier) {
     SideEffect { PanelWork.seen("DockedActionBar") }
+    val place = workspace.places.bar
+    LaunchedEffect(place) { snapshotFlow { place.saved }.drop(1).collect(workspace.places::keepBar) }
     // The model answers a pick in the frame it is made; the bar follows in the next.
     if (!aFrameLater { actionBarShows(workspace, session) }) return
-    val place = workspace.places.bar
-    val carrying = rememberAnchorCarrying(Docked.BAR, place, workspace.places.cube) { anchor, atEdge ->
-        workspace.places.bar = anchor
-        atEdge?.let { workspace.places.cubeAtEdge = !it }
-    }
     val sketch = session.view.sketch.feature
-    Column(carrying.modifier.testTag(ACTION_BAR), horizontalAlignment = Alignment.CenterHorizontally) {
-        ActionBar(Modifier.height(ACTION_BAR_HEIGHT).testTag(if (sketch != null) SKETCH_BAR else CREATE_BAR)) {
-            Grip(carrying.carry)
-            if (sketch != null) SketchActions(workspace, session) else PartActions(workspace, session)
+    val groups = if (sketch != null) sketchTools(workspace, session) else partTools(workspace, session)
+    StandsAlongItsEdge(place, groups)
+    val sideways = place.at == BarPlace.At.Left || place.at == BarPlace.At.Right
+    ActionBar(
+        groups,
+        place,
+        modifier.testTag(
+            if (sketch != null) {
+                SKETCH_BAR
+            } else if (groups.first().isNotEmpty()) {
+                CREATE_BAR
+            } else {
+                SELECTION_ACTIONS
+            },
+        ),
+        if (sideways) keepsClear else PaddingValues(PANEL_EDGE),
+    )
+}
+
+/** Keeps the room the bar of [groups] takes at most, docked at [place], as standing over the view: what is written on the model keeps clear of it. */
+@Composable
+private fun StandsAlongItsEdge(place: BarPlace, groups: List<List<Tool>>) {
+    val area = LocalViewRoom.current
+    val density = LocalDensity.current
+    val at = place.at
+    val long = barLength(groups)
+    val room = remember(area.origin, area.size, at, long, density) {
+        val view = Rect(area.origin, Size(area.size.width.toFloat(), area.size.height.toFloat()))
+        val (along, across) = with(density) { long.toPx() to (ACTION_BAR_HEIGHT + PANEL_EDGE).toPx() }
+        when (at) {
+            BarPlace.At.Bottom -> Rect(view.center.x - along / 2, view.bottom - across, view.center.x + along / 2, view.bottom)
+            BarPlace.At.Top -> Rect(view.center.x - along / 2, view.top, view.center.x + along / 2, view.top + across)
+            else -> null
+        }
+    }
+    DisposableEffect(area, room, long) {
+        if (room != null) area.over[ACTION_BAR] = room
+        area.bar = long
+        onDispose {
+            area.over -= ACTION_BAR
+            area.bar = 0.dp
         }
     }
 }
+
+/** How long a bar of [groups] is at most. */
+private fun barLength(groups: List<List<Tool>>): Dp =
+    BAR_ENDS + BAR_TOOL * groups.sumOf { it.size } + BAR_RULE * (groups.size - 1).coerceAtLeast(0)
 
 /**
  * Outside a sketch: with nothing selected, what can be made in the part being edited; with something, what acts on it
  * (regression case 288).
  */
 @Composable
-private fun RowScope.PartActions(workspace: Workspace, session: Session) {
-    SideEffect { PanelWork.seen("PartActions") }
+private fun partTools(workspace: Workspace, session: Session): List<List<Tool>> {
     // Each found by value, so that what it depends on found anew, as the selection is on every step of a drag, composes
     // the bar again only where what it shows changed.
     val making = aFrameLater { session.view.inPart && session.view.selection == Selection.Empty }
-    if (making) CreateActions(workspace, session)
     val actions = aFrameLater {
         workspace.offers.now(workspace).map { (command, look) ->
             Offered(command.id, checkNotNull(look.icon) { Language.spoken.isOfferedByTheSelectionWithout(command.id) }, look.title)
         }
     }
-    if (actions.isEmpty()) return
-    SideEffect { PanelWork.actions++ }
-    if (making) {
-        UprightRule()
+    SideEffect {
+        PanelWork.seen("PartActions")
+        if (actions.isNotEmpty()) PanelWork.actions++
     }
-    Row(Modifier.testTag(SELECTION_ACTIONS), verticalAlignment = Alignment.CenterVertically) {
-        actions.forEach { offer ->
-            ToolButton(offer.icon, offer.title + keysOf(workspace, offer.id), lit = false) { workspace.runCommand(offer.id) }
-        }
+    val (every, own) = actions.partition { it.id in Commands.FOR_ANY_SELECTION }
+    val (deletes, looks) = every.sortedBy { Commands.FOR_ANY_SELECTION.indexOf(it.id) }.partition { it.id == Commands.DELETE }
+    val red = MaterialTheme.colorScheme.error
+    fun tools(offers: List<Offered>, color: Color = Color.Unspecified) = offers.map { offer ->
+        Tool(offer.title, offer.icon, keysFor(workspace, offer.id), color = color) { workspace.runCommand(offer.id) }
     }
+    return listOf(if (making) createTools(workspace, session) else emptyList(), tools(own), tools(looks), tools(deletes, red))
+}
+
+/** A piece of dittoCAD's action bar, with its tools alone and with buttons for what every selection can do as well. */
+internal fun actionBarPiece(): ActionBarPiece {
+    val commands = Commands.STANDARD.associateBy { it.id }
+    fun tools(ids: List<String>, color: Color = Color.Unspecified) = ids.map { id ->
+        val command = commands.getValue(id)
+        Tool(command.title, checkNotNull(command.icon), color = color) {}
+    }
+    val own = tools(listOf(SketchCommands.NEW_SKETCH, Commands.FILLET, Commands.SHELL, Commands.MIRROR))
+    return ActionBarPiece(
+        slick = listOf(own),
+        clicky = listOf(own, tools(listOf(Commands.HIDE, Commands.ISOLATE)), tools(listOf(Commands.DELETE), DittoColorScheme.error)),
+    )
 }
 
 /** A command the selection offers, as its button shows it; compared by value. */
 private data class Offered(val id: String, val icon: ImageVector, val title: String)
 
-/** What carries the action bar: pulled past [CARRY_DEAD_ZONE], the bar goes with the pointer. */
-@Composable
-private fun Grip(carry: Carry) {
-    val deadZone = with(LocalDensity.current) { CARRY_DEAD_ZONE.toPx() }
-    // How far the press under way has pulled the grip, null while none is; and whether that carries the bar.
-    val pull = remember { arrayOfNulls<Offset>(1) }
-    val carried = remember { booleanArrayOf(false) }
-    val input = Modifier.pointerSteps(carry) { step ->
-        when (step.kind) {
-            StepKind.PRESS -> if (!step.consumed) {
-                pull[0] = Offset.Zero
-                carried[0] = false
-            }
-            StepKind.MOVE, StepKind.RELEASE -> pull[0]?.let { was ->
-                val pulled = was + step.moved
-                pull[0] = pulled
-                if (!carried[0] && pulled.getDistance() > deadZone) {
-                    carried[0] = true
-                    claim()
-                }
-                if (carried[0]) carry.carry(pulled)
-                if (step.kind == StepKind.RELEASE) {
-                    pull[0] = null
-                    if (carried[0]) carry.letGo()
-                    carried[0] = false
-                }
-            }
-            else -> Unit
-        }
-    }
-    HoverTooltip(tooltip = { Tip(MOVE) }) {
-        Box(
-            Modifier.width(GRIP_WIDTH).fillMaxHeight().pointerHoverIcon(PointerIcon.Hand).then(input).testTag(ACTION_BAR_GRIP),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Outlined.DragIndicator, MOVE, Modifier.size(GRIP_ICON), tint = MaterialTheme.colorScheme.outline)
-        }
-    }
+/** The keys that run [command], each apart, as a tool's tooltip shows them. */
+internal fun keysFor(workspace: Workspace, command: String): List<String> {
+    val written = keysReaching(workspace, command) ?: return emptyList()
+    return written.split(' ').flatMap { key -> if (key.endsWith("+")) listOf(key) else key.split('+') }
 }
 
 /**
@@ -185,14 +199,16 @@ internal fun <T> aFrameLaterState(read: () -> T): State<T> {
     return shown
 }
 
-/** Marks the action bar, its grip, and the selection's actions in it. */
-const val ACTION_BAR = "action-bar"
-const val ACTION_BAR_GRIP = "action-bar-grip"
+/** Marks the action bar while it offers what acts on the selection. */
 const val SELECTION_ACTIONS = "selection-actions"
 
-/** How tall the action bar stands. */
-val ACTION_BAR_HEIGHT = 48.dp
+/** What the action bar stands over the view by ([ViewRoom.over]). */
+const val ACTION_BAR = "action-bar"
 
-private val MOVE: String get() = Language.spoken.move()
-private val GRIP_WIDTH = 20.dp
-private val GRIP_ICON = 20.dp
+/** How tall the action bar stands. */
+val ACTION_BAR_HEIGHT = 46.dp
+
+// What a tool, a rule between two groups and the bar's two ends take along it.
+private val BAR_TOOL = 40.dp
+private val BAR_RULE = 13.dp
+private val BAR_ENDS = 34.dp

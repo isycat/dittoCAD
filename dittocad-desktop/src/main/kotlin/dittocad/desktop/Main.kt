@@ -33,7 +33,9 @@ import dittocad.ui.caught
 import dittocad.ui.oncePictured
 import dittocad.ui.runUntilOpened
 import dittocad.ui.selectHoleWall
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.jetbrains.skia.EncodedImageFormat
 import toolkit.ui.host.AppWindowScope
 import java.awt.AWTEvent
@@ -140,7 +142,8 @@ fun main(args: Array<String>) {
         workspace.caught(fault)
         if (recovery.recoverAfter(workspace, fault, ended, ::relaunch)) exitProcess(0)
     }
-    runOnHost(program, workspace, window, hostArgs(launch), { told(it, true) }, { told(it, false) }) {
+    val failure = WindowFailure(ending = { recovery.keep(workspace, it) }, failed = { told(it, true) }, uncaught = { told(it, false) })
+    runOnHost(program, workspace, window, hostArgs(launch), failure) {
         Opened(workspace, drawing, card, warm, warmed, laidOut = LocalWindowLaidOut.current)
         launch.orbitCheck?.let { seconds -> OrbitCheck(workspace, drawing, seconds) }
     }
@@ -155,11 +158,16 @@ private fun hostArgs(launch: Launch): List<String> = if (launch.orbitCheck != nu
 /** The host's argument for a run where nobody sees it and it takes no input: on Windows a desktop of its own. */
 internal const val OFF_SCREEN_RUN = "--off-screen"
 
-/** `--orbit-check <seconds>`: the frames the view presents as it turns, in the host's window off every screen; ends the process. */
+/** `--orbit-check <seconds>`: the frames the view presents as it turns, in the host's window off every screen, which must
+ * show the model at the end; ends the process. */
 @Composable
 private fun AppWindowScope.OrbitCheck(workspace: Workspace, drawing: ModelDrawing, seconds: Int) = LaunchedEffect(Unit) {
     val passed = runCatching {
         orbitCheck(workspace, seconds, window, surfaceCounts(drawing)) { (drawing as? ModelSurface)?.warmed ?: true }
+        // Frames counted say nothing of what they show: the model must be in the window's own pixels.
+        val shown = withContext(Dispatchers.IO) { middleColoured(windowPicture(window).getOrThrow()) }
+        println("orbit check: ${"%.1f%%".format(shown * PERCENT)} of the window's middle coloured")
+        check(shown >= SCREENSHOT_COVERED) { "the window does not show the model" }
     }.onFailure { System.err.println("orbit check failed: $it") }.isSuccess
     exitProcess(if (passed) 0 else 1)
 }
@@ -288,7 +296,8 @@ private fun desktopWorkspace(kept: Path, engine: EngineThread, drawing: ModelDra
         reports,
         DesktopSlicers(),
         hostKeymap = program.settings.keymap,
-        hostPanels = program.panels,
+        panelsBefore = program.panelsBefore,
+        interfaceSettings = program.settings.interfaceSettings,
         gitBackend = DesktopGitBackend(),
     ).also { it.mcp.resume() }
 

@@ -3,6 +3,7 @@ package dittocad.ui
 import dittocad.model.document.FeatureId
 import dittocad.model.document.SketchFeature
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -39,6 +40,23 @@ class ContextMenuTest {
         val held = menuGroups(workspace).flatten().map { it.id }.toSet()
         assertTrue((held intersect creates).isEmpty(), "no create actions: $held")
         assertTrue((held intersect views).isEmpty(), "no view actions: $held")
+    }
+
+    @Test
+    fun aVolumesMenuIsInGroupsTheToolsFirstAndDeleteAloneAtItsEnd() {
+        val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
+        checkNotNull(workspace.front).view.select(Selection.Feature(FeatureId("F1")))
+        val groups = menuGroups(workspace).map { group -> group.map { it.id } }
+        assertEquals(
+            listOf(MoveCommands.MOVE, MoveCommands.ROTATE, Commands.PATTERN, Commands.MIRROR, Commands.SHELL, Commands.CUT),
+            groups.first().take(6),
+        )
+        assertTrue(groups[1].containsAll(listOf(Commands.RENAME, MoveCommands.SCALE, Commands.DUPLICATE)), "what it is: ${groups[1]}")
+        assertEquals(listOf(Commands.HIDE, Commands.ISOLATE, Commands.FRAME_SELECTION), groups[2].take(3))
+        assertEquals(listOf(Commands.DELETE), groups.last())
+        val all = groups.flatten()
+        assertEquals(workspace.selectionActions().map { it.id }.toSet(), all.toSet(), "none is left out")
+        assertEquals(all.size, all.distinct().size, "none is listed twice")
     }
 
     @Test

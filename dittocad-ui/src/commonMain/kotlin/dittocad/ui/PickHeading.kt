@@ -1,50 +1,23 @@
 package dittocad.ui
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.style.TextDecoration
+import com.isycat.compose.ditto.PropertyRow
 import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
 import dittocad.model.evaluation.makerOf
 import dittocad.viewport.FaceKey
 
 /**
- * The inspector's title for picked faces, edges or vertices: what they are, one by what it is, several by how many,
- * then "of" what they belong to, that name a link that selects it: a face's feature, an edge's or a vertex's volume,
- * several picks' one feature or volume. It wraps rather than cut a name short. Null for any other selection, and for
- * picks on more than one volume, whose title is plain.
+ * What the things picked belong to, under what they are: the feature that made a face, the volume of edges and vertices,
+ * a link that selects it. Nothing where they belong to more than one.
  */
 @Composable
-fun pickHeading(session: Session): (@Composable RowScope.() -> Unit)? {
-    // Found by value: an edit of the document that leaves the words and their owner as they were composes nothing here.
-    val picks by remember(session) { derivedStateOf { picksOf(session, session.view.selection) } }
-    return remember(picks) { picks?.let { (words, parent) -> headingOf(session, words, parent) } }
-}
-
-private fun headingOf(session: Session, words: String, parent: Parent): @Composable RowScope.() -> Unit = {
-    val style = MaterialTheme.typography.titleSmall
-    val colour = MaterialTheme.colorScheme.primary
-    FlowRow(Modifier.weight(1f)) {
-        Text("$words of ", style = style, color = colour)
-        Text(
-            parent.name,
-            style = style.copy(textDecoration = TextDecoration.Underline),
-            color = colour,
-            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand).pointerTarget().clickable {
-                session.view.select(parent.selection)
-            }
-                .testTag(MADE_BY),
-        )
+internal fun PickedOn(session: Session, selection: Selection) {
+    // Found by value: an edit of the document that leaves their owner as it was composes nothing here.
+    val parent = watched(session, selection) { picksOf(session, selection)?.second } ?: return
+    PropertyRow(if (selection is Selection.Faces) Language.spoken.madeBy() else Language.spoken.volume()) {
+        PickLink(session, parent.selection, parent.name, MADE_BY)
     }
 }
 

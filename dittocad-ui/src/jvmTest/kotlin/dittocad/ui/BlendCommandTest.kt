@@ -54,8 +54,8 @@ class BlendCommandTest {
         assertEquals(emptyList(), session.evaluation.problems)
         assertEquals("fillet", kindOf(blend))
         setContent { DittoScreen(workspace) }
-        onNode(inInspector("Radius")).performTextReplacement("3")
-        onNode(inInspector("Radius")).performKeyInput { pressKey(Key.Enter) }
+        typedIn(inInspector("Radius")).performTextReplacement("3")
+        typedIn(inInspector("Radius")).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals("3 mm", (session.part.features.last().definition as BlendFeature).size)
         assertEquals(emptyList(), session.evaluation.problems)
@@ -102,6 +102,21 @@ class BlendCommandTest {
         assertTrue(workspace.runCommand(Commands.CHAMFER))
         assertEquals(BlendShape.CHAMFER, (session.part.features.last().definition as BlendFeature).shape)
         assertEquals(emptyList(), session.evaluation.problems)
+    }
+
+    @Test
+    fun itsShapeSwitchedNamesItAnewUnlessItWasNamedByHand() {
+        pickTopEdge()
+        assertTrue(workspace.runCommand(Commands.FILLET))
+        val id = session.part.features.last().id
+        fun shaped(shape: BlendShape): String {
+            session.setDefinition(id, (session.definitionOf(id) as BlendFeature).copy(shape = shape))
+            return session.part.features.last().name
+        }
+        assertEquals("Chamfer", shaped(BlendShape.CHAMFER))
+        assertEquals("Fillet", shaped(BlendShape.FILLET))
+        session.update(id) { it.copy(name = "Rim") }
+        assertEquals("Rim", shaped(BlendShape.CHAMFER))
     }
 
     @Test

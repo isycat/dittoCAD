@@ -8,7 +8,7 @@ import kotlin.math.PI
 
 /**
  * The handle the open move tool shows, with the volume's maker where it moves one: three arrows along what it moves'
- * own axes from its origin, as every move handle has, or rings about those axes through it; the scale tool's, its arrow. With a
+ * own axes from its origin, as every move handle has, or rings about those axes through it; the scale tool's, its shafts and balls. With a
  * line picked to rotate about, one ring about that line. Every ring rotates from where what moves stands as the drag
  * starts, so rotations compose into the one rotation (owner, 2026-11-18). None
  * while the tool is closed or moves nothing.
@@ -19,7 +19,7 @@ internal fun Session.toolHandles(): Pair<FeatureId?, List<Handle>>? {
     val handles = when (open.handle) {
         ToolHandle.MOVE -> locationHandlesOf(movers)
         ToolHandle.ROTATE -> ringsOf(open)
-        ToolHandle.SCALE -> listOfNotNull(scaleHandleOf(open))
+        ToolHandle.SCALE -> scaleHandlesOf(open)
     }
     return (movers.singleOrNull() as? Mover.Volume)?.feature to handles
 }
@@ -40,29 +40,41 @@ private fun Session.ringsOf(open: MoveTool): List<Handle> {
 }
 
 /**
- * The handle of the open scale tool, scaling one volume about its own origin: an arrow up and out towards the
- * viewer's right, as long as half the volume's box is across, so dragging its tip out grows it in step with it and in
- * shrinks it. None while its scale does not evaluate.
+ * The handle of the open scale tool, scaling one volume about its own origin, evenly whichever part of it is held: a
+ * shaft along each of its own axes and a ball where they stand, dragged up and to the right as the view shows it. As far
+ * as half the volume's box is across, dragged out, grows it by as much as it was at a scale of one, so it grows in step
+ * with the pointer. None while its scale does not evaluate.
  */
-private fun Session.scaleHandleOf(open: MoveTool): Handle? {
-    val mover = open.movers.singleOrNull() as? Mover.Volume ?: return null
-    val written = part.featureOrNull(mover.feature)?.scale ?: return null
+private fun Session.scaleHandlesOf(open: MoveTool): List<Handle> {
+    val mover = open.movers.singleOrNull() as? Mover.Volume ?: return emptyList()
+    val written = part.featureOrNull(mover.feature)?.scale ?: return emptyList()
     val values = evaluation.parameters.inScope
-    val scale = quantityOf(written, values, Dimension.NONE)?.value?.takeIf { it > 0.0 } ?: return null
+    val scale = quantityOf(written, values, Dimension.NONE)?.value?.takeIf { it > 0.0 } ?: return emptyList()
     val box =
-        bodiesOf(open.movers).mapNotNull { evaluation.bodies[it]?.bounds }.reduceOrNull { all, next -> all.union(next) } ?: return null
-    // The arrow's length at a scale of one: the same however far it is grown, as the box grows with it.
+        bodiesOf(open.movers).mapNotNull { evaluation.bodies[it]?.bounds }.reduceOrNull { all, next -> all.union(next) }
+            ?: return emptyList()
+    // How far a drag goes for a scale of one: the same however far it is grown, as the box grows with it.
     val unit = (box.max - box.min).length * HALF / scale
-    val term = numberTermOf(Target.Grow, written, values, 1.0 / unit, Dimension.NONE)
-    return Handle(
+    val moves = numberTermOf(Target.Grow, written, values, 1.0 / unit, Dimension.NONE)
+        ?.let { Moves.Numbers(listOf(it.copy(writing = Units::share))) } ?: Moves.Not(FORMULA)
+    val place = placeOf(mover)
+    val at = place.point(originOf(mover))
+    fun part(direction: Vec3, axis: Int, of: String?, turning: Turning? = null) = Handle(
         HandleName.SCALE,
-        handleOf(mover),
-        SCALE_DIRECTION,
+        at,
+        direction,
         unit * scale,
-        term?.copy(writing = Units::share)?.let { Moves.Numbers(listOf(it)) } ?: Moves.Not(FORMULA),
+        moves,
+        gizmoAxis = axis,
         reach = unit * SMALLEST..Double.MAX_VALUE,
         says = { Units.share(it / unit) },
+        of = of,
+        turning = turning,
     )
+    val upRight = Turning(at, 0.0, { right, up -> (right + up).normalized() })
+    return AXIS_DIRECTIONS.mapIndexed { axis, own ->
+        part(place.direction(own).takeIf { it.length > 0.0 }?.normalized() ?: own, axis, AXIS_LETTERS[axis])
+    } + part(upRight.placed(HandleSight.NONE).second, ALONG_ITS_NORMAL, null, upRight)
 }
 
 /** A ring named [name] about [line], round its origin, rotating by [target] by as much as it is dragged round. */
@@ -80,8 +92,8 @@ private fun ringOf(name: String, line: Line, target: Target, axis: Int): Handle 
 
 internal const val RADIANS_PER_DEGREE = PI / 180
 
-// The scale arrow points up and out, between the axes, so it stands clear of the move arrows.
-private val SCALE_DIRECTION = Vec3(1.0, 1.0, 1.0).normalized()
+// What tells the scale handle's shafts apart, by the axis each runs along.
+private val AXIS_LETTERS = listOf("X", "Y", "Z")
 
 // The least a scale handle shrinks to, of its length at a scale of one.
 private const val SMALLEST = 0.01

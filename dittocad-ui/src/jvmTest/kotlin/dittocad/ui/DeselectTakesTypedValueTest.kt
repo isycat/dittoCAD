@@ -41,12 +41,16 @@ class DeselectTakesTypedValueTest {
         waitForIdle()
         Workspace(session).runKeys("Enter")
         waitForIdle()
+        // Its key ends the wait for a click on the model; the text comes apart from it, as from the system.
+        onNode(isFocused()).performKeyInput { pressKey(Key.Five) }
         onNode(isFocused()).performTextReplacement(value)
         waitForIdle()
     }
 
     private fun ComposeUiTest.clickOff() {
         val view = onNodeWithContentDescription("model view")
+        // A click of its own, not a double click.
+        mainClock.advanceTimeBy(CLICKS_APART)
         val corner = Offset(4f, view.fetchSemanticsNode().size.height - 4f)
         view.performMouseInput { moveTo(corner) }
         waitForIdle()

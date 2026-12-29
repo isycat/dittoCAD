@@ -32,17 +32,24 @@ $old = if (Test-Path $state) { (Get-Content $state).Trim() } else { '' }
 $behind = git -C $wt rev-list --count "$new..origin/dev" 2>$null
 if (-not $Force -and $new -eq $old) { "UNCHANGED $new is installed; dev is $behind commits past it"; exit 0 }
 if (-not $Force -and (Test-Path $failed) -and (Get-Content $failed).Trim() -eq $new) { "UNCHANGED failed ${new}: its checks failed before; dev is $behind commits past it"; exit 0 }
-$credential = "protocol=https`nhost=github.com`n`n" | git credential fill
-$token = ($credential | Where-Object { $_ -like 'password=*' }) -replace '^password=', ''
-if (-not $token) { "DOWNLOAD FAILED: git keeps no credential for github.com"; exit 1 }
 $download = Join-Path $home_ 'cloud-download'
 Remove-Item -Recurse -Force $download -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force "$download\branch" | Out-Null
+# PowerShell 5.1 pipes CRLF and .NET Process.StandardInput prepends a UTF-8 BOM; pass LF-only ASCII bytes via file redirection.
+$credReq = Join-Path $download 'cred.in'
+[IO.File]::WriteAllBytes($credReq, [Text.Encoding]::ASCII.GetBytes("protocol=https`nhost=github.com`n`n"))
+try {
+    $credential = & cmd.exe /c "git credential fill < `"$credReq`""
+} finally {
+    Remove-Item -Force $credReq -ErrorAction SilentlyContinue
+}
+$token = ($credential | Where-Object { $_ -like 'password=*' }) -replace '^password=', ''
+if (-not $token) { "DOWNLOAD FAILED: git keeps no credential for github.com"; exit 1 }
 $archive = Join-Path $download 'branch.tar.gz'
 # curl drops the token when GitHub redirects to its archive host, which takes the one it adds to the address.
 & curl.exe -sfL -o $archive -H "Authorization: Bearer $token" "https://api.github.com/repos/$repo/tarball/refs/heads/$branch"
 if ($LASTEXITCODE -ne 0) { "DOWNLOAD FAILED: $branch (curl exit $LASTEXITCODE)"; exit 1 }
-& tar.exe -xzf $archive -C "$download\branch" --strip-components 1
+& C:\Windows\System32\tar.exe -xzf $archive -C "$download\branch" --strip-components 1
 if ($LASTEXITCODE -ne 0) { "DOWNLOAD FAILED: $branch's archive did not unpack (tar exit $LASTEXITCODE)"; exit 1 }
 $name = "dittoCAD-$short.exe"
 $parts = @(Get-ChildItem "$download\branch" -Filter "$name.part*" | Sort-Object Name)

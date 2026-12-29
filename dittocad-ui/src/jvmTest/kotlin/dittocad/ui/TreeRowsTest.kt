@@ -129,14 +129,6 @@ class TreeRowsTest {
     }
 
     @Test
-    fun aListOfWhichNothingFoldsStartsAtItsEdgeAndEachLevelIsOneStepIn() {
-        assertEquals(0.dp, leadOf(0, gutter = false), "no room for arrows where nothing folds")
-        assertEquals(22.dp, leadOf(0, gutter = true))
-        assertEquals(leadOf(1, gutter = false) + 22.dp, leadOf(2, gutter = false))
-        assertEquals(leadOf(1, gutter = true) + 22.dp, leadOf(2, gutter = true))
-    }
-
-    @Test
     fun everyKindOfRowIsPickedTogglesAndOpensItsMenuAlike() = uiTest {
         val session = session()
         Workspace(session).let { made -> setContent { DittoScreen(made) } }

@@ -1,7 +1,9 @@
 package dittocad.ui
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.click
@@ -12,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.unit.Density
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
@@ -73,7 +76,8 @@ class FreeListTest {
         pointer().click(pixel(10.0, 10.0), adding = false)
         pointer().click(pixel(40.0, 30.0), adding = false)
         workspace.runKeys("Escape")
-        setContent { DittoScreen(workspace) }
+        // A window wide enough for the whole bar.
+        setContent { CompositionLocalProvider(LocalDensity provides Density(0.6f)) { DittoScreen(workspace) } }
         waitForIdle()
         fun onBar(words: String) = onAllNodes(hasContentDescription(words, substring = true) and hasAnyAncestor(hasTestTag(SKETCH_BAR)))
             .fetchSemanticsNodes().isNotEmpty()

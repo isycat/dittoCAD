@@ -66,7 +66,7 @@ class SketchPicksInspectorTest {
         assertTrue(involved.isNotEmpty() && involved.size < drawn().constraints.size, "$involved of ${drawn().constraints}")
         assertEquals(involved.size, onAllNodes(hasTestTag(CONSTRAINT_ROW)).fetchSemanticsNodes().size)
         // Its measured length typed becomes a dimension, as typed on the model.
-        val field = onNode(hasTestTag("$NUMBER_FIELD:Length") and hasAnyAncestor(hasTestTag(PICKED_ITEM)), useUnmergedTree = true)
+        val field = typedIn(hasTestTag("$NUMBER_FIELD:Length") and hasAnyAncestor(hasTestTag(PICKED_ITEM)))
         field.performTextReplacement("42 mm")
         field.performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
@@ -83,7 +83,7 @@ class SketchPicksInspectorTest {
         part.view.sketch.picked = emptyList()
         setContent { DittoScreen(workspace) }
         waitForIdle()
-        onNode(hasContentDescription(SUPPRESS)).assertExists()
+        onNode(namedAction(SUPPRESS) and inInspector()).assertExists()
         onNode(hasTestTag(PICKED_ITEM), useUnmergedTree = true).assertDoesNotExist()
         assertEquals(drawn().constraints.size, onAllNodes(hasTestTag(CONSTRAINT_ROW)).fetchSemanticsNodes().size)
     }

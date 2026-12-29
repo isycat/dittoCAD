@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import dittocad.exchange.step.StepExport
@@ -13,8 +14,13 @@ import dittocad.kernel.math.Vec3
 import dittocad.model.exchange.assemblyOf
 import dittocad.viewport.Framing
 import dittocad.viewport.GridLines
+import dittocad.viewport.GroundCircle
+import dittocad.viewport.GroundField
 import kotlin.math.abs
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -41,7 +47,7 @@ class GridOnWorldGroundTest {
     private fun session() = Session(checkNotNull(assemblyOf(StepSplit.of(text, "stand"), "stand.step")), "stand")
 
     private fun grid(session: Session): GridLines =
-        Grids().of(Framing(session.view.worldCamera, 1600, 900), style, session.viewFrame().inverse())
+        Grids().of(Framing(session.view.worldCamera, 1600, 900), style, AROUND, session.viewFrame().inverse())
 
     /** Each line, carried from where it is drawn into the world, lies on the ground; the X axis on X, the Y axis on Y. */
     private fun onWorldGround(session: Session) {
@@ -78,6 +84,43 @@ class GridOnWorldGroundTest {
         session.view.enterPart(null)
         onWorldGround(session)
     }
+
+    /**
+     * Its field is round the parts that show, worked out as one of them is hidden or shown and never for the camera; and
+     * with the setting off there is none.
+     */
+    @Test
+    fun theFieldIsRoundThePartsShownAndTheCameraNeverMakesItAgain() = uiTest {
+        val session = session()
+        val workspace = Workspace(session)
+        var drawn: GridLines? = null
+        setContent {
+            CompositionLocalProvider(LocalModelDrawing provides ModelDrawing { _, frame, _ -> drawn = frame.backdrop.grid }) {
+                Viewport(session, menu = {}, opens = { _, _ -> })
+            }
+        }
+        waitForIdle()
+        waitUntil { drawn?.shown != null }
+        val field = checkNotNull(drawn?.shown).field
+        assertEquals(1f, field.at(100.0, 75.0), "full round the base")
+        assertEquals(0f, field.at(100.0 + 125.0 * 8.2, 75.0), "and none past eight times as far as it reaches")
+        val made = session.view.gridFields
+        repeat(ORBITS) {
+            session.view.camera = session.view.camera.orbited(0.05, 0.01).let { it.copy(distance = it.distance * 1.01) }
+            waitForIdle()
+        }
+        assertEquals(made, session.view.gridFields, "turned and zoomed, it is the field it was")
+        assertSame(field, checkNotNull(drawn?.shown).field)
+        session.view.setHidden(Showing(session.view.drawing.bodiesOf(session.document.parts.last().id)), true)
+        waitForIdle()
+        assertTrue(checkNotNull(drawn?.shown).field.side < field.side / 2, "the base hidden, it is round the spring alone")
+        workspace.viewing.dynamicGrid = false
+        waitForIdle()
+        assertNull(checkNotNull(drawn).shown, "falling off from under the camera")
+    }
 }
 
+private const val ORBITS = 40
+
+private val AROUND = GroundField.of(GroundCircle(0.0, 0.0, 100.0))
 private const val NEAR = 1e-6

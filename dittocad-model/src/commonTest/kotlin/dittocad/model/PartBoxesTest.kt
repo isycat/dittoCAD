@@ -4,6 +4,7 @@ import dittocad.kernel.construct.Solids
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
 import dittocad.model.document.Document
 import dittocad.model.document.Joint
@@ -11,15 +12,20 @@ import dittocad.model.document.JointKind
 import dittocad.model.document.Part
 import dittocad.model.document.PartFace
 import dittocad.model.document.PartId
+import dittocad.model.evaluation.CollisionAnswer
 import dittocad.model.evaluation.Interference
 import dittocad.model.evaluation.Joining
+import dittocad.model.evaluation.LaidOut
 import dittocad.model.evaluation.PartBoxes
+import dittocad.model.evaluation.SharedTriangles
 import dittocad.model.evaluation.Volume
 import dittocad.model.evaluation.edited
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNotSame
 import kotlin.test.assertSame
 
 /**
@@ -143,6 +149,87 @@ class PartBoxesTest {
             assertEquals(listOf(one), read)
             assertEquals(1, after.boxes.partsHeld)
         }
+    }
+
+    @Test
+    fun onlyThePartMovedAndItsFourJointPartnersAreLaidOutWhenAsked() {
+        for (apart in listOf(10, 1_000)) {
+            val document = documentOf(apart + 5)
+            val one = document.parts.first().id
+            val linked = document.parts.drop(1).take(4).map { it.id }
+            val joints = linked.map { Joint("Held $it", PartFace.origin(one), PartFace.origin(it), JointKind.FIXED) }
+            val places = document.parts.drop(5).mapIndexed { i, part ->
+                part.id to Transform.translation(Vec3.X * (40.0 + 20.0 * (i / 2)))
+            }.toMap()
+            val start = Joining.placing(document.copy(joints = joints), places)
+            val made = start.partsById
+            val own = document.parts.mapIndexed { i, part ->
+                part.id to listOf(Volume.of(cube, Transform.translation(Vec3.Z * (1.0 + i % 5))))
+            }.toMap()
+            val bodies = { id: PartId -> own.getValue(id) }
+            val joined = Joining.placed(start, bodies, emptyMap())
+            val before = PartBoxes.of(start, made::getValue, bodies, joined.placements, made = made)
+            val moved = Joining.placing(start, mapOf(one to Transform.translation(Vec3.X * 20.0)))
+            val again = assertNotNull(Joining.placedAgain(moved, bodies, emptyMap(), joined, setOf(one)))
+            linked.forEach { assertEquals(20.0, again.placements.getValue(it).point(Vec3.ZERO).x, Joining.TOLERANCE) }
+            val pairs = linked.map { one to it }
+            val count = LaidOut.count
+            val after = Interference.candidates(moved, bodies, again.placements, madeOf = made::getValue, before = before, made = made)
+            after.workers(2)
+            pairs.forEach { after.likelyWork(it) }
+            val untouched = document.parts.last().id
+            after.letGoOfReads(untouched)
+            after.letGo(untouched)
+            assertEquals(0L, LaidOut.count - count)
+            val volumes = pairs.map { assertNotNull(after.collisionOf(it)).volume }
+            val onAnotherWorker = pairs.map {
+                val answer = assertIs<CollisionAnswer.Compared>(after.asked(it, worker = 1))
+                assertNotNull(answer.collision).volume
+            }
+            assertEquals(volumes, onAnotherWorker)
+            assertEquals(5L, LaidOut.count - count)
+            assertEquals(5, after.boxes.partsHeld)
+            val fresh = Interference.candidates(moved, bodies, Joining.placed(moved, bodies, emptyMap()).placements)
+            assertEquals(apart / 2 + 10, after.pairs.size)
+            assertEquals(fresh.pairs.toList(), after.pairs)
+            assertEquals(pairs.map { assertNotNull(fresh.collisionOf(it)).volume }, volumes)
+        }
+    }
+
+    @Test
+    fun aSharedMeshStaysUntilItsLastReaderLeavesEvenWhenItsSlotIsShared() {
+        val mesher = Tessellator(0.02)
+        val one = mesher.mesh(cube).orThrow()
+        val other = mesher.mesh(Solids.box(Vec3(6.0, 7.0, 8.0), "other").orThrow()).orThrow()
+        val shared = SharedTriangles(1)
+        val first = shared.of(one)
+        val beside = shared.of(other)
+        val second = shared.of(one)
+        assertSame(first.triangles, second.triangles)
+        assertEquals(1, shared.made)
+        shared.release(first)
+        assertEquals(2, shared.held)
+        shared.release(second)
+        assertEquals(1, shared.held)
+        val again = shared.of(one)
+        assertNotSame(first.triangles, again.triangles)
+        assertEquals(2, shared.made)
+        shared.release(beside)
+        shared.release(again)
+        assertEquals(0, shared.held)
+    }
+
+    @Test
+    fun partsWithTheSameHashUseTheirOwnVolumes() {
+        val first = PartId("PAa")
+        val second = PartId("PBB")
+        assertEquals(first.hashCode(), second.hashCode())
+        val document = Document(parts = listOf(Part(first, "one"), Part(second, "two")), nextPart = 3)
+        val candidates = Interference.candidates(document, { id ->
+            val at = if (id == first) Transform.IDENTITY else Transform.translation(Vec3.X * 5.0)
+            listOf(Volume.of(cube, at))
+        }, emptyMap())
+        assertEquals(cube.properties.volume / 2, assertNotNull(candidates.collisionOf(first to second)).volume, Joining.TOLERANCE)
     }
 
     @Test

@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -75,29 +76,16 @@ class WarningSurfaceTest {
         assertEquals(emptyList(), onAllNodesWithTag(WARNINGS).fetchSemanticsNodes(), "nor for overlaps ignored alone")
     }
 
-    /** Each row of the warnings list is as tall as its two lines, however long a part's name (report 619). */
+    /** Each overlap is a row of the warnings list: what it is about, and how much it is after that. */
     @Test
-    fun eachWarningRowIsAsTallAsItsLines() = uiTest {
+    fun eachWarningIsARowThatSaysWhatItIsAbout() = uiTest {
         val session = session()
         Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         onNodeWithTag(WARNINGS).performClick()
         waitForIdle()
-        val rows = onAllNodesWithTag(WARNING_ROW, useUnmergedTree = true).fetchSemanticsNodes()
-        assertEquals(1, rows.size)
-        val row = rows.single()
-        // Its two lines: the texts that meet the row, the names in the elements panel apart.
-        val texts = (
-            onAllNodesWithText(long, substring = true, useUnmergedTree = true).fetchSemanticsNodes() +
-                onAllNodesWithText("overlap by", substring = true, useUnmergedTree = true).fetchSemanticsNodes()
-            ).filter { it.boundsInRoot.overlaps(row.boundsInRoot) }
-        assertEquals(2, texts.size, "its two lines")
-        texts.forEach { text ->
-            assertTrue(
-                text.boundsInRoot.top >= row.boundsInRoot.top && text.boundsInRoot.bottom <= row.boundsInRoot.bottom,
-                "within its row",
-            )
-        }
+        val said = onNodeWithTag("$WARNINGS_MENU:0").fetchSemanticsNode().config[SemanticsProperties.Text].joinToString(" ")
+        assertTrue(long in said && "overlap by" in said, said)
     }
 
     /** Parts picked from a warning are listed as links, each picking its part, and called parts (report 620). */

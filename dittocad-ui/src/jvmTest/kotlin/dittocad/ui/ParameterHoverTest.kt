@@ -19,7 +19,7 @@ class ParameterHoverTest {
         val session = Session(SampleModel.document(), SampleModel.TITLE).also { it.view.select(Selection.Part(it.active)) }
         Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
-        val field = onNodeWithTag("$NUMBER_FIELD:thickness")
+        val field = numberField("thickness")
         val away = field.getBoundsInRoot()
         onNodeWithTag("$PARAMETER_ROW:thickness").performMouseInput { moveTo(center) }
         waitForIdle()

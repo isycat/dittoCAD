@@ -21,7 +21,8 @@ detekt = "1.23.8"
 launch4j = "4.0.0"
 # The editor module host and its toolkit (isycat/ditto-editor-module-host), from repo.isycat.com: the window, documents
 # and tabs, saving, undo, crash copies, keys, Preferences, the menu, quick search and docks.
-editor-module-host = "0.41.1"
+editor-module-host = "0.48.0"
+shared-parts = "1.0.22"
 # LWJGL at kool's version, for every LWJGL library the host brings as well: one version of its natives at run time.
 lwjgl = "3.4.3"
 
@@ -34,8 +35,10 @@ compose-foundation = { module = "org.jetbrains.compose.foundation:foundation", v
 compose-ui-test = { module = "org.jetbrains.compose.ui:ui-test", version.ref = "compose" }
 compose-material3 = { module = "org.jetbrains.compose.material3:material3", version.ref = "material3" }
 compose-icons = { module = "org.jetbrains.compose.material:material-icons-extended", version.ref = "materialIcons" }
-# The reference component library, built from the compose-lib submodule (settings.gradle.kts substitutes it).
-compose-lib = { module = "com.github.isycat:compose-lib", version = "v1.0.2" }
+# compose-lib: its general parts, and the ditto design's (com.isycat.compose.ditto). Newer than the host's own,
+# which has no PanelPlaces.another() yet; gone again once the host brings it.
+compose-lib = { module = "com.isycat.compose:compose-lib", version.ref = "shared-parts" }
+compose-lib-ditto = { module = "com.isycat.compose:compose-lib-ditto", version.ref = "shared-parts" }
 # The registry on Windows, at the version compose-lib uses.
 jna-platform = { module = "net.java.dev.jna:jna-platform", version = "5.14.0" }
 hid4java = { module = "org.hid4java:hid4java", version = "0.8.0" }

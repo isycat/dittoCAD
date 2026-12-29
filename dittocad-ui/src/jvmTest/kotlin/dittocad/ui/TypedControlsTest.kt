@@ -3,6 +3,7 @@ package dittocad.ui
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -10,7 +11,6 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import dittocad.model.document.CodeFeature
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import kotlin.test.Test
@@ -48,19 +48,19 @@ class TypedControlsTest {
             session.controls(id).map { it.id.value },
             "${session.evaluation.problems} ${session.evaluation.scripts[id]?.controls?.map { it.id.value to it.origin }}",
         )
-        onNode(
+        onAllNodes(
             isToggleable() and androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag("$CONTROL_ROW:rounded")),
-        ).performClick()
+        ).onFirst().performClick()
         waitForIdle()
         assertTrue("val rounded = false" in session.source(id), session.source(id))
-        onNodeWithText("Chamfer").performClick()
+        choose("style", "Chamfer")
         waitForIdle()
         assertTrue("val style = Style.CHAMFER" in session.source(id), session.source(id))
         onNodeWithTag("$CONTROL_ROW:finish").performClick()
         onNodeWithText("Gloss").performClick()
         waitForIdle()
         assertTrue("val finish = Finish.GLOSS" in session.source(id), session.source(id))
-        val count = onNodeWithTag("$NUMBER_FIELD:count")
+        val count = numberField("count")
         count.performTextReplacement("2.5")
         count.performKeyInput { pressKey(Key.Enter) }
         waitForIdle()

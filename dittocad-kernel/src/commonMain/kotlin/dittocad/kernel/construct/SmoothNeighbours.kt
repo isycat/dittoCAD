@@ -55,6 +55,8 @@ internal class SmoothNeighbours private constructor(
     private val tolerance: Tolerance,
     private val loose: Map<Edge, Double>,
 ) : SurfaceMove {
+    class Selection(val candidates: List<Face>, val kept: Set<FaceName> = emptySet())
+
     private val bent = carried.mapValues { it.value.first }
     private val goes = carried.mapValues { it.value.second }
 
@@ -215,14 +217,19 @@ internal class SmoothNeighbours private constructor(
     companion object {
         /**
          * [inner], each face of [body] that stays and meets a face [offset] moves smoothly carried along the edges the
-         * two share, but for those [inner] makes anew ([kept]), where it can be: a B-spline, a B-spline's offset, a
+         * two share, but for those [inner] makes anew (in [selection]), where it can be: a B-spline, a B-spline's offset, a
          * cone, a cylinder or a torus whose edge with the moved face runs along a line of its parameters. A face that
          * cannot is left as it is, and the move says where it parts. Two such faces side by side, as two rounds a file
          * writes along one edge, go alike along the edge they share ([sharedWith]).
          */
-        fun around(body: Body, inner: SurfaceMove, offset: OffsetMove, kept: Set<FaceName>, tolerance: Tolerance): SurfaceMove {
+        fun around(body: Body, inner: SurfaceMove, offset: OffsetMove, selection: Selection, tolerance: Tolerance): SurfaceMove {
             val facesOf = facesOfEdges(body)
-            val besides = body.faces.filter { offset.distanceOf(it) != 0.0 }.flatMap { moved ->
+            val kept = selection.kept
+            val moving = selection.candidates.filter {
+                MoveWork.smoothCandidates++
+                offset.distanceOf(it) != 0.0
+            }
+            val besides = moving.flatMap { moved ->
                 moved.edges.mapNotNull { edge ->
                     facesOf.getValue(edge).firstOrNull { other ->
                         other !== moved && offset.distanceOf(other) == 0.0 && other.name !in kept &&
@@ -232,7 +239,7 @@ internal class SmoothNeighbours private constructor(
             }.groupBy({ it.first }, { it.second })
             val (first, beside) = firstRing(besides, facesOf, offset, tolerance, body.looseness)
             // The second ring is of faces along the first's edges, asked about the moved faces' corners found once.
-            val corners = corners(body, offset)
+            val corners = corners(moving)
             val second = first.keys.flatMap { name -> body.facesCalled(name) }.flatMap { it.edges }.flatMap { facesOf.getValue(it) }
                 .distinct().filter { face ->
                     offset.distanceOf(face) == 0.0 && face.name !in kept && face.name !in first && face !in besides
@@ -295,9 +302,8 @@ internal class SmoothNeighbours private constructor(
             facesOf.getValue(edge).firstOrNull { other -> other !== face && other.name in done }?.let { edge to it }
         }
 
-        /** The corners of the faces [offset] moves. */
-        private fun corners(body: Body, offset: OffsetMove): Set<Vertex> = body.faces.filter { offset.distanceOf(it) != 0.0 }
-            .flatMap { moved -> moved.edges.flatMap { listOf(it.startVertex, it.endVertex) } }.toSet()
+        private fun corners(moving: List<Face>): Set<Vertex> =
+            moving.flatMap { it.edges }.flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) }
 
         /**
          * The edges [face] shares with faces of the first ring, named in [first], that it meets smoothly, each with that

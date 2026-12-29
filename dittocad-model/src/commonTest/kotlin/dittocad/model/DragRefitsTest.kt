@@ -1,22 +1,32 @@
 package dittocad.model
 
+import dittocad.exchange.archive.PackedText
+import dittocad.exchange.step.StepExport
+import dittocad.exchange.step.StepSolid
+import dittocad.exchange.step.numbers
+import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.DraftFeature
 import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceLocation
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.ShellFeature
+import dittocad.model.document.locatingIn
 import dittocad.model.evaluation.DragRefits
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
@@ -70,7 +80,7 @@ class DragRefitsTest {
         val refits = DragRefits()
         val evaluator = Evaluator(previews = refits)
         val shown = values.mapIndexed { index, part ->
-            evaluator.passing(part).also { assertEquals(index > 0, it.provisional) }
+            evaluator.passing(part).also { assertEquals(index >= 2, it.provisional) }
         }
         assertEquals(9, refits.attempts)
         evaluator.endPreview()
@@ -87,6 +97,46 @@ class DragRefitsTest {
         settled(values.lastIndex)
         settled(values.lastIndex - 1)
         assertEquals(0, refits.attempts)
+    }
+
+    @Test
+    fun aFilesFlatFaceMovesByItsLocationWithoutAnExtension() {
+        val step = StepExport.write("block", listOf(StepSolid("block", box())), "")
+        val file = ImportedFeature("block.step", PackedText.of(step), Transform.IDENTITY.numbers())
+        val (base, block) = Part().adding("block", file)
+        val top = FaceReference("${block.value}/box.top")
+        fun lifted(z: String) = base.locatingIn(block, listOf(FaceLocation(top, listOf("0 mm", "0 mm", z), BodyId.of(block))))
+        val refits = DragRefits()
+        val evaluator = Evaluator(previews = refits)
+        val first = lifted("0.25 mm")
+        assertFalse(evaluator.passing(first).provisional)
+        assertFalse(evaluator.passing(lifted("0.375 mm")).provisional)
+        val last = lifted("0.5 mm")
+        val preview = evaluator.passing(last)
+        assertTrue(preview.provisional)
+        assertEquals(2, refits.attempts)
+        assertEquals(1, last.features.size)
+        evaluator.endPreview()
+        val settled = evaluator.evaluate(last)
+        assertFalse(settled.provisional)
+        assertEquals(emptyList(), settled.problems)
+        samePart(Evaluator().evaluate(last).solid(block), preview.solid(block))
+        samePart(settled.solid(block), preview.solid(block))
+        assertEquals(135.0, preview.solid(block).properties.volume, fit.linear)
+    }
+
+    @Test
+    fun onlyAFlatFacesNormalLocationUsesItsRecipe() {
+        val stock = box()
+        val face = stock.faces.single { it.name == top }
+        val refits = DragRefits()
+        fun shifted(by: Vec3) = PreviewRun(refits).also { it.step(feature, fit).shift(stock, face, by) }
+        assertFalse(shifted(Vec3.Z * 0.25).provisional)
+        assertFalse(shifted(Vec3.X + Vec3.Z).provisional)
+        assertNull(refits.refit(PreviewEdit.Move(feature, stock, fit, top, 0.25)))
+        assertFalse(shifted(Vec3.Z * 0.375).provisional)
+        assertTrue(shifted(Vec3.Z * 0.5).provisional)
+        assertEquals(2, refits.attempts)
     }
 
     @Test
@@ -107,7 +157,8 @@ class DragRefitsTest {
         fun changed(amount: Int) = part.updating(move) { it.copy(definition = lift(block, amount)) }
         val evaluator = Evaluator(previews = DragRefits())
         assertFalse(evaluator.passing(part).provisional)
-        val next = changed(2)
+        assertFalse(evaluator.passing(changed(2)).provisional)
+        val next = changed(3)
         val shown = evaluator.passing(next)
         assertTrue(shown.provisional)
         val fresh = Evaluator().evaluate(next)
@@ -116,13 +167,47 @@ class DragRefitsTest {
             assertNotSame(shown.solid(block), result.solid(block))
             samePart(fresh.solid(block), result.solid(block))
         }
-        assertTrue(evaluator.passing(changed(3)).provisional)
+        assertTrue(evaluator.passing(changed(4)).provisional)
         evaluator.endPreview()
-        assertFalse(evaluator.passing(changed(4)).provisional)
+        assertFalse(evaluator.passing(changed(5)).provisional)
     }
 
     private fun assertNearVolume(made: Body, by: Double) {
         assertEquals(6.0 * 5.0 * (4.0 + by), made.properties.volume, fit.linear)
+    }
+
+    @Test
+    fun onlyAnotherDistanceOfTheSamePullCanConfirmANewWall() {
+        val outline = Profile.polygon(
+            listOf(Vec2(0.0, 0.0), Vec2(6.0, 0.0), Vec2(6.0, 5.0), Vec2(3.0, 5.0), Vec2(0.0, 5.0)),
+        )
+        val stock = Solids.extrude(outline, Frame.WORLD, 4.0, "wall").orThrow()
+        val face = assertNotNull(stock.faceCalled(FaceName("wall.side2")))
+        val previews = DragRefits()
+        fun step(by: Double, id: FeatureId = feature): Boolean {
+            val run = PreviewRun(previews)
+            val actual = assertNotNull(run.step(id, fit).shift(stock, face, Vec3.Y * by)).orThrow()
+            val full = Shells.shiftFace(stock, face.name, Vec3.Y * by, fit).orThrow()
+            assertEquals(full.properties.volume, actual.properties.volume, fit.linear)
+            assertEquals(full.faces.map { it.name }, actual.faces.map { it.name })
+            return run.provisional
+        }
+        assertFalse(step(0.25))
+        assertFalse(step(0.25))
+        assertFalse(step(0.4, FeatureId("F3")))
+        assertFalse(step(0.5))
+        assertEquals(1, previews.attempts)
+        assertTrue(step(0.75))
+        assertEquals(2, previews.attempts)
+        assertFalse(step(0.125))
+        assertFalse(step(1.0))
+        assertEquals(3, previews.attempts)
+        previews.endGesture()
+        assertFalse(step(0.25))
+        previews.endGesture()
+        assertFalse(step(0.5))
+        assertFalse(step(0.75))
+        assertTrue(step(1.0))
     }
 
     @Test
@@ -134,13 +219,15 @@ class DragRefitsTest {
             if (by > 0) assertNearVolume(result.orThrow(), by)
         }
         assertFalse(step(0.5).provisional)
+        assertFalse(step(0.6).provisional)
         assertFalse(step(-4.0).provisional)
         for (index in 1..10) assertFalse(step(index / 20.0).provisional)
-        assertEquals(1, previews.attempts)
+        assertEquals(2, previews.attempts)
         previews.endGesture()
         assertFalse(step(0.5).provisional)
-        assertTrue(step(0.6).provisional)
-        assertEquals(1, previews.attempts)
+        assertFalse(step(0.6).provisional)
+        assertTrue(step(0.7).provisional)
+        assertEquals(2, previews.attempts)
     }
 
     @Test
@@ -159,7 +246,40 @@ class DragRefitsTest {
         val later = PreviewEdit.Move(FeatureId("F3"), stock, fit, side, 0.7)
         previews.made(later, Shells.moveFace(stock, side, 0.7, fit).orThrow())
         assertNull(previews.refit(later))
+        val next = PreviewEdit.Move(feature, stock, fit, top, 0.6)
+        previews.made(next, Shells.moveFace(stock, top, 0.6, fit).orThrow())
         assertNotNull(previews.refit(PreviewEdit.Move(feature, stock, fit, top, 0.7)))
+    }
+
+    @Test
+    fun aSecondFullResultThatDiffersEndsRefitsUntilRelease() {
+        val stock = box()
+        val previews = DragRefits()
+        fun edit(by: Double) = PreviewEdit.Move(feature, stock, fit, top, by)
+        previews.made(edit(0.25), Shells.moveFace(stock, top, 0.25, fit).orThrow())
+        val changed = Solids.box(Vec3(6.5, 5.0, 4.5), "box").orThrow()
+        previews.made(edit(0.5), changed)
+        assertNull(previews.refit(edit(0.75)))
+        previews.made(edit(0.75), Shells.moveFace(stock, top, 0.75, fit).orThrow())
+        assertNull(previews.refit(edit(1.0)))
+        assertEquals(1, previews.attempts)
+    }
+
+    @Test
+    fun aChangedSourceAfterAPauseNeedsItsOwnProof() {
+        val previews = DragRefits()
+        fun step(body: Body, by: Double) = PreviewRun(previews).also {
+            it.step(feature, fit).move(body, top, by).orThrow()
+        }
+        val stock = box()
+        assertFalse(step(stock, 0.25).provisional)
+        assertFalse(step(stock, 0.5).provisional)
+        assertTrue(step(stock, 0.75).provisional)
+        val changed = box()
+        assertFalse(step(changed, 0.75).provisional)
+        assertFalse(step(changed, 1.0).provisional)
+        assertTrue(step(changed, 1.25).provisional)
+        assertFalse(step(changed, -0.5).provisional)
     }
 
     @Test
@@ -176,6 +296,8 @@ class DragRefitsTest {
         assertNull(previews.refit(request(sides, Frame.WORLD)))
         assertNull(previews.refit(request(picked, Frame.WORLD.copy(origin = Vec3.Z))))
         assertEquals(0, previews.attempts)
+        val second = PreviewEdit.Draft(feature, stock, fit, picked, atan(0.15), Frame.WORLD)
+        previews.made(second, Shells.draft(stock, picked, second.angle, Frame.WORLD, fit).orThrow())
         assertNotNull(previews.refit(request(picked, Frame.WORLD)))
     }
 }

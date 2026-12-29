@@ -34,6 +34,7 @@ internal object WaitingTools {
             available = { command.available(it) || it.front?.opensWaiting() == true },
             looks = command.looks,
             inBar = command.inBar,
+            offeredAs = command.offeredAs,
             offeredFor = { command.available(it) && command.offeredFor(it) },
             onPicks = command.available,
             needs = command.needs,
@@ -67,6 +68,7 @@ internal fun Session.waitingPicked() {
     view.waiting = null
     tool.run()
     if (tool.command.id in SketchCommands.SWEEPS) openMadeAsTool()
+    if (tool.command.id == SketchCommands.EXTRUDE) holdFromStart()
 }
 
 /** Closes the tool waiting, nothing made, and picks again what was picked as it opened. */

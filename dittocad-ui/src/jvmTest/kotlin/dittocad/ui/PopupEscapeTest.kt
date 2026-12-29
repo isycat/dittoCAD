@@ -6,7 +6,6 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
-import com.isycat.compose.components.COMMAND_PALETTE_FIELD
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -15,19 +14,19 @@ import kotlin.test.assertFalse
 @OptIn(ExperimentalTestApi::class)
 class PopupEscapeTest {
     @Test
-    fun escapeOnTheWindowClosesTheCommandsPaletteAndThenTheQuestionUnderIt() = uiTest {
+    fun escapeOnTheWindowClosesTheCommandsPaletteAndAQuestion() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         setContent { DittoScreen(workspace) }
-        workspace.closing = Tab.Part(checkNotNull(workspace.front))
-        waitForIdle()
         workspace.paletteOpen = true
         waitForIdle()
-        onNodeWithTag(COMMAND_PALETTE_FIELD).assertIsFocused()
+        onNode(paletteField()).assertIsFocused()
         onNodeWithTag(APP_ROOT).performKeyInput { pressKey(Key.Escape) }
         waitForIdle()
-        assertFalse(workspace.paletteOpen, "the newest goes first")
+        assertFalse(workspace.paletteOpen, "the palette goes")
+        workspace.closing = Tab.Part(checkNotNull(workspace.front))
+        waitForIdle()
         onNodeWithTag(APP_ROOT).performKeyInput { pressKey(Key.Escape) }
         waitForIdle()
-        assertEquals(null, workspace.closing, "then the one under it")
+        assertEquals(null, workspace.closing, "the question goes")
     }
 }

@@ -29,7 +29,7 @@ class ExtentTest {
         Workspace(session).let { made -> setContent { DittoScreen(made) } }
         onAllNodesWithTag(VOLUME_ROW)[2].performClick()
         onNodeWithText("Infinite").performClick()
-        onNodeWithText("Against").performClick()
+        choose("Direction", "Against")
         waitForIdle()
         val hole = session.part.feature(FeatureId("F3")).definition as ExtrudeFeature
         assertEquals(Extent.ThroughAll(Direction.AGAINST), hole.extent)

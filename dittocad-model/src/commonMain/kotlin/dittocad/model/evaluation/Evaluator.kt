@@ -1635,7 +1635,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         private val outside: Map<BodyId, Volume>,
         private val outcomes: Map<FeatureId, FeatureOutcome>,
     ) : Measures {
-        private val turning get() = Turning(run.part, run.datums, place, this)
+        private val turning get() = Turning(run.part, run.datums, place, this, preview)
         private val preview get() = run.preview?.step(feature.id, tolerance)
 
         // The targets its volume acts on, found as any volume's are, a composite element's too.
@@ -1668,13 +1668,14 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
 
         /**
          * This with the turns of faces folded into the feature made, as it is made (regression case 616), each where its
-         * solid stands; then standing where the feature's location and rotation put what it makes.
+         * solid stands; then standing where the feature's location and rotation put what it makes. A cutting plane's put
+         * the plane alone: the pieces it leaves stay where the volume stood.
          */
         private fun Computed.turned(): Computed = withStanding(feature, tolerance) { solids, own ->
             turning.folded(feature, solids, tolerance, own)
         }
             .let { folded ->
-                if (!feature.moved) {
+                if (!feature.moved || feature.definition is ConstructionFeature) {
                     folded
                 } else {
                     folded.carriedBy(feature, { feature.ownMotionIn(place, parameters, linkable, run.datums) }) {
@@ -1918,7 +1919,8 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 connected(id, body, run.part.withRoundsBetween(body, feature, blending.getValue(id), tolerance), sizeAt(null).first)
                     ?: forkedBlend(definition, id, body, sizeAt) { on, its, by ->
                         val edges = run.part.withRoundsBetween(on, feature, its, tolerance)
-                        kernel(definition.blendOf(on, edges, by, named, tolerance, resized = body !== touched.getValue(id)))
+                        val step = preview?.takeIf { standing.size == 1 }
+                        kernel(definition.blendOf(on, edges, by, named, tolerance, resized = body !== touched.getValue(id), preview = step))
                     }
             }
             // A file's fillets the row made at its size under the blends laid over them are made already ([HeldBlends.offWhereResized]).
@@ -4644,9 +4646,13 @@ private fun BlendFeature.blendOf(
     name: String,
     tolerance: Tolerance,
     resized: Boolean = false,
+    preview: PreviewRun.Step? = null,
 ): Outcome<Body> = when (shape) {
-    BlendShape.FILLET ->
+    BlendShape.FILLET -> if (preview != null && !resized && singleFillet(edges)) {
+        preview.fillet(body, edges.single(), size.first, name)
+    } else {
         Blends.filletMade(body, edges, size.first, name, tolerance, tangentFromOldFile, corner = corner, resized = resized)
+    }
     BlendShape.CHAMFER -> Blends.chamfer(
         body,
         edges,
@@ -4659,6 +4665,10 @@ private fun BlendFeature.blendOf(
         corner = corner,
     )
 }
+
+private fun BlendFeature.singleFillet(resolved: List<Edge>): Boolean =
+    resolved.size == 1 && edges.size == 1 && faces.isEmpty() && bodies.isEmpty() && chains.isEmpty() && forks.isEmpty() &&
+        corner == BlendCorner.TOOL_ACCURATE && !tangentFromOldFile
 
 /** What a blend is sized by: its radius or first distance, and a chamfer's second distance (the first for a fillet). */
 private data class BlendSizes(val first: Double, val second: Double)

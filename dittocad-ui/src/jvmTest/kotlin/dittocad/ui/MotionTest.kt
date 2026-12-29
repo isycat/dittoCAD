@@ -1,12 +1,16 @@
 package dittocad.ui
 
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.pressKey
 import dittocad.viewport.Flight
 import dittocad.viewport.FlightMode
 import dittocad.viewport.MotionAxis
@@ -48,20 +52,15 @@ class MotionTest {
     }
 
     @Test
-    fun theSettingsShowTheDeviceAndKeepTheChoices() = uiTest {
+    fun theSettingsKeepTheChoices() = uiTest {
         val preferences = RunPreferences()
         val input = MotionInput(MotionConnecting.Automatic)
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences, motion = input)
         workspace.openSettings()
         setContent { DittoScreen(workspace) }
-        onNodeWithTag(MOTION_DEVICE).performScrollTo().assertTextEquals("None")
-        input.connected("SpaceMouse Wireless")
-        waitForIdle()
-        onNodeWithTag(MOTION_DEVICE).assertTextEquals("SpaceMouse Wireless")
-
-        pick("$MOTION_SETTING:${FlightMode.MOVES_CAMERA.name}")
-        pick("$MOTION_SETTING:PAN_ZOOM:0.5")
-        pick("$MOTION_SETTING:ORBIT:2.0")
+        chosenIn("$MOTION_SETTING:MODE", "The camera")
+        speed("$MOTION_SETTING:PAN_ZOOM", "0.5")
+        speed("$MOTION_SETTING:ORBIT", "2")
         pick("$MOTION_SETTING:DOMINANT")
         pick("$MOTION_SETTING:REVERSED:TY")
         pick("$MOTION_SETTING:ON:RX")
@@ -91,6 +90,15 @@ class MotionTest {
     // Clicked by its own action: a pointer's click on a row scrolled to the page's bottom edge lands on the scroll hint.
     private fun ComposeUiTest.pick(tag: String) {
         onNodeWithTag(tag).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        waitForIdle()
+    }
+
+    private fun ComposeUiTest.speed(tag: String, times: String) {
+        onNodeWithTag(tag).performScrollTo()
+        typedIn(hasTestTag(tag)).run {
+            performTextReplacement(times)
+            performKeyInput { pressKey(Key.Enter) }
+        }
         waitForIdle()
     }
 

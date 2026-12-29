@@ -4,7 +4,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
-import com.isycat.compose.components.COMMAND_PALETTE_FIELD
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.FaceName
@@ -128,8 +127,8 @@ private fun UiRun.unlinked(session: Session, feature: FeatureId, what: String, n
     numbers.read("the $what linked")
     val keys = pressUnlink()
     // One held by several links asks which to cut.
-    if (settles("the list of links") { session.view.choosingLink && nodesTagged("$LINK_CHOICE:$ALL_LINKS").isNotEmpty() }) {
-        val all = step(ALL_LINKS) { nodesTagged("$LINK_CHOICE:$ALL_LINKS").first().boundsInRoot.center }
+    if (settles("the list of links") { session.view.choosingLink && nodesTagged(LINK_CHOICE, prefix = true).isNotEmpty() }) {
+        val all = step(ALL_LINKS) { nodesTagged(LINK_CHOICE, prefix = true).last().boundsInRoot.center }
         clickAt(all, ALL_LINKS)
     }
     if (!settles("the $what unlinked") { !tied(session, feature) }) fail("$name: $keys (Unlink) left the $what linked")
@@ -157,7 +156,10 @@ private fun UiRun.unlinked(session: Session, feature: FeatureId, what: String, n
 /** Fails unless the boxes of a location shown in [where] say [place]. */
 private fun UiRun.shownAt(place: List<String>, where: String) {
     val wanted = place.map { it.removeSuffix(" mm") }
-    fun shown() = nodesTagged("$XYZ_FIELD:$LOCATION_ROW:", prefix = true).flatMap { (listOf(it) + it.children).mapNotNull(::typedIn) }
+    fun shown() = nodesTagged("$XYZ_FIELD:$LOCATION_ROW")
+        .flatMap {
+            it.config.getOrNull(SemanticsProperties.Text).orEmpty()
+        }.map { plain(it.text).removeSuffix("mm").trim() }.filter(DIGIT::containsMatchIn)
     if (!settles("the place shown in $where") { shown() == wanted }) {
         fail("$name: $where shows ${step("the place") { shown() }}, not the place $wanted")
     }
@@ -176,7 +178,7 @@ internal fun UiRun.numbersScaled(): String {
     key(KeyEvent.VK_S, 's', "S, Scale")
     if (step("Scale open") { session.view.tool?.handle } != ToolHandle.SCALE) fail("$name: S on the box picked did not open Scale")
     settles("the scale handle shown") { nodesTagged("$DRAG_HANDLE:${HandleName.SCALE}").isNotEmpty() }
-    val grip = handleAt("$DRAG_HANDLE:${HandleName.SCALE}") ?: fail("$name: Scale shows no handle of its own")
+    val grip = handleAt("$DRAG_HANDLE:${HandleName.SCALE} X") ?: fail("$name: Scale shows no handle of its own")
     val from = pixelOf(session, Vec3.ZERO) ?: fail("$name: the box's origin is out of view")
     clickAt(grip, "the scale handle", dragTo = grip + (grip - from) * SCALE_DRAG, each = { numbers.read("the scale handle dragged") })
     settled(session, "the box scaled").takeIf { it.isNotEmpty() }?.let { fail("$name: ${it.joinToString("; ")}") }
@@ -227,7 +229,7 @@ internal fun UiRun.numbersInPalette(): String {
     val numbers = NumbersSeen(this)
     PALETTE_PARAMETERS.forEach { (parameter, _, says) ->
         step("opening the palette") { workspace.paletteOpen = true }
-        if (!settles("the palette taking the keyboard") { focused(COMMAND_PALETTE_FIELD) }) {
+        if (!settles("the palette taking the keyboard") { focusedNamed(PALETTE_SEARCH) }) {
             fail("$name: the palette opens without the keyboard")
         }
         typed(parameter)
@@ -283,12 +285,13 @@ private fun UiRun.inspected(session: Session, block: BodyId, numbers: NumbersSee
 ).map { (what, measure, pick) ->
     step("picking $what") { session.view.select(pick()) }
     // What is measured shows once it is worked out, off the window's thread: read before that, it would be missing.
-    if (measure != null && !settles("$what measured") { nodesTagged(INSPECTOR_PANEL).flatMap(::textsOf).any { measure in it } }) {
+    if (measure != null && !settles("$what measured") { inspectorNodes().flatMap(::textsOf).any { measure in it } }) {
         fail("$name: the inspector does not say $what in $measure $stage")
     }
+    fun shown() = inspectorNodes().flatMap(::textsOf).filter { DIGIT.containsMatchIn(it) }
+    if (!settles("$what in the inspector") { shown().isNotEmpty() }) fail("$name: the inspector shows no number of $what $stage")
     numbers.read("$what $stage")
-    step("the inspector") { nodesTagged(INSPECTOR_PANEL).flatMap(::textsOf).filter { DIGIT.containsMatchIn(it) } }
-        .ifEmpty { fail("$name: the inspector shows no number of $what $stage") }
+    step("the inspector") { shown() }
 }
 
 /** A document of one block, each of its sizes kept as a double prints it. */
@@ -327,14 +330,14 @@ private class NumbersSeen(private val run: UiRun) {
 private fun UiRun.fail(message: String): Nothing = dittocad.desktop.fail(message)
 
 /** The texts [node] shows: its words, what a box in it holds as drawn, and what an icon is read by. */
-private fun textsOf(node: SemanticsNode): List<String> = node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } +
+internal fun textsOf(node: SemanticsNode): List<String> = node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } +
     listOfNotNull(typedIn(node)) + node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
 
 /** What the box [node] shows, where it is one. */
 private fun typedIn(node: SemanticsNode): String? = node.config.getOrNull(SemanticsProperties.EditableText)?.text
 
 /** Every text the window shows, read within a step. */
-private fun UiRun.textsShown(): List<String> = nodes.flatMap(::textsOf)
+internal fun UiRun.textsShown(): List<String> = nodes.flatMap(::textsOf)
 
 /** [text] with the narrow space a unit is drawn after written as a plain one. */
 private fun plain(text: String): String = text.replace('\u202F', ' ')
@@ -373,3 +376,6 @@ private val PALETTE_PARAMETERS = listOf(
     Triple("rounded", "19.999999999999996 mm", "20 mm = 20 mm"),
     Triple("tilted", "100 deg / 7", "= 14.2857"),
 )
+
+// What the palette's search is called.
+private const val PALETTE_SEARCH = "Search commands, elements and parameters"

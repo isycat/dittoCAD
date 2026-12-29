@@ -16,6 +16,9 @@ kotlin {
         testRuns.create("part3")
         testRuns.create("part4")
         testRuns.create("part5")
+        testRuns.create("part6")
+        testRuns.create("part7")
+        testRuns.create("part8")
     }
 
     sourceSets {
@@ -28,23 +31,27 @@ kotlin {
     }
 }
 
-// The wasm suite runs as five d8 processes, one after another, by the first letter of a test class's name, A to C, D to
-// F, G to O, P to R and S to Z, the lower-case packages among them by theirs; asking for the first runs all five. One process runs its
-// tests as one task, and the browser keeps whatever the kernel holds weakly (Weak) alive till its task ends: the whole
-// suite as one task held every shape it read and ran out of d8's four gigabytes, as the app, whose every event is a
-// task of its own, never does.
+// The wasm suite runs as eight d8 processes, one after another, by how a test class's name begins: A, B and the lower-case
+// packages a to c; Ca to Ck; Cl to Cz; D to F; G to O; P to R; S; T to Z (lower-case packages among the last five by their
+// first letter); asking for the first runs all eight. One process runs its tests as one task, and the browser keeps whatever the
+// kernel holds weakly (Weak) alive till its task ends: the whole suite as one task held every shape it read and ran out of
+// d8's four gigabytes, as the app, whose every event is a task of its own, never does. A to C as one process ran out too,
+// after about 120 of its 300 classes, and S to Z after 260 of its 290 (29 December): keep a part under about 230 classes.
+fun letters(from: Char, to: Char) = (from..to).map(Char::toString)
+fun caps(from: Char, to: Char) = letters(from, to) + letters(from.lowercaseChar(), to.lowercaseChar())
 val wasmParts = mapOf(
-    "wasmJsD8Test" to "ABCabc",
-    "wasmJsD8Part4Test" to "DEFdef",
-    "wasmJsD8Part2Test" to "GHIJKLMNOghijklmno",
-    "wasmJsD8Part3Test" to "PQRpqr",
-    "wasmJsD8Part5Test" to "STUVWXYZstuvwxyz",
+    "wasmJsD8Test" to letters('A', 'B') + letters('a', 'c'),
+    "wasmJsD8Part6Test" to letters('a', 'k').map { "C$it" },
+    "wasmJsD8Part7Test" to letters('l', 'z').map { "C$it" },
+    "wasmJsD8Part4Test" to caps('D', 'F'),
+    "wasmJsD8Part2Test" to caps('G', 'O'),
+    "wasmJsD8Part3Test" to caps('P', 'R'),
+    "wasmJsD8Part5Test" to caps('S', 'S'),
+    "wasmJsD8Part8Test" to caps('T', 'Z'),
 )
 tasks.withType<KotlinJsTest>().configureEach {
     wasmParts[name]?.forEach { filter.includeTestsMatching("dittocad.kernel.$it*") }
 }
-tasks.named("wasmJsD8Part4Test") { mustRunAfter("wasmJsD8Test") }
-tasks.named("wasmJsD8Part2Test") { mustRunAfter("wasmJsD8Part4Test") }
-tasks.named("wasmJsD8Part3Test") { mustRunAfter("wasmJsD8Part2Test") }
-tasks.named("wasmJsD8Part5Test") { mustRunAfter("wasmJsD8Part3Test") }
-tasks.named("wasmJsD8Test") { finalizedBy("wasmJsD8Part4Test", "wasmJsD8Part2Test", "wasmJsD8Part3Test", "wasmJsD8Part5Test") }
+val wasmOrder = wasmParts.keys.toList()
+wasmOrder.zipWithNext().forEach { (before, after) -> tasks.named(after) { mustRunAfter(before) } }
+tasks.named(wasmOrder.first()) { finalizedBy(wasmOrder.drop(1)) }

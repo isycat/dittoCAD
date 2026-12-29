@@ -22,7 +22,8 @@ internal class CutInstead(
      * edge ([stoppedFlat]) stands instead if the faces round it close over its own ends. Null where neither is better.
      */
     fun of(made: Outcome<Body>): Body? {
-        val carried = body.carriedCuts(picked, section.radius, name, fit, trimmed = made is Outcome.Done)
+        val trimmed = made is Outcome.Done && !made.value.foldsCutter(body, name)
+        val carried = body.carriedCuts(picked, section.radius, name, fit, trimmed = trimmed)
             .firstNotNullOfOrNull { cut -> standing(cut, made) }
         val best = carried ?: (made as? Outcome.Done)?.value
         val edge = picked.singleOrNull()?.takeIf { best?.showsCutter(body, name) == true } ?: return carried

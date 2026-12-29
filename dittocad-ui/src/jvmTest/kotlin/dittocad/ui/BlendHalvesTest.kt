@@ -56,15 +56,15 @@ class BlendHalvesTest {
         Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         onAllNodes(hasTestTag(HALF_ROW)).assertCountEquals(2)
-        onAllNodes(hasTestTag(HALF_LINKED)).assertCountEquals(2)
-        onAllNodes(hasTestTag(HALF_LINKED)).onFirst().performClick()
+        onAllNodes(hasTestTag(HALF_LINKED), useUnmergedTree = true).assertCountEquals(2)
+        onAllNodes(hasTestTag(HALF_LINKED), useUnmergedTree = true).onFirst().performClick()
         waitForIdle()
         assertEquals(listOf(BlendFork(session.half(0).at, "4 mm", linked = false)), session.blend().forks, "unlinked at the radius it had")
         assertEquals("4 mm", session.blend().size, "the fillet as it was")
-        onAllNodes(hasTestTag(HALF_UNLINKED)).assertCountEquals(1)
-        onAllNodes(hasTestTag(HALF_UNLINKED)).onFirst().performClick()
+        onAllNodes(hasTestTag(HALF_UNLINKED), useUnmergedTree = true).assertCountEquals(1)
+        onAllNodes(hasTestTag(HALF_UNLINKED), useUnmergedTree = true).onFirst().performClick()
         waitForIdle()
-        onAllNodes(hasTestTag(HALF_LINKED)).assertCountEquals(2)
+        onAllNodes(hasTestTag(HALF_LINKED), useUnmergedTree = true).assertCountEquals(2)
         assertTrue(session.blend().forks.all { it.linked }, "linked again, its radius kept: ${session.blend().forks}")
     }
 
@@ -73,7 +73,10 @@ class BlendHalvesTest {
         val session = session()
         session.unlinkHalf(session.half(0))
         session.view.select(session.facesOf(session.half(0)))
-        Workspace(session).let { made -> setContent { DittoScreen(made) } }
+        Workspace(session).let { made ->
+            made.foldPanels()
+            setContent { DittoScreen(made) }
+        }
         waitForIdle()
         fun typeOnHandle(value: String) {
             onNode(hasTestTag("$DRAG_HANDLE:${HandleName.RADIUS}")).performMouseInput {
@@ -82,7 +85,7 @@ class BlendHalvesTest {
                 release()
             }
             waitForIdle()
-            val field = onNode(hasAnyAncestor(hasTestTag(SIZE_EDITOR)) and hasTestTag("$NUMBER_FIELD:${session.view.editingSize}"))
+            val field = typedIn(hasAnyAncestor(hasTestTag(SIZE_EDITOR)) and hasTestTag("$NUMBER_FIELD:${session.view.editingSize}"))
             field.performTextInput(value)
             field.performKeyInput { pressKey(Key.Enter) }
             waitForIdle()

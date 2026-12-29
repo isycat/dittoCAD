@@ -1,15 +1,10 @@
 package dittocad.ui
 
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.PropertyRow
+import com.isycat.compose.ditto.TextArea
 import dittocad.code.units.Dimension
 import dittocad.kernel.math.Vec2
 import dittocad.model.document.FeatureId
@@ -53,10 +48,15 @@ fun TextSection(session: Session, feature: FeatureId, text: SketchText) {
     val edit = { change: (SketchText) -> SketchText ->
         session.editSketch(feature) { sketch -> sketch.copy(texts = sketch.texts.map { if (it.id == text.id) change(it) else it }) }
     }
-    Heading(Language.spoken.text())
-    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-        FieldLabel(Language.spoken.says())
-        Field(text.text, { said -> edit { it.copy(text = said) } }, Modifier.weight(1f).testTag(TEXT_FIELD), singleLine = false)
+    PropertyRow(Language.spoken.says()) {
+        val says = { said: String? -> if (said != null && said != text.text) edit { it.copy(text = said) } }
+        TextArea(
+            text.text,
+            says,
+            Language.spoken.says(),
+            Modifier.weight(1f).typingField { it.hasFocus }.testTag(TEXT_FIELD),
+            onDraft = says,
+        )
     }
     NumberField(Language.spoken.height(), text.height, expressionCheck(parameters, Dimension.LENGTH), { height ->
         edit { it.copy(height = height) }

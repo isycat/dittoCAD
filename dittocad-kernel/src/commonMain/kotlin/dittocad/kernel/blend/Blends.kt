@@ -348,13 +348,11 @@ object Blends {
         val chained = filletEdges(body, edges, radius, chain, tolerance)
         if (!resized) ThinRib(body, chained, radius, tolerance.over(body)).requireRoom()
         roundedCorners(body, chained, section, name, tolerance)?.let { return@outcomeOf it }
-        val joined = filletJoined(body, chained, radius, name, tolerance)
-        val made = joined?.let { Outcome.Done(it) } ?: filletAsCut(body, chained, radius, name, tolerance)
-        val tooLarge = (made as? Outcome.Failed)?.failure?.kind == FailureKind.INVALID_INPUT
-        val refused = chained.singleOrNull()?.takeIf { made is Outcome.Failed }
-        val whole = (if (tooLarge) cutWhole(body, chained, radius, name, tolerance) else null)
-            ?: refused?.let { body.hollowFilled(it, Section.Round(radius), name, tolerance) }
-        (whole ?: MadeUpEnds(body, chained, radius, name, tolerance).offOrGoneOn(made.orFail())).closedUp(body)
+        val ends = MadeUpEnds(body, chained, radius, name, tolerance)
+        filletJoined(body, chained, radius, name, tolerance)?.let(ends::offOrGoneOn)
+            ?.takeUnless { it.foldsCutter(body, name) }?.let { return@outcomeOf it.closedUp(body) }
+        val made = filletAsCut(body, chained, radius, name, tolerance)
+        ends.finished(made) { cutWhole(body, chained, radius, name, tolerance) }.closedUp(body)
     }
 
     /** This fillet with the pieces a file split an edge into joined ([withPiecesJoined]); null where there are none, or it is not made so. */
@@ -531,15 +529,17 @@ object Blends {
         name: String,
         tolerance: Tolerance = Tolerance.DEFAULT,
         outsideFirst: Set<Edge> = emptySet(),
+        checkFolds: Boolean = true,
     ): Outcome<Body> = body.editedOn(body.facesOnAll(radii.keys), tolerance, Failure::isOfLooseEdges) { near ->
-        val held = outsideFirst.mapTo(LinkedHashSet(), near::edge)
-        filletEachOf(near.body, radii.mapKeys { near.edge(it.key) }, name, near.tolerance, held)
+        val local = radii.mapKeys { near.edge(it.key) }
+        val made = filletEachOf(near.body, local, name, near.tolerance, outsideFirst.mapTo(LinkedHashSet(), near::edge))
+        made.cleanedOf(near.body, local, name, near.tolerance, checkFolds).closedUp(near.body)
     }
 
     private fun filletEachOf(body: Body, radii: Map<Edge, Double>, name: String, tolerance: Tolerance, held: Set<Edge>): Outcome<Body> {
         val sizes = radii.values.distinct()
         val radius = sizes.singleOrNull()
-        if (radius != null && held.isEmpty()) return fillet(body, radii.keys.toList(), radius, name, tolerance).closedUp(body)
+        if (radius != null && held.isEmpty()) return fillet(body, radii.keys.toList(), radius, name, tolerance)
         return outcomeOf {
             if (sizes.any { it <= 0.0 }) {
                 fail(FailureKind.INVALID_INPUT, "a fillet of no radius removes nothing", remedy = "use positive radii")
@@ -552,7 +552,7 @@ object Blends {
             if (radius != null) return@outcomeOf fillet(body, radii.keys.toList(), radius, name, tolerance).orFail()
             UnequalInTurn(body, radii, tolerance) { on, edges, size -> fillet(on, edges, size, name, tolerance).orFail() }.result()
                 ?: BlendBuild(body, radii.keys.toList(), { Section.Round(radii.getValue(it)) }, name, tolerance).result()
-        }.closedUp(body)
+        }
     }
 
     /**
@@ -918,6 +918,11 @@ private fun roundedCorners(body: Body, picked: List<Edge>, section: Section.Roun
 internal fun sweptChamfer(body: Body, picked: List<Edge>, section: Section.Flat, name: String, tolerance: Tolerance): Body =
     BlendBuild(body, picked, { section }, name, tolerance).result()
 
+internal fun filletBand(body: Body, edge: Edge, radius: Double, name: String, tolerance: Tolerance): Face? {
+    val section = Section.Round(radius, radius, BlendCorner.TOOL_ACCURATE)
+    return BlendBuild(body, listOf(edge), { section }, name, tolerance).sweptFaces().singleOrNull()
+}
+
 /** One blend of [edges] on [body]. */
 private class BlendBuild(
     private val body: Body,
@@ -1220,7 +1225,7 @@ private class BlendBuild(
     }
 
     /** The blend's own faces, but those at its corners. */
-    private fun sweptFaces(): List<Face> {
+    fun sweptFaces(): List<Face> {
         val closed =
             rims.values.filter { it.edge.isClosed }.map(Rim::face) + balls.values.filter { it.edge.isClosed }.map(RollingBall::band) +
                 bands.values.filter { it.edge.isClosed }.map(ChamferBand::band)

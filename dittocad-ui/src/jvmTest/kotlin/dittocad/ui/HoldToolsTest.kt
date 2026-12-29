@@ -1,20 +1,16 @@
 package dittocad.ui
 
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.longClick
-import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.unit.dp
 import dittocad.model.document.BodyId
-import dittocad.model.document.ConstructionFeature
-import dittocad.model.document.Datum
 import dittocad.model.document.Part
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.viewport.VertexKey
@@ -22,7 +18,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 /**
  * docs/ux-standards.md §3 and §5: a tap on a construction tool runs the one method the selection places and pulses its
@@ -84,49 +79,25 @@ class HoldToolsTest {
     }
 
     @Test
-    fun theHoldMarkIsASmallDimTriangleOnTheButtonsEdgeApartFromItsIcon() = uiTest {
-        sketching.newSketch()
-        val border = DittoColorScheme.outlineVariant
-        val icon = DittoColorScheme.onSurface
-        setContent { DittoScreen(drawing) }
-        val button = onNodeWithContentDescription(circleButton()).fetchSemanticsNode().boundsInRoot
-        val marks = onAllNodesWithTag(HOLD_MARK, useUnmergedTree = true)
-        val mark = marks.fetchSemanticsNodes().map { it.boundsInRoot }.single { button.overlaps(it) }
-        with(density) {
-            // Seen at a glance (owner, 2026-11-17), yet a mark, not a button.
-            assertTrue(mark.width >= 7.dp.toPx() && mark.width <= 8.dp.toPx() + 0.5f, "small, not ${mark.width}px")
-            assertTrue(button.right - mark.right <= 2.dp.toPx() && button.bottom - mark.bottom <= 2.dp.toPx(), "at the edge")
-        }
-        // The tick is drawn in the border's tone, and nowhere in the icon's.
-        val image = marks[0].captureToImage().toPixelMap()
-        val pixels = (0 until image.width).flatMap { x -> (0 until image.height).map { y -> image[x, y].toArgb() } }.toSet()
-        assertTrue(border.toArgb() in pixels, "in the border's tone")
-        assertTrue(icon.toArgb() !in pixels, "not the icon's")
-    }
-
-    @Test
-    fun aClickOnTheMarksCornerOpensTheMenuAndDrawsNothing() = uiTest {
+    fun aClickOnTheButtonsCornerOpensTheMenuAndDrawsNothing() = uiTest {
         sketching.newSketch()
         setContent { DittoScreen(drawing) }
-        val button = onNodeWithContentDescription(circleButton()).fetchSemanticsNode().boundsInRoot
-        val corners = onAllNodesWithTag(HOLD_MARK_AREA, useUnmergedTree = true)
-        val index = corners.fetchSemanticsNodes().indexOfFirst { button.overlaps(it.boundsInRoot) }
-        corners[index].performClick()
+        onNodeWithContentDescription(SketchTool.CIRCLE.title).performMouseInput { click(Offset(width - 2f, height - 2f)) }
         waitForIdle()
-        assertEquals(SketchWays.of(SketchTool.CIRCLE), drawing.holdMenus.open, "a click on the corner opens the circle's menu")
-        assertEquals(SketchTool.SELECT, sketching.view.sketch.tool, "and takes no tool yet")
+        onNodeWithText("Circle from 3 points").assertExists()
+        assertEquals(SketchTool.SELECT, sketching.view.sketch.tool, "no tool is taken yet")
     }
 
     @Test
-    fun aConstructionToolWithNothingPickedHasItsMarkAndAHeldPressOpensItsMenu() = uiTest {
+    fun aHeldPressOnAConstructionToolWithNothingPickedOpensItsMenu() = uiTest {
         sample.view.select(Selection.Empty)
         setContent { DittoScreen(workspace) }
-        assertTrue(onAllNodesWithTag(HOLD_MARK).fetchSemanticsNodes().size >= HoldTools.ALL.size, "each construction tool shows its mark")
         val plane = workspace.commands.first { it.id == Commands.ADD_PLANE }
         val before = sample.part.features.size
-        onNodeWithContentDescription(plane.title + keysOf(workspace, plane.id)).performTouchInput { longClick() }
+        onNodeWithContentDescription(plane.title).performTouchInput { longClick() }
         waitForIdle()
-        assertEquals(HoldTools.PLANE, workspace.holdMenus.open, "nothing picked: the menu of every method (owner, 2026-11-20)")
+        // Nothing picked: the menu of every method.
+        workspace.holdRows(HoldTools.PLANE).forEach { onNodeWithText(it.title).assertExists() }
         assertNull(sample.openTool(), "no tool")
         assertEquals(before, sample.part.features.size, "and nothing made")
     }
@@ -138,15 +109,13 @@ class HoldToolsTest {
         sample.view.select(Selection.Vertices(bottom.map { VertexKey("F1", it, emptySet()) }))
         workspace.holdMenus.open(HoldTools.PLANE, workspace)
         waitForIdle()
-        onNodeWithTag("Plane from 3 points").assertIsEnabled()
-        onNodeWithTag("Create plane from ...").assertIsEnabled()
-        onNodeWithTag("Plane on face").assertIsEnabled()
+        onNodeWithText("Plane from 3 points").assertIsEnabled()
+        onNodeWithText("Create plane from ...").assertIsEnabled()
+        onNodeWithText("Plane on face").assertIsEnabled()
         assertEquals("Create plane from ...", workspace.holdRows(HoldTools.PLANE)[workspace.holdMenus.lit].title, "lit")
         workspace.popups.closeNewest()
         waitForIdle()
         assertNull(workspace.holdMenus.open, "Escape closes it")
         onNodeWithTag(HOLD_MENU).assertDoesNotExist()
     }
-
-    private fun circleButton() = SketchTool.CIRCLE.title + keysOf(drawing, SketchCommands.toolCommand(SketchTool.CIRCLE))
 }

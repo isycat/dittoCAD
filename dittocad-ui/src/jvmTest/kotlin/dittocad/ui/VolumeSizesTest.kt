@@ -84,7 +84,7 @@ class VolumeSizesTest {
     }
 
     private fun ComposeUiTest.onModel(label: String) =
-        onNode(hasTestTag("$NUMBER_FIELD:$label") and hasAnyAncestor(hasTestTag(SIZE_EDITOR)))
+        typedIn(hasTestTag("$NUMBER_FIELD:$label") and hasAnyAncestor(hasTestTag(SIZE_EDITOR)))
 
     @Test
     fun aSketchedExtrusionShowsItsDistanceOnAnEdgeItsSidesSweep() {

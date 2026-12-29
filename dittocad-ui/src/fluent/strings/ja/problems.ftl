@@ -577,6 +577,7 @@ problem-the-faces-round-them-do = そのまわりの面が、残された隙間�
 problem-the-file-ends-inside-an = ファイルがエンティティの途中で終わっています
 problem-the-fillet-would-stop-partway = フィレット{ $a1 }は、丸めるエッジの途中で止まります。{ $a2 }と{ $a3 }はその先で鋭く接しています
 problem-the-fillet-is-too-large = フィレットはこのエッジには大きすぎます：ボールが隣の{ $a1 }本のエッジに届いています
+problem-the-fillet-leaves-a-side = フィレットのカッターの側面がボディに対して折り返されたまま残ります
 problem-the-fillet-passes-over-onto = フィレットは{ $a1 }を越えて{ $a2 }に移ります。{ $a2 }はより小さい丸めで、その先も続きます
 problem-the-fillet-runs-on-into = フィレットは、それより幅の広くない{ $a1 }の丸めへ続いており、そこで終えられません
 problem-the-fillet-s-ball-does = フィレットのボールは、エッジ全体にわたって{ $a1 }と{ $a2 }の間に収まりません

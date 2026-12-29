@@ -1,9 +1,10 @@
 package dittocad.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -21,6 +22,10 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.dp
+import com.isycat.compose.components.outerShadow
+import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.Field
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
 import dittocad.kernel.math.Vec2
@@ -36,28 +41,31 @@ internal fun DrawingSizeField(session: Session) {
     val input = mode.sizeInput ?: return
     val home = LocalHome.current
     val focus = remember { FocusRequester() }
-    var field by remember(input.active) { mutableStateOf(TextFieldValue(input.current, TextRange(input.current.length))) }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    FloatingSurface {
-        Field(
-            if (field.text == input.current) field else TextFieldValue(input.current, TextRange(input.current.length)),
-            onValueChange = {
-                field = it
-                if (it.text != input.current) session.editSize(it.text)
-                if (mode.sizeInput == null) home?.requestFocus()
+    val shape = MaterialTheme.shapes.small
+    Field(
+        input.current,
+        { typed ->
+            if (typed != input.current) session.editSize(typed)
+            if (mode.sizeInput == null) home?.requestFocus()
+        },
+        Language.spoken.size(),
+        Modifier.width(SIZE_EDITOR_WIDTH).outerShadow(FIELD_SHADOW, shape).testTag(SIZE_EDITOR).focusRequester(focus)
+            .typingField { it.hasFocus }.onPreviewKeyEvent { event ->
+                val command = event.key == Key.Tab || event.key == Key.Enter || event.key == Key.NumPadEnter ||
+                    event.key == Key.Escape || (event.key == Key.Backspace && input.current.isEmpty())
+                val taken = command && event.type == KeyEventType.KeyDown && typedSize(session, event)
+                if (taken && mode.sizeInput == null) home?.requestFocus()
+                taken
             },
-            modifier = Modifier.padding(FIELD_INSET).widthIn(min = FIELD_HEIGHT).width(IntrinsicSize.Max)
-                .testTag(SIZE_EDITOR).focusRequester(focus).onPreviewKeyEvent { event ->
-                    val command = event.key == Key.Tab || event.key == Key.Enter || event.key == Key.NumPadEnter ||
-                        event.key == Key.Escape || (event.key == Key.Backspace && input.current.isEmpty())
-                    val taken = command && event.type == KeyEventType.KeyDown && typedSize(session, event)
-                    if (taken && mode.sizeInput == null) home?.requestFocus()
-                    taken
-                },
-            look = FieldLook(invalid = input.invalid),
-        )
-    }
+        error = Language.spoken.sizeCantBeUsed().takeIf { input.invalid },
+        live = true,
+        selection = { TextRange(it.length) },
+    )
 }
+
+// The shadow of the field on the model, which has no ground under it but its own.
+private val FIELD_SHADOW = 6.dp
 
 internal data class DrawingValue(val written: String, val value: Double)
 

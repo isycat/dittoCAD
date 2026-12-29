@@ -3,7 +3,8 @@ package dittocad.ui
 /**
  * The sketch tools drawn more than one way, each with a hold menu of its ways (docs/ux-standards.md §3, report 503):
  * a rectangle from two corners or about its centre, a regular polygon, a circle by its centre, from two points across it or three on
- * it, an arc by its centre, from three points or on from a curve's end; a curve trimmed, split or extended. A tap takes the tool's first way;
+ * it, an arc by its centre, from three points or on from a curve's end; a curve trimmed, split or extended; a corner
+ * rounded or cut off. A tap takes the tool's first way;
  * a hold opens the menu.
  */
 object SketchWays {
@@ -12,6 +13,7 @@ object SketchWays {
         listOf(SketchTool.CIRCLE, SketchTool.CIRCLE_2_POINTS, SketchTool.CIRCLE_3_POINTS),
         listOf(SketchTool.ARC, SketchTool.ARC_3_POINTS, SketchTool.TANGENT_ARC),
         listOf(SketchTool.TRIM, SketchTool.SPLIT, SketchTool.EXTEND),
+        listOf(SketchTool.FILLET, SketchTool.CHAMFER),
     )
 
     private val MENUS by spoken { menus() }

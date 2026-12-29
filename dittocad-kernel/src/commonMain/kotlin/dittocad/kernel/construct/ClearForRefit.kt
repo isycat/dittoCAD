@@ -1,24 +1,79 @@
 package dittocad.kernel.construct
 
+import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
-import dittocad.kernel.math.BoxTree
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.math.slab
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.anyFaceMeeting
 import dittocad.kernel.topology.box
-import dittocad.kernel.topology.holds
+import dittocad.kernel.topology.closelyBoxed
+import dittocad.kernel.topology.isWhole
+import dittocad.kernel.topology.turnsAlong
 
 // A wall can pass all the way through a hollow without crossing an edge in the result.
-internal fun clearForRefit(from: Body, result: Body, tolerance: Tolerance): Boolean {
-    val moved = result.descent?.added?.toList() ?: return false
-    if (moved.isEmpty()) return false
-    val swept = moved.map { face ->
-        val was = from.facesCalled(face.name).singleOrNull() ?: return false
-        was.box.union(face.box)
+internal fun clearForRefit(full: Body, result: Body, names: Set<FaceName>, tolerance: Tolerance): Boolean = names.all { name ->
+    val was = full.facesCalled(name).single()
+    val now = result.facesCalled(name).single()
+    val sweep = FaceSweep(was, now, tolerance)
+    val beside = full.facesBeside(was)
+    !full.anyFaceMeeting(sweep.box, tolerance.linear) { other ->
+        MoveWork.surfacesRead++
+        other !== was && other !in beside && sweep.crosses(other)
     }
-    val tree = BoxTree(swept)
-    return moved.indices.all { i ->
-        val near = result.facesBeside(moved[i])
-        !from.anyFaceMeeting(swept[i], tolerance.linear) { other -> result.holds(other) && other !in near } &&
-            tree.overlapping(swept[i], tolerance.linear).none { it > i && moved[it] !in near }
+}
+
+private class FaceSweep(was: Face, now: Face, private val tolerance: Tolerance) {
+    val box = was.box.union(now.box)
+    private val fit = tolerance.linear
+    private val before = was.surface
+    private val after = now.surface
+    private val sign = if (was.forward == now.forward) 1.0 else -1.0
+    private val axes = listOfNotNull((before as? Plane)?.frame?.z, (after as? Plane)?.frame?.z).distinct()
+
+    fun crosses(face: Face): Boolean = face.isWhole ||
+        face.edgeTree.overlapping(box, fit).any { crosses(face.edges[it]) } ||
+        (face.closelyBoxed && axes.any { face.turnsAlong(it, fit, tolerance).any(::crossed) })
+
+    private fun crosses(edge: Edge): Boolean {
+        MoveWork.edgesRead++
+        if (crossed(edge.startVertex.position) || crossed(edge.endVertex.position) || crossed(edge.midpoint)) return true
+        if (edge.curve is Line) return crossesSegment(edge.startVertex.position, edge.endVertex.position)
+        return axes.any { axis -> edge.extremes(axis).any { crossed(edge.curve.point(it)) } }
+    }
+
+    // Clip the segment before asking which side it lies on. Its ends and middle may all be outside.
+    private fun crossesSegment(a: Vec3, b: Vec3): Boolean {
+        val d = b - a
+        val bounds = box.grown(fit)
+        fun limit(enter: Boolean): Double {
+            val x = slab(a.x, d.x, bounds.minX, bounds.maxX, enter)
+            val y = slab(a.y, d.y, bounds.minY, bounds.maxY, enter)
+            val z = slab(a.z, d.z, bounds.minZ, bounds.maxZ, enter)
+            return if (enter) maxOf(0.0, x, y, z) else minOf(1.0, x, y, z)
+        }
+        val low = limit(true)
+        val high = limit(false)
+        if (low > high) return false
+        val start = a + d * low
+        val end = a + d * high
+        if (before !is Plane || after !is Plane) return crossed(start) || crossed(end) || crossed((start + end) / 2.0)
+        val first = before.signedDistance(start)
+        val last = before.signedDistance(end)
+        val next = after.signedDistance(start) * sign
+        val other = after.signedDistance(end) * sign
+        return (maxOf(first, last) > fit && minOf(next, other) <= fit) ||
+            (minOf(first, last) < -fit && maxOf(next, other) >= -fit)
+    }
+
+    private fun crossed(p: Vec3): Boolean {
+        if (!box.contains(p, fit)) return false
+        val start = before.signedDistance(p)
+        val end = after.signedDistance(p) * sign
+        return (start > fit && end <= fit) || (start < -fit && end >= -fit)
     }
 }

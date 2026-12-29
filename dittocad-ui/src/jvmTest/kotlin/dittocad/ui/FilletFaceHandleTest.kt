@@ -63,7 +63,10 @@ class FilletFaceHandleTest {
     fun aTapOnAFilletsHandleOpensItsRadiusAndTheValueTypedSetsIt() = uiTest {
         val session = session()
         session.view.select(Selection.Faces(listOf(session.filletFaces().first())))
-        Workspace(session).let { made -> setContent { DittoScreen(made) } }
+        Workspace(session).let { made ->
+            made.foldPanels()
+            setContent { DittoScreen(made) }
+        }
         waitForIdle()
         onAllNodes(hasTestTag("$DRIVEN_SIZE:$FACE_RADIUS")).assertCountEquals(0)
         onAllNodes(hasTestTag("$DRAG_HANDLE:${HandleName.FACE_MOVE}")).assertCountEquals(0)
@@ -73,7 +76,7 @@ class FilletFaceHandleTest {
             release()
         }
         waitForIdle()
-        val field = onNode(hasAnyAncestor(hasTestTag(SIZE_EDITOR)) and hasTestTag("$NUMBER_FIELD:${session.view.editingSize}"))
+        val field = typedIn(hasAnyAncestor(hasTestTag(SIZE_EDITOR)) and hasTestTag("$NUMBER_FIELD:${session.view.editingSize}"))
         field.performTextInput("6")
         field.performKeyInput { pressKey(Key.Enter) }
         waitForIdle()

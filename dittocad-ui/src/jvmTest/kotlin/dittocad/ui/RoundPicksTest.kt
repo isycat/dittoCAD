@@ -39,7 +39,8 @@ import kotlin.test.assertTrue
  */
 @OptIn(ExperimentalTestApi::class)
 class RoundPicksTest {
-    // The sample with a 6 mm boss 10 mm tall standing on the plate at (20, 20), and a 10 mm square post beside it.
+    // The sample with a 6 mm boss 10 mm tall standing on the plate at (20, 20), and a 10 mm square post off to the side, so
+    // the size open on it stands clear of the boss.
     private val sample = Session(SampleModel.document(), SampleModel.TITLE).apply {
         view.camera = view.camera.turnedTo(StandardView.ISOMETRIC.direction)
         add(
@@ -54,7 +55,7 @@ class RoundPicksTest {
     }
     private val boss = sample.part.features.last().id
     private val post = sample.run {
-        add("post", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm", origin = listOf("-30 mm", "0 mm", "0 mm")))
+        add("post", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm", origin = listOf("-60 mm", "0 mm", "0 mm")))
         part.features.last().id
     }
 

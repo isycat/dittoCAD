@@ -46,6 +46,8 @@ dependencies {
     runtimeOnly("com.isycat:toolkit-single-native:${libs.versions.editor.module.host.get()}")
     testImplementation(kotlin("test"))
     testImplementation(libs.compose.ui.test)
+    // OwnFolders, which gives each test JVM its own temporary folder as the launcher starts.
+    testImplementation("org.junit.platform:junit-platform-launcher")
 }
 
 // Skia's layer asks for a garbage collection whenever the window has drawn nothing for a while, to free what it holds

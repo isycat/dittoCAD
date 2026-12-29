@@ -4,11 +4,9 @@ import androidx.compose.runtime.Composable
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
 import dittocad.exchange.step.Colour
-import dittocad.model.document.AssemblyId
 import dittocad.model.document.Document
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Material
-import dittocad.model.document.PartId
 
 /**
  * One setting several things picked may share, read and written the same way for one or for many: which holders have
@@ -60,12 +58,11 @@ private data object IgnoreShared : Shared {
     @Composable
     override fun Show(shown: SharedView) {
         val values = shown.holders.map { shown.session.read(it) }
-        SwitchField(
+        OnOffRow(
             SKIP_OVERLAP_CHECK,
-            values.all { it },
+            values.distinct().singleOrNull(),
             { on -> shown.setAll { document, holder -> write(document, holder, on) } },
             tag = SKIP_OVERLAP_CHECK,
-            mixed = values.distinct().size > 1,
         )
     }
 }
@@ -106,7 +103,7 @@ private data class ParameterShared(val name: String) : Shared {
             values.singleOrNull() ?: "",
             expressionCheck(scope, scope[name]?.dimension),
             { written -> shown.session.setParameterOnAll(shown.holders, name, written) },
-            placeholder = MIXED.takeIf { values.size > 1 },
+            placeholder = MIXED.takeIf { values.size > 1 }.orEmpty(),
         )
     }
 }
@@ -140,7 +137,7 @@ private data class ValueShared(val about: String, val dimension: Dimension) : Sh
             values.singleOrNull().orEmpty(),
             inputs.firstOrNull()?.let { checkOf(it, scope) } ?: expressionCheck(scope, dimension),
             { written -> session.setValueOnAll(features, about, dimension, written) },
-            placeholder = MIXED.takeIf { values.size > 1 },
+            placeholder = MIXED.takeIf { values.size > 1 }.orEmpty(),
         )
     }
 }

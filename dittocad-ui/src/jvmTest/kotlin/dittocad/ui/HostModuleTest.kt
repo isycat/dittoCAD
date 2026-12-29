@@ -312,7 +312,7 @@ class HostModuleTest {
 
     @Test
     @OptIn(ExperimentalTestApi::class)
-    fun itsTitleBarShowsBoldDittoAndLavenderCad() = uiTest {
+    fun itsTitleBarShowsPlainDittoAndBoldLavenderCad() = uiTest {
         val program = dittoProgram("dittocad") { workspace }
         var shown: AnnotatedString? = null
         setContent { shown = program.titleBar?.invoke(documents) }
@@ -322,7 +322,7 @@ class HostModuleTest {
         val split = "ditto".length
         val dittoSpan = title.spanStyles.first { it.start == 0 && it.end == split }
         assertEquals(DittoColorScheme.onSurface, dittoSpan.item.color)
-        assertEquals(FontWeight.Bold, dittoSpan.item.fontWeight)
+        assertEquals(FontWeight.Normal, dittoSpan.item.fontWeight)
         val cadSpan = title.spanStyles.first { it.start == split && it.end == APP_NAME.length }
         assertEquals(DittoColorScheme.primary, cadSpan.item.color)
         assertEquals(FontWeight.Bold, cadSpan.item.fontWeight)

@@ -3,10 +3,11 @@ package dittocad.ui
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.LinkOff
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
+import com.isycat.compose.ditto.Action
+import com.isycat.compose.ditto.Menu
+import com.isycat.compose.ditto.MenuItem
+import com.isycat.compose.ditto.MenuLine
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
@@ -23,34 +24,25 @@ import dittocad.model.evaluation.whyNotUnlinkableMirror
 
 /**
  * Unlink for what [choices] are the links of: with one, it cuts it at once; with several, it opens the list of them,
- * as its key does, each cut on its own, or all at once by [all] (owner, 2026-11-16).
+ * as its key does, each cut on its own, or all at once by [all] ([LinkChoicesMenu]).
  */
+internal fun unlinkAction(session: Session, choices: List<LinkChoice>, all: () -> Unit) =
+    Action(UNLINK_TITLE, Icons.Outlined.LinkOff, enabled = choices.isNotEmpty()) {
+        if (choices.size > 1) session.view.choosingLink = true else choices.singleOrNull()?.cut?.invoke() ?: all()
+    }
+
+/** [content], with the list of [choices] to cut under it while one is to be chosen, and last [all] of them at once. */
 @Composable
-fun UnlinkButton(session: Session, choices: List<LinkChoice>, tip: String, all: () -> Unit) = Box {
-    InspectorAction(
-        UNLINK_TITLE,
-        Icons.Outlined.LinkOff,
-        enabled = choices.isNotEmpty(),
-        tip = if (choices.size > 1) Language.spoken.oneOf(tip, choices.size) else tip,
-        modifier = Modifier.testTag(UNLINK_BUTTON),
-    ) { if (choices.size > 1) session.view.choosingLink = true else choices.singleOrNull()?.cut?.invoke() ?: all() }
-    DropdownMenu(expanded = session.view.choosingLink && choices.size > 1, onDismissRequest = { session.view.choosingLink = false }) {
-        ClosesOnEscape { session.view.choosingLink = false }
-        choices.forEach { choice ->
-            MenuRow(choice.label, {
-                session.view.choosingLink = false
-                choice.cut()
-            }, modifier = Modifier.testTag("$LINK_CHOICE:${choice.label}"))
+internal fun LinkChoicesMenu(session: Session, choices: List<LinkChoice>, all: () -> Unit, content: @Composable () -> Unit) = Box {
+    content()
+    if (session.view.choosingLink && choices.size > 1) {
+        Menu({ session.view.choosingLink = false }, tag = LINK_CHOICE) {
+            choices.map { choice -> MenuItem(choice.label, onClick = choice.cut) } + MenuLine + MenuItem(ALL_LINKS, onClick = all)
         }
-        MenuRow(ALL_LINKS, {
-            session.view.choosingLink = false
-            all()
-        }, modifier = Modifier.testTag("$LINK_CHOICE:$ALL_LINKS"))
     }
 }
 
-/** The tag of the inspector's Unlink button, and of each link its list offers, before the link's words. */
-const val UNLINK_BUTTON = "unlink-button"
+/** Marks each link the list of them offers, by its place in it: the last cuts them all. */
 const val LINK_CHOICE = "link-choice"
 
 /** The list's last row, which cuts every link at once. */

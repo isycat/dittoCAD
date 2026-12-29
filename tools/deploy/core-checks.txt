@@ -7,3 +7,5 @@ mcp-check
 window-check
 ui-check
 orbit-check
+two-documents
+interface-fails

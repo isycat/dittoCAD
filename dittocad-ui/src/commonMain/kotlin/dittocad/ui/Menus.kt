@@ -1,36 +1,27 @@
 package dittocad.ui
 
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Architecture
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.ViewInAr
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.structuralEqualityPolicy
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
+import com.isycat.compose.ditto.Menu
+import com.isycat.compose.ditto.MenuEntry
+import com.isycat.compose.ditto.MenuItem
+import com.isycat.compose.ditto.MenuLine
+import com.isycat.compose.ditto.Popover
+import com.isycat.compose.ditto.ScrollColumn
+import com.isycat.compose.ditto.Side
 
 const val APP_NAME = "dittoCAD"
 
@@ -49,92 +40,66 @@ internal fun appMenuGroups(workspace: Workspace): List<List<Command>> {
     }.filter { it.isNotEmpty() }
 }
 
-/** A command's menu row: its icon and title, and the keys that do the same at the end; a click runs it. */
-@Composable
-fun CommandMenuItem(workspace: Workspace, command: Command, letterAt: Int? = null, close: () -> Unit) {
-    val shortcut = keysReaching(workspace, command.id)
-    val look = command.lookIn(workspace)
-    MenuRow(
+/** [command] as a menu lists it: its icon and title as they stand now, and the keys that do the same; chosen, it runs. */
+internal fun menuItemOf(workspace: Workspace, command: Command): MenuItem {
+    val look = command.offeredLook(workspace)
+    return MenuItem(
         look.title,
-        letterAt = letterAt,
-        onClick = {
-            close()
-            workspace.runCommand(command.id)
-        },
-        leading = look.icon?.let { icon -> { Icon(icon, null, Modifier.size(MENU_ICON)) } },
-        trailing = shortcut?.let { keys ->
-            {
-                val muted = MaterialTheme.colorScheme.onSurfaceVariant
-                Text(keys, Modifier.padding(start = 24.dp), style = MaterialTheme.typography.bodySmall, color = muted)
-            }
-        },
+        look.icon,
+        keysReaching(workspace, command.id).orEmpty(),
         enabled = workspace.available(command.id),
-    )
+        deletes = command.id in DELETES,
+    ) { workspace.runCommand(command.id) }
 }
 
-/**
- * A menu row as cardSTUDIO's, the one every menu of the app has: compact, with [title] between what [leading] and
- * [trailing] draw, its letter at [letterAt] underlined where its menu takes letters. Its title is never wrapped or cut
- * short: the row is as wide as its title and keys, and its menu as wide as its widest row.
- */
+private val DELETES = setOf(Commands.DELETE)
+
+/** The groups of [commands] as a menu lists them, a line between two. */
+internal fun menuEntriesOf(workspace: Workspace, commands: List<List<Command>>): List<MenuEntry> =
+    commands.flatMapIndexed { index, group -> listOf(MenuLine).take(index) + group.map { menuItemOf(workspace, it) } }
+
+/** The letter of each of a menu's rows, from its words as shown ([mnemonicsOf]). */
+internal fun menuLettersOf(texts: List<String>): List<Char?> = mnemonicsOf(texts).mapIndexed { row, at -> at?.let(texts[row]::get) }
+
+/** A menu of [entries] by what it is called from, marked [tag], which Escape closes wherever the keyboard is. */
 @Composable
-fun MenuRow(
-    title: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    leading: (@Composable () -> Unit)? = null,
-    trailing: (@Composable () -> Unit)? = null,
-    enabled: Boolean = true,
-    letterAt: Int? = null,
+internal fun OpenMenu(
+    close: () -> Unit,
+    tag: String? = null,
+    side: Side = Side.Below,
+    lettered: Boolean = false,
+    entries: () -> List<MenuEntry>,
 ) {
-    val colours = MenuDefaults.itemColors()
-    Row(
-        // Lit under the pointer in the rounded shape every row of the app is lit in (regression case 236).
-        modifier.height(MENU_ITEM_HEIGHT).padding(horizontal = MENU_ROW_INSET).clip(MaterialTheme.shapes.small)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .fillMaxWidth().widthIn(min = MENU_ROW_LEAST).padding(horizontal = MENU_ITEM_PADDING),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        leading?.let { icon ->
-            CompositionLocalProvider(
-                LocalContentColor provides if (enabled) colours.leadingIconColor else colours.disabledLeadingIconColor,
-            ) {
-                icon()
-            }
-            Spacer(Modifier.width(MENU_TEXT_GAP))
-        }
-        // The letter that picks it underlined, where its menu takes letters (docs/ux-standards.md §4).
-        Text(
-            underlinedMark(markedAt(title, letterAt)),
-            Modifier.weight(1f, fill = true),
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (enabled) colours.textColor else colours.disabledTextColor,
-            maxLines = 1,
-            softWrap = false,
-        )
-        trailing?.let { keys ->
-            CompositionLocalProvider(
-                LocalContentColor provides if (enabled) colours.trailingIconColor else colours.disabledTrailingIconColor,
-            ) {
-                keys()
-            }
-        }
+    ClosesOnEscape(close)
+    Menu(close, side, letters = if (lettered) ::menuLettersOf else null, tag = tag, entries = entries)
+}
+
+/** What a press opens under it that is no menu, as a list whose rows have actions of their own; Escape or a press elsewhere closes it. */
+@Composable
+internal fun OpenPopover(close: () -> Unit, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    val gap = with(LocalDensity.current) { POPOVER_GAP.roundToPx() }
+    Popup(remember(gap) { UnderIt(gap) }, onDismissRequest = close, properties = PopupProperties(focusable = true)) {
+        ClosesOnEscape(close)
+        Popover(modifier) { ScrollColumn(content = content) }
     }
 }
 
-/** The height of a menu row, in every menu. */
-internal val MENU_ITEM_HEIGHT = 34.dp
+/** Under what opened it, or over it where the window has no room there, and within the window. */
+private class UnderIt(private val gap: Int) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val under = anchorBounds.bottom + gap
+        val top = if (under + popupContentSize.height <= windowSize.height) under else anchorBounds.top - gap - popupContentSize.height
+        val left = anchorBounds.left.coerceAtMost(windowSize.width - popupContentSize.width)
+        return IntOffset(left.coerceAtLeast(0), top.coerceAtLeast(0))
+    }
+}
 
-/** A menu row's room at its ends, and between its icon and its text. */
-internal val MENU_ITEM_PADDING = 12.dp
-internal val MENU_TEXT_GAP = 12.dp
-
-// How far in from the menu's sides a row's highlight stands; how narrow a row may be, as a menu's least width.
-private val MENU_ROW_INSET = 4.dp
-private val MENU_ROW_LEAST = 112.dp
-
-/** The size of a menu row's icon. */
-internal val MENU_ICON = 20.dp
+private val POPOVER_GAP = 4.dp
 
 /** dittoCAD's menu ([appMenuGroups]) as the host's menu lists a document's commands: the groups apart, each with its keys. */
 internal fun appMenuItems(workspace: Workspace): List<toolkit.ui.MenuItem> = appMenuGroups(workspace).flatMapIndexed { index, group ->

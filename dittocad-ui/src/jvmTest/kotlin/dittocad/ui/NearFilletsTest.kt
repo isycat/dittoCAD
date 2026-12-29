@@ -132,6 +132,6 @@ class NearFilletsTest {
     private companion object {
         const val DEVIATION = 0.03
         const val MADE = "made"
-        val ONE_LINE = 40.dp
+        val ONE_LINE = 48.dp
     }
 }

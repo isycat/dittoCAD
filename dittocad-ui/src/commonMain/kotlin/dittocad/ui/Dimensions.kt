@@ -3,7 +3,6 @@ package dittocad.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,21 +15,18 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ClipOp
@@ -62,9 +58,10 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.LocalMaths
+import com.isycat.compose.ditto.OnModelField
 import dittocad.kernel.math.Vec3
 import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
@@ -74,7 +71,6 @@ import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.max
-import kotlin.math.roundToInt
 import kotlin.math.sign
 import kotlin.math.sin
 
@@ -426,54 +422,71 @@ private fun SizeEditor(
     closed: (kept: Boolean) -> Unit,
 ) {
     val home = LocalHome.current
-    val focus = remember { FocusRequester() }
-    var focused by remember { mutableStateOf(false) }
+    val confirm = LocalConfirmTool.current
+    // Whether anything typed was taken.
+    val set = remember { booleanArrayOf(false) }
     // Escape cancels the whole edit: all taken live goes back as one, leaving nothing to undo (owner, 2026-11-19).
     val cancelled = remember { booleanArrayOf(false) }
     DisposableEffect(Unit) {
         opened()
         onDispose { closed(!cancelled[0]) }
     }
-    LaunchedEffect(Unit) { focus.requestFocus() }
-    FloatingSurface {
-        NumberField(
-            size.label,
-            size.expression,
-            check,
-            // Taken live as typing pauses, and on Enter: the box stays open and focused while it is typed in.
-            onCommit = onSet,
-            // A measured size is not a dimension yet: Enter makes it one, at the value it opened with.
-            takesUnchanged = size.measured,
-            // Enter alone closes it; gone with the editor, the keyboard goes back to the window, so its keys keep working.
-            onEntered = {
-                close()
-                home?.requestFocus()
-            },
-            // As wide as its label on one line and its value need, as every value's row is.
-            modifier = Modifier.width(IntrinsicSize.Max).padding(horizontal = 10.dp, vertical = 4.dp).testTag(SIZE_EDITOR)
-                .focusRequester(focus)
-                .onFocusChanged { state ->
-                    // Escape in the field has put the value back and left it by then, so leaving never takes it.
-                    if (focused && !state.hasFocus) close()
-                    focused = state.hasFocus
-                }
-                .onPreviewKeyEvent { event ->
-                    // A character typed is a value given by text: whatever waited for a click on the model stops (report 490).
-                    if (event.type == KeyEventType.KeyDown && event.utf16CodePoint > 0 && event.key != Key.Escape) typing()
-                    if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
-                        cancelled[0] = true
-                        escaped()
-                    }
-                    val removed = event.type == KeyEventType.KeyDown && event.key == Key.Delete && size.stands != null && remove()
-                    if (removed) {
-                        close()
-                        home?.requestFocus()
-                    }
-                    removed
+    val kept = rememberKeptValue(size.expression, check) { written ->
+        set[0] = true
+        onSet(written)
+    }
+    val shown = kept.shown
+    CompositionLocalProvider(LocalMaths provides kept.maths) {
+        Box(Modifier.testTag(SIZE_EDITOR)) {
+            OnModelField(
+                shown.number,
+                // The keyboard leaving a cancelled edit takes nothing of what was typed.
+                { if (!cancelled[0]) kept.set(it) },
+                size.label,
+                Modifier.testTag("$NUMBER_FIELD:${size.label}").typingField { it.hasFocus }
+                    .then(keyboardIn(entered = {}, left = close))
+                    .leavesForHistory()
+                    .onPreviewKeyEvent { event ->
+                        // A character typed is a value given by text: whatever waited for a click on the model stops (report 490).
+                        if (event.type == KeyEventType.KeyDown && event.utf16CodePoint > 0 && event.key != Key.Escape) typing()
+                        if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                            cancelled[0] = true
+                            kept.putBack()
+                            escaped()
+                            close()
+                            home?.requestFocus()
+                            return@onPreviewKeyEvent true
+                        }
+                        val removed = event.type == KeyEventType.KeyDown && event.key == Key.Delete && size.stands != null && remove()
+                        if (removed) {
+                            close()
+                            home?.requestFocus()
+                        }
+                        removed
+                    },
+                unit = shown.unit,
+                // A measured size is not a dimension yet: only Enter makes it one, never typing that pauses.
+                onLive = if (size.measured) ({}) else kept::live,
+                onApply = {
+                    if (size.measured && !set[0]) onSet(size.expression)
+                    close()
+                    confirm?.invoke()
+                    // Gone with the editor, the keyboard goes back to the window, so its keys keep working.
+                    home?.requestFocus()
                 },
-        )
+                decimals = VALUE_PLACES,
+                sum = shown.sum,
+                onSum = { if (!cancelled[0]) kept.sum(it) },
+                word = size.label,
+                width = SIZE_EDITOR_WIDTH,
+                focused = true,
+                error = shown.wrong,
+            )
+        }
     }
 }
+
+internal val SIZE_EDITOR_WIDTH = 160.dp
 
 /**
  * [layout] drawn at [topLeft] as every text on the model is: stroked in black a pixel wide round each letter, with its

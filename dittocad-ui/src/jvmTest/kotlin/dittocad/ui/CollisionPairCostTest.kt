@@ -1,16 +1,22 @@
 package dittocad.ui
 
 import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Document
 import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.Joint
+import dittocad.model.document.JointKind
+import dittocad.model.document.Part
+import dittocad.model.document.PartFace
 import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Joining
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -116,5 +122,71 @@ class CollisionPairCostTest {
         // Each pair is told to collide, then measured: before, no part was let go of till its pairs were measured too.
         assertTrue(restedBeforeMeasuring, "a part let go of between its pair's telling and its measuring")
         assertEquals(4, search.found().collisions.size, "the same answers")
+    }
+
+    private data class Work(val held: Int, val visited: Int, val asked: Int, val read: Int, val tallied: Int)
+
+    private fun movingLinkedPair(size: Int): Work {
+        val cube = Session(row(1), "cube").resultOf(PartId("P1"))
+        val parts = (1..size).map { Part(PartId("P$it"), "Cube $it") }
+        val (one, other) = parts.take(2).map { it.id }
+        val joint = Joint("Held", PartFace.origin(one), PartFace.origin(other), JointKind.FIXED)
+        val document = Document(parts = parts, nextPart = size + 1, joints = listOf(joint))
+        val places = parts.mapIndexed { i, part ->
+            val x = if (i < 2) 0.0 else 20.0 * (i / 2) + 5.0 * (i % 2)
+            part.id to Transform.translation(Vec3.X * x)
+        }.toMap()
+        val start = Joining.placing(document, places)
+        val moved = Joining.placing(start, mapOf(one to Transform.translation(Vec3.X * 22.5)))
+        val made = parts.associate { it.id to cube.evaluation }
+        val placed = JointPlacing.of(start, made::getValue, null, Units.shown)
+        val again = JointPlacing.of(moved, made::getValue, placed, Units.shown, emptySet())
+        assertEquals(22.5, again.joined.placements.getValue(other).point(Vec3.ZERO).x, Tolerance.DEFAULT.linear)
+        val read = mutableListOf<PartId>()
+        fun search(inDocument: Document, at: JointPlacing, before: Colliding?): Colliding.Search {
+            val search = Colliding.Search(
+                inDocument,
+                { id -> made.getValue(id).also { read += id } },
+                at,
+                before,
+                meshOf = { _, body -> cube.meshes.byBody[body]?.first },
+                meshTolerance = Session.CHORD_TOLERANCE,
+                madeFrom = made,
+            )
+            while (!search.done) search.step()
+            assertEquals(0, search.unmeshed())
+            return search
+        }
+        val before = search(start, placed, null).found()
+        assertEquals(size / 2, before.collisions.size)
+        read.clear()
+        val edited = search(moved, again, before)
+        val work = Work(edited.partsHeld, edited.pairsVisited, edited.asked, read.size, edited.partsTallied)
+        assertTrue(read.all { it in parts.take(4).map(Part::id) })
+        assertEquals(2, work.held)
+        assertEquals(6, work.visited, "the old pair and five current pairs")
+        assertEquals(5, work.asked, "the pair that still meets and the four new ones")
+        assertEquals(4, work.tallied)
+        val found = edited.found()
+        val fresh = search(moved, JointPlacing.of(moved, made::getValue, null, Units.shown), null).found()
+        assertEquals(fresh.collisions.map { it.a to it.b }, found.collisions.map { it.a to it.b })
+        assertEquals(fresh.collisions.map { it.volume }, found.collisions.map { it.volume })
+        assertEquals(size / 2 + 4, found.collisions.size)
+        val last = found.collisions.last()
+        assertSame(before.collisions.last(), last)
+        edited.measureFirst(last.a to last.b)
+        edited.step()
+        assertEquals(500.0, edited.found().collisions.last().volume, 10.0 * 10.0 * Tolerance.DEFAULT.linear)
+        assertTrue(last.volume.isNaN(), "the earlier snapshot stays unmeasured")
+        val back = search(start, placed, edited.found())
+        assertEquals(before.collisions.map { it.a to it.b }, back.found().collisions.map { it.a to it.b })
+        assertEquals(1, back.asked)
+        assertEquals(6, back.pairsVisited)
+        return work
+    }
+
+    @Test
+    fun aMovedJointEditsOnlyItsOldAndNewPairsAmongManyPendingMeasurements() {
+        assertEquals(movingLinkedPair(10), movingLinkedPair(1000))
     }
 }

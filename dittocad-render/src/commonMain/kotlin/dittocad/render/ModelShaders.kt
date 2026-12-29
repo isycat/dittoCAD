@@ -64,6 +64,7 @@ import de.fabmax.kool.modules.ksl.lang.r
 import de.fabmax.kool.modules.ksl.lang.rem
 import de.fabmax.kool.modules.ksl.lang.rgb
 import de.fabmax.kool.modules.ksl.lang.round
+import de.fabmax.kool.modules.ksl.lang.sample
 import de.fabmax.kool.modules.ksl.lang.set
 import de.fabmax.kool.modules.ksl.lang.sign
 import de.fabmax.kool.modules.ksl.lang.smoothStep
@@ -157,6 +158,12 @@ internal enum class EdgeLayer(val code: Float) { ALL(0f), BEHIND(1f), IN_FRONT(2
 internal const val NEAR_PLANE = "uNear"
 internal const val GRID_CENTRE = "uGridCentre"
 internal const val GRID_REACH = "uGridReach"
+
+/** The field the grid shows in, how what is drawn is carried into it, and whether there is one: 1, or 0 for none. */
+internal const val GRID_FIELD = "tGridField"
+internal const val GRID_FIELD_X = "uGridFieldX"
+internal const val GRID_FIELD_Y = "uGridFieldY"
+internal const val GRID_IN_FIELD = "uGridInField"
 
 /** How wide a grid line is drawn, in pixels of the picture. */
 internal const val GRID_WIDTH = "uGridWidth"
@@ -832,7 +839,8 @@ private const val GRID_NEARER = 1.001f
 /**
  * The grid's lines, each a strip [GRID_WIDTH] pixels wide with soft edges, drawn after the opaque model and hidden only
  * where the model is nearer the eye, so the ground shows over what is behind it (owner, 2026-11-24),
- * fading smoothly to nothing [GRID_REACH] from [GRID_CENTRE], each further ring of coarser lines as [GridCorner.spread] says.
+ * in [GRID_FIELD], each ring of coarser lines as [GridCorner.spread] says; without a field, falling with the square of how
+ * far they are from [GRID_CENTRE] to nothing at [GRID_REACH].
  */
 internal fun gridShader() = KslShader(
     "dittoCAD grid",
@@ -844,6 +852,10 @@ internal fun gridShader() = KslShader(
 ) {
     val centre = uniformFloat3(GRID_CENTRE)
     val reach = uniformFloat1(GRID_REACH)
+    val field = texture2d(GRID_FIELD)
+    val fieldX = uniformFloat4(GRID_FIELD_X)
+    val fieldY = uniformFloat4(GRID_FIELD_Y)
+    val inField = uniformFloat1(GRID_IN_FIELD)
     val width = uniformFloat1(GRID_WIDTH)
     val pixels = uniformFloat2(PICTURE_PIXELS)
     val place = interStageFloat3()
@@ -877,7 +889,11 @@ internal fun gridShader() = KslShader(
             val away by length(place.output - centre)
             val outer by reach * spread.output
             val inner by step(1.5f.const, spread.output) * smoothFade(away / (outer * RING_INSIDE.const))
-            val alpha by colour.output.a * smoothFade(away / outer) * (1f.const - inner) * cover(width, across.output)
+            val here by float4Value(place.output, 1f.const)
+            val shown by field.sample(float2Value(dot(fieldX, here), dot(fieldY, here))).r
+            val ringed by smoothFade(away / outer) * (1f.const - inner) * shown
+            val alone by max(1f.const - (away / reach) * (away / reach), 0f.const)
+            val alpha by colour.output.a * mix(alone, ringed, inField) * cover(width, across.output)
             colorOutput(colour.output.rgb * alpha, alpha)
         }
     }

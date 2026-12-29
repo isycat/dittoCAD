@@ -451,9 +451,11 @@ class Session(
         dragOverlap.clear()
         gestureBuilt = false
         gestureStart = null
-        dragDropped = true
+        // An arrow held from the start of its tool has no button to let go: nothing of it is still to come.
+        dragDropped = view.startingHold == null
         releasedPreview = null
         view.dragging = null
+        view.startingHold = null
         if (start != document) show(start) else settle()
         resumeBehind()
         return true
@@ -969,6 +971,8 @@ class Session(
     private fun edit(proposed: Document, refreshing: Boolean = false) {
         // What changes nothing is no edit, and nothing to undo; nor is what a drag taken back would still change.
         if (proposed == document || dragDropped) return
+        // Whatever else changes the document, a number typed, lets go of an extrusion's arrow held from its start.
+        view.startingHold?.takeUnless { it.sets }?.letGo()
         // Each part changed, with what it was: a part the edit leaves as it was is asked nothing, and each found by its
         // id at once, not by going through every part for each (a chamfer's size changed in one of the RC buggy's 642
         // parts went through them all three times a step, 2026-11-19).

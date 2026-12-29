@@ -12,6 +12,8 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.exchange.assemblyOf
 import dittocad.viewport.Framing
+import dittocad.viewport.GroundCircle
+import dittocad.viewport.GroundField
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -94,7 +96,12 @@ class ViewCubeOnWorldTest {
     /** The grid's lines carried back into the world's frame, rounded to a micrometre. */
     private fun gridInWorld(session: Session): List<String> {
         val frame = session.viewFrame()
-        val lines = Grids().of(Framing(session.view.worldCamera, 1600, 900), style, frame.inverse()).lines
+        val lines = Grids().of(
+            Framing(session.view.worldCamera, 1600, 900),
+            style,
+            GroundField.of(GroundCircle(0.0, 0.0, 100.0)),
+            frame.inverse(),
+        ).lines
         fun Vec3.shown() = "%.3f %.3f %.3f".format(x, y, z)
         return lines.map { "${frame.point(it.from).shown()} ${frame.point(it.to).shown()} ${it.argb}" }
     }

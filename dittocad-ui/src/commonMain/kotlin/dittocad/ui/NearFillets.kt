@@ -1,18 +1,18 @@
 package dittocad.ui
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.ButtonKind
+import com.isycat.compose.ditto.NoticeAction
+import com.isycat.compose.ditto.NoticeBar
+import com.isycat.compose.ditto.Progress
 import dittocad.code.kotlin.KotlinScripts
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.Document
@@ -141,14 +141,12 @@ internal fun toOneDigitUp(length: Double): Double {
  * edges nearly Fillets become them ([NearFillets]), each standing without the other.
  */
 @Composable
-fun PartNotices(workspace: Workspace, session: Session, modifier: Modifier = Modifier) {
-    Column(modifier, Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
-        NoticeBanner(workspace, Tab.Part(session))
-        NearFilletsNotice(workspace, session)
-    }
+fun PartNotices(workspace: Workspace, session: Session) {
+    NoticeBanner(workspace, Tab.Part(session))
+    NearFilletsNotice(workspace, session)
 }
 
-/** The question of [session]'s [NearFillets] as a floating notice, its answers links; it waits, and nothing waits for it. */
+/** The question of [session]'s [NearFillets] as a floating notice, its likeliest answer last and filled; it waits, and nothing waits for it. */
 @Composable
 private fun NearFilletsNotice(workspace: Workspace, session: Session) {
     val asked = session.nearFillets ?: return
@@ -157,14 +155,16 @@ private fun NearFilletsNotice(workspace: Workspace, session: Session) {
     val make = { asked.make(session) { left -> workspace.notices.notify(Tab.Part(session), Notice(left, failed = false)) } }
     LaunchedEffect(asked, free, asked.again) { if (free && asked.again) make() }
     val answers = listOf(
-        NoticeAction(if (one) Language.spoken.makeItAFillet() else Language.spoken.makeThemFillets(), free, make),
-        NoticeAction(if (one) Language.spoken.highlightIt() else Language.spoken.highlightThem(), free) { asked.highlight(session) },
         NoticeAction(if (one) Language.spoken.leaveIt() else Language.spoken.leaveThem()) { session.nearFillets = null },
+        NoticeAction(if (one) Language.spoken.highlightIt() else Language.spoken.highlightThem()) { if (free) asked.highlight(session) },
+        NoticeAction(if (one) Language.spoken.makeItAFillet() else Language.spoken.makeThemFillets(), ButtonKind.Main) { if (free) make() },
     )
-    val said = if (asked.making) Language.spoken.makingFillets() else asked.question
-    SeeThroughSurface(Modifier.widthIn(max = QUESTION_WIDTH).testTag(NEAR_FILLETS)) {
-        NoticeLine(said, failed = false, answers.takeUnless { asked.making }.orEmpty(), Modifier.padding(start = 12.dp, end = 8.dp))
-    }
+    NoticeBar(
+        if (asked.making) Language.spoken.makingFillets() else asked.question,
+        Modifier.widthIn(max = QUESTION_WIDTH).testTag(NEAR_FILLETS),
+        actions = answers.takeUnless { asked.making }.orEmpty(),
+        progress = Progress().takeIf { asked.making },
+    )
 }
 
 /** Marks the question whether edges nearly Fillets become them. */

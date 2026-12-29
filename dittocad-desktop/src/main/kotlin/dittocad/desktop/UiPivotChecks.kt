@@ -73,7 +73,7 @@ internal fun UiRun.rotateAboutPivot(): String {
     val before = step("the box as made") { bodyOf(session, box).bounds }
     rotateFromRow(session)
     val button =
-        step("finding $PICK_PIVOT") { nodesTagged(PICK_PIVOT).firstOrNull()?.boundsInRoot } ?: fail("$name: Rotate shows no $PICK_PIVOT")
+        step("finding $PICK_PIVOT") { controlNamed(PICK_PIVOT) } ?: fail("$name: Rotate shows no $PICK_PIVOT")
     clickAt(button.center, PICK_PIVOT)
     if (step("the pivot waited for") { session.view.tool?.waitingFor } != Waiting.PIVOT) {
         fail("$name: $PICK_PIVOT clicked waits for ${session.view.tool?.waitingFor}")

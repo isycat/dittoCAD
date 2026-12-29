@@ -183,7 +183,7 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
 
 - Versions, libraries and components come from card-studio (Compose apps: Kotlin, Compose, Material 3, compose-lib)
   and moonshine (engine) unless a measurement says otherwise, and the plan records that measurement.
-- Every build in the tree (dittoCAD and each included build: compose-lib, kotl, kool) sets
+- Every build in the tree (dittoCAD and each included build: kotl, kool) sets
   `kotlin.internal.collectFUSMetrics=false` in its own gradle.properties: otherwise Kotlin's plugin ends each build by
   sorting every statistics file in the Gradle home, minutes once they gather. Nothing that changes with each commit is
   compiled into a large module or read while the build is configured (the revision lives in `dittocad-revision`).
@@ -221,11 +221,11 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
   counts anew when none is lost: commit them with the change. Where a rebase brings other kept counts, take theirs
   and run the check again.
 - Before every push to `dev`, `tools/check-submodules.sh` (run by `tools/check.sh`) must pass: each submodule commit `dev` points at must be on its
-  remote (kool's on its `dittocad` branch, compose-lib's on `main`), and never behind what `origin/dev` points at.
-  compose-lib is one library every app shares: a change dittoCAD needs goes straight onto its `main` once its tests
-  pass, with no branch of dittoCAD's own and no PR, and dittoCAD points at a commit of `main`. A change of how a shared
-  component looks or behaves is an option the app turns on, off for the others. After a rebase, run
+  remote (kool's on its `dittocad` branch), and never behind what `origin/dev` points at. After a rebase, run
   `git submodule update` before `git add -A`, or the old pointer is staged back.
+- compose-lib comes with the editor module host, at the version the host's release names: no version of its own, no
+  submodule. It is one library every app shares: what a shared part lacks is reported for it, never built again here, and
+  dittoCAD has it with the host release that carries it.
 - **The backlog lives in dittoSPACE** (project `dittocad`), not in git. A thread that starts, finishes or changes the
   status of work reports it to the coordinator at once, with the commit that did it and a line on what is left; the
   coordinator updates dittoSPACE. Work that is not a task yet is reported to the coordinator, who creates it. Every new

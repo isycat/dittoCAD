@@ -92,6 +92,12 @@ class Handle(
     /** What a press takes it by, and lights it by: its [name], told apart from another pick's handle of that name. */
     val key: String get() = of?.let { "$name $it" } ?: name
 
+    /** Whether it is a part of the scale tool's handle, ending in a ball. */
+    val scales: Boolean get() = name == HandleName.SCALE
+
+    /** Whether it is an arrow of the move handle. */
+    val movesOrigin: Boolean get() = gizmoAxis != null && !ring && !scales
+
     /** The same handle, setting [moves] as far as [reach] lets it, [locked] by that parameter, on pick [of], keeping [held]. */
     fun copying(
         moves: Moves = this.moves,
@@ -733,6 +739,7 @@ class HeldHandles {
                 before.reach,
                 before.says,
                 before.ring,
+                of = before.of,
             )
         }
     }
@@ -828,7 +835,10 @@ private const val NOTHING = "0 mm"
 internal val FORMULA: String get() = Language.spoken.aFormulaSetsItEditThe()
 private val NO_SKETCH: String get() = Language.spoken.itsSketchIsNotThere()
 
-/** What [Handle.gizmoAxis] is for an arrow along a plane's own normal, or a ring about a line, none of the model's axes. */
+/**
+ * What [Handle.gizmoAxis] is for an arrow along a plane's own normal, a ring about a line or the scale handle's middle:
+ * none of the model's axes.
+ */
 const val ALONG_ITS_NORMAL = 3
 private val NO_DISTANCE: String get() = Language.spoken.itRunsWithoutEndOrUp()
 private const val HALF = 0.5

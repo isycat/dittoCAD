@@ -2,17 +2,15 @@ package dittocad.ui
 
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertTextEquals
-import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
-import com.isycat.compose.components.COMMAND_PALETTE_FIELD
-import com.isycat.compose.components.QUICK_NUMBER
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -31,9 +29,9 @@ class QuickActionsTest {
         workspace.quickActions.add(Commands.FRAME_ALL)
         setContent { DittoTheme { PreferencesPages(workspace) } }
         onNodeWithText(QUICK_ACTIONS).performClick()
-        onNodeWithTag(QUICK_ACTION_ADD).performTextInput("Mine")
+        typedIn(hasTestTag(QUICK_ACTION_ADD)).performTextInput("Mine")
         waitForIdle()
-        onAllNodesWithTag(QUICK_LIST_FOUND)[0].assertTextEquals("Mine").performClick()
+        onNode(hasText("Mine") and hasAnyAncestor(hasTestTag(QUICK_LIST_FOUND))).performClick()
         assertEquals(listOf(Commands.FRAME_ALL, QuickLists.commandOf(1)), workspace.quickActions.commands)
         assertEquals(workspace.quickActions.commands, QuickActions(preferences).commands, "kept between runs")
     }
@@ -60,8 +58,11 @@ class QuickActionsTest {
         setContent { DittoScreen(workspace) }
         workspace.paletteOpen = true
         waitForIdle()
-        assertEquals(2, (0..9).sumOf { onAllNodesWithTag("$QUICK_NUMBER:$it", useUnmergedTree = true).fetchSemanticsNodes().size })
-        onNodeWithTag(COMMAND_PALETTE_FIELD).performKeyInput { pressKey(Key.Two) }
+        assertEquals(
+            listOf(1, 1, 0),
+            listOf("1", "2", "3").map { onAllNodesWithText(it, useUnmergedTree = true).fetchSemanticsNodes().size },
+        )
+        onNode(paletteField()).performKeyInput { pressKey(Key.Two) }
         waitForIdle()
         assertEquals(1, workspace.paletteList, "2 opens the quick list, the second quick action")
     }

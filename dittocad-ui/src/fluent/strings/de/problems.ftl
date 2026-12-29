@@ -577,6 +577,7 @@ problem-the-faces-round-them-do = Die Flächen um sie schließen die Lücke, die
 problem-the-file-ends-inside-an = Die Datei endet innerhalb einer Entität
 problem-the-fillet-would-stop-partway = Die Verrundung { $a1 } würde auf halbem Weg entlang der Kante, die sie rundet, enden, { $a2 } und { $a3 } treffen sich dahinter scharf
 problem-the-fillet-is-too-large = Die Verrundung ist zu groß für diese Kante: Ihre Kugel reicht an { $a1 } Kante(n) daneben
+problem-the-fillet-leaves-a-side = Die Verrundung lässt eine Seite ihres Fräsers gegen den Körper zurückgefaltet
 problem-the-fillet-passes-over-onto = Die Verrundung geht über { $a1 } auf { $a2 } über, eine kleinere Rundung, die danach weitergeht
 problem-the-fillet-runs-on-into = Die Verrundung geht in eine Rundung von { $a1 } über, nicht breiter als die Verrundung, und kann dort nicht enden
 problem-the-fillet-s-ball-does = Die Kugel der Verrundung passt nicht der ganzen Kante entlang zwischen { $a1 } und { $a2 }

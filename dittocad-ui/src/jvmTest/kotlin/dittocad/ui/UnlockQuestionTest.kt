@@ -28,11 +28,11 @@ class UnlockQuestionTest {
         val parameter = requireNotNull(sample.question())
         assertEquals("plate is locked", volume.text)
         assertEquals("thickness is locked", parameter.text)
-        assertEquals(listOf("Unlock", "Dismiss"), volume.answers.map { it.label })
+        assertEquals(listOf("Dismiss", "Unlock"), volume.answers.map { it.label })
         assertEquals(volume.answers.map { it.label }, parameter.answers.map { it.label }, "one card, one wording")
         assertEquals(volume.tag, parameter.tag)
         assertNull(session.view.refused, "no That was not done card")
-        volume.answers.first().give()
+        volume.answers.last().give()
         assertFalse(session.part.feature(id).locked, "Unlock unlocks it")
         assertNull(session.question())
     }

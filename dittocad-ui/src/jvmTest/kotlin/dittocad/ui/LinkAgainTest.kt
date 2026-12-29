@@ -46,7 +46,7 @@ class LinkAgainTest {
         assertTrue((markerAt() - Vec3(0.0, 0.0, 20.0)).length <= WRITTEN, "at the first corner: ${markerAt()}")
         session.linkAgain(link)
         val waiting = assertNotNull(session.view.reaching, "it waits for a click on the model")
-        assertEquals("Click where marker is to be located", session.linkAgainPrompt(link), "the heads-up names what waits")
+        assertEquals("Click where marker is to be located", session.linkAgainPrompt(link), "its panel names what waits")
         val far = Vec3(40.0, 30.0, 20.0)
         session.bringTo(waiting, Reach(far, Offset.Zero, 0.0, Snapped.VERTEX, reachable = true))
         val again = session.document.snapLinks.single()
@@ -68,7 +68,7 @@ class LinkAgainTest {
         )
         session.changeDocument(session.document.copy(snapLinks = listOf(facing)))
         session.linkAgain(facing)
-        assertEquals("Click what flat is to face", session.linkAgainPrompt(facing), "the heads-up names what waits")
+        assertEquals("Click what flat is to face", session.linkAgainPrompt(facing), "its panel names what waits")
         val side = Vec3(40.0, 15.0, 10.0)
         session.bringTo(
             assertNotNull(session.view.reaching, "it waits for a click"),

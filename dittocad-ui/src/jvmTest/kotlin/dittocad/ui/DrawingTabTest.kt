@@ -3,6 +3,8 @@ package dittocad.ui
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
@@ -248,8 +250,8 @@ class DrawingTabTest {
         setContent { DittoScreen(workspace) }
         val id = newDrawing()
         waitForIdle()
-        onNode(hasTestTag("$TITLE_FIELD:Number")).performTextReplacement("WB-0042")
-        onNode(hasTestTag("$TITLE_FIELD:Number")).performKeyInput { pressKey(Key.Enter) }
+        onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag("$TITLE_FIELD:Number"))).performTextReplacement("WB-0042")
+        onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag("$TITLE_FIELD:Number"))).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals("WB-0042", session.document.drawing(id).titleBlock.number)
         settleUntil("the title block read back") { session.drawn(id)?.drawn?.drawing?.titleBlock?.number == "WB-0042" }

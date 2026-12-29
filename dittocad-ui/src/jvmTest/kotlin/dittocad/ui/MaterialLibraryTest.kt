@@ -7,6 +7,9 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -14,7 +17,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
@@ -75,13 +78,17 @@ class MaterialLibraryTest {
         onNodeWithTag("$MATERIAL_SAVED:Gold").performClick()
         waitForIdle()
         assertEquals(listOf<Material?>(gold), session.materials())
+        onNodeWithTag(APP_ROOT).performKeyInput { pressKey(Key.Escape) }
+        waitForIdle()
         session.undo()
         waitForIdle()
         assertEquals(listOf<Material?>(null), session.materials())
+        onNodeWithContentDescription("Material ${red.hex}").performClick()
+        waitForIdle()
 
         // Saved: what the volume has now, under the name typed, by Enter.
-        onNodeWithTag(MATERIAL_SAVE_NAME).performTextInput("Brick")
-        onNodeWithTag(MATERIAL_SAVE_NAME).performKeyInput { pressKey(Key.Enter) }
+        onNode(typedInto(MATERIAL_SAVE_NAME)).performTextInput("Brick")
+        onNode(typedInto(MATERIAL_SAVE_NAME)).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals(listOf("Gold", "Brick"), workspace.materials.saved.map { it.name })
         assertEquals(Colour(200, 30, 40), workspace.materials.saved[1].material.base)
@@ -92,9 +99,9 @@ class MaterialLibraryTest {
         waitForIdle()
         onNodeWithText("Rename").performClick()
         waitForIdle()
-        onNodeWithTag(MATERIAL_RENAME).performTextClearance()
-        onNodeWithTag(MATERIAL_RENAME).performTextInput("Clay")
-        onNodeWithTag(MATERIAL_RENAME).performKeyInput { pressKey(Key.Enter) }
+        onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag("$MATERIAL_SAVED:Brick"))).performTextClearance()
+        onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag("$MATERIAL_SAVED:Brick"))).performTextInput("Clay")
+        onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag("$MATERIAL_SAVED:Brick"))).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals(listOf("Gold", "Clay"), workspace.materials.saved.map { it.name })
 
@@ -157,22 +164,19 @@ class MaterialLibraryTest {
         waitForIdle()
         val list = onNodeWithTag(MATERIAL_LIST).getBoundsInRoot()
         assertTrue((list.bottom - list.top) < 300.dp, "the list is held to a few rows: ${(list.bottom - list.top)}")
-        onAllNodesWithTag("$MATERIAL_SAVED:Material 100").assertCountEquals(0)
-        onNodeWithTag(MATERIAL_LIST).performScrollToKey(100)
-        onNodeWithTag("$MATERIAL_SAVED:Material 100").performClick()
+        onNodeWithTag("$MATERIAL_SAVED:Material 100").performScrollTo().performClick()
         waitForIdle()
         assertEquals(listOf<Material?>(Material(Colour(100, 155, 90))), session.materials(), "scrolled to and picked")
-        onNodeWithTag(MATERIAL_FILTER).performTextInput("terial 4")
+        onNode(typedInto(MATERIAL_FILTER)).performTextInput("terial 4")
         waitForIdle()
-        // Material 4 and 40 to 49, the list drawing those in view.
+        // Material 4 and 40 to 49.
         onAllNodesWithTag("$MATERIAL_SAVED:Material 4").assertCountEquals(1)
         onAllNodesWithTag("$MATERIAL_SAVED:Material 3").assertCountEquals(0)
-        assertTrue(onAllNodes(savedRows).fetchSemanticsNodes().size in 1..11)
-        onNodeWithTag(MATERIAL_LIST).performScrollToKey(49)
+        assertTrue(onAllNodes(savedRows).fetchSemanticsNodes().size == 11)
         onAllNodesWithTag("$MATERIAL_SAVED:Material 49").assertCountEquals(1)
-        onNodeWithTag(MATERIAL_FILTER).performTextClearance()
-        onNodeWithTag(MATERIAL_FILTER).performTextInput("material 77")
-        onNodeWithTag(MATERIAL_FILTER).performKeyInput { pressKey(Key.Enter) }
+        onNode(typedInto(MATERIAL_FILTER)).performTextClearance()
+        onNode(typedInto(MATERIAL_FILTER)).performTextInput("material 77")
+        onNode(typedInto(MATERIAL_FILTER)).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals(listOf<Material?>(Material(Colour(77, 178, 90))), session.materials(), "Enter puts on the one found")
     }

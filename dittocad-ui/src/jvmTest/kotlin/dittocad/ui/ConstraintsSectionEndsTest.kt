@@ -1,19 +1,12 @@
 package dittocad.ui
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.width
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.getBoundsInRoot
-import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.unit.dp
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import kotlin.test.Test
-import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -29,21 +22,11 @@ class ConstraintsSectionEndsTest {
         assertTrue(workspace.runCommand(Commands.ADD_PRISM))
         workspace.runKeys("Enter")
         val prism = session.part.features.last().id
-        setContent {
-            DittoTheme {
-                Column(Modifier.width(320.dp)) {
-                    val definition = watched(session, prism) { session.part.featureOrNull(prism)?.definition }
-                    definition?.let { DeclaredValues(session, prism, it, null) }
-                }
-            }
-        }
+        session.view.select(Selection.Feature(prism))
+        setContent { DittoTheme { InspectorContent(session) } }
         listOf(true, false).forEach { held ->
             waitForIdle()
-            val headings = onAllNodesWithTag(HEADING, useUnmergedTree = true)
-            val words = headings.fetchSemanticsNodes().map { it.config.getOrNull(SemanticsProperties.Text).orEmpty().joinToString() }
-            assertEquals(1, words.count { it == Language.spoken.constraints() }, "one constraints heading among $words, held $held")
-            assertEquals(Language.spoken.constraints(), words.last(), "the constraints are the last section, held $held")
-            val heading = headings[words.lastIndex].getBoundsInRoot()
+            val heading = onNodeWithTag("$INSPECTOR_SECTION:${Language.spoken.constraints()}", useUnmergedTree = true).getBoundsInRoot()
             val extent = onNodeWithText(Language.spoken.extent(), useUnmergedTree = true).getBoundsInRoot()
             assertTrue(extent.bottom <= heading.top, "the extent above the constraints, held $held")
             if (held) session.setDefinition(prism, regularity(session, prism).set(false))

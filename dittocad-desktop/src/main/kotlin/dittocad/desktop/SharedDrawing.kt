@@ -60,7 +60,7 @@ private class SharedSurface : ViewedSurface {
 
     override fun warmUp(smoothing: Smoothing) = view.warmUp(smoothing)
 
-    override fun describe() = "${target.describe()}, ${pictures.taken} taken by the interface"
+    override fun describe() = "${target.describe()}, ${pictures.taken} taken by the interface, ${pictures.describeHandles()}"
 
     override fun draw(canvas: org.jetbrains.skia.Canvas, frame: ModelFrame, ready: () -> Unit) = view.show(frame, null, ready)
 
@@ -90,6 +90,11 @@ private class Pictures(
 ) : SharedPictures {
     private val wrapped = IdentityHashMap<SharedFrames.Picture, Picture>()
 
+    private val shared = SharedHandles(WindowsHandles, HandleClosing.of(System.getenv(HandleClosing.VARIABLE)))
+
+    /** How the pictures' handles stand ([SharedHandles.describe]). */
+    fun describeHandles() = shared.describe()
+
     /** How many pictures the interface took to show. */
     @Volatile var taken = 0
         private set
@@ -103,11 +108,12 @@ private class Pictures(
 
     override fun takeNewer(): SharedPictures.Picture? {
         val newer = target.takeNewer() ?: return null
+        shared.next()
         taken++
         took()
         return synchronized(wrapped) {
-            // Those retired and handed back never come again.
-            wrapped.keys.removeAll { it.retired && it !== newer }
+            // Those retired never come again: the interface imported them as it took them.
+            wrapped.values.removeAll { old -> (old.made.retired && old.made !== newer).also { if (it) old.handles.retire() } }
             wrapped.getOrPut(newer) { Picture(newer) }
         }
     }
@@ -116,12 +122,14 @@ private class Pictures(
         target.release((picture as Picture).made)
     }
 
-    private class Picture(val made: SharedFrames.Picture) : SharedPictures.Picture {
+    private inner class Picture(val made: SharedFrames.Picture) : SharedPictures.Picture {
         override val width: Int get() = made.width
         override val height: Int get() = made.height
         override val memorySize: Long get() = made.memorySize
         override val retired: Boolean get() = made.retired
 
-        override fun takeHandles(): SharedPictures.Handles = made.takeHandles().let { SharedPictures.Handles(it[0], it[1], it[2]) }
+        val handles = shared.OfPicture(made::takeHandles)
+
+        override fun takeHandles(): SharedPictures.Handles = handles.take()
     }
 }

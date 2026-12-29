@@ -3,19 +3,15 @@ package dittocad.ui
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
-import androidx.compose.material.icons.automirrored.outlined.CallMerge
 import androidx.compose.material.icons.automirrored.outlined.CallSplit
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.Redo
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddBox
-import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.CenterFocusStrong
 import androidx.compose.material.icons.outlined.CenterFocusWeak
-import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -31,35 +27,27 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FileCopy
 import androidx.compose.material.icons.outlined.FitScreen
 import androidx.compose.material.icons.outlined.Flip
-import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Healing
 import androidx.compose.material.icons.outlined.Hexagon
-import androidx.compose.material.icons.outlined.IosShare
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.LinkOff
-import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Rotate90DegreesCcw
 import androidx.compose.material.icons.outlined.RoundedCorner
 import androidx.compose.material.icons.outlined.Save
-import androidx.compose.material.icons.outlined.SaveAs
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SelectAll
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Tab
 import androidx.compose.material.icons.outlined.UnfoldLess
 import androidx.compose.material.icons.outlined.UnfoldMore
-import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material.icons.outlined.ViewWeek
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined._3dRotation
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.isycat.compose.ditto.BarFill
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
@@ -71,7 +59,6 @@ import dittocad.model.document.BodyId
 import dittocad.model.document.CodeFeature
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
-import dittocad.model.document.Direction
 import dittocad.model.document.DraftFeature
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Feature
@@ -86,6 +73,7 @@ import dittocad.model.document.ShellFeature
 import dittocad.model.document.sphere
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.ui.l10n.Strings
+import toolkit.appshell.InterfaceSettings
 import kotlin.reflect.KClass
 
 /**
@@ -105,6 +93,8 @@ class Command(
     val available: (Workspace) -> Boolean = { true },
     val looks: (Workspace) -> Look? = { null },
     val inBar: Boolean = true,
+    /** What the selection's bar and menu call it, where it offers there more than its own name says: Fillet, a chamfer too. */
+    val offeredAs: String? = null,
     val offeredFor: (Workspace) -> Boolean = { true },
     /** Whether what is picked now is enough for it to act on at once; a tool that waits for its picks is available without. */
     val onPicks: (Workspace) -> Boolean = available,
@@ -132,8 +122,12 @@ fun Command.actsOnPicks(workspace: Workspace): Boolean {
     return view.inPart || !forSelection || !lines || category == Commands.VIEW
 }
 
-/** Whether [this] is offered in the selection's action bar in [workspace] now. */
-fun Command.onBar(workspace: Workspace): Boolean = inBar && inMenu(workspace)
+/**
+ * Whether [this] is offered in the selection's action bar in [workspace] now: its tools, and what every selection can do
+ * ([Commands.FOR_ANY_SELECTION]) only where the person wants buttons for that too ([InterfaceSettings.actionBar]).
+ */
+fun Command.onBar(workspace: Workspace): Boolean =
+    (if (id in Commands.FOR_ANY_SELECTION) workspace.interfaceSettings.actionBar == BarFill.Clicky else inBar) && inMenu(workspace)
 
 /** What suppressing a feature is called: it stays defined, and the model is made as if it were not there. */
 val SUPPRESS: String get() = Language.spoken.suppress()
@@ -146,12 +140,6 @@ val APPLY: String get() = Language.spoken.apply()
 
 /** What takes back all an open tool did. */
 val CANCEL: String get() = Language.spoken.cancel()
-
-/** What a command is called and drawn as. */
-data class Look(val title: String, val icon: ImageVector?)
-
-/** What [command] is called and drawn as in [workspace] now: what it would do, where that depends on what it acts on. */
-fun Command.lookIn(workspace: Workspace): Look = looks(workspace) ?: Look(title, icon)
 
 /** Whether what is picked now is enough for command [id] to act at once. */
 fun Workspace.runsOnPicks(id: String): Boolean = commandsById[id]?.onPicks?.invoke(this) ?: false
@@ -435,9 +423,10 @@ object Commands {
             // On every named thing's own menu, in the list and on the model (regression case 278), its row shown to rename in.
             forSelection = true,
             inBar = false,
-            available = { it.onPart { session -> session.view.selection.renamable() } },
+            // In an open sketch too, which is picked while it is open.
+            available = { it.hasPart { session -> session.view.selection.renamable() } },
         ) { workspace ->
-            workspace.panels.unfold(Panel.ELEMENTS)
+            workspace.panels.show(Panel.ELEMENTS)
             workspace.session.view.renaming = workspace.session.view.selection
         },
         Command(NEW_ELEMENT, Language.spoken.newElement(), ELEMENT, Icons.Outlined.Category, available = {
@@ -550,12 +539,14 @@ object Commands {
     ).map { (id, shape, icon) ->
         Command(
             id,
-            shape.word.replaceFirstChar(Char::uppercase),
+            shape.title,
             CREATE,
             icon,
             forSelection = true,
             available = { it.onPart { session -> session.blendable().isNotEmpty() && session.onlyPicked(faces = true, edges = true) } },
-            offeredFor = ::onEdgesOrFaces,
+            // One tool, its shape switched in its panel; each shape keeps its own key and its place in the palette.
+            offeredFor = { shape == BlendShape.FILLET && onEdgesOrFaces(it) },
+            offeredAs = Language.spoken.filletOrChamfer(),
             inputs = blendInputs(shape),
             makes = BlendFeature(emptyList(), BLEND_SIZE, shape),
         ) { it.session.blend(it.session.blendable(), shape) }
@@ -776,8 +767,11 @@ object Commands {
         RowCommands.ALL +
         MoveCommands.ALL +
         RoleCommands.ALL +
-        ReportCommands.ALL + TabCommands.ALL + ViewCommands.ALL + ProjectCommands.ALL + FilePickerCommands.ALL +
+        ReportCommands.ALL + TabCommands.ALL + ViewCommands.ALL + ProjectCommands.ALL +
         ReportMarkupCommands.ALL
+
+    /** What every selection can do, in the order a clicky action bar holds it, [DELETE] last. */
+    val FOR_ANY_SELECTION = listOf(HIDE, ISOLATE, FRAME_SELECTION, DUPLICATE, DELETE)
 
     /** Every command, each tool that works on picks able to open and wait for them (regression case 641). */
     val STANDARD: List<Command>

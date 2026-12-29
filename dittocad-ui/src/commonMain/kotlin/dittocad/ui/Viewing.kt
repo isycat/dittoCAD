@@ -1,34 +1,16 @@
 package dittocad.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.MenuHeading
+import com.isycat.compose.ditto.MenuItem
+import com.isycat.compose.ditto.MenuLine
+import com.isycat.compose.ditto.ViewEye
 import dittocad.code.Checked
 import dittocad.code.units.Dimension
 import dittocad.model.evaluation.evaluateExpression
@@ -60,6 +42,16 @@ class Viewing(private val preferences: Preferences) {
         set(only) {
             orthoGrid.value = only
             preferences[ORTHO_GRID] = if (only) "on" else "off"
+        }
+
+    private val gridRoundParts = mutableStateOf(preferences[DYNAMIC_GRID] != "off")
+
+    /** Whether the grid shows only round the parts; on at first; kept between runs as it is set. */
+    var dynamicGrid: Boolean
+        get() = gridRoundParts.value
+        set(round) {
+            gridRoundParts.value = round
+            preferences[DYNAMIC_GRID] = if (round) "on" else "off"
         }
 
     /** Whether what glows spreads its light round it (bloom); on at first; kept between runs as it is set. */
@@ -233,6 +225,7 @@ class Viewing(private val preferences: Preferences) {
         session.view.orbitAbout = orbitAbout
         session.view.grid = grid
         session.view.gridOnlyInOrtho = orthoGrid
+        session.view.gridDynamic = gridRoundParts
         session.view.bloom = bloom
         session.view.blackLevel = blackLevel
         session.view.selectionThrough = selectionThrough
@@ -247,6 +240,7 @@ class Viewing(private val preferences: Preferences) {
         const val FACE_SIZES = "view.face-sizes"
         const val ORBIT = "view.orbit"
         const val GRID = "view.grid"
+        const val DYNAMIC_GRID = "view.dynamic-grid"
         const val ORTHO_GRID = "view.grid-only-in-ortho"
         const val BLOOM = "view.bloom"
         const val FPS = "view.fps"
@@ -290,109 +284,38 @@ private fun angleOf(definition: String): Double? =
     (evaluateExpression(definition, emptyMap()) as? Checked.Accepted)?.value?.takeIf { it.dimension == Dimension.ANGLE }?.value
 
 /**
- * The eye at the end of the status line: a menu of how the views project the model, the one in use ticked; the grid;
- * and a reset of the part's view. The lasting preferences are in Settings, View (regression case 499).
+ * The eye at the view's bottom right: a menu of how the views project the model, what they orbit about, the grid and the
+ * glow, those in use ticked, and a reset of the part's view. The other preferences kept between runs are in Settings,
+ * View (regression case 499).
  */
 @Composable
-fun ViewMenu(workspace: Workspace, modifier: Modifier = Modifier) {
-    var open by remember { mutableStateOf(false) }
-    Box(modifier) {
-        PanelButton(
-            Icons.Outlined.Visibility,
-            VIEW_TITLE,
-            modifier = Modifier.testTag(VIEW_MENU),
-            selected = open,
-            size = VIEW_BUTTON,
-            iconSize = VIEW_ICON,
-            // On the model with no surface (regression case 274).
-            halo = true,
-        ) { open = true }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            ClosesOnEscape { open = false }
-            PROJECTIONS.forEach { (projection, title) ->
-                Choice(title, workspace.viewing.projection == projection, projection.name) {
-                    workspace.viewing.choose(projection, workspace.documents)
-                    open = false
-                }
-            }
-            if (workspace.viewing.projection == Projection.PERSPECTIVE_WITH_ORTHO_FACES) {
-                Choice(Language.spoken.orthoWhenOrbitedFaceOn(), workspace.viewing.orthoWhenFaceOn, ORTHO_FACE_ON_CHOICE) {
-                    workspace.viewing.orthoWhenFaceOn(!workspace.viewing.orthoWhenFaceOn, workspace.documents)
-                    open = false
-                }
-            }
-            // What the view orbits about, here as in Settings, View: report 499 took it out and the owner wants it back
-            // (2026-11-19). The other preferences kept between runs are in Settings alone.
-            Rule(Modifier.padding(vertical = 4.dp))
-            Caption(ORBIT_TITLE, Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
-            ORBITS.forEach { (about, title) ->
-                Choice(title, workspace.viewing.orbitAbout == about, "$ORBIT_CHOICE:${about.name}") {
-                    workspace.viewing.choose(about, workspace.documents)
-                    open = false
-                }
-            }
-            Rule(Modifier.padding(vertical = 4.dp))
-            Choice(Language.spoken.grid(), workspace.viewing.grid, GRID_CHOICE) {
-                workspace.viewing.showGrid(!workspace.viewing.grid, workspace.documents)
-                open = false
-            }
-            Choice(Language.spoken.gridOnlyInOrtho(), workspace.viewing.gridOnlyInOrtho, ORTHO_GRID_CHOICE) {
-                workspace.viewing.gridOnlyInOrtho = !workspace.viewing.gridOnlyInOrtho
-                open = false
-            }
-            Choice(BLOOM_TITLE, workspace.viewing.bloom, BLOOM_CHOICE) {
-                workspace.viewing.showBloom(!workspace.viewing.bloom, workspace.documents)
-                open = false
-            }
-            Choice(Language.spoken.resetView(), chosen = false, name = RESET) {
-                workspace.front?.view?.frameAll()
-                open = false
-            }
-        }
-    }
+fun ViewMenu(workspace: Workspace, modifier: Modifier = Modifier) = ViewEye(modifier.testTag(VIEW_MENU)) {
+    val viewing = workspace.viewing
+    val parts = workspace.documents
+    val byFaces = viewing.projection == Projection.PERSPECTIVE_WITH_ORTHO_FACES
+    PROJECTIONS.map { (projection, title) -> ticked(title, viewing.projection == projection) { viewing.choose(projection, parts) } } +
+        listOfNotNull(
+            ticked(Language.spoken.orthoWhenOrbitedFaceOn(), viewing.orthoWhenFaceOn) {
+                viewing.orthoWhenFaceOn(!viewing.orthoWhenFaceOn, parts)
+            }.takeIf { byFaces },
+            MenuLine,
+            MenuHeading(ORBIT_TITLE),
+        ) +
+        ORBITS.map { (about, title) -> ticked(title, viewing.orbitAbout == about) { viewing.choose(about, parts) } } +
+        listOf(
+            MenuLine,
+            ticked(Language.spoken.grid(), viewing.grid) { viewing.showGrid(!viewing.grid, parts) },
+            ticked(Language.spoken.gridOnlyInOrtho(), viewing.gridOnlyInOrtho) { viewing.gridOnlyInOrtho = !viewing.gridOnlyInOrtho },
+            ticked(BLOOM_TITLE, viewing.bloom) { viewing.showBloom(!viewing.bloom, parts) },
+            MenuLine,
+            MenuItem(Language.spoken.resetView()) { workspace.front?.view?.frameAll() },
+        )
 }
 
-/** One of the view menu's choices, ticked where [chosen], tagged by [name]. */
-@Composable
-private fun Choice(title: String, chosen: Boolean, name: String, onClick: () -> Unit) = MenuRow(
-    title,
-    onClick = onClick,
-    modifier = Modifier.testTag("$VIEW_MENU:$name"),
-    leading = { Box(Modifier.size(MENU_ICON)) { if (chosen) Icon(Icons.Outlined.Check, null, Modifier.size(MENU_ICON)) } },
-)
+private fun ticked(title: String, on: Boolean, choose: () -> Unit) = MenuItem(title, checked = on, onClick = choose)
 
-/** One pill of [options], the [chosen] one filled, each tagged by [tag]; a click on one [choose]s it. */
-@Composable
-internal fun <T> Pills(options: List<Pair<T, String>>, chosen: T, tag: (T) -> String, modifier: Modifier = Modifier, choose: (T) -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Row(
-        modifier.height(PILL_HEIGHT).clip(MaterialTheme.shapes.small)
-            .border(1.dp, colors.outline, MaterialTheme.shapes.small).selectableGroup(),
-    ) {
-        options.forEachIndexed { index, (option, name) ->
-            if (index > 0) Box(Modifier.width(1.dp).fillMaxHeight().background(colors.outline))
-            val selected = option == chosen
-            Box(
-                Modifier.fillMaxHeight().background(if (selected) colors.secondaryContainer else Color.Transparent)
-                    .selectable(selected = selected, role = Role.RadioButton, onClick = { choose(option) })
-                    .padding(horizontal = PILL_PADDING).testTag(tag(option)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    name,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (selected) colors.onSecondaryContainer else colors.onSurface,
-                    maxLines = 1,
-                )
-            }
-        }
-    }
-}
-
-/** The view menu's test tag; each choice's is this, a colon and its name. */
+/** Marks the eye that opens the view menu. */
 const val VIEW_MENU = "view-menu"
-
-private val VIEW_TITLE: String get() = Language.spoken.view()
 
 // The projections in the order the menu offers them, each with its title.
 internal val PROJECTIONS get() = listOf(
@@ -404,8 +327,6 @@ internal val PROJECTIONS get() = listOf(
 // What the view turns about, each with its title, in the order the menu offers them; and the toggle's and reset's names.
 internal val ORBIT_TITLE: String get() = Language.spoken.orbitAround()
 
-/** Marks the view menu's choices of what the view orbits about: this, a colon and the choice. */
-const val ORBIT_CHOICE = "ORBIT"
 internal val HANDLES_TITLE: String get() = Language.spoken.handles()
 
 // When a selected volume's or element's handles show, each with its title.
@@ -414,15 +335,12 @@ internal val HANDLE_SHOWS get() = listOf(
     HandleShow.NEAR to Language.spoken.nearPointer(),
     HandleShow.OFF to Language.spoken.off(),
 )
-internal val ORBITS get() = listOf(
+val ORBITS: List<Pair<OrbitAbout, String>> get() = listOf(
     OrbitAbout.SELECTION to Language.spoken.selection(),
     OrbitAbout.CURSOR to Language.spoken.cursor(),
     OrbitAbout.CENTRE to Language.spoken.view(),
 )
-private const val RESET = "RESET"
-private const val GRID_CHOICE = "GRID"
 internal const val ORTHO_GRID_CHOICE = "GRID_ONLY_IN_ORTHO"
-private const val BLOOM_CHOICE = "BLOOM"
 
 /** Has what glows spread its light round it, or not, in every one of [parts] and the parts opened after. */
 fun Viewing.showBloom(shown: Boolean, parts: List<Session>) {
@@ -444,11 +362,3 @@ val BLACK_LEVEL_TITLE: String get() = Language.spoken.blackLevel()
 
 /** What the view menu, Settings and the commands call bloom: what glows spreading its light round it. */
 val BLOOM_TITLE: String get() = Language.spoken.bloom()
-private const val ORTHO_FACE_ON_CHOICE = "ORTHO_FACE_ON"
-
-// A pill's height and each choice's room either side.
-private val PILL_HEIGHT = 24.dp
-private val PILL_PADDING = 10.dp
-
-private val VIEW_BUTTON = 34.dp
-private val VIEW_ICON = 20.dp

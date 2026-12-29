@@ -2,11 +2,9 @@ package dittocad.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -22,6 +20,8 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -35,10 +35,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -60,6 +60,7 @@ import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -72,7 +73,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -90,17 +90,29 @@ import com.isycat.compose.code.Literals
 import com.isycat.compose.code.TextChange
 import com.isycat.compose.code.TextEffect
 import com.isycat.compose.code.TokenStyle
+import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.Floating
+import com.isycat.compose.ditto.InlineEdit
+import com.isycat.compose.ditto.Keycaps
+import com.isycat.compose.ditto.ScrollHints
+import com.isycat.compose.ditto.ScrollKind
+import com.isycat.compose.ditto.SuggestionList
+import com.isycat.compose.ditto.TooltipSurface
+import com.isycat.compose.ditto.floating
+import com.isycat.compose.ditto.middleScroll
 import dittocad.code.Assist
 import dittocad.code.CodeToken
 import dittocad.code.Declaration
 import dittocad.code.Suggestion
+import dittocad.code.SuggestionKind
 import dittocad.code.Suggestions
 import dittocad.code.TokenKind
 import dittocad.code.units.Quantity
 import dittocad.model.evaluation.SourceEdit
 import kotlinx.coroutines.launch
+import com.isycat.compose.ditto.Suggestion as Offer
 
-/** Marks the script editor; its suggestions are this, a colon and their label. */
+/** Marks the script editor. */
 const val SCRIPT_EDITOR = "script-editor"
 
 /** Marks the list of what may be written at the caret. */
@@ -112,7 +124,8 @@ const val SCRIPT_SUGGESTIONS = "script-suggestions"
  * pressed, what may be written at the caret ([Assist.suggestions]) listed there: Up and Down choose, Enter or Tab writes
  * the one chosen, Escape closes the list. Ctrl+Enter asks to [run] the code. Ctrl+B, or a click with Ctrl held, goes to
  * where the name at the caret is declared ([Assist.declarationAt]): in the code, it is selected there; a model
- * parameter is gone [toParameter]. Shift+F6 renames the name at the caret with every use of its declaration
+ * parameter is gone [toParameter]; and a name under the pointer with Ctrl held says its declaration over it. Where the
+ * code's [problem] has a fix, Alt+Enter or its bulb offers it in a list of its own. Shift+F6 renames the name at the caret with every use of its declaration
  * ([Assist.renamed]), in a field over it: Enter renames, Escape leaves it. Its keys edit as an IDE's do ([CodeEditing]):
  * brackets and quotes pair, Enter keeps the indent, Tab and Shift+Tab indent and outdent with spaces, Ctrl+/ comments
  * lines, Ctrl+D duplicates, Ctrl+Shift+K deletes lines, Alt+Up and Alt+Down move them, Home goes to the code, Ctrl+C
@@ -243,8 +256,13 @@ fun ScriptEditor(
         }
     }
 
+    // Whether the problem's fix is offered at it, and the declaration said of the name under the pointer with Ctrl held.
+    var fixing by remember { mutableStateOf(false) }
+    var hinted by remember { mutableStateOf<Hinted?>(null) }
+
     fun close() {
         offered = null
+        fixing = false
     }
 
     fun offer(text: String, caret: Int) {
@@ -300,7 +318,14 @@ fun ScriptEditor(
         val found = assist.declarationAt(now().text, caret) as? Declaration.InSource ?: return
         val name = now().text.substring(found.span.start, found.span.end)
         close()
-        renaming = Renaming(caret, TextFieldValue(name, TextRange(0, name.length)))
+        val places = lexed.tokens(now().text, keysNow).count { token ->
+            token.span == found.span ||
+                (
+                    now().text.substring(token.span.start, token.span.end) == name &&
+                        assist.declarationAt(now().text, token.span.start) == found
+                    )
+        }
+        renaming = Renaming(caret, name, places)
     }
 
     fun rename(to: String) {
@@ -394,10 +419,15 @@ fun ScriptEditor(
         val ctrl = event.isCtrlPressed || event.isMetaPressed
         val shift = event.isShiftPressed
         val list = offered
-        val fixing = problemNow()?.edit
+        val remedy = problemNow()?.edit
         return when {
-            // Alt+Enter makes the fix offered at the problem, as JetBrains IDEs do.
-            event.isAltPressed && event.key == Key.Enter && fixing != null -> fix(fixing).let { true }
+            // Alt+Enter offers what mends the problem, as JetBrains IDEs do, and Enter does it.
+            event.isAltPressed && event.key == Key.Enter && remedy != null -> true.also {
+                close()
+                fixing = true
+            }
+            fixing && remedy != null && event.key == Key.Enter && !ctrl -> fix(remedy).let { true }
+            fixing && event.key == Key.Escape -> true.also { close() }
             ctrl && event.key == Key.Enter -> run().let { true }
             ctrl && event.key == Key.B -> goToDeclaration(now().text, now().selection.start).let { true }
             shift && event.key == Key.F6 -> startRenaming().let { true }
@@ -439,115 +469,186 @@ fun ScriptEditor(
 
     val caretLine = text.substring(0, state.selection.start.coerceIn(0, text.length)).count { it == '\n' } + 1
     val numbers = gutterNumbers(text, layout)
-    // The code fills the editor to its foot, so a click below the last line goes to that line, as an IDE's does. Nothing
-    // stands above the first line: the inset from the sides alone keeps the text clear of the rounded corners.
-    BoxWithConstraints(modifier.background(background, MaterialTheme.shapes.small).testTag(SCRIPT_EDITOR)) {
+    // The code fills the editor to its foot, so a click below the last line goes to that line, as an IDE's does.
+    val shape = MaterialTheme.shapes.small
+    val ring = if (focused) Modifier.border(FOCUS_RING, colors.primary, shape) else Modifier.border(1.dp, colors.outlineVariant, shape)
+    val topInset = with(LocalDensity.current) { CODE_TOP.roundToPx() }
+    BoxWithConstraints(modifier.clip(shape).background(background).then(ring).testTag(SCRIPT_EDITOR)) {
         val tall = maxHeight
-        Row(Modifier.scrollsWhileDragging(scroll).verticalScroll(scroll)) {
-            // Line numbers, in the editor's own text, so they stand level with the lines they number; none beside where
-            // a long line wraps on.
-            Text(
-                buildAnnotatedString {
-                    numbers.forEachIndexed { row, number ->
-                        val caretNumber = palette?.lineNumberCaret ?: foreground
-                        val style = SpanStyle(
-                            color = if (number ==
-                                caretLine
-                            ) {
-                                caretNumber
-                            } else {
-                                palette?.lineNumber ?: colors.onSurfaceVariant
-                            },
-                        )
-                        if (number != null) withStyle(style) { append(number.toString()) }
-                        if (row < numbers.lastIndex) append('\n')
-                    }
-                },
-                style = textStyle.copy(textAlign = TextAlign.End),
-                modifier = Modifier.background(
-                    palette?.gutter ?: background,
-                ).heightIn(min = tall).padding(start = CODE_INSET, end = GUTTER_GAP).widthIn(min = GUTTER_WIDTH),
-            )
-            val caretColor = palette?.caret ?: colors.primary
-            val selectionColor = palette?.selection ?: colors.primary.copy(alpha = SELECTION_ALPHA)
-            CompositionLocalProvider(LocalTextSelectionColors provides TextSelectionColors(caretColor, selectionColor)) {
-                Box(Modifier.weight(1f).onPlaced { fieldLeft = it.positionInParent().x.toInt() }) {
-                    BasicTextField(
-                        state = state,
-                        inputTransformation = input,
-                        outputTransformation = highlighting,
-                        textStyle = textStyle,
-                        cursorBrush = SolidColor(palette?.caret ?: colors.primary),
-                        onTextLayout = { result -> layout = result() },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = tall).padding(end = CODE_INSET)
-                            .drawBehind {
-                                // Where the problem is, underlined in the error colour.
-                                val shown = layout ?: return@drawBehind
-                                problemNow()?.let { drawProblemLine(shown, it.span, colors.error) }
-                            }
-                            .drawBehind {
-                                // The caret's line, as the theme marks it.
-                                val shown = layout ?: return@drawBehind
-                                val line = shown.getLineForOffset(state.selection.start.coerceIn(0, shown.layoutInput.text.length))
-                                val top = shown.getLineTop(line)
-                                val row = Size(size.width, shown.getLineBottom(line) - top)
-                                drawRect(palette?.caretRow ?: Color.Transparent, Offset(0f, top), row)
-                                // The carets besides the field's own, each with its selection.
-                                val length = shown.layoutInput.text.length
-                                others.forEach { other ->
-                                    if (!other.collapsed) {
-                                        drawPath(shown.getPathForRange(other.min, other.max.coerceAtMost(length)), selectionColor)
+        ScrollHints(scroll, Modifier.middleScroll(scroll), ScrollKind.Bar) {
+            Row(Modifier.scrollsWhileDragging(scroll).verticalScroll(scroll)) {
+                // Line numbers, in the editor's own text, so they stand level with the lines they number; none beside where
+                // a long line wraps on.
+                Text(
+                    buildAnnotatedString {
+                        numbers.forEachIndexed { row, number ->
+                            val caretNumber = palette?.lineNumberCaret ?: foreground
+                            val style = SpanStyle(
+                                color = if (number ==
+                                    caretLine
+                                ) {
+                                    caretNumber
+                                } else {
+                                    palette?.lineNumber ?: colors.onSurfaceVariant
+                                },
+                            )
+                            if (number != null) withStyle(style) { append(number.toString()) }
+                            if (row < numbers.lastIndex) append('\n')
+                        }
+                    },
+                    style = textStyle.copy(textAlign = TextAlign.End),
+                    modifier = Modifier.background(
+                        palette?.gutter ?: background,
+                    ).heightIn(
+                        min = tall,
+                    ).padding(start = CODE_INSET, top = CODE_TOP, end = GUTTER_GAP, bottom = CODE_TOP).widthIn(min = GUTTER_WIDTH),
+                )
+                val caretColor = palette?.caret ?: colors.primary
+                val selectionColor = palette?.selection ?: colors.primary.copy(alpha = SELECTION_ALPHA)
+                CompositionLocalProvider(LocalTextSelectionColors provides TextSelectionColors(caretColor, selectionColor)) {
+                    Box(Modifier.weight(1f).onPlaced { fieldLeft = it.positionInParent().x.toInt() }) {
+                        BasicTextField(
+                            state = state,
+                            inputTransformation = input,
+                            outputTransformation = highlighting,
+                            textStyle = textStyle,
+                            cursorBrush = SolidColor(palette?.caret ?: colors.primary),
+                            onTextLayout = { result -> layout = result() },
+                            modifier = Modifier.fillMaxWidth().heightIn(
+                                min = tall,
+                            ).padding(top = CODE_TOP, end = CODE_INSET, bottom = CODE_TOP)
+                                .drawBehind {
+                                    // Where the problem is, underlined in the error colour.
+                                    val shown = layout ?: return@drawBehind
+                                    problemNow()?.let { drawProblemLine(shown, it.span, colors.error) }
+                                }
+                                .drawBehind {
+                                    // The caret's line, as the theme marks it.
+                                    val shown = layout ?: return@drawBehind
+                                    val line = shown.getLineForOffset(state.selection.start.coerceIn(0, shown.layoutInput.text.length))
+                                    val top = shown.getLineTop(line)
+                                    val row = Size(size.width, shown.getLineBottom(line) - top)
+                                    drawRect(palette?.caretRow ?: Color.Transparent, Offset(0f, top), row)
+                                    // The carets besides the field's own, each with its selection.
+                                    val length = shown.layoutInput.text.length
+                                    others.forEach { other ->
+                                        if (!other.collapsed) {
+                                            drawPath(shown.getPathForRange(other.min, other.max.coerceAtMost(length)), selectionColor)
+                                        }
+                                        val at = shown.getCursorRect(other.end.coerceIn(0, length))
+                                        drawRect(caretColor, Offset(at.left, at.top), Size(CARET_WIDTH.toPx(), at.height))
                                     }
-                                    val at = shown.getCursorRect(other.end.coerceIn(0, length))
-                                    drawRect(caretColor, Offset(at.left, at.top), Size(CARET_WIDTH.toPx(), at.height))
+                                }
+                                .onPreviewKeyEvent(::keyed)
+                                .pointerPresses(Unit, PointerEventPass.Initial) { step ->
+                                    if (step.kind == StepKind.PRESS) {
+                                        pressedWithCtrl = step.keyboardModifiers.isCtrlPressed
+                                        // A click with Alt held adds a caret where it lands; any other click leaves only that one.
+                                        others = if (step.keyboardModifiers.isAltPressed) others + state.selection else emptyList()
+                                    }
+                                }
+                                .pointerSteps(Unit, PointerEventPass.Initial) { step ->
+                                    if (step.kind == StepKind.EXIT || !step.keyboardModifiers.isCtrlPressed) {
+                                        hinted = null
+                                    } else {
+                                        hinted = layout?.let { hintAt(assist, state.text.toString(), it, step.position) }
+                                    }
+                                }
+                                .typingField()
+                                .onFocusChanged {
+                                    focused = it.isFocused
+                                    if (!it.isFocused) close()
+                                },
+                        )
+                        val marked = problemNow()
+                        val laid = layout
+                        if (marked != null && laid != null) {
+                            Box(Modifier.padding(top = CODE_TOP)) {
+                                ProblemMark(marked, laid) {
+                                    close()
+                                    fixing = true
                                 }
                             }
-                            .onPreviewKeyEvent(::keyed)
-                            .pointerPresses(Unit, PointerEventPass.Initial) { step ->
-                                if (step.kind == StepKind.PRESS) {
-                                    pressedWithCtrl = step.keyboardModifiers.isCtrlPressed
-                                    // A click with Alt held adds a caret where it lands; any other click leaves only that one.
-                                    others = if (step.keyboardModifiers.isAltPressed) others + state.selection else emptyList()
-                                }
-                            }
-                            .typingField()
-                            .onFocusChanged {
-                                focused = it.isFocused
-                                if (!it.isFocused) close()
-                            },
-                    )
-                    val marked = problemNow()
-                    val laid = layout
-                    if (marked != null && laid != null) ProblemMark(marked, laid, ::fix)
+                        }
+                    }
                 }
             }
         }
         val request = renaming
         val laidOut = layout
-        if (request != null && laidOut != null) {
-            val at = laidOut.getCursorRect(request.caret.coerceIn(0, laidOut.layoutInput.text.length))
-            Popup(
-                offset = IntOffset(fieldLeft + at.left.toInt(), at.bottom.toInt() - scroll.value),
-                onDismissRequest = { renaming = null },
-                properties = PopupProperties(focusable = true),
-            ) {
-                RenameField(request.name, textStyle, theme, { renaming = request.copy(name = it) }, ::rename) { renaming = null }
+
+        // Under the text at [offset], where the lists and the name being renamed stand.
+        fun under(offset: Int): IntOffset? = laidOut?.let {
+            val at = it.getCursorRect(offset.coerceIn(0, it.layoutInput.text.length))
+            IntOffset(fieldLeft + at.left.toInt(), at.bottom.toInt() + topInset - scroll.value)
+        }
+        request?.let { under(it.caret) }?.let { at ->
+            Popup(offset = at, onDismissRequest = { renaming = null }, properties = PopupProperties(focusable = true)) {
+                RenameField(request, textStyle, ::rename) { renaming = null }
             }
         }
         val list = offered
-        val shown = layout
-        if (list != null && shown != null) {
-            val caret = shown.getCursorRect(list.replacing.start.coerceIn(0, shown.layoutInput.text.length))
-            Popup(
-                offset = IntOffset(fieldLeft + caret.left.toInt(), caret.bottom.toInt() - scroll.value),
-                onDismissRequest = ::close,
-                properties = PopupProperties(focusable = false),
-            ) {
-                SuggestionList(list.items, chosen, theme, textStyle, ::write)
+        list?.let { under(it.replacing.start) }?.let { at ->
+            Popup(offset = at, onDismissRequest = ::close, properties = PopupProperties(focusable = false)) {
+                val offers = remember(list) { list.items.map(::offerOf) }
+                val typed = text.substring(list.replacing.start.coerceAtMost(text.length), list.replacing.end.coerceAtMost(text.length))
+                SuggestionList(offers, chosen, { write(list.items[it]) }, Modifier.testTag(SCRIPT_SUGGESTIONS), typed = typed, code = true)
+            }
+        }
+        val remedy = problemNow()?.takeIf { fixing }
+        remedy?.edit?.let { mend ->
+            under(remedy.span.start)?.let { at ->
+                Popup(offset = at, onDismissRequest = ::close, properties = PopupProperties(focusable = false)) {
+                    SuggestionList(
+                        remember(mend) { listOf(Offer(mend.says, icon = Icons.Outlined.Lightbulb)) },
+                        0,
+                        { fix(mend) },
+                        Modifier.testTag(CODE_FIXES),
+                    )
+                }
+            }
+        }
+        hinted?.let { hint ->
+            under(hint.at)?.let { at ->
+                Popup(offset = at, properties = PopupProperties(focusable = false)) {
+                    TooltipSurface(Modifier.testTag(CODE_HINT)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(HINT_GAP), verticalAlignment = Alignment.CenterVertically) {
+                            Text(hint.says, style = textStyle)
+                            Keycaps(listOf("Ctrl", Language.spoken.clickAsAKey()))
+                        }
+                    }
+                }
             }
         }
     }
 }
+
+/** What the declaration of the name [at] a place in the code [says], its line as written. */
+private data class Hinted(val at: Int, val says: String)
+
+/** What is said of the name under [position] in [source], laid out as [layout]: its declaration's line; null for no name declared there. */
+private fun hintAt(assist: Assist, source: String, layout: TextLayoutResult, position: Offset): Hinted? {
+    val row = layout.getLineForVerticalPosition(position.y)
+    if (position.x > layout.getLineRight(row) || position.y > layout.getLineBottom(row)) return null
+    val caret = layout.getOffsetForPosition(position).coerceAtMost(source.length)
+    val found = assist.declarationAt(source, caret) as? Declaration.InSource ?: return null
+    val line = source.substring(CodeEditing.lineStart(source, found.span.start), CodeEditing.lineEnd(source, found.span.start))
+    return Hinted(layout.getWordBoundary(caret).start, line.trim())
+}
+
+/** [suggestion] as the shared list shows it: its signature at the right, what it is by a letter on a tile. */
+private fun offerOf(suggestion: Suggestion): Offer = Offer(
+    suggestion.label,
+    suggestion.signature.removePrefix(suggestion.label),
+    mark = when (suggestion.kind) {
+        SuggestionKind.PARAMETER -> "p"
+        SuggestionKind.VALUE -> "v"
+        SuggestionKind.FUNCTION -> "f"
+        SuggestionKind.CONSTANT -> "c"
+        SuggestionKind.UNIT -> "u"
+        SuggestionKind.MEMBER -> "m"
+    },
+)
 
 /**
  * What the editor last copied or cut itself: a [line] taken whole with nothing selected, which pastes in as a line; or
@@ -692,72 +793,32 @@ internal fun gutterNumbers(text: String, layout: TextLayoutResult?): List<Int?> 
     }
 }
 
-/** A name being renamed: where the caret was, and the new name as typed so far. */
-private data class Renaming(val caret: Int, val name: TextFieldValue)
+/** A name being renamed: where the caret was, the name as it is, and how many [places] of the code read it. */
+private data class Renaming(val caret: Int, val name: String, val places: Int)
 
 /** The new name for a rename, taking the keyboard: Enter [renames] to it, Escape [leaves] it as it was. */
 @Composable
-private fun RenameField(
-    name: TextFieldValue,
-    textStyle: TextStyle,
-    theme: CodeTheme?,
-    onName: (TextFieldValue) -> Unit,
-    renames: (String) -> Unit,
-    leaves: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
-    BasicTextField(
-        value = name,
-        onValueChange = onName,
-        singleLine = true,
-        textStyle = textStyle.copy(color = theme?.palette?.widgetForeground ?: colors.onSurface),
-        cursorBrush = SolidColor(theme?.palette?.caret ?: colors.primary),
-        modifier = Modifier.background(theme?.palette?.widget ?: colors.surfaceContainerHighest, MaterialTheme.shapes.small)
-            .border(1.dp, colors.primary, MaterialTheme.shapes.small)
-            .padding(horizontal = 6.dp, vertical = 2.dp)
-            .widthIn(min = RENAME_WIDTH)
-            .focusRequester(focus)
-            .testTag(SCRIPT_RENAME)
-            .dialogKeys(LocalKeys.current, cancel = { leaves() }, confirm = { renames(name.text) }),
-    )
-}
-
-/** What may be written at the caret, the [chosen] one marked, each with its signature beside it; a click writes it. */
-@Composable
-private fun SuggestionList(items: List<Suggestion>, chosen: Int, theme: CodeTheme?, textStyle: TextStyle, write: (Suggestion) -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val palette = theme?.palette
-    val foreground = palette?.widgetForeground ?: colors.onSurface
-    val listScroll = rememberScrollState()
-    Column(
-        Modifier.widthIn(max = SUGGESTIONS_WIDTH).width(IntrinsicSize.Max).heightIn(max = SUGGESTIONS_HEIGHT)
-            .background(palette?.widget ?: colors.surfaceContainerHighest, MaterialTheme.shapes.small)
-            .border(1.dp, colors.outlineVariant, MaterialTheme.shapes.small)
-            .scrollsWhileDragging(listScroll)
-            .verticalScroll(listScroll)
-            .padding(vertical = 2.dp)
-            .testTag(SCRIPT_SUGGESTIONS),
+private fun RenameField(renaming: Renaming, textStyle: TextStyle, renames: (String) -> Unit, leaves: () -> Unit) {
+    Row(
+        Modifier.floating(Floating.Panel).padding(start = 12.dp, top = 4.dp, end = 8.dp, bottom = 4.dp).testTag(SCRIPT_RENAME),
+        Arrangement.spacedBy(HINT_GAP),
+        Alignment.CenterVertically,
     ) {
-        items.forEachIndexed { index, item ->
-            Row(
-                Modifier.fillMaxWidth()
-                    .background(if (index == chosen) palette?.widgetSelection ?: colors.primaryContainer else Color.Transparent)
-                    .clickable { write(item) }
-                    .padding(horizontal = 8.dp, vertical = 2.dp)
-                    .testTag("$SCRIPT_SUGGESTIONS:${item.label}"),
+        InlineEdit(renaming.name, renames, {
+            leaves()
+        }, Modifier.width(RENAME_WIDTH), style = textStyle.copy(color = Ditto.colors.onSurface))
+        Text(
+            if (renaming.places ==
+                1
             ) {
-                Text(item.label, style = textStyle.copy(color = foreground), maxLines = 1)
-                Text(
-                    item.signature,
-                    style = textStyle.copy(color = foreground.copy(alpha = SIGNATURE_ALPHA)),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 12.dp).weight(1f, fill = false),
-                )
-            }
-        }
+                Language.spoken.onePlace()
+            } else {
+                Language.spoken.placesRead(renaming.places)
+            },
+            style = Ditto.type.caption,
+            color = Ditto.colors.onSurfaceVariant,
+        )
+        Keycaps(listOf("Enter"))
     }
 }
 
@@ -852,13 +913,17 @@ private val MODIFIERS = setOf(
 private val CODE_INSET = 6.dp
 private val GUTTER_WIDTH = 18.dp
 private val GUTTER_GAP = 8.dp
-private val SUGGESTIONS_WIDTH = 560.dp
-private val SUGGESTIONS_HEIGHT = 220.dp
+private val CODE_TOP = 6.dp
+private val FOCUS_RING = 2.dp
+private val HINT_GAP = 8.dp
 private val RENAME_WIDTH = 120.dp
 
 /** Marks the field a name is renamed in. */
 const val SCRIPT_RENAME = "script-rename"
-private const val SIGNATURE_ALPHA = 0.6f
+
+/** Marks the list of what mends the problem in the code, and what is said of a name with Ctrl held. */
+const val CODE_FIXES = "code-fixes"
+const val CODE_HINT = "code-hint"
 private const val SELECTION_ALPHA = 0.3f
 private val CARET_WIDTH = 2.dp
 private const val DEFAULT_FONT = 13f

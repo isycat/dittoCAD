@@ -1,9 +1,11 @@
 package dittocad.kernel.construct
 
 import dittocad.kernel.blend.Blends
-import dittocad.kernel.blend.MadeUpEnds
+import dittocad.kernel.blend.CUTTER_FOLD_MESSAGE
 import dittocad.kernel.blend.NOT_REACHING
+import dittocad.kernel.blend.foldsCutter
 import dittocad.kernel.blend.isOfLooseEdges
+import dittocad.kernel.blend.withoutCutterFolds
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.boolean.coincident
 import dittocad.kernel.boolean.oneSurface
@@ -486,7 +488,13 @@ object Rounds {
             val (named, laid) = blend
             val edges = laid.map { RoundPutting.sidesNamed(it.name.value.removePrefix("$named[")) }.filter { it.size == 2 }.distinct()
                 .flatMap { sides -> sides.toList().let { (a, b) -> Blends.edgesBetween(made, FaceName(a), FaceName(b)) } }.distinct()
-            Blends.fillet(made, edges, size, named, tolerance).orFail()
+            Blends.fillet(made, edges, size, named, tolerance).orFail().let { rolled ->
+                if (rolled.foldsCutter(made, named)) {
+                    Blends.filletMade(made, edges, size, named, tolerance, resized = true).orFail()
+                } else {
+                    rolled
+                }
+            }
         }
     }
 
@@ -1306,7 +1314,8 @@ private object RoundPutting {
             // A face another fillet of the chain rounds, as one a row resized alone ([Rounds.resize]) has and laid back before
             // the rest, crosses none of them either.
             if (Wedges.joinedOver(was, chain) { fillets + kin(chain) }) return Wedges.roundedRemembered(made, was, chain, size, worked)
-            val blended = outcomeOf { Wedges.cutAgain(blended(made, was, chain, sizes, worked, all, about), made, was, chain, worked) }
+            val cutAgain = { laidBody: Body -> Wedges.cutAgain(laidBody, made, was, chain, worked) }
+            val blended = outcomeOf { cutAgain(blended(made, was, chain, sizes, worked, all, about, cutAgain)) }
             return blended.orNull() ?: outcomeOf { Wedges.roundedRemembered(made, was, chain, size, worked) }.orNull()
                 ?: chain.takeIf {
                     meetingOnly && radius == null && it.size == all.size
@@ -1436,6 +1445,7 @@ private object RoundPutting {
         tolerance: Tolerance,
         whole: List<Round> = chain,
         about: Set<FaceName> = emptySet(),
+        cutAgain: ((Body) -> Body)? = null,
     ): Body {
         val radius = sizes.radius
         val joined = joinedInto(made, was, chain, tolerance)
@@ -1468,13 +1478,7 @@ private object RoundPutting {
         val radii = picked.entries.flatMap { (round, own) -> own.map { it to sizes.of(round) } }.toMap()
         val each = edges.associateWith { radii[it] ?: radius }
         // Laid back larger or smaller it can end where nothing it was cut for ends it, as a fillet just made can.
-        val filleted = MadeUpEnds(
-            made,
-            edges,
-            each.values.max(),
-            name,
-            tolerance,
-        ).off(Blends.filletEach(made, each, name, tolerance).orFail())
+        val filleted = roundedForPutBack(made, edges, each, name, tolerance, cutAgain)
         val names = PutBackNames(was, whole, into, { onSurface(it).distinct() }, { made.faceCalled(it) != null || it in joined }) {
             Rounds.withSwept(was, tolerance).associate { it.face to (it.sides.first + it.sides.second) }
         }
@@ -1504,6 +1508,30 @@ private object RoundPutting {
             if ((named != null && named != face.name) || part != null) face to listOf(face.namedSo(named, part)) else null
         }
         return if (renamed.isEmpty()) filleted else filleted.withFaces(renamed.toMap())
+    }
+
+    private fun roundedForPutBack(
+        made: Body,
+        edges: List<Edge>,
+        each: Map<Edge, Double>,
+        name: String,
+        tolerance: Tolerance,
+        cutAgain: ((Body) -> Body)? = null,
+    ): Body {
+        val direct = if (cutAgain == null) {
+            Blends.filletEach(made, each, name, tolerance)
+        } else {
+            val raw = Blends.filletEach(made, each, name, tolerance, checkFolds = false).orFail()
+            val checked = outcomeOf { raw.withoutCutterFolds(made, name) }
+            if (checked is Outcome.Done || !cutAgain(raw).foldsCutter(made, name)) return raw
+            checked
+        }
+        if (direct is Outcome.Failed && direct.failure.message == CUTTER_FOLD_MESSAGE) {
+            each.values.distinct().singleOrNull()
+                ?.let { Blends.filletMade(made, edges, it, name, tolerance, resized = true).orNull() }
+                ?.let { return it }
+        }
+        return direct.orFail()
     }
 
     /**

@@ -35,7 +35,7 @@ fun Workspace.holdKey(event: KeyEvent): Boolean {
     val name = heldName(event.key) ?: return false
     val view = front?.view ?: return false
     val down = event.type == KeyEventType.KeyDown
-    val ownKeys = CadKeys.HELD.filter { command -> keymap.chordsFor(command).any { keysText(it) == name } }
+    val ownKeys = CadKeys.HELD.filter { command -> keymap.chordsFor(command).any { keysWritten(it) == name } }
     if (ownKeys.isEmpty()) return false
     // Down, it holds only where its keys act and nothing else was held with it; up, it lets go wherever.
     val holds = down && (isModifier(event.key) || keysOf(event) == name) &&
@@ -76,8 +76,8 @@ fun cannotRun(command: Command, picked: String?): String {
     return command.needs?.let { Language.spoken.pick(on, it) } ?: on
 }
 
-/** A key press as the keymap writes it: modifiers, then the key's name, as `Ctrl+Space`; null for a modifier alone. */
-fun keysOf(event: KeyEvent): String? = chordOf(event)?.let(::keysText)
+/** A key press as the keymap writes it, in no language: modifiers, then the key's name, as `Ctrl+Space`; null for a modifier alone. */
+fun keysOf(event: KeyEvent): String? = chordOf(event)?.let(::keysWritten)
 
 /**
  * Keys a platform delivers no key event for, as Compose for the web delivers none for Alt and a letter or digit, which it

@@ -23,6 +23,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.box
 import dittocad.kernel.topology.edgesWhere
+import dittocad.kernel.topology.facesMeeting
 import dittocad.kernel.topology.facesReached
 import dittocad.kernel.topology.holds
 import dittocad.kernel.topology.locate
@@ -38,7 +39,7 @@ import kotlin.math.sqrt
  * way and the shell facing out. Every curve where two faces of a shell pass through each other ends on an edge passing
  * through one of them or runs round inside both; a ring inside both is not found here.
  *
- * Shells are asked of their own faces alone: two lumps of a file may overlap ([BodyCheck]'s orientation), as a
+ * A void must stay inside its shell. Two outward lumps of a file may overlap ([BodyCheck]'s orientation), as a
  * bearing's shield pressed into its ring. Faces on a searched surface, a B-spline's, are not asked, as [EdgeCrossings]
  * asks none. Where [fresh] faces are given, a pair is asked only where the face or one beside the edge is one of them:
  * a pair of faces kept as they were passed through each other before, or not.
@@ -46,26 +47,31 @@ import kotlin.math.sqrt
 internal class Piercings(private val tolerance: Tolerance) {
 
     /** An edge, [edge], passing through [face] at [at], and the faces beside the edge. */
-    class Piercing(val at: Vec3, val edge: Edge, val face: Face, val beside: List<Face>)
+    class Piercing(val at: Vec3, val edge: Edge, val face: Face, val beside: List<Face>, val sameShell: Boolean)
 
     /**
-     * The first edge of [body] passing through a face of its own shell; null where none does. [before], the solids the
+     * The first edge of [body] passing through its shell or crossing a void; null where none does. [before], the solids the
      * body was made from, carry such a pass over where one of them passes through itself there on the same surfaces.
      */
     fun of(body: Body, fresh: List<Face>? = null, before: List<Body> = emptyList()): Piercing? {
         val shellOf = shellsOf(body, fresh)
         val across = body.facesOf
+        val inward = mutableMapOf<Int, Boolean>()
+        fun void(face: Face) = inward.getOrPut(shellOf(face)) { body.inwardShell(face, tolerance) }
         return pairs(body, fresh, before).asSequence()
             .onEach { CheckWork.piercingPairs++ }
             .filter { (edge, face) ->
                 val beside = across.getValue(edge)
-                face !in beside && beside.all { shellOf(it) == shellOf(face) } &&
-                    !misses(face.surface, edge.box, face.box, tolerance.linear)
+                face !in beside && !misses(face.surface, edge.box, face.box, tolerance.linear)
             }
             .firstNotNullOfOrNull { (edge, face) ->
                 CheckWork.pierced++
-                outcomeOf { through(edge, face) }.orNull()?.let { Piercing(it, edge, face, across.getValue(edge)) }
-                    ?.takeUnless { before.any { solid -> passedThroughIn(solid, it) } }
+                val beside = across.getValue(edge)
+                val own = beside.all { shellOf(it) == shellOf(face) }
+                val at = outcomeOf { through(edge, face, own) }.orNull() ?: return@firstNotNullOfOrNull null
+                if (!own && !beside.any(::void) && !void(face)) return@firstNotNullOfOrNull null
+                Piercing(at, edge, face, beside, own)
+                    .takeUnless { before.any { solid -> passedThroughIn(solid, it) } }
             }
     }
 
@@ -106,9 +112,17 @@ internal class Piercings(private val tolerance: Tolerance) {
      * a corner it ends on past it meets the face at the corner, as it does one on it. An edge passing through and back
      * between two points is not found.
      */
-    private fun through(edge: Edge, face: Face): Vec3? {
+    private fun through(edge: Edge, face: Face, sameShell: Boolean): Vec3? {
+        val surface = face.surface
+        return when {
+            oneSide(edge, face) -> null
+            !sameShell && edge.curve is Line && surface is Plane -> throughPlane(edge, face, surface)
+            else -> sampledCrossing(edge, face)
+        }
+    }
+
+    private fun sampledCrossing(edge: Edge, face: Face): Vec3? {
         val clear = tolerance.linear
-        if (oneSide(edge, face)) return null
         val point = doubleArrayOf(0.0, 0.0, 0.0)
         val corner = { end: Vertex -> face.edges.any { it.startVertex === end || it.endVertex === end } }
         // Each sample's side worked out as it is reached, the one before kept: no array of sides made.
@@ -140,6 +154,16 @@ internal class Piercings(private val tolerance: Tolerance) {
             is Sphere -> curve is Line && oneSideOfSphere(curve, edge.start, edge.end, surface)
             else -> false
         }
+    }
+
+    // A crossing can fall exactly on a sample, including the middle of a pocket's straight edge.
+    private fun throughPlane(edge: Edge, face: Face, plane: Plane): Vec3? {
+        val from = edge.curve.point(edge.start)
+        val to = edge.curve.point(edge.end)
+        val a = plane.signedDistance(from)
+        val b = plane.signedDistance(to)
+        val point = from + (to - from) * (a / (a - b))
+        return point.takeIf { face.locate(it, tolerance) == Containment.INSIDE }
     }
 
     private fun boxOneSide(box: Aabb, surface: Surface): Boolean = when (surface) {
@@ -240,8 +264,9 @@ internal class Piercings(private val tolerance: Tolerance) {
     private fun passedThroughIn(solid: Body, piercing: Piercing): Boolean {
         val reaching = { face: Face -> face.locate(piercing.at, tolerance) != Containment.OUTSIDE }
         val surfaces = piercing.beside.map { it.surface }
-        return solid.faces.any { it.surface === piercing.face.surface && reaching(it) } &&
-            solid.faces.any { face -> surfaces.any { it === face.surface } && reaching(face) }
+        val near = solid.facesMeeting(Aabb(piercing.at, piercing.at), tolerance.linear)
+        return near.any { it.surface === piercing.face.surface && reaching(it) } &&
+            near.any { face -> surfaces.any { it === face.surface } && reaching(face) }
     }
 
     private companion object {

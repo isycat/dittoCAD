@@ -4,41 +4,49 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FitScreen
+import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
-import com.isycat.compose.components.HoverTooltip
-import com.isycat.editormodule.extension.PanelSide
-import com.isycat.editormodule.frame.OverPanelColumn
-import com.isycat.editormodule.frame.OverPanelsFloating
-import com.isycat.editormodule.host.OverPanel
+import com.isycat.compose.ditto.Button
+import com.isycat.compose.ditto.ButtonKind
+import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.Edge
+import com.isycat.compose.ditto.IconButton
+import com.isycat.compose.ditto.IconSize
+import com.isycat.compose.ditto.ItemList
+import com.isycat.compose.ditto.ListItem
+import com.isycat.compose.ditto.MenuEntry
+import com.isycat.compose.ditto.MenuItem
+import com.isycat.compose.ditto.MenuLine
+import com.isycat.compose.ditto.PanelPlaces
+import com.isycat.compose.ditto.PropertyRows
+import com.isycat.compose.ditto.ViewSwitch
 import dittocad.code.units.Dimension
 import dittocad.drawing.DrawingEvaluator
 import dittocad.drawing.DrawingProblem
@@ -55,6 +63,7 @@ import dittocad.model.document.SheetSize
 import dittocad.model.document.ViewDirection
 import dittocad.model.document.ViewKind
 import dittocad.model.document.ViewSide
+import com.isycat.compose.ditto.Choice as Seen
 
 /** Marks the panel beside a drawing's sheet. */
 const val DRAWING_PANEL = "drawing-panel"
@@ -84,59 +93,42 @@ fun DrawingScreen(workspace: Workspace, tab: Tab.Drawing, modifier: Modifier = M
     editor.drawn = made?.drawn
     editor.accent = MaterialTheme.colorScheme.primary
     val picture = made?.picture ?: blankSheet(drawing)
-    val places = workspace.panels
-    val area = remember { PanelArea() }
-    CompositionLocalProvider(LocalPanelArea provides area) {
+    val places = workspace.layouts.of(tab)
+    val area = remember { ViewRoom() }
+    CompositionLocalProvider(LocalViewRoom provides area, LocalPanelPlaces provides places) {
         BoxWithConstraints(
             modifier.fillMaxSize().onGloballyPositioned {
                 area.origin = it.positionInWindow()
                 area.size = it.size
             },
         ) {
-            // The sheet fits between the panels docked at either side.
-            val shows = { panel: OverPanel -> panel != Panel.GIT.over || workspace.git.activeFor(session) != null }
+            // The sheet fits between the places of the panels docked at either side, whether or not a view is picked, so a
+            // pick never moves it.
             val density = LocalDensity.current
-            val clear = PANEL_EDGES.map { side ->
-                val docked = places.panels.filter { shows(it) && places[it].side == side && places[it].at == null }
-                    .maxOfOrNull { places[it].width }
-                with(density) { docked?.let { (it + PANEL_GAP * 2).toPx() } ?: 0f }
-            }.let { (left, right) -> left to right }
+            val stand = area.panels + Panel.VIEW.key
+            val clear = with(density) {
+                fun taken(side: Edge) = if (places.docked(side, stand)) (places.width(side) + PANEL_EDGE + PANEL_GAP).toPx() else 0f
+                taken(Edge.Left) to taken(Edge.Right)
+            }
             SideEffect { editor.framing.clear = clear }
             SheetCanvas(picture, editor.framing, editor, Modifier.fillMaxSize())
-            // The part screen's panels, where the user put them: the drawing and its views where the elements
-            // stand, what is picked with the dimensions where the inspector does, and Git when a Git project is open.
-            val panel = @Composable { scope: ColumnScope, which: OverPanel ->
-                with(scope) { DrawingPanel(Panel.of(which), workspace, tab, editor, drawing) }
-            }
-            Row(Modifier.fillMaxSize().padding(PANEL_GAP)) {
-                PANEL_EDGES.forEach { side ->
-                    if (side == PanelSide.RIGHT) Spacer(Modifier.weight(1f))
-                    OverPanelColumn(
-                        side,
-                        places,
-                        PANEL_GAP,
-                        Modifier.zIndex(
-                            if (places.moving?.let { places[it].side } ==
-                                side
-                            ) {
-                                1f
-                            } else {
-                                0f
-                            },
-                        ),
-                        shows = shows,
-                    ) { panel(this, it) }
-                }
-            }
-            OverPanelsFloating(places, maxWidth, maxHeight, PANEL_GAP, HEADER, {
-                area.origin.y
-            }, dockPreview(), { _, _ -> 0.dp }, shows) { panel(this, it) }
+            DrawingPanels(workspace, tab, places, editor, drawing)
             Column(
-                Modifier.align(Alignment.TopCenter).padding(PANEL_GAP),
+                Modifier.align(Alignment.TopCenter).padding(PANEL_EDGE),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(PANEL_GAP),
             ) {
-                PanelButton(Icons.Outlined.FitScreen, Language.spoken.fitTheSheet()) { editor.framing.fit() }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ViewSwitch(
+                        listOf(
+                            Seen(false, Language.spoken.views()),
+                            Seen(true, Language.spoken.dimensions(), tip = DIMENSIONS_TIP),
+                        ),
+                        editor.measuring,
+                        { editor.measure(it) },
+                    )
+                    IconButton(Icons.Outlined.FitScreen, Language.spoken.fitTheSheet(), { editor.framing.fit() })
+                }
                 if (made == null) Caption(Language.spoken.makingTheDrawing())
                 made?.drawn?.problems.orEmpty().forEach { FailureCard(failureOf(it, drawing)) }
             }
@@ -144,28 +136,68 @@ fun DrawingScreen(workspace: Workspace, tab: Tab.Drawing, modifier: Modifier = M
     }
 }
 
-/** One of the drawing's two panels: the drawing and its views, or what is picked and the dimensions. */
+/** The panels over a drawing: the drawing, its views and its dimensions, the view picked, and Git's where its project is in a repository. */
 @Composable
-private fun ColumnScope.DrawingPanel(panel: Panel, workspace: Workspace, tab: Tab.Drawing, editor: DrawingEditor, drawing: Drawing) {
-    val share = Modifier.weight(1f, fill = false)
-    val picked = drawing.viewsById[editor.selected]
-    when (panel) {
-        Panel.ELEMENTS -> FloatingPanel(panel, workspace.panels, share, title = Language.spoken.drawing()) {
-            HintedColumn(Modifier.padding(horizontal = 14.dp).testTag(DRAWING_PANEL), after = PANEL_FOOT) {
-                SheetSection(workspace, tab, drawing)
-                ViewsSection(editor, drawing)
-                TitleBlockSection(drawing) { change -> tab.session.changeDrawing(drawing.id, change) }
-            }
+private fun DrawingPanels(workspace: Workspace, tab: Tab.Drawing, places: PanelPlaces, editor: DrawingEditor, drawing: Drawing) {
+    PanelsKept(workspace.layouts)
+    val stack = PanelStack()
+    stack.add(Panel.DRAWING, Language.spoken.drawing(), Icons.Outlined.Description, { ExportMenu(workspace) }) {
+        PropertyRows(Modifier.testTag(DRAWING_PANEL)) { SheetSection(workspace, tab, drawing) }
+    }
+    stack.InspectorSection(Panel.VIEWS, Language.spoken.views(), { AddViewMenu(editor) }) { ViewsSection(editor, drawing) }
+    if (drawing.dimensions.isNotEmpty()) {
+        stack.InspectorSection(Panel.DIMENSIONS, Language.spoken.dimensions()) { DimensionsSection(editor, drawing) }
+    }
+    drawing.viewsById[editor.selected]?.let { picked ->
+        stack.add(Panel.VIEW, nameOf(picked), actions = { AddFromViewMenu(editor, drawing, picked) }) {
+            PropertyRows(Modifier.testTag(DRAWING_INSPECTOR)) { ViewSettings(editor, drawing, picked) }
         }
-        Panel.INSPECTOR -> FloatingPanel(panel, workspace.panels, share, title = picked?.let(::nameOf) ?: Language.spoken.dimensions()) {
-            HintedColumn(Modifier.padding(horizontal = 14.dp).testTag(DRAWING_INSPECTOR), after = PANEL_FOOT) {
-                picked?.let { ViewSettings(editor, drawing, it) }
-                DimensionsSection(editor, drawing)
-            }
-        }
-        Panel.GIT -> GitPanel(workspace, tab.session, share)
+    }
+    stack.GitPanel(workspace, tab.session)
+    StackShown(stack, places, LocalViewRoom.current, { PaddingValues(PANEL_EDGE) }, Modifier.fillMaxSize())
+}
+
+/** An icon at a panel's heading that opens the menu of [entries]. */
+@Composable
+private fun HeadingMenu(icon: ImageVector, name: String, tag: String, entries: () -> List<MenuEntry>) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(icon, name, { open = true }, Modifier.testTag(tag), IconSize.Small, opensMenu = true)
+        if (open) OpenMenu({ open = false }, "$tag-menu", entries = entries)
     }
 }
+
+/** What the drawing is written to a file as. */
+@Composable
+private fun ExportMenu(workspace: Workspace) = HeadingMenu(Icons.Outlined.Upload, Language.spoken.export(), EXPORT_DRAWING) {
+    listOf(
+        "PDF" to DrawingCommands.EXPORT_PDF,
+        "DXF" to DrawingCommands.EXPORT_DXF,
+        "SVG" to DrawingCommands.EXPORT_SVG,
+    ).map { (form, command) -> MenuItem("$form…") { workspace.runCommand(command) } }
+}
+
+/** The sides a view of the part can be added from. */
+@Composable
+private fun AddViewMenu(editor: DrawingEditor) = HeadingMenu(Icons.Outlined.Add, Language.spoken.addAViewFrom(), ADD_VIEW) {
+    ViewDirection.entries.map { direction -> MenuItem(entryName(direction.name)) { editor.addBase(direction) } }
+}
+
+/** The views that can be made from [view]: from its sides, a section through it and a detail of it. */
+@Composable
+private fun AddFromViewMenu(editor: DrawingEditor, drawing: Drawing, view: DrawingView) =
+    HeadingMenu(Icons.Outlined.Add, Language.spoken.add(), ADD_FROM_VIEW) {
+        val whole = view.kind is ViewKind.Base || view.kind is ViewKind.Projected
+        val sides = ViewSide.entries.takeIf { whole }.orEmpty().map { side ->
+            MenuItem(Language.spoken.pickerFromSide(sideName(side))) { editor.addFrom(view.id, ViewKind.Projected(view.id, side)) }
+        }
+        val section = MenuItem(Language.spoken.section2()) { editor.addFrom(view.id, sectionOf(drawing, view.id)) }.takeIf { whole }
+        sides + listOfNotNull(
+            MenuLine.takeIf { whole },
+            section,
+            MenuItem(Language.spoken.detail(), checked = editor.placingDetail) { editor.placingDetail = !editor.placingDetail },
+        )
+    }
 
 /** The sheet with nothing on it yet, till the drawing is made. */
 private fun blankSheet(drawing: Drawing): SheetPicture =
@@ -201,15 +233,15 @@ private fun sideName(side: ViewSide): String = when (side) {
 private fun SheetSection(workspace: Workspace, tab: Tab.Drawing, drawing: Drawing) {
     val session = tab.session
     val change = { next: (Drawing) -> Drawing -> session.changeDrawing(drawing.id, next) }
-    NameField(drawing.name) { name -> change { it.copy(name = name) } }
-    session.document.partsById[drawing.part]?.let { Caption(Language.spoken.pickerOfName(it.name), Modifier.padding(bottom = 4.dp)) }
-    Choice(Language.spoken.sheet(), SheetSize.entries, drawing.size, { it.name }) { size -> change { it.copy(size = size) } }
-    Choice(Language.spoken.turned(), listOf(true, false), drawing.landscape, {
+    TextLine(Language.spoken.name(), drawing.name) { name -> if (name.isNotBlank()) change { it.copy(name = name) } }
+    session.document.partsById[drawing.part]?.let { Caption(Language.spoken.pickerOfName(it.name)) }
+    ListChoice(Language.spoken.sheet(), SheetSize.entries, drawing.size, { it.name }) { size -> change { it.copy(size = size) } }
+    ListChoice(Language.spoken.turned(), listOf(true, false), drawing.landscape, {
         if (it) Language.spoken.landscape() else Language.spoken.upright()
     }) { landscape ->
         change { it.copy(landscape = landscape) }
     }
-    Choice(Language.spoken.projection(), ProjectionAngle.entries, drawing.projection, {
+    ListChoice(Language.spoken.projection(), ProjectionAngle.entries, drawing.projection, {
         if (it ==
             ProjectionAngle.FIRST
         ) {
@@ -221,15 +253,17 @@ private fun SheetSection(workspace: Workspace, tab: Tab.Drawing, drawing: Drawin
         change { it.copy(projection = projection) }
     }
     NumberField(Language.spoken.scale(), drawing.scale, ::ratioCheck, { scale -> change { it.copy(scale = scale) } })
-    FlowRow {
-        TextButton(onClick = { workspace.runCommand(DrawingCommands.EXPORT_PDF) }) { Text(Language.spoken.exportPdf()) }
-        TextButton(onClick = { workspace.runCommand(DrawingCommands.EXPORT_DXF) }) { Text(Language.spoken.exportDxf()) }
-        TextButton(onClick = { workspace.runCommand(DrawingCommands.EXPORT_SVG) }) { Text(Language.spoken.exportSvg()) }
-        TextButton(onClick = {
-            workspace.close(tab)
-            session.removeDrawing(drawing.id)
-        }) { Text(Language.spoken.removeDrawing()) }
+    TitleBlockSection(drawing, change)
+    RemoveButton(Language.spoken.removeDrawing()) {
+        workspace.close(tab)
+        session.removeDrawing(drawing.id)
     }
+}
+
+/** What takes away the thing a panel is of, at the end of its panel. */
+@Composable
+private fun RemoveButton(title: String, removes: () -> Unit) = Row(Modifier.fillMaxWidth(), Arrangement.End) {
+    Button(title, removes, kind = ButtonKind.Delete, icon = Icons.Outlined.Delete)
 }
 
 /** A scale as a ratio, as 1:2; blank where [blank] is allowed, for a view at its drawing's scale. */
@@ -242,26 +276,12 @@ private fun ratioCheck(text: String, blank: Boolean): FieldCheck = when {
 private fun ratioCheck(text: String): FieldCheck = ratioCheck(text, blank = false)
 
 @Composable
-private fun ColumnScope.ViewsSection(editor: DrawingEditor, drawing: Drawing) {
-    Heading(Language.spoken.views())
-    drawing.views.forEach { view ->
-        val picked = view.id == editor.selected
-        Surface(
-            onClick = { editor.select(view.id) },
-            color = if (picked) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-            shape = MaterialTheme.shapes.small,
-            modifier = Modifier.fillMaxWidth().testTag("$VIEW_ROW:${view.id}"),
-        ) {
-            Text(nameOf(view), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
-        }
-    }
-    Caption(Language.spoken.addAViewFrom(), Modifier.padding(top = 8.dp))
-    FlowRow {
-        ViewDirection.entries.forEach { direction ->
-            TextButton(onClick = { editor.addBase(direction) }) { Text(entryName(direction.name)) }
-        }
-    }
-}
+private fun ViewsSection(editor: DrawingEditor, drawing: Drawing) = ItemList(
+    drawing.views.map { ListItem(it.id, nameOf(it)) },
+    editor.selected.takeIf { it in drawing.viewsById },
+    { editor.select(it) },
+    Modifier.testTag(VIEW_LIST),
+)
 
 @Composable
 private fun ViewSettings(editor: DrawingEditor, drawing: Drawing, view: DrawingView) {
@@ -270,10 +290,10 @@ private fun ViewSettings(editor: DrawingEditor, drawing: Drawing, view: DrawingV
     val change = { next: (DrawingView) -> DrawingView -> editor.session.changeView(drawing.id, view.id, next) }
     NumberField(Language.spoken.scale(), view.scale.orEmpty(), {
         ratioCheck(it, blank = true)
-    }, { scale -> change { it.copy(scale = scale.ifBlank { null }) } })
+    }, { scale -> change { it.copy(scale = scale.ifBlank { null }) } }, placeholder = Language.spoken.theDrawingS())
     when (val kind = view.kind) {
         is ViewKind.Section -> {
-            Choice(Language.spoken.cut(), CuttingLine.entries, kind.line, {
+            ListChoice(Language.spoken.cut(), CuttingLine.entries, kind.line, {
                 if (it ==
                     CuttingLine.UPRIGHT
                 ) {
@@ -285,7 +305,7 @@ private fun ViewSettings(editor: DrawingEditor, drawing: Drawing, view: DrawingV
                 change { it.copy(kind = kind.copy(line = line)) }
             }
             NumberField(Language.spoken.offset(), kind.offset, length, { offset -> change { it.copy(kind = kind.copy(offset = offset)) } })
-            Choice(Language.spoken.looks(), listOf(false, true), kind.flipped, {
+            ListChoice(Language.spoken.looks(), listOf(false, true), kind.flipped, {
                 if (it) Language.spoken.back() else Language.spoken.ahead()
             }) { flipped ->
                 change { it.copy(kind = kind.copy(flipped = flipped)) }
@@ -296,26 +316,12 @@ private fun ViewSettings(editor: DrawingEditor, drawing: Drawing, view: DrawingV
             NumberField(Language.spoken.radius(), kind.radius, length, { radius -> change { it.copy(kind = kind.copy(radius = radius)) } })
             NumberField(Language.spoken.label(), kind.label, ::labelCheck, { label -> change { it.copy(kind = kind.copy(label = label)) } })
         }
-        else -> TippedSwitch(SHOW_HIDDEN_EDGES, SHOW_HIDDEN_EDGES_TIP, view.hiddenEdges) { hidden ->
+        else -> OnOffRow(SHOW_HIDDEN_EDGES, view.hiddenEdges, { hidden ->
             change { it.copy(hiddenEdges = hidden) }
-        }
+        }, tip = SHOW_HIDDEN_EDGES_TIP)
     }
-    FlowRow {
-        if (view.kind is ViewKind.Base || view.kind is ViewKind.Projected) {
-            ViewSide.entries.forEach { side ->
-                TextButton(onClick = {
-                    editor.addFrom(view.id, ViewKind.Projected(view.id, side))
-                }) { Text(Language.spoken.pickerFromSide(sideName(side))) }
-            }
-            TextButton(onClick = { editor.addFrom(view.id, sectionOf(drawing, view.id)) }) { Text(Language.spoken.section2()) }
-        }
-        HoverTooltip(tooltip = { Tip(DETAIL_TIP) }) {
-            TextButton(onClick = {
-                editor.placingDetail = !editor.placingDetail
-            }) { Text(if (editor.placingDetail) Language.spoken.placingDetail() else Language.spoken.detail()) }
-        }
-        TextButton(onClick = { editor.removeSelected() }) { Text(Language.spoken.removeView()) }
-    }
+    if (editor.placingDetail) Caption(DETAIL_TIP)
+    RemoveButton(Language.spoken.removeView()) { editor.removeSelected() }
 }
 
 private fun labelCheck(text: String): FieldCheck =
@@ -323,30 +329,31 @@ private fun labelCheck(text: String): FieldCheck =
 
 @Composable
 private fun DimensionsSection(editor: DrawingEditor, drawing: Drawing) {
-    // Titled by the panel where no view is picked.
-    if (editor.selected in drawing.viewsById) Heading(Language.spoken.dimensions())
-    HoverTooltip(tooltip = { Tip(DIMENSIONS_TIP) }) {
-        Choice(Language.spoken.picking(), listOf(false, true), editor.measuring, {
-            if (it) Language.spoken.dimensions() else Language.spoken.views()
-        }) { editor.measure(it) }
-    }
     val drawn = editor.drawn?.dimensions.orEmpty().associateBy { it.dimension.id }
-    drawing.dimensions.forEach { dimension -> DimensionRow(editor, drawing, dimension, drawn[dimension.id]) }
+    Pieces(drawing.dimensions.map { dimension -> piece { DimensionRow(editor, drawing, dimension, drawn[dimension.id]) } })
 }
 
 @Composable
 private fun DimensionRow(editor: DrawingEditor, drawing: Drawing, dimension: DrawingDimension, drawn: DrawnDimension?) {
-    val change = { next: (DimensionKind) -> DimensionKind -> editor.session.changeDimension(drawing.id, dimension.id, next) }
-    val view = drawing.viewsById[dimension.view]
-    Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(drawn?.text ?: Language.spoken.notMeasured(), style = MaterialTheme.typography.bodyMedium)
-            view?.let { Caption(Language.spoken.pickerOnView(nameOf(it))) }
-        }
-        PanelButton(Icons.Outlined.Delete, Language.spoken.removeDimension()) { editor.session.removeDimension(drawing.id, dimension.id) }
+    PieceLine {
+        Text(drawn?.text ?: Language.spoken.notMeasured(), Modifier.weight(1f), style = Ditto.type.body)
+        drawing.viewsById[dimension.view]?.let { Caption(Language.spoken.pickerOnView(nameOf(it))) }
+        IconButton(
+            Icons.Outlined.Close,
+            Language.spoken.removeDimension(),
+            { editor.session.removeDimension(drawing.id, dimension.id) },
+            size = IconSize.Small,
+        )
     }
+    PieceRows { DimensionValues(editor, drawing, dimension) }
+}
+
+/** How [dimension] measures what it is on. */
+@Composable
+private fun DimensionValues(editor: DrawingEditor, drawing: Drawing, dimension: DrawingDimension) {
+    val change = { next: (DimensionKind) -> DimensionKind -> editor.session.changeDimension(drawing.id, dimension.id, next) }
     when (val kind = dimension.kind) {
-        is DimensionKind.Distance -> Choice(Language.spoken.measured(), DistanceWay.entries, kind.way, { entryName(it.name) }) { way ->
+        is DimensionKind.Distance -> ListChoice(Language.spoken.measured(), DistanceWay.entries, kind.way, { entryName(it.name) }) { way ->
             change { kind.copy(way = way) }
         }
         is DimensionKind.Radius -> Choice(Language.spoken.size(), listOf(false, true), false, ::roundName) {
@@ -360,8 +367,11 @@ private fun DimensionRow(editor: DrawingEditor, drawing: Drawing, dimension: Dra
 
 private fun roundName(diameter: Boolean): String = if (diameter) Language.spoken.diameter() else Language.spoken.radius()
 
-/** Marks each view's row in a drawing's panel, by its id. */
-const val VIEW_ROW = "view-row"
+/** Marks the list of a drawing's views, and what opens the menus at its panels' headings. */
+const val VIEW_LIST = "view-list"
+const val EXPORT_DRAWING = "export-drawing"
+const val ADD_VIEW = "add-view"
+const val ADD_FROM_VIEW = "add-from-view"
 
 /** The switch that draws a view's edges hidden behind the part, and what it does. */
 val SHOW_HIDDEN_EDGES: String get() = Language.spoken.showHiddenEdges()

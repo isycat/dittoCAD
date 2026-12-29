@@ -5,6 +5,9 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -117,7 +120,7 @@ class ToolPanelTest {
     }
 
     /**
-     * Cancel, Escape and a right click each take back all a tool did and close it, back to plain picking: nothing left
+     * Cancel and Escape each take back all a tool did and close it, back to plain picking: nothing left
      * open, nothing changed, no step to undo or redo (owner, 2026-11-16).
      */
     @Test
@@ -242,8 +245,8 @@ class ToolPanelTest {
             uiTest {
                 setContent { DittoScreen(fresh.workspace) }
                 waitForIdle()
-                own.keys.forEach { onNodeWithTag("$MODE_TAG:${it.title}").assertIsDisplayed() }
-                assertEquals(0, onAllNodesWithTag("$MODE_TAG:${ToolHandle.SCALE.title}").fetchSemanticsNodes().size, "no Scale mode")
+                own.keys.forEach { onNode(mode(it)).assertIsDisplayed() }
+                assertEquals(0, onAllNodes(mode(ToolHandle.SCALE)).fetchSemanticsNodes().size, "no Scale mode")
                 assertEquals(0, onAllNodesWithText(ToolHandle.SCALE.title).fetchSemanticsNodes().size, "${handle.title} shows no Scale")
                 shown.forEach { onAllNodesWithText(it).assertCountEquals(1) }
                 (own.values.flatten() - shown.toSet()).forEach { other ->
@@ -264,7 +267,7 @@ class ToolPanelTest {
             setContent { DittoScreen(workspace) }
             waitForIdle()
             ToolHandle.entries.forEach {
-                assertEquals(0, onAllNodesWithTag("$MODE_TAG:${it.title}").fetchSemanticsNodes().size, "no ${it.title} mode")
+                assertEquals(0, onAllNodes(mode(it)).fetchSemanticsNodes().size, "no ${it.title} mode")
             }
             // Its heading and its factor's row, both named Scale.
             onAllNodesWithText(ToolHandle.SCALE.title).assertCountEquals(2)
@@ -285,16 +288,19 @@ class ToolPanelTest {
         uiTest {
             setContent { DittoScreen(workspace) }
             waitForIdle()
-            onNodeWithTag("$MODE_TAG:${ToolHandle.ROTATE.title}").performClick()
+            onNode(mode(ToolHandle.ROTATE)).performClick()
             waitForIdle()
             assertEquals(ToolHandle.ROTATE, sample.view.tool?.handle, "Rotate chosen")
             assertNull(tool.waitingFor, "point to point no longer waits")
             onNodeWithText(ROTATION_ROW).assertIsDisplayed()
             assertEquals(0, onAllNodesWithText(LOCATION_ROW).fetchSemanticsNodes().size, "Rotate shows no location")
-            onNodeWithTag("$MODE_TAG:${ToolHandle.MOVE.title}").performClick()
+            onNode(mode(ToolHandle.MOVE)).performClick()
             waitForIdle()
             assertEquals(ToolHandle.MOVE, sample.view.tool?.handle, "Move chosen again")
         }
         assertTrue(tool === sample.view.tool, "the same tool, still open")
     }
+
+    /** The move tool's switch to mode [handle]. */
+    private fun mode(handle: ToolHandle) = hasText(handle.title) and hasAnyAncestor(hasTestTag(TOOL_MODES))
 }

@@ -15,7 +15,6 @@ import dittocad.model.document.DocumentFormat
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceReference
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Operation
@@ -214,7 +213,7 @@ class RepeatCommandTest {
         // The plane's one select field lists a pick on the model last.
         onNodeWithTag("$SELECT_FIELD:In").performClick()
         waitForIdle()
-        onNodeWithTag("$SELECT_OPTION:${OnModel.FACE.pick}").performClick()
+        onNodeWithText(OnModel.FACE.pick).performClick()
         waitForIdle()
         assertEquals(mirror.id, session.view.pickingFace, "it waits for a face")
         val body = session.evaluation.solids.getValue(BodyId("F1"))

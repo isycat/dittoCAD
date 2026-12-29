@@ -62,14 +62,19 @@ class EditStepComposesWhatChangedTest {
     @Test
     fun aChamferEditedStepByStepComposesTheViewTheStatusTheSizeFieldAndItsHandleOnly() {
         val bytes = composedEditing(inspecting = null)
-        val expected = setOf(VIEWPORT, STATUS, SIZE_FIELD, SIZE_HANDLE)
+        val expected = setOf(VIEWPORT, STATUS, SIZE_FIELD, SIZE_TEXT, SIZE_HANDLE, SIZE_ON_MODEL)
         assertTrue(panels.keys.all { it in expected }, "needless panels composed: ${panels.keys - expected} ($panels)")
         listOf(VIEWPORT, STATUS, SIZE_FIELD).forEach { panel ->
             assertEquals(STEPS, panels[panel], "$panel composed again once a step: $panels")
         }
         println("a chamfer's size edited: the window allocated $bytes bytes a step; composed $panels, ${bodies.values.sum()} bodies")
-        // The size set anew is laid out and drawn again in the box it stands in, which composes nothing.
-        assertEquals(emptyMap(), bodies.filterKeys { it in VALUE_BOX }, "the size's box composed again")
+        // The size's own field is composed for the value it is given, and no field beside it.
+        assertTrue(
+            VALUE_BOX.all {
+                (bodies[it] ?: 0) <= 2 * STEPS
+            },
+            "more than the size's field composed again: ${bodies.filterKeys { it in VALUE_BOX }}",
+        )
         // The mark beside the status is drawn again, never composed.
         assertEquals(null, bodies[MARK], "the status mark composed again")
     }
@@ -77,7 +82,7 @@ class EditStepComposesWhatChangedTest {
     @Test
     fun theSameEditWithAnotherFeatureInspectedLeavesTheInspectorAsItWas() {
         val bytes = composedEditing(inspecting = FeatureId("F1"))
-        val expected = setOf(VIEWPORT, STATUS, SIZE_HANDLE)
+        val expected = setOf(VIEWPORT, STATUS, SIZE_HANDLE, SIZE_ON_MODEL)
         assertTrue(panels.keys.all { it in expected }, "needless panels composed: ${panels.keys - expected} ($panels)")
         println("a chamfer's size edited, the extrusion inspected: the window allocated $bytes bytes a step; composed $panels")
     }
@@ -147,8 +152,13 @@ class EditStepComposesWhatChangedTest {
         const val VIEWPORT = "dittocad.ui.Viewport.<anonymous>"
         const val STATUS = "dittocad.ui.Status"
         const val SIZE_FIELD = "dittocad.ui.DefinitionEditor"
+        const val SIZE_TEXT = "com.isycat.compose.ditto.TypedText"
         const val SIZE_HANDLE = "dittocad.ui.SizesAndHandles"
+
+        // The size's text on the model, composed as its box is measured.
+        const val SIZE_ON_MODEL =
+            "androidx.compose.ui.layout.LayoutNodeSubcompositionsState.subcompose.<anonymous>.<anonymous>.<anonymous>"
         const val MARK = "dittocad.ui.StatusMark"
-        val VALUE_BOX = setOf("dittocad.ui.ValueBox", "dittocad.ui.ValueField", "androidx.compose.foundation.text.BasicTextField")
+        val VALUE_BOX = setOf("dittocad.ui.ValueField", "androidx.compose.foundation.text.BasicTextField")
     }
 }

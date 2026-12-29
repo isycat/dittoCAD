@@ -15,6 +15,7 @@ import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchPointId
 import dittocad.model.evaluation.lifted
+import dittocad.model.evaluation.point
 
 /**
  * Whether a size can be typed for what the tool draws in [session]'s open sketch now: once its first point is placed,

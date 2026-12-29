@@ -6,8 +6,8 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsFocused
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
@@ -33,14 +33,22 @@ class TabFieldsTest {
         val tags = onAllNodes(numbers).fetchSemanticsNodes().map { it.config[SemanticsProperties.TestTag] }
         assertTrue(tags.size >= 2, "two fields at least: $tags")
         val (first, second) = tags
-        onNodeWithTag(first).performClick()
-        onNodeWithTag(first).performTextReplacement("25 mm")
-        onNodeWithTag(first).performKeyInput { pressKey(Key.Tab) }
+        typedIn(hasTestTag(first)).performTextReplacement("25 mm")
+        typedIn(hasTestTag(first)).performKeyInput { pressKey(Key.Tab) }
         waitForIdle()
-        onNodeWithTag(second).assertIsFocused()
+        // Past the lock, and the button that takes the first out of the list.
+        repeat(2) {
+            onNode(isFocused()).performKeyInput { pressKey(Key.Tab) }
+            waitForIdle()
+        }
+        onNode(textOf(hasTestTag(second))).assertIsFocused()
         assertEquals("25 mm", sample.part.parameters.single { "$NUMBER_FIELD:${it.name}" == first }.expression, "Tab takes it")
-        onNodeWithTag(second).performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Tab) } }
+        onNode(textOf(hasTestTag(second))).performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Tab) } }
         waitForIdle()
-        onNodeWithTag(first).assertIsFocused()
+        repeat(2) {
+            onNode(isFocused()).performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Tab) } }
+            waitForIdle()
+        }
+        onNode(textOf(hasTestTag(first))).assertIsFocused()
     }
 }

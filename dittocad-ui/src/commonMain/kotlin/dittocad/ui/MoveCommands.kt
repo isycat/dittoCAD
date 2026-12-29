@@ -111,7 +111,7 @@ object MoveCommands {
         Command(TOOL_APPLY, APPLY, EDIT, Icons.Outlined.CheckCircle, available = { it.inTool() }) { it.front?.applyTool() },
         Command(TOOL_CANCEL, CANCEL, EDIT, Icons.Outlined.Close, available = { it.inTool() }) {
             // A handle waiting for a click is backed out of first, one layer a press.
-            it.front?.let { session -> if (!session.backOutOfReach()) session.cancelTool() }
+            it.front?.let { session -> if (!session.endWait()) session.cancelTool() }
         },
         Command(
             TOOL_HANDLE,

@@ -10,7 +10,7 @@ import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Material
 import dittocad.model.document.ProfileDefinition
 import dittocad.ui.APP_ROOT
-import dittocad.ui.MATERIAL_DELETE
+import dittocad.ui.DELETE_TITLE
 import dittocad.ui.MATERIAL_SAVE
 import dittocad.ui.MATERIAL_SAVED
 import dittocad.ui.MATERIAL_SAVE_NAME
@@ -33,9 +33,10 @@ internal fun UiRun.materialLibrary(): String? = gapOf {
     settled(session, "the block made")
     val block = step("finding the block") { session.part.features.single().id }
     step("picking the block") { session.view.select(Selection.Body(BodyId.of(block))) }
-    settles("the inspector showing it") { swatch() != null }
-    clickAt(swatch().orGap("the inspector shows no material for a volume picked").center, "the material swatch")
-    clickAt(boundsOf(MATERIAL_SAVE_NAME).orGap("the material popup has no name to save it under").center, "the name to save as")
+    val swatch = standing("the material swatch") { swatch() }.orGap("the inspector shows no material for a volume picked")
+    clickAt(swatch.center, "the material swatch")
+    val named = standing("the name to save as") { boundsOf(MATERIAL_SAVE_NAME) }
+    clickAt(named.orGap("the material popup has no name to save it under").center, "the name to save as")
     "Walk".forEach { key(KeyEvent.getExtendedKeyCodeForChar(it.code), it, "'$it'") }
     clickAt(boundsOf(MATERIAL_SAVE).orGap("no save button").center, "Save")
     settles("the material saved") { boundsOf("$MATERIAL_SAVED:Walk") != null }
@@ -49,8 +50,8 @@ internal fun UiRun.materialLibrary(): String? = gapOf {
     settled(session, "the saved material put on")
     val picked = step("reading the block's material") { session.part.features.single().material } == saved.material
     clickAt(row.center, "the saved material's menu", button = PointerButton.Secondary)
-    val delete = settles("its menu") { boundsOf(MATERIAL_DELETE) != null }
-    boundsOf(MATERIAL_DELETE)?.let { clickAt(it.center, "Delete") }
+    val delete = settles("its menu") { deleteRow() != null }
+    step("finding Delete") { deleteRow() }?.let { clickAt(it.center, "Delete") }
     val deleted = settles("the material deleted") { workspace.materials.saved.none { it.name == "Walk" } }
     key(KeyEvent.VK_ESCAPE, what = "Escape")
     listOfNotNull(
@@ -66,5 +67,9 @@ private fun UiRun.swatch(): Rect? = step("finding the material swatch") {
         node.config.getOrNull(SemanticsProperties.ContentDescription)?.any { it.startsWith("Material #") } == true
     }?.boundsInRoot
 }
+
+/** The menu's Delete, where one is open. */
+private fun UiRun.deleteRow(): Rect? =
+    nodes.firstOrNull { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == DELETE_TITLE } }?.boundsInRoot
 
 private fun UiRun.boundsOf(tag: String): Rect? = step("finding $tag") { nodesTagged(tag).firstOrNull()?.boundsInRoot }

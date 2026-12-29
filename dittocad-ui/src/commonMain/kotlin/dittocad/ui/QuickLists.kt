@@ -40,13 +40,8 @@ class QuickLists(private val preferences: Preferences) {
     /** Takes [command] out of list [number]. */
     fun takeFrom(number: Int, command: String) = edit(number) { it.copy(commands = it.commands - command) }
 
-    /** Moves [command] in list [number] by [steps], up for fewer, as far as the list's ends. */
-    fun move(number: Int, command: String, steps: Int) = edit(number) { list ->
-        val from = list.commands.indexOf(command)
-        if (from < 0) return@edit list
-        val to = (from + steps).coerceIn(0, list.commands.lastIndex)
-        list.copy(commands = list.commands.toMutableList().apply { add(to, removeAt(from)) })
-    }
+    /** Puts list [number]'s commands in [order]. */
+    fun reorder(number: Int, order: List<String>) = edit(number) { it.copy(commands = order) }
 
     private fun edit(number: Int, how: (QuickList) -> QuickList) {
         if (number !in 1..lists.size) return

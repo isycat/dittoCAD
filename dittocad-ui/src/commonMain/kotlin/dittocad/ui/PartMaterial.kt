@@ -101,7 +101,7 @@ internal fun partMaterialCommand(category: String) = Command(
         } == true
     },
 ) { workspace ->
-    workspace.panels.unfold(Panel.INSPECTOR)
+    workspace.panels.show(Panel.INSPECTOR)
     workspace.front?.view?.materialAsked = true
 }
 

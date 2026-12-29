@@ -2,7 +2,11 @@ package dittocad.ui
 
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -11,7 +15,6 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.withKeyDown
-import com.isycat.compose.components.COMMAND_PALETTE_FIELD
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -34,8 +37,8 @@ class CommandAccessTest {
         waitForIdle()
         val place = { paletteCommands(workspace).indexOfFirst { it.id == Commands.FRAME_ALL } }
         val before = place()
-        onNodeWithTag(COMMAND_PALETTE_FIELD).performTextInput("Frame all")
-        onNodeWithTag(COMMAND_PALETTE_FIELD).performKeyInput { pressKey(Key.Enter) }
+        onNode(paletteField()).performTextInput("Frame all")
+        onNode(paletteField()).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         workspace.paletteOpen = true
         waitForIdle()
@@ -59,11 +62,11 @@ class CommandAccessTest {
         setContent { DittoScreen(workspace) }
         onNodeWithText("Quicklists").performClick()
         onNodeWithTag(ADD_QUICK_LIST).performClick()
-        onNodeWithTag("$QUICK_LIST_NAME:1").performTextReplacement("Views")
-        onNodeWithTag("$QUICK_LIST_ADD:1").performTextInput("Frame all")
-        onAllNodesWithTag(QUICK_LIST_FOUND)[0].performClick()
-        onNodeWithTag("$QUICK_LIST_ADD:1").performTextInput("Show all")
-        onAllNodesWithTag(QUICK_LIST_FOUND)[0].performClick()
+        typedIn(hasTestTag("$QUICK_LIST_NAME:1")).performTextReplacement("Views")
+        typedIn(hasTestTag("$QUICK_LIST_ADD:1")).performTextInput("Frame all")
+        onNode(hasText("Frame all") and hasAnyAncestor(hasTestTag(QUICK_LIST_FOUND))).performClick()
+        typedIn(hasTestTag("$QUICK_LIST_ADD:1")).performTextInput("Show all")
+        onNode(hasText("Show all volumes") and hasAnyAncestor(hasTestTag(QUICK_LIST_FOUND))).performClick()
         waitForIdle()
         assertEquals(listOf(QuickList("Views", listOf(Commands.FRAME_ALL, Commands.SHOW_ALL))), workspace.quickLists.lists)
         assertEquals(workspace.quickLists.lists, workspace().quickLists.lists, "kept for the next run")
@@ -78,8 +81,9 @@ class CommandAccessTest {
         onNodeWithText("Frame all").assertExists()
         onNodeWithText("Show all volumes").assertDoesNotExist()
         onNodeWithText("Undo").assertDoesNotExist()
-        onNodeWithTag(COMMAND_PALETTE_FIELD).performTextInput("frame")
-        onNodeWithTag(COMMAND_PALETTE_FIELD).performKeyInput { pressKey(Key.Enter) }
+        val field = hasSetTextAction() and hasContentDescription(Language.spoken.searchIn("Views"))
+        onNode(field).performTextInput("frame")
+        onNode(field).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals(null, workspace.paletteList, "closed as the command runs")
     }
@@ -89,7 +93,7 @@ class CommandAccessTest {
         val lists = QuickLists(RunPreferences())
         val number = checkNotNull(lists.add("Mine"))
         listOf("a", "b", "c", "a").forEach { lists.addTo(number, it) }
-        lists.move(number, "c", -2)
+        lists.reorder(number, listOf("c", "a", "b"))
         lists.takeFrom(number, "a")
         assertEquals(listOf("c", "b"), lists.at(number)?.commands)
         lists.remove(number)

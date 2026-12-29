@@ -44,6 +44,8 @@ import dittocad.viewport.FaceKey
 import dittocad.viewport.Framing
 import dittocad.viewport.GridLine
 import dittocad.viewport.GridLines
+import dittocad.viewport.GridShown
+import dittocad.viewport.GroundField
 import dittocad.viewport.HiddenLayer
 import dittocad.viewport.Look
 import dittocad.viewport.MeshPlacing
@@ -954,6 +956,44 @@ private class GridNode : Node("grid") {
         addNode(it)
     }
     private var shown: List<GridLine>? = null
+    private val field = Texture2d(TexFormat.R, MipMapping.Off, SamplerSettings().linear().clamped(), "grid field")
+        .also(shader.bindTexture2d(GRID_FIELD)::set)
+    private var strengths: ByteArray? = null
+
+    init {
+        write(ByteArray(GroundField.SIZE * GroundField.SIZE))
+    }
+
+    /** Puts [strengths] in the texture the lines show by: again only where they are others. */
+    private fun write(strengths: ByteArray) {
+        if (strengths === this.strengths) return
+        this.strengths = strengths
+        val bytes = Uint8Buffer(strengths.size)
+        for (at in strengths.indices) bytes[at] = strengths[at].toUByte()
+        field.uploadLazy(imageOf(bytes, GroundField.SIZE, GroundField.SIZE, TexFormat.R))
+    }
+
+    private fun showIn(shown: GridShown?) {
+        shader.bindUniformFloat1(GRID_IN_FIELD).set(if (shown == null) 0f else 1f)
+        if (shown == null) return
+        val (field, ground) = shown.field to shown.ground
+        write(field.strengths)
+
+        // A coordinate of the ground, as a share of the way across the field.
+        fun share(row: Vec3, from: Double) = Vec4f(
+            (row.x / field.side).toFloat(),
+            (row.y / field.side).toFloat(),
+            (row.z / field.side).toFloat(),
+            (from / field.side).toFloat(),
+        )
+        shader.bindUniformFloat4(GRID_FIELD_X).set(share(ground.row0, ground.translation.x - field.x))
+        shader.bindUniformFloat4(GRID_FIELD_Y).set(share(ground.row1, ground.translation.y - field.y))
+    }
+
+    override fun release() {
+        super.release()
+        field.release()
+    }
 
     /** Draws [grid] in a picture of [picture] pixels, its lines [scale] times as wide as it says, or nothing where it is null. */
     fun show(grid: GridLines?, scale: Int, picture: Vec2f) {
@@ -963,6 +1003,7 @@ private class GridNode : Node("grid") {
         shader.bindUniformFloat2(PICTURE_PIXELS).set(picture)
         shader.bindUniformFloat3(GRID_CENTRE).set(grid.centre.toVec3f())
         shader.bindUniformFloat1(GRID_REACH).set(grid.reach.toFloat())
+        showIn(grid.shown)
         if (grid.lines === shown) return
         shown = grid.lines
         val geometry = lines.geometry

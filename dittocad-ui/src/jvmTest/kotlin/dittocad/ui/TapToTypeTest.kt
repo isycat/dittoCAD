@@ -57,8 +57,8 @@ class TapToTypeTest {
 
     private fun ComposeUiTest.type(value: String) {
         val field = hasTestTag("$NUMBER_FIELD:${session.drivenShown()}") and hasAnyAncestor(hasTestTag(SIZE_EDITOR))
-        onNode(field).performTextReplacement(value)
-        onNode(field).performKeyInput { pressKey(Key.Enter) }
+        typedIn(field).performTextReplacement(value)
+        typedIn(field).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
     }
 

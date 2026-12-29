@@ -113,7 +113,7 @@ internal fun UiRun.made(session: Session, command: String, what: String, pick: (
     step("picking for $what") { session.view.select(pick()) }
     val count = step("the features") { session.part.features.size }
     if (!step(what) { workspace.runCommand(command) }) fail("$name: $what is not offered")
-    if (step("a tool open") { session.view.tool } != null) key(KeyEvent.VK_ENTER, '\n', "Enter, the $what made")
+    if (step("a tool open") { session.view.tool ?: session.view.operation } != null) key(KeyEvent.VK_ENTER, '\n', "Enter, the $what made")
     if (!settles("the $what made") { session.part.features.size == count + 1 }) fail("$name: $what made nothing")
     settled(session, "the $what made").takeIf { it.isNotEmpty() }?.let { fail("$name: $what: ${it.joinToString("; ")}") }
     step("picking nothing") { session.view.select(Selection.Empty) }

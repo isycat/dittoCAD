@@ -2,6 +2,7 @@ package dittocad.ui
 
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -123,8 +124,8 @@ class SelectionGroupTest {
         onNodeWithText("Group 7").assertExists()
         onNodeWithContentDescription(RENAME_GROUP).performClick()
         waitForIdle()
-        onNodeWithTag(GROUP_RENAME).performTextReplacement("Corners")
-        onNodeWithTag(GROUP_RENAME).performKeyInput { pressKey(Key.Enter) }
+        onNode(textOf(hasTestTag(GROUP_RENAME))).performTextReplacement("Corners")
+        onNode(textOf(hasTestTag(GROUP_RENAME))).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals("Corners", sample.groupName(7))
         onNodeWithTag(GROUP_RENAME).assertDoesNotExist()

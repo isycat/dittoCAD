@@ -43,7 +43,7 @@ class LinkPartRowsTest {
 
     @Test
     fun eachPartSaysWhatItHoldsAndATurnedFacingsAngleIsTypedAsAnAngle() = uiTest {
-        setContent { SnapLinkRows(session, listOf(located, facing)) }
+        setContent { DittoTheme { Pieces(listOf(located, facing).map { snapPiece(session, it) }) } }
         waitForIdle()
         assertEquals(2, onAllNodesWithTag(SNAP_LINK_ROW).fetchSemanticsNodes().size, "one row a part")
         onNodeWithText("Located at").assertExists()

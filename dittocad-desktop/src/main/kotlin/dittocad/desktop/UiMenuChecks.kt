@@ -8,7 +8,6 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import dittocad.ui.APP_ROOT
 import dittocad.ui.Commands
-import dittocad.ui.HOLD_MENU
 import dittocad.ui.INSTANCE
 import dittocad.ui.PART_MATERIAL
 import dittocad.ui.PART_ROW
@@ -82,12 +81,12 @@ private fun UiRun.homePalette() {
     step("the home tab") { workspace.show(Tab.Start) }
     val window = step("the window") { nodesTagged(APP_ROOT).first().boundsInRoot }
     clickAt(Offset(window.left + window.width * BLANK_SHARE, window.bottom - window.height * BLANK_SHARE), "the home tab's blank foot")
-    val layers = step("the layers shown") { textsByLayer.keys }
+    val before = step("the texts shown") { textsShown().toSet() }
     ctrlHeld = true
     key(KeyEvent.VK_SPACE, ' ', "Ctrl+Space on the home tab")
     ctrlHeld = false
     if (!settles("the palette open") { workspace.paletteOpen }) fail("$name: Ctrl+Space on the home tab opened no palette")
-    val listed = step("the palette's rows") { textsByLayer.filterKeys { it !in layers }.values.flatten().toSet() }
+    val listed = step("the palette's rows") { textsShown().toSet() - before }
     if (listed.isEmpty()) fail("$name: the home tab's palette shows nothing")
     val never = listOf(Commands.UNDO, Commands.REDO, Commands.SAVE, Commands.EXPORT, Commands.ADD_PART, Commands.CLOSE_TAB)
     val wrong = never.map(::titleOf).filter { it in listed }
@@ -110,12 +109,12 @@ private fun UiRun.holdMarkRightClicked(session: Session) {
     val at = step("the circle tool") { button()!!.center }
     val tool = step("the tool taken") { session.view.sketch.tool }
     clickAt(at, "the circle tool, with the right button", PointerButton.Secondary)
-    if (!settles("its hold menu open") { workspace.holdMenus.open != null && nodesTagged(HOLD_MENU).isNotEmpty() }) {
+    if (!settles("its hold menu open") { nodes.any { textOf(it) == CIRCLE_BY_POINTS } }) {
         fail("$name: a right click on the circle tool opened no hold menu")
     }
     if (step("the tool taken") { session.view.sketch.tool } != tool) fail("$name: a right click on the circle tool took a tool")
-    step("closing the menu and the sketch") {
-        workspace.holdMenus.close()
+    key(KeyEvent.VK_ESCAPE, what = "Escape in the hold menu")
+    step("closing the sketch") {
         session.view.sketch.open(null)
     }
 }
@@ -136,3 +135,5 @@ private fun under(node: SemanticsNode): List<SemanticsNode> = listOf(node) + nod
 private fun textOf(node: SemanticsNode): String? = node.config.getOrNull(SemanticsProperties.Text)?.joinToString { it.text }
 
 private const val BLANK_SHARE = 0.03f
+
+private const val CIRCLE_BY_POINTS = "Circle from 3 points"

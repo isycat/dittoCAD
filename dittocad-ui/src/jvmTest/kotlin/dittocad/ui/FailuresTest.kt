@@ -9,7 +9,6 @@ import androidx.compose.ui.test.performSemanticsAction
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.FaceReference
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -42,8 +41,8 @@ class FailuresTest {
         // Edit, Suppress and Delete are offered once, as the card's icons, not again as worded buttons above it.
         onAllNodesWithText(SUPPRESS).assertCountEquals(0)
         onAllNodesWithText(EDIT_TITLE).assertCountEquals(0)
-        onAllNodesWithTag("Suppress round over").assertCountEquals(1)
-        onAllNodesWithTag("Suppress round over")[0].performSemanticsAction(SemanticsActions.OnClick)
+        onAllNodes(namedAction("Suppress round over")).assertCountEquals(1)
+        onAllNodes(namedAction("Suppress round over"))[0].performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(emptyList(), sample.evaluation.problems, "suppressed")
     }
 

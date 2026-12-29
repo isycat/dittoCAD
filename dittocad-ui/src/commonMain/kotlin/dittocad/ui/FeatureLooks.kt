@@ -11,6 +11,7 @@ import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.RoundedCorner
 import androidx.compose.material.icons.outlined.ViewInAr
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
@@ -99,8 +100,11 @@ fun wordOf(feature: Feature, way: FaceWay? = null): String? = when (feature.defi
  * muted text colour for what reshapes a volume in place.
  */
 @Composable
-fun tintOf(feature: Feature, way: FaceWay? = null): Color {
-    val colors = MaterialTheme.colorScheme
+fun tintOf(feature: Feature, way: FaceWay? = null): Color = MaterialTheme.colorScheme.tintOf(feature, way)
+
+/** [tintOf] in these colours. */
+internal fun ColorScheme.tintOf(feature: Feature, way: FaceWay? = null): Color {
+    val colors = this
     return when (tintKindOf(feature, way)) {
         RowTint.SKETCH -> colors.primary
         RowTint.TAKES -> colors.error

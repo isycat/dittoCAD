@@ -14,18 +14,19 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.Field
+import dittocad.code.units.Dimension
 import dittocad.model.document.Document
 import dittocad.model.document.Part
 import kotlin.math.abs
@@ -41,27 +42,11 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class InspectorLooksTest {
     @Test
-    fun aHeadingsButtonStandsOnItsWordsLineAndItsRuleRunsThePanelsWidth() = uiTest {
-        val session = Session(Document.of(Part()), "p")
-        setContent {
-            DittoTheme { Column(Modifier.width(PANEL)) { ParametersSection(session) } }
-        }
-        waitForIdle()
-        val words = onNodeWithTag(HEADING, useUnmergedTree = true).bounds()
-        val add = onNodeWithTag(ADD_PARAMETER, useUnmergedTree = true).bounds()
-        val rule = onAllNodesWithTag(RULE, useUnmergedTree = true)[0].bounds()
-        val middle = { box: DpRect -> (box.top + box.bottom) / 2 }
-        assertTrue(abs((middle(words) - middle(add)).value) <= 0.5f, "the + is centred on the heading's words: $words, $add")
-        assertEquals(PANEL.value, (rule.right - rule.left).value, 0.5f, "the rule runs the panel's width")
-        assertTrue(add.right <= rule.right && add.left >= rule.left, "the + stands under the rule's span")
-    }
-
-    @Test
     fun aParametersBoxClickedStaysWhereItStood() = uiTest {
         val session = Session(Document.of(Part()), "p")
         session.change(session.part.withParameter("height", "25 mm"))
         setContent {
-            DittoTheme { Column(Modifier.width(PANEL)) { ParametersSection(session) } }
+            DittoTheme { PanelsAlone { ParametersSection(session) } }
         }
         waitForIdle()
         val box = { onAllNodesWithTag("$NUMBER_FIELD:height", useUnmergedTree = true).fetchSemanticsNodes().firstOrNull()?.boundsInRoot }
@@ -86,8 +71,8 @@ class InspectorLooksTest {
         setContent {
             DittoTheme {
                 Column {
-                    Box(Modifier.width(NARROW)) { Field(name, {}, Modifier.fillMaxWidth().testTag(NAME)) }
-                    Field("", {}, Modifier.testTag(NAME_ELSEWHERE))
+                    Box(Modifier.width(NARROW)) { Field(name, {}, "Name", Modifier.fillMaxWidth().testTag(NAME)) }
+                    Field("", {}, "Elsewhere", Modifier.testTag(NAME_ELSEWHERE))
                 }
             }
         }
@@ -109,17 +94,15 @@ class InspectorLooksTest {
         setContent {
             DittoTheme {
                 Column(Modifier.width(PANEL)) {
-                    NumberField("Rotation", "80.123456 deg", { FieldCheck.Valid(null, it) }, { taken += it })
-                    Field("", {}, Modifier.testTag(NAME_ELSEWHERE))
+                    NumberField("Rotation", "80.123456 deg", expressionCheck(emptyMap(), Dimension.ANGLE), { taken += it })
+                    Field("", {}, "Elsewhere", Modifier.testTag(NAME_ELSEWHERE))
                 }
             }
         }
         waitForIdle()
-        val box = onNodeWithTag("$NUMBER_FIELD:Rotation")
+        onNodeWithTag("$NUMBER_FIELD:Rotation").assert(reads("80.1235°"))
+        val box = numberField("Rotation")
         val shown = { box.fetchSemanticsNode().config.getOrNull(SemanticsProperties.EditableText)?.text }
-        assertEquals("80.1235°", shown(), "to the document's places")
-        box.performClick()
-        waitForIdle()
         assertEquals("80.123456°", shown(), "whole as it is typed in")
         onNodeWithTag(NAME_ELSEWHERE).performClick()
         waitForIdle()
@@ -137,7 +120,7 @@ class InspectorLooksTest {
                     }
                 }
                 val measurer = rememberTextMeasurer()
-                val style = FieldLook().style()
+                val style = Ditto.type.body
                 val caption = MaterialTheme.typography.bodySmall
                 needed = measurer.measure(valueText("hole"), style).size.width +
                     measurer.measure(valueText("= 8 mm"), caption).size.width
@@ -155,27 +138,8 @@ class InspectorLooksTest {
         assertTrue(box >= needed, "the box, $box px, holds its value and what it comes to, $needed px")
     }
 
-    /** An angle typed back to the value its box showed puts the definition back as it was kept, nothing rewritten. */
-    @Test
-    fun anAngleTypedBackPutsBackWhatWasKept() {
-        val taken = mutableListOf<String>()
-        val edit = ValueEdit("90 deg", degreeSigned("90 deg"), takesUnchanged = false).apply {
-            check = { FieldCheck.Valid(null, it) }
-            onCommit = { taken += it }
-            focused = true
-        }
-        edit.value = TextFieldValue("91°")
-        edit.preview()
-        edit.goOn("91°", "91°")
-        edit.value = TextFieldValue("90°")
-        edit.preview()
-        assertEquals(listOf("91°", "90 deg"), taken, "typed back, the kept 90 deg is put back")
-    }
-
     private fun androidx.compose.ui.test.ComposeUiTest.selection(): TextRange? =
-        onNodeWithTag(NAME).fetchSemanticsNode().config.getOrNull(SemanticsProperties.TextSelectionRange)
-
-    private fun SemanticsNodeInteraction.bounds(): DpRect = getBoundsInRoot()
+        onNode(textOf(hasTestTag(NAME))).fetchSemanticsNode().config.getOrNull(SemanticsProperties.TextSelectionRange)
 
     private companion object {
         const val INK = 0.3f

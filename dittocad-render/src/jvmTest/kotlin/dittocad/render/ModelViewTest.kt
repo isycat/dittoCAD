@@ -92,7 +92,7 @@ class ModelViewTest {
     private val width = 480
     private val height = 320
 
-    private fun drawn(name: String, look: Look): Pixels = ReadbackImage().imageOf(
+    private fun drawn(name: String, look: Look): Pixels = ReadbackImage().pictureOf(
         ModelFrame(scene, emptyList(), look, Framing(camera, width, height), Backdrop(BACKGROUND, null), emptyList()),
     ).pixels().also { writeImage(name, it) }
 
@@ -176,7 +176,7 @@ class ModelViewTest {
         val bounds = dittocad.kernel.math.Aabb(Vec3(-20.0, -20.0, -1.0), Vec3(20.0, 20.0, 1.0))
         val views = listOf(Camera.framing(bounds, yaw = 0.0, pitch = Math.PI / 2 - 0.01), Camera.framing(bounds, yaw = 0.5, pitch = 0.7))
         views.forEachIndexed { index, view ->
-            val drawn = ReadbackImage().imageOf(
+            val drawn = ReadbackImage().pictureOf(
                 ModelFrame(Scene(emptyList()), listOf(sheet), look, Framing(view, width, height), Backdrop(BACKGROUND, null), emptyList()),
             ).pixels().also { writeImage("sheet-$index", it) }
             val colours = drawn.argb.toList().groupingBy { it }.eachCount()
@@ -198,7 +198,7 @@ class ModelViewTest {
     @Test
     fun hiddenFacesAreStripedOnlyWhereHidden() {
         val plain = Look(List(scene.faces.size + 1) { null }, edges, 1.5)
-        fun drawn(vararg layers: HiddenLayer, shown: Scene = scene) = ReadbackImage().imageOf(
+        fun drawn(vararg layers: HiddenLayer, shown: Scene = scene) = ReadbackImage().pictureOf(
             ModelFrame(shown, emptyList(), plain, Framing(camera, width, height), Backdrop(BACKGROUND, null), layers.toList()),
         ).pixels()
         fun layer(faces: List<dittocad.viewport.FaceKey>) = HiddenLayer(faces, 0xff4c8dff.toInt(), 0.08f, 0.3f, 7f, 2f)
@@ -229,7 +229,7 @@ class ModelViewTest {
         val mesh = Tessellator(0.02).mesh(plate).orThrow()
         val standing = Scene(listOf(SceneBody("plate", plate, mesh, Rgb(150, 160, 175))))
         val placed = Scene(listOf(SceneBody("plate", plate, mesh, Rgb(150, 160, 175), placement = Transform.translation(away))))
-        fun drawn(shown: Scene, seen: Camera, layers: List<HiddenLayer>) = ReadbackImage().imageOf(
+        fun drawn(shown: Scene, seen: Camera, layers: List<HiddenLayer>) = ReadbackImage().pictureOf(
             ModelFrame(shown, emptyList(), plain, Framing(seen, width, height), Backdrop(BACKGROUND, null), layers),
         ).pixels()
         val bottom = standing.faces.first { plate.faces.minBy { f -> f.bounds.maxZ }.name == it.face.name }

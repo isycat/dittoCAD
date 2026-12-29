@@ -49,7 +49,7 @@ class DeleteDependentsTest {
         val question = deleteBlock()
         assertEquals(DELETE_QUESTION, question.tag)
         assertEquals("1 element builds on block", question.text)
-        assertEquals(listOf("Delete all 2", "Keep them", "Cancel"), question.answers.map { it.label })
+        assertEquals(listOf("Cancel", "Keep them", "Delete all 2"), question.answers.map { it.label })
         assertTrue(before === session.part, "nothing deleted yet")
         assertTrue(workspace.answerQuestion("Escape"))
         assertTrue(before === session.part, "Escape does nothing")
@@ -72,7 +72,7 @@ class DeleteDependentsTest {
     fun keepThemDeletesItAloneAndWhatBuildsOnItSaysWhatItLacks() {
         val fillet = filleted()
         deleteBlock()
-        assertTrue(workspace.answerQuestion("K"))
+        checkNotNull(session.question()).answers.single { it.label == "Keep them" }.give()
         assertEquals(listOf(fillet), session.part.features.map { it.id })
         assertNull(session.question())
     }

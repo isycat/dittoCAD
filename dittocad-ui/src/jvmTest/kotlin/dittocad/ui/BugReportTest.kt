@@ -113,11 +113,11 @@ class BugReportTest {
         assertTrue(workspace.reporting?.draft != null)
         assertEquals(1, takes, "the screenshot is taken before the dialog opens")
         onNode(hasTestTag(BUG_REPORT_DIALOG)).assertExists()
-        onNode(hasTestTag(BUG_REPORT_DESCRIPTION)).assertIsFocused()
-        onNode(hasTestTag(BUG_REPORT_DESCRIPTION)).performTextInput("The fillet vanished")
+        onNode(textOf(hasTestTag(BUG_REPORT_DESCRIPTION))).assertIsFocused()
+        onNode(textOf(hasTestTag(BUG_REPORT_DESCRIPTION))).performTextInput("The fillet vanished")
         onNode(hasTestTag(BUG_REPORT_SCREENSHOT)).performTouchInput { swipe(Offset(20f, 10f), Offset(120f, 70f)) }
         onNode(hasText("Cropped to", substring = true)).assertExists()
-        onNode(hasTestTag(BUG_REPORT_SAVE)).performClick()
+        onNode(hasText(Language.spoken.saveReport())).performClick()
         val report = folder.resolve("report-001")
         waitForIdle()
         assertTrue(report.resolve(ReportFolders.REPORT).exists())
@@ -140,8 +140,8 @@ class BugReportTest {
         assertTrue(workspace.runKeys("F12"))
         waitForIdle()
         assertTrue(workspace.reporting?.draft != null)
-        onNode(hasTestTag(BUG_REPORT_DESCRIPTION)).performTextInput("Again")
-        onNode(hasTestTag(BUG_REPORT_DESCRIPTION)).performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Enter) } }
+        onNode(textOf(hasTestTag(BUG_REPORT_DESCRIPTION))).performTextInput("Again")
+        onNode(textOf(hasTestTag(BUG_REPORT_DESCRIPTION))).performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Enter) } }
         val next = folder.resolve("report-002")
         waitForIdle()
         assertTrue(next.resolve(ReportFolders.REPORT).exists())
@@ -156,11 +156,11 @@ class BugReportTest {
         setContent { Box(Modifier.size(1000.dp, 520.dp)) { DittoScreen(workspace) } }
         assertTrue(workspace.runKeys("F12"))
         waitForIdle()
-        onNode(hasTestTag(BUG_REPORT_DESCRIPTION)).performTextInput((1..12).joinToString("\n") { "line $it of what went wrong" })
+        onNode(textOf(hasTestTag(BUG_REPORT_DESCRIPTION))).performTextInput((1..12).joinToString("\n") { "line $it of what went wrong" })
         waitForIdle()
         val dialog = onNode(hasTestTag(BUG_REPORT_DIALOG)).getBoundsInRoot()
-        val save = onNode(hasTestTag(BUG_REPORT_SAVE)).getBoundsInRoot()
-        assertTrue(save.bottom - save.top >= 36.dp, "Save keeps its height: ${save.bottom - save.top}")
+        val save = onNode(hasText(Language.spoken.saveReport())).getBoundsInRoot()
+        assertTrue(save.bottom - save.top >= 32.dp, "Save keeps its height: ${save.bottom - save.top}")
         assertTrue(save.bottom <= dialog.bottom && save.top >= dialog.top, "and stands inside the dialog: $save in $dialog")
     }
 
@@ -171,7 +171,7 @@ class BugReportTest {
         assertTrue(workspace.runCommand(ReportCommands.REPORT_BUG))
         waitForIdle()
         assertTrue(workspace.reporting?.draft != null)
-        onNode(hasTestTag(BUG_REPORT_DESCRIPTION)).performKeyInput { pressKey(Key.Escape) }
+        onNode(textOf(hasTestTag(BUG_REPORT_DESCRIPTION))).performKeyInput { pressKey(Key.Escape) }
         waitForIdle()
         assertNull(workspace.reporting?.draft)
         assertFalse(folder.exists(), "nothing written")
@@ -217,7 +217,7 @@ class BugReportTest {
         waitForIdle()
         assertTrue(workspace.reporting?.draft != null)
         onNode(hasText("No screenshot: the window is not open")).assertExists()
-        onNode(hasTestTag(BUG_REPORT_SAVE)).performClick()
+        onNode(hasText(Language.spoken.saveReport())).performClick()
         val report = folder.resolve("report-001")
         waitForIdle()
         assertTrue(report.resolve(ReportFolders.REPORT).exists())

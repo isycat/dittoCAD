@@ -16,7 +16,6 @@ import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.pressKey
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.ShownAt
@@ -178,7 +177,7 @@ class SketchSizesTest {
         waitForIdle()
         assertEquals(listOf<SketchItem>(SketchItem.Constraint(0)), part.view.sketch.picked, "the right button picks the dimension")
         // The menu's Delete, opened over the panels; the inspector's own is tagged as its button.
-        onAllNodes(hasText("Delete") and !hasTestTag(DELETE_TITLE)).assertCountEquals(1).onLast().performClick()
+        onAllNodes(hasText("Delete") and !inInspector()).assertCountEquals(1).onLast().performClick()
         waitForIdle()
         assertTrue(definition().constraints.none { it is SketchConstraint.Distance }, "the menu's Delete takes it out")
     }

@@ -186,7 +186,7 @@ class MoveToolTest {
         workspace.runKeys("M")
         workspace.runKeys("R")
         assertEquals(ToolHandle.SCALE, scaling.handle, "scaling is not left for moving or rotating")
-        assertEquals(listOf(HandleName.SCALE), handles().map { it.name })
+        assertEquals(setOf(HandleName.SCALE), handles().map { it.name }.toSet())
     }
 
     /** Scale is offered beside one volume in its right-click menu, never on the action bar, and not for what it cannot scale. */
@@ -229,8 +229,10 @@ class MoveToolTest {
         sample.view.select(Selection.Body(plate))
         assertTrue(workspace.runKeys("S"))
         assertEquals(ToolHandle.SCALE, sample.view.tool?.handle)
-        val handle = handles().single()
-        assertEquals(HandleName.SCALE, handle.name)
+        // A shaft along each of its axes and the ball they stand round: any of them scales it evenly.
+        assertEquals(listOf(0, 1, 2, ALONG_ITS_NORMAL), handles().map { it.gizmoAxis })
+        assertEquals(1, handles().map { it.drag(it.length * 2) }.distinct().size, "every part sets the one scale")
+        val handle = handles().first()
         sample.dragTo(plate.creator, checkNotNull(handle.drag(handle.length * 2)))
         assertEquals("2", plateFeature().scale)
         // The plate, 70 x 40 x 20, twice as large every way about its middle, its origin, which stays where it was.
@@ -345,7 +347,7 @@ class MoveToolTest {
         listOf("M" to HandleName.LOCATION[0], "R" to HandleName.TURN[2], "S" to HandleName.SCALE).forEach { (key, name) ->
             sample.view.select(Selection.Body(plate))
             assertTrue(workspace.runKeys(key))
-            val handle = handles().single { it.name == name }
+            val handle = handles().first { it.name == name }
             sample.dragTo(plate.creator, checkNotNull(handle.drag(handle.length + 15.0)))
             assertTrue(workspace.runKeys("Enter"))
             assertEquals(features, sample.part.features.map { it.id }, "$key adds no element")

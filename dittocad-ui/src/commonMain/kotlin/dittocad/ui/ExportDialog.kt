@@ -1,49 +1,56 @@
 package dittocad.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
+import androidx.compose.material.icons.outlined.ChangeHistory
+import androidx.compose.material.icons.outlined.Grid3x3
+import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.Polyline
+import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.isycat.compose.components.HoverTooltip
-import com.isycat.compose.components.outerShadow
-import dittocad.model.document.FeatureDefinition
+import com.isycat.compose.ditto.AnswerRow
+import com.isycat.compose.ditto.DialogFrame
+import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.LabelColumn
+import com.isycat.compose.ditto.PropertyRows
+import com.isycat.compose.ditto.ScrollColumn
+import com.isycat.compose.ditto.SwitchRow
+import com.isycat.compose.ditto.Tooltip
 import dittocad.model.document.FeatureId
 import dittocad.model.document.SketchFeature
 
@@ -56,10 +63,10 @@ fun exportedSketch(session: Session): FeatureId? = session.view.sketch.feature
 
 /**
  * The one way to write a part in another program's form (regression case 296): a dialog over the window listing STEP,
- * STL, 3MF, OBJ and DXF, the one chosen written where the user then says. DXF holds a sketch, so it is offered only where
- * one is open or selected, and says so otherwise. A mesh form shows how the volumes are meshed ([MeshSettingsFields]);
- * opened for parts picked ([Exporting.parts]), it offers the mesh forms alone. Enter exports; Escape, the close button
- * or a click outside closes it.
+ * STL, 3MF, OBJ and DXF at its left, the one chosen written where the user then says, and what it holds and asks at its
+ * right. DXF holds a sketch, so it is offered only where one is open or selected, and says so otherwise. A STEP file may
+ * carry the document; a mesh form shows how the volumes are meshed ([MeshSettingsFields]); opened for parts picked
+ * ([Exporting.parts]), it offers the mesh forms alone. Enter exports; Escape, Cancel or the cross closes it.
  */
 @Composable
 fun ExportDialog(workspace: Workspace, exporting: Exporting) {
@@ -90,108 +97,105 @@ fun ExportDialog(workspace: Workspace, exporting: Exporting) {
             },
         )
     }
-    ModalSurface(close)
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
-    val colors = MaterialTheme.colorScheme
-    Box(
-        Modifier.fillMaxSize().background(colors.scrim.copy(alpha = SCRIM))
-            .taps(Unit) { close() }
-            .focusRequester(focus)
-            .dialogKeys(LocalKeys.current, cancel = close, confirm = { export() })
-            .focusable(),
-        contentAlignment = Alignment.Center,
-    ) {
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            color = floatingColour(),
-            modifier = Modifier.widthIn(max = WIDTH).testTag(EXPORT_DIALOG).taps(Unit) {}.outerShadow(8.dp, MaterialTheme.shapes.medium),
+    WindowDialog(close) {
+        DialogFrame(
+            Language.spoken.export2(),
+            close,
+            Modifier.width(WIDTH).testTag(EXPORT_DIALOG),
+            under = if (exporting.parts == null) "" else exportedName(session, exporting),
+            closes = true,
+            onEnter = { export() },
+            foot = {
+                AnswerRow(Language.spoken.export2(), {
+                    export()
+                }, onCancel = close, cancel = Language.spoken.cancel(), enabled = possible, gap = 8.dp)
+            },
         ) {
-            DialogFrame(
-                Language.spoken.export2(),
-                close = close,
-                buttons = {
-                    DialogButton(Language.spoken.cancel(), close)
-                    DialogButton(Language.spoken.export(), ::export, primary = true, enabled = possible)
-                },
-            ) {
-                Text(
-                    Language.spoken.exportAs(exportedName(session, exporting)),
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                forms.forEach { form ->
-                    val offered = form != ExportForm.DXF || sketch != null
-                    val note = if (offered) form.holds else Language.spoken.openOrSelectTheSketchTo(form.holds)
-                    FormRow(form, note, chosen == form, offered) { chosen = form }
-                    if (form == ExportForm.STEP && chosen == ExportForm.STEP) DocumentChoice(workspace)
+            val colors = Ditto.colors
+            Rule(color = colors.line)
+            Box(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(min = LEAST_HEIGHT)) {
+                Row(Modifier.matchParentSize()) {
+                    Spacer(Modifier.width(FORMS_WIDTH).fillMaxHeight().background(colors.surfaceContainer))
+                    UprightRule(Modifier, colors.line)
+                    Spacer(Modifier.weight(1f).fillMaxHeight().background(colors.surface))
                 }
-                if (chosen.mesh != null) {
-                    Column(Modifier.padding(top = 8.dp).testTag(EXPORT_MESH_SETTINGS)) {
-                        MeshSettingsFields(workspace.meshExporting, files = true)
+                Row {
+                    Column(
+                        Modifier.width(FORMS_WIDTH).padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 12.dp),
+                        Arrangement.spacedBy(1.dp),
+                    ) {
+                        forms.forEach { form ->
+                            val offered = form != ExportForm.DXF || sketch != null
+                            FormRow(form, chosen == form, offered) { chosen = form }
+                        }
+                    }
+                    ScrollColumn(Modifier.weight(1f)) {
+                        PropertyRows(Modifier.padding(20.dp), remember { LabelColumn(MESH_LABEL_WIDTH) }) {
+                            Caption(chosen.holds, Modifier.padding(bottom = 4.dp))
+                            if (chosen == ExportForm.STEP) {
+                                SwitchRow(
+                                    Language.spoken.includeDittocadProjectData(),
+                                    workspace.exportsDocument,
+                                    { workspace.exportsDocument = it },
+                                    Modifier.testTag(EXPORT_DOCUMENT),
+                                    about = DOCUMENT_WARNING,
+                                )
+                            }
+                            if (chosen.mesh != null) {
+                                Column(Modifier.testTag(EXPORT_MESH_SETTINGS), Arrangement.spacedBy(Ditto.sizes.gap)) {
+                                    MeshSettingsFields(workspace.meshExporting)
+                                }
+                            }
+                        }
                     }
                 }
             }
+            Rule(color = colors.line)
         }
     }
 }
 
-/**
- * Whether a STEP export carries the dittoCAD document as a .stepx does (regression case 300), with a warning of what that
- * shares: anyone given the file can open the whole document, not the solids alone.
- */
-@Composable
-private fun DocumentChoice(workspace: Workspace) {
-    val colors = MaterialTheme.colorScheme
-    Row(
-        Modifier.fillMaxWidth().padding(start = 40.dp).pointerTarget().clickable { workspace.exportsDocument = !workspace.exportsDocument }
-            .testTag(EXPORT_DOCUMENT),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Checkbox(workspace.exportsDocument, { workspace.exportsDocument = it }, Modifier.pointerTarget())
-        Text(
-            Language.spoken.includeDittocadProjectData(),
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.weight(1f, fill = false),
-        )
-        HoverTooltip(tooltip = { Tip(DOCUMENT_WARNING) }) {
-            Icon(
-                Icons.Outlined.WarningAmber,
-                DOCUMENT_WARNING,
-                Modifier.padding(start = 6.dp).size(18.dp),
-                tint = colors.tertiary,
-            )
-        }
-    }
-}
-
-/** What carrying the document in a STEP file shares. */
+/** What carrying the document in a STEP file shares: anyone given the file can open the whole document. */
 val DOCUMENT_WARNING: String get() =
     Language.spoken.theFileCarriesTheWholeDocument()
 
 /** Marks the choice to carry the document in a STEP export. */
 const val EXPORT_DOCUMENT = "export-document"
 
-/** One form to choose, with what it holds under its name. */
+/** One form to choose, with its file's ending under its name; one not [possible] now says why in its tooltip. */
 @Composable
-private fun FormRow(form: ExportForm, note: String, selected: Boolean, possible: Boolean, choose: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Row(
-        Modifier.fillMaxWidth().padding(
-            top = 6.dp,
-        ).pointerTarget().clickable(enabled = possible, onClick = choose).testTag(EXPORT_FORM + form.name),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioButton(selected, onClick = choose, enabled = possible, modifier = Modifier.pointerTarget())
-        Column {
-            Text(
-                form.title,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (possible) colors.onSurface else colors.onSurfaceVariant,
-            )
-            Text(note, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+private fun FormRow(form: ExportForm, selected: Boolean, possible: Boolean, choose: () -> Unit) {
+    val colors = Ditto.colors
+    val why = if (possible) "" else Language.spoken.openOrSelectTheSketchTo(form.holds)
+    val ink = if (selected) colors.onSecondaryContainer else colors.onSurface
+    Tooltip(why) {
+        Row(
+            Modifier.fillMaxWidth().height(FORM_HEIGHT).clip(FORM_SHAPE)
+                .background(if (selected) colors.secondaryContainer else Color.Transparent)
+                .pointerTarget()
+                .selectable(selected, enabled = possible, role = Role.RadioButton, onClick = choose)
+                .semantics { if (why.isNotEmpty()) stateDescription = why }
+                .testTag(EXPORT_FORM + form.name)
+                .alpha(if (possible) 1f else NOT_OFFERED)
+                .padding(horizontal = 10.dp),
+            Arrangement.spacedBy(12.dp),
+            Alignment.CenterVertically,
+        ) {
+            Icon(form.icon, null, Modifier.size(18.dp), tint = ink)
+            Column {
+                Text(form.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = ink)
+                Text(".${form.form.extension}", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+            }
         }
     }
+}
+
+private val ExportForm.icon: ImageVector get() = when (this) {
+    ExportForm.STEP -> Icons.Outlined.ViewInAr
+    ExportForm.STL -> Icons.Outlined.ChangeHistory
+    ExportForm.THREE_MF -> Icons.Outlined.Layers
+    ExportForm.OBJ -> Icons.Outlined.Grid3x3
+    ExportForm.DXF -> Icons.Outlined.Polyline
 }
 
 /** What the export dialog says it exports: the one part picked, how many parts are, or the document. */
@@ -209,5 +213,10 @@ const val EXPORT_DIALOG = "export-dialog"
 /** Marks each form in the export dialog, by its name. */
 const val EXPORT_FORM = "export-form-"
 
-private val WIDTH = 440.dp
-private const val SCRIM = 0.4f
+private val WIDTH = 720.dp
+private val FORMS_WIDTH = 228.dp
+private val LEAST_HEIGHT = 280.dp
+private val MESH_LABEL_WIDTH = 128.dp
+private val FORM_HEIGHT = 44.dp
+private val FORM_SHAPE = RoundedCornerShape(12.dp)
+private const val NOT_OFFERED = 0.45f

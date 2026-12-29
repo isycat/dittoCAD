@@ -14,9 +14,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -52,7 +50,7 @@ class FadedRowClickTest {
         waitForIdle()
         assertEquals(listOf(SCROLLED_TO), clicked.toList(), "the faded row under the band took the click (list at $list)")
         val before = state.firstVisibleItemIndex
-        onNodeWithContentDescription("Scroll up").performClick()
+        onNodeWithTag(LIST).performMouseInput { click(Offset(centerX, ARROW.toPx())) }
         mainClock.advanceTimeBy(SCROLL_TIME)
         waitForIdle()
         assertTrue(state.firstVisibleItemIndex < before, "the arrow scrolled up: ${state.firstVisibleItemIndex}")
@@ -60,8 +58,13 @@ class FadedRowClickTest {
 
     private companion object {
         const val LIST = "list"
-        const val ROWS = 40
+
+        // Under three heights of the list, past which it has a bar instead of the arrows.
+        const val ROWS = 30
         const val SCROLLED_TO = 10
+
+        /** How far in from the end the arrow's middle is. */
+        val ARROW = 14.dp
         const val SCROLL_TIME = 1_000L
     }
 }

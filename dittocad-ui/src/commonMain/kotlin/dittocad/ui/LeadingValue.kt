@@ -170,4 +170,10 @@ internal val LocalOpening = compositionLocalOf<InspectorOpening?> { null }
  * The inspector's field [label] to open for typing, [close] once it has been, and [escaped] where Escape is pressed in
  * it as it is open: one Escape takes back the tool it opened with, as on the model.
  */
-internal class InspectorOpening(val label: String, val close: () -> Unit, val escaped: () -> Unit = {})
+internal class InspectorOpening(
+    val label: String,
+    val close: () -> Unit,
+    val escaped: () -> Unit = {},
+    /** Told as a character is typed into it. */
+    val typing: () -> Unit = {},
+)

@@ -7,8 +7,10 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsFocused
-import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.withKeyDown
@@ -30,7 +32,8 @@ class KeyboardHomeTest {
         workspace.openSettings()
         setContent { DittoScreen(workspace) }
         waitForIdle()
-        onNodeWithTag(SETTINGS_SEARCH).assertIsFocused()
+        settingsSearch().performClick()
+        settingsSearch().assertIsFocused()
         val open = workspace.documents.size
         mainClock.autoAdvance = false
         workspace.closeSettings()
@@ -40,8 +43,8 @@ class KeyboardHomeTest {
     }
 
     /**
-     * Over a document of the host's, a dialog is drawn beside the document, not in it: the document loses the keyboard as
-     * the dialog opens and hears nothing as it closes, which left F, F12 and every key with nothing held dead.
+     * Over a document of the host's, a dialog is drawn beside the document, not in it: the dialog's own field has the
+     * keyboard while it is open, and the document has it again in the very frame it goes, or every key would be dead.
      */
     @Test
     fun aDialogOverAHostsDocumentLeavesTheKeyboardWithIt() = uiTest {
@@ -58,8 +61,7 @@ class KeyboardHomeTest {
         onNodeWithTag(APP_ROOT).assertIsFocused()
         workspace.git.pendingDialog = GitDialogState.NewBranch(startPoint = null)
         waitForIdle()
-        onNodeWithTag(APP_ROOT).assertIsNotFocused()
-        // In the very frame the dialog goes: two frames later, a key pressed right after it was lost.
+        onNode(hasSetTextAction() and isFocused()).assertExists()
         mainClock.autoAdvance = false
         workspace.git.pendingDialog = null
         mainClock.advanceTimeByFrame()

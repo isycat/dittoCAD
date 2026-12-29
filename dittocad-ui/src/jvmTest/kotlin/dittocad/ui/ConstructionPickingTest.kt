@@ -45,7 +45,7 @@ class ConstructionPickingTest {
 
     private fun session(datum: Datum): Pair<Workspace, FeatureId> {
         val (part, id) = SampleModel.document().adding("construction", ConstructionFeature(datum))
-        return Workspace(Session(part, SampleModel.TITLE)) to id
+        return Workspace(Session(part, SampleModel.TITLE)).also { it.foldPanels() } to id
     }
 
     @Test

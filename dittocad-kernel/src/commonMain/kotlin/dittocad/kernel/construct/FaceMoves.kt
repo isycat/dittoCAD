@@ -45,6 +45,7 @@ internal object FaceMoves {
         withRoundTries {
             whileWanted(going)
             val wall = body.facesCalled(face).singleOrNull()
+            if (wall != null) SweptVolumes.acrossPocket(body, wall, distance, tolerance)?.let { return@withRoundTries it.closedUp(body) }
             if (wall?.surface is Cylinder && distance != 0.0) {
                 val direct = outcomeOf { moveRims(body, wall, distance, tolerance, going) }.orNull()
                 if (direct != null) return@withRoundTries direct.closedUp(body)
@@ -524,7 +525,8 @@ internal object FaceMoves {
         if (!onlyRulingPlanes) return null
         val carried = pieces + smoothNeighbors.mapTo(LinkedHashSet()) { it.second.name }
         val offset = OffsetMove({ if (it.name in carried) distance else 0.0 }, tolerance, flips = true, merges = true)
-        val mover = SmoothNeighbours.around(body, offset, offset, emptySet(), fit)
+        val selection = SmoothNeighbours.Selection(body.facesCalledAny(carried))
+        val mover = SmoothNeighbours.around(body, offset, offset, selection, fit)
         whileWanted(going)
         return outcomeOf { Resurfacing(body, mover, tolerance, going = going).result() }.orNull()
             ?.takeIf { BodyCheck.wholeSince(it, listOf(body), fit) }
@@ -752,6 +754,7 @@ internal object FaceMoves {
             }
         }
         val rolled by lazy { if (way == null) RoundsFollowing(body, pieces, sign, tolerance.over(body)).anew() else emptyList() }
+        val selection by lazy { SmoothNeighbours.Selection(body.facesCalledAny(pieces), rolled.map { it.face }.toSet()) }
         val foldCache = OffsetMove.FoldCache()
         return { by ->
             if (way != null && by != 0.0 && whole.size + anew.size > 1) {
@@ -770,7 +773,7 @@ internal object FaceMoves {
                     offset
                 }
                 // The faces that run smoothly into the pieces are carried along with them where they meet.
-                if (by == 0.0) inner else SmoothNeighbours.around(body, inner, offset, rolled.map { it.face }.toSet(), tolerance.over(body))
+                if (by == 0.0) inner else SmoothNeighbours.around(body, inner, offset, selection, tolerance.over(body))
             }
         }
     }

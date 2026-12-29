@@ -1,26 +1,24 @@
 package dittocad.ui
 
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BlendFeature
+import dittocad.model.document.CodeFeature
 import dittocad.model.document.Document
+import dittocad.model.document.DraftFeature
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
-import dittocad.model.document.LoftFeature
+import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Part
+import dittocad.model.document.PatternFeature
+import dittocad.model.document.PlaneCutFeature
+import dittocad.model.document.RevolveFeature
 import dittocad.model.document.locationHolderOf
 import dittocad.model.evaluation.FeatureOutcome
+import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.direction
 import dittocad.model.evaluation.makerOf
 
@@ -55,14 +53,14 @@ sealed interface OpenTool {
     /** The cut tool: the volumes picked, cut with a plane, a flat face or a profile once it has one. */
     data class Cut(val tool: CutTool) : OpenTool {
         override val title: String get() = CUT_TITLE
-        override val says: String get() = if (tool.cutter == null) PICK_CUTTER else CUT_TOOL_SAYS
+        override val says: String get() = if (tool.cutter == null) PICK_CUTTER else ""
         override val applies: Boolean get() = tool.cut != null
     }
 
     /** A construction tool open as an operation: what it waits for, until its picks place something. */
     data class Construct(val tool: ConstructTool) : OpenTool {
         override val title: String get() = tool.tool.title
-        override val says: String get() = if (tool.made == null) tool.needs else CONSTRUCT_SAYS
+        override val says: String get() = if (tool.made == null) tool.needs else ""
         override val applies: Boolean get() = tool.made != null
     }
 
@@ -99,9 +97,9 @@ sealed interface OpenTool {
      * or taken from it until it is applied, kept as it is now, or cancelled, all done in it taken back.
      */
     data class Operation(val feature: FeatureId, override val title: String, override val says: String) : OpenTool {
-        // Named by its kind as it opens: what it is made around, which an edit of it changes, is not the tool's.
+        // Named by what it does as it opens: what it is made around, which an edit of it changes, is not the tool's.
         constructor(feature: Feature) :
-            this(feature.id, kindOf(feature), if (feature.definition is LoftFeature) LOFT_SAYS else OPERATION_SAYS)
+            this(feature.id, kindOf(feature).replaceFirstChar(Char::titlecase), OPERATION_SAYS)
 
         override val applies: Boolean get() = true
     }
@@ -128,6 +126,39 @@ internal fun Session.openTool(): OpenTool? = view.tool?.let(OpenTool::Move) ?: v
     view.sketch.feature == null -> view.inContext?.let { part.featureOrNull(it.feature) }?.let { OpenTool.Operation(it) }
     else -> null
 }
+
+/**
+ * The feature picked that itself waits for a face or a path clicked on the model, as a sweep just made does: its own
+ * panel is the tool's then, the pick one more value of it.
+ */
+internal val Session.awaitsItsPick: FeatureId?
+    get() = when (openTool()) {
+        OpenTool.PickFace -> view.pickingFace.takeIf { view.replacingFace == null && view.replacingLink == null }
+        OpenTool.PickCurves -> view.pickingCurves?.feature
+        else -> null
+    }?.takeIf { view.selection == Selection.Feature(it) }
+
+/** What the open [tool] waits for, in the words of what takes the pick: a mirror's plane, a cut's, the link tied again. */
+internal fun Session.waitsFor(tool: OpenTool): String = when (tool) {
+    OpenTool.Reach -> view.reaching.let { reaching ->
+        reaching?.again?.let(::linkAgainPrompt) ?: if (reaching?.handle?.ring == true) PICK_TURN_LINE else tool.says
+    }
+    OpenTool.PickFace -> faceAwaited()
+    else -> tool.says
+}
+
+private fun Session.faceAwaited(): String =
+    view.replacingFace?.let { Language.spoken.theFaceToReadInPlace(Names.ofFace(part, it.value, evaluation)) }
+        ?: view.replacingLink?.let { Language.spoken.theFaceToFollowInPlace(Names.ofFace(part, it.made, evaluation)) }
+        ?: when (part.featureOrNull(view.pickingFace)?.definition) {
+            is MirrorFeature -> Language.spoken.clickAFlatFaceOrA()
+            is PlaneCutFeature -> Language.spoken.cutWithAFlatFace()
+            is DraftFeature -> Language.spoken.clickAFlatFaceOrA2()
+            is CodeFeature -> Language.spoken.aFlatFaceFor(view.pickingInput.toString())
+            is PatternFeature -> Language.spoken.clickARoundFaceToRepeat()
+            is RevolveFeature -> Language.spoken.aRoundFaceToRotateAbout()
+            else -> Language.spoken.upToAFlatFace()
+        }
 
 /**
  * Whether the inspector shows what is picked under the open tool's head: not while a tool takes the picks as its own
@@ -177,6 +208,7 @@ val Session.undoes: Boolean get() = canUndo || toolOpen || waitsForPick
 
 /** Applies the tool open, as Enter or Apply does: its work becomes one edit; one waiting for a pick has nothing to make yet. */
 fun Session.applyTool() {
+    view.startingHold?.letGo()
     when (openTool()) {
         is OpenTool.Move -> applyMove()
         is OpenTool.Cut -> applyCut()
@@ -187,10 +219,11 @@ fun Session.applyTool() {
 }
 
 /**
- * Cancels the tool open, as Escape, a right click or Cancel does: all it did is taken back and it closes, nothing waiting
+ * Cancels the tool open, as Escape or Cancel does: all it did is taken back and it closes, nothing waiting
  * for a pick, the part back to plain picking (owner, 2026-11-16).
  */
 fun Session.cancelTool() {
+    view.startingHold?.letGo()
     when (openTool()) {
         is OpenTool.Move -> cancelMove()
         is OpenTool.Cut -> cancelCut()
@@ -233,7 +266,9 @@ private fun Session.applyOperation() {
     val feature = view.operation ?: return
     // What cannot be made is not applied: the tool stays open, its values there to change and its picks to make, the
     // reason said in its panel (report 637); the heads-up says only what failed.
-    (evaluation.outcomes[feature] as? FeatureOutcome.Failed)?.let { return view.announce(failureOf(it.problem, fixing = false).what) }
+    (evaluation.outcomes[feature] as? FeatureOutcome.Failed)?.let {
+        return view.announce(failureOf(it.problem, fixing = false).what, failed = true)
+    }
     whyNotMade(feature)?.let { why ->
         cancelOperation()
         return view.announce(why)
@@ -279,73 +314,14 @@ private fun Session.endOwnWait(feature: FeatureId) {
 /** The keys a command is bound to, as the keymap writes them, for buttons to name; null for a command without. */
 val LocalKeys = staticCompositionLocalOf<(String) -> String?> { { null } }
 
-/**
- * The head of an open tool's panel: its name, what it waits for, then Apply and Cancel, each with its key, Apply shown
- * but not offered while there is nothing to apply, so the buttons never move.
- */
-@Composable
-internal fun ToolHead(session: Session, tool: OpenTool, head: (@Composable () -> Unit)? = null) {
-    // A feature open as a tool is named by the panel's title already: its kind again under it says nothing more.
-    if (tool is OpenTool.Operation) {
-        Caption(tool.says, Modifier.padding(vertical = 4.dp).testTag(TOOL_PANEL))
-    } else {
-        // A tool of several modes is headed by its modes' toggle, which names the one it is in.
-        head?.invoke() ?: Heading(tool.title, Modifier.testTag(TOOL_PANEL))
-        // A tool that waits for nothing says nothing: its handle and its values speak for it.
-        if (tool.says.isNotEmpty()) Caption(tool.says, Modifier.padding(vertical = 4.dp))
-    }
-    ToolPicksRow(session)
-    ToolButtons(session, tool)
-    // How a click on an edge picks, in a tool that picks edges: never a value of what the tool makes.
-    if (watched(session) { session.picksEdges }) TangentPickSwitch(session)
-}
-
-/**
- * Apply and Cancel of [tool]: each button says its word alone, the keys that do it, as the keymap binds them, in its
- * tooltip (owner, 2026-11-20: no key in a button's label). Apply is the main action, drawn as every main action is (a
- * failure's first fix, Unlock); Cancel is a plain one, as Dismiss is (regression case 695).
- */
-@Composable
-internal fun ToolButtons(session: Session, tool: OpenTool) {
-    val keys = LocalKeys.current
-    val (apply, cancel) = toolButtons(tool, keys)
-    InspectorButtons {
-        InspectorAction(apply.word, Icons.Outlined.CheckCircle, enabled = tool.applies, tip = apply.tip, main = apply.main) {
-            session.applyTool()
-        }
-        InspectorAction(cancel.word, Icons.Outlined.Close, tip = cancel.tip, main = cancel.main) { session.cancelTool() }
-    }
-}
-
-/** A tool's button as drawn: its [word], its [tip], and whether it is the [main] action, filled in the accent. */
-internal data class ToolButtonLook(val word: String, val tip: String, val main: Boolean)
-
-/** Apply's and Cancel's looks for [tool], the keys [keys] finds for each in the tooltip alone. */
-internal fun toolButtons(tool: OpenTool, keys: (String) -> String?): Pair<ToolButtonLook, ToolButtonLook> {
-    // A pick waited for is let go of by a step back; a tool that changes the document is cancelled whole.
-    val waitsOnly = tool == OpenTool.Reach || tool == OpenTool.PickFace || tool == OpenTool.PickAxis || tool == OpenTool.PickCurves
-    val cancelKeys = if (waitsOnly) Commands.BACK else MoveCommands.TOOL_CANCEL
-    return ToolButtonLook(APPLY, withKeys(APPLY, keys(MoveCommands.TOOL_APPLY)), main = true) to
-        ToolButtonLook(CANCEL, withKeys(CANCEL, keys(cancelKeys)), main = false)
-}
-
 /** [title] with the keys that do it, "Apply (Enter)", or alone where none do: for a tooltip, never a label. */
 fun withKeys(title: String, keys: String?): String = keys?.let { "$title ($it)" } ?: title
 
 /** Marks the head of an open tool's panel. */
 const val TOOL_PANEL = "tool-panel"
 
-/** What the cut tool says once it has what it cuts with. */
-val CUT_TOOL_SAYS: String get() = Language.spoken.applyToCutOrPickAnother()
-
-/** What a construction way open as an operation says once its picks place something. */
-val CONSTRUCT_SAYS: String get() = Language.spoken.applyToPlaceItOrClick()
-
 /** What a feature open in its own context says. */
 val OPERATION_SAYS: String get() = Language.spoken.clickEdgesFacesOrVolumesTo()
-
-/** What a loft open in its own context says. */
-val LOFT_SAYS: String get() = Language.spoken.clickSketchRegionsOrFlatFacesTo()
 
 /** What the move tool says while it waits for nothing: nothing, its handle and its values being there to use. */
 const val MOVE_TOOL_SAYS = ""

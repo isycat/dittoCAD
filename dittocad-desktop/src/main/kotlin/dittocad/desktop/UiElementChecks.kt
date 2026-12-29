@@ -3,6 +3,7 @@
 
 package dittocad.desktop
 
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import dittocad.kernel.geometry.Plane
@@ -71,6 +72,16 @@ private fun UiRun.tiltOf(session: Session, top: FaceKey): Pair<Vec3, Vec3>? = st
 /** The texts shown under the node tagged [tag], to be read within a [UiRun.step]: on the tree's list, its rows' names. */
 internal fun UiRun.textsUnder(tag: String): List<String> =
     nodesTagged(tag).flatMap { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { text -> text.text } }
+
+/** Where the row [row] of the menu whose rows are tagged from [tag] is, to be read within a [UiRun.step]; null while none is. */
+internal fun UiRun.menuRow(tag: String, row: String): Rect? = nodesTagged(tag, prefix = true).flatMap(::nodesUnder)
+    .firstOrNull { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { shown -> shown.text == row } }?.boundsInRoot
+
+/** Where the control of the inspector named [called] is, by its text or by the name an icon alone is read by; null where none is. */
+internal fun UiRun.controlNamed(called: String): Rect? = inspectorNodes().firstOrNull { node ->
+    called in node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() ||
+        node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == called }
+}?.boundsInRoot
 
 /** Where the first node under the node tagged [tag] that shows [text] is, to be read within a [UiRun.step]; null where none does. */
 internal fun UiRun.boundsOfText(tag: String, text: String) = nodesTagged(tag)

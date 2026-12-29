@@ -3,7 +3,6 @@ package dittocad.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -13,9 +12,10 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.Button
+import com.isycat.compose.ditto.ButtonKind
 import kotlin.math.abs
 import kotlin.test.Test
-import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -32,8 +32,8 @@ class OneButtonLookTest {
             DittoTheme {
                 accent = MaterialTheme.colorScheme.primary
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    InspectorAction("Make it as large as fits", null, main = true, modifier = Modifier.testTag("fix")) {}
-                    DialogButton("Export", {}, Modifier.testTag("dialog"), primary = true)
+                    FailureCard(Failure("Fillet failed", null, fixes = listOf(Fix("fix") {})), inline = true)
+                    Button("Export", {}, Modifier.testTag("dialog"), kind = ButtonKind.Main)
                 }
             }
         }
@@ -43,20 +43,6 @@ class OneButtonLookTest {
             val fill = pixels[EDGE, pixels.height / 2]
             assertTrue(near(fill, accent), "$tag filled $fill, not the accent $accent")
         }
-    }
-
-    @Test
-    fun aFloatingCardSpeaksInTheThemesTextColour() = uiTest {
-        var said = Color.Unspecified
-        var text = Color.Unspecified
-        setContent {
-            DittoTheme {
-                text = MaterialTheme.colorScheme.onSurface
-                FloatingSurface { said = LocalContentColor.current }
-            }
-        }
-        waitForIdle()
-        assertEquals(text, said)
     }
 
     private fun near(a: Color, b: Color) = listOf(a.red - b.red, a.green - b.green, a.blue - b.blue).all { abs(it) < CLOSE }

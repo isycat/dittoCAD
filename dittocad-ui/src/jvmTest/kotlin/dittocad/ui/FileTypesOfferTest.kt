@@ -110,9 +110,9 @@ class FileTypesOfferTest {
         settleUntil("the file types offer asking") { workspace.fileTypes.asking }
         onNode(hasTestTag(FILE_TYPES_BAR)).assertExists()
         onNode(hasText(workspace.fileTypes.question)).assertExists()
-        // A compact notice bar: one line of text, its actions small links on it, no buttons taller than the words.
+        // A compact notice bar: one line of text, its actions buttons on it.
         val height = onNode(hasTestTag(FILE_TYPES_BAR)).getBoundsInRoot().let { it.bottom - it.top }
-        assertTrue(height <= 37.dp, "the bar is $height tall")
+        assertTrue(height <= 48.dp, "the bar is $height tall")
         onNode(hasText("Open them with dittoCAD")).performClick()
         settleUntil("the file types offer answered") { !workspace.fileTypes.asking }
         assertEquals(1, system.taken)

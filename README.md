@@ -67,7 +67,7 @@ Shout out to [SolidCraft](https://github.com/tangency-labs/solidcraft); that's [
 | `dittocad-render` | The model drawn on the GPU with kool (WebGPU, through wgpu on the desktop): faces, edges, sheets, the grid and hidden faces, meshes uploaded once per body, highlights as per-face state; read back into the window on the desktop |
 | `dittocad-revision` | The commit a build is made from, written for each build apart from the code that shows it, so a new commit compiles only this |
 | `dittocad-strings` | Every word the interface shows, compiled from `dittocad-ui/src/fluent/strings`, apart from the interface so that each compiles without the other |
-| `dittocad-ui` | The interface, the same on every platform: compose-lib's title bar and palette, the theme, the panes, the viewport |
+| `dittocad-ui` | The interface, the same on every platform: the shared ditto parts (compose-lib's, through the editor module host), the panes, the viewport |
 | `dittocad-desktop` | The desktop app around it: the window, the opening card, the icons, the exe |
 | `dittocad-web` | The browser app around it: the page, served as the Kotlin compiler writes it |
 | `dittocad-bench` | Timings |
@@ -79,7 +79,7 @@ Wasm in V8, Chrome's JavaScript engine, on its own. The same interface runs on t
 ## Building
 
 JDK 25, Rust's cargo (wgpu's native library is built from source with a small patch, `tools/wgpu-native`, once per
-machine) and checkouts of the `compose-lib`, `kotl` and `kool` submodules (`git submodule update --init`); the Gradle wrapper fetches
+machine) and checkouts of the `kotl` and `kool` submodules (`git submodule update --init`); the Gradle wrapper fetches
 everything else, V8 and Binaryen into `build/tools`. Nothing in the build uses Node, npm, Yarn or a bundler: the
 browser loads the compiler's own ES modules and Wasm, with Skia and js-joda beside them, all from Maven.
 

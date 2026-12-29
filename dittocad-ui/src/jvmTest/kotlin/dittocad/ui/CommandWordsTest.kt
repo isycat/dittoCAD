@@ -1,14 +1,19 @@
 package dittocad.ui
 
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import com.isycat.compose.components.COMMAND_PALETTE_FIELD
 import com.isycat.compose.components.PaletteItem
 import com.isycat.compose.components.paletteSearch
+import com.isycat.compose.ditto.QuickSearch
+import com.isycat.compose.ditto.SearchItem
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -20,12 +25,6 @@ import kotlin.test.assertTrue
 class CommandWordsTest {
     private val commands = Commands.STANDARD
 
-    private fun found(query: String): List<String> {
-        val items = commands.map { command -> PaletteItem(command.title, keywords = command.keywords) { } to command.id }
-        val byItem = items.toMap()
-        return paletteSearch(items.map { it.first }, query).map { byItem.getValue(it) }
-    }
-
     @Test
     fun everyCommandWordsAreGivenForIsACommand() {
         val ids = commands.map { it.id }.toSet()
@@ -33,7 +32,16 @@ class CommandWordsTest {
     }
 
     @Test
-    fun whatOtherProgramsCallACommandFindsIt() {
+    fun whatOtherProgramsCallACommandFindsIt() = uiTest {
+        val items = commands.map { SearchItem(it.title, keys = "", others = it.keywords, key = it.id) { } }
+        setContent { DittoTheme { QuickSearch(items, onClose = {}, placeholder = Language.spoken.searchCommandsElementsAndParameters()) } }
+        val titles = commands.associate { it.id to it.title }
+        fun found(query: String): List<String> {
+            onNode(paletteField()).performTextReplacement(query)
+            waitForIdle()
+            return onAllNodes(hasClickAction() and hasSetTextAction().not()).fetchSemanticsNodes().sortedBy { it.boundsInRoot.top }
+                .mapNotNull { row -> row.config.getOrNull(SemanticsProperties.Text)?.first()?.text }
+        }
         mapOf(
             "push pull" to Commands.PRESS_PULL,
             "replace face" to Commands.MAKE_COINCIDENT,
@@ -44,8 +52,10 @@ class CommandWordsTest {
             "array" to Commands.PATTERN,
             "datum plane" to Commands.ADD_PLANE,
             "lathe" to SketchCommands.REVOLVE,
-        ).forEach { (query, id) -> assertTrue(id in found(query).take(3), "\"$query\" finds $id among the first: ${found(query).take(3)}") }
-        assertEquals(Commands.FRAME_ALL, found("frame").first(), "a title matching ranks above a keyword")
+        ).forEach { (query, id) ->
+            assertTrue(titles.getValue(id) in found(query).take(3), "\"$query\" finds $id among the first: ${found(query).take(3)}")
+        }
+        assertEquals(titles.getValue(Commands.FRAME_ALL), found("frame").first(), "a title matching ranks above a keyword")
     }
 
     @Test
@@ -54,8 +64,8 @@ class CommandWordsTest {
         setContent { DittoScreen(workspace) }
         workspace.paletteOpen = true
         waitForIdle()
-        onNodeWithTag(COMMAND_PALETTE_FIELD).performTextInput("zoom to fit")
-        onNodeWithTag(COMMAND_PALETTE_FIELD).performKeyInput { pressKey(Key.Enter) }
+        onNode(paletteField()).performTextInput("zoom to fit")
+        onNode(paletteField()).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals(listOf(Commands.FRAME_ALL), workspace.recentCommands.ids)
     }

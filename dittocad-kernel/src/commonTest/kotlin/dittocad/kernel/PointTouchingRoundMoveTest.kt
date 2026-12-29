@@ -1,9 +1,17 @@
 package dittocad.kernel
 
+import dittocad.kernel.boolean.runOnReach
+import dittocad.kernel.boolean.withWallsRunOnBeside
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.Finding
 import dittocad.kernel.check.boundedArea
+import dittocad.kernel.construct.MoveWork
+import dittocad.kernel.construct.OffsetMove
+import dittocad.kernel.construct.Profile
+import dittocad.kernel.construct.Resurfacing
 import dittocad.kernel.construct.Shells
+import dittocad.kernel.construct.SmoothNeighbours
+import dittocad.kernel.construct.Solids
 import dittocad.kernel.construct.smoothAlong
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
@@ -22,6 +30,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.over
 import dittocad.numbers.Message
 import kotlin.math.abs
 import kotlin.test.Test
@@ -49,6 +58,38 @@ class PointTouchingRoundMoveTest {
      */
     @Test
     fun anEdgeOnTheCornerPatchAndLooseOffTheBendStaysOnThePatch() = movesWithTheBends(QUADRATIC, loose = LOOSE)
+
+    @Test
+    fun aStepFindsTheSameBendsHoweverManyFacesLieElsewhere() {
+        val small = stepWork(10)
+        assertTrue(small.all { it > 0L }, "both rings must move: $small")
+        assertEquals(small, stepWork(1_000))
+    }
+
+    private fun stepWork(otherFaces: Int): List<Long> {
+        val profile = Profile.regularPolygon(BEND, otherFaces - 2, centre = Vec2(2 * SIDE, HALF * SIDE))
+        val other = Solids.extrude(profile, Frame.WORLD, HIGH, "other").orThrow()
+        assertEquals(otherFaces, other.faces.size)
+        val body = Body(network(CUBIC, 0.0).faces + other.faces)
+        Shells.moveFace(body, TOP, MOVE / 2).orThrow()
+        fun work() = listOf(MoveWork.smoothCandidates, MoveWork.neighboursCarried, MoveWork.secondRingsAsked)
+        val before = work()
+        val moved = Shells.moveFace(body, TOP, MOVE).orThrow()
+        val step = work().zip(before, Long::minus)
+        val tolerance = Tolerance.DEFAULT
+        val laid = body.withWallsRunOnBeside(TOP, tolerance, body.runOnReach(MOVE))
+        val offset = OffsetMove({ if (it.name == TOP) MOVE else 0.0 }, tolerance, flips = true, merges = true)
+        val start = MoveWork.smoothCandidates
+        val all = SmoothNeighbours.around(laid, offset, offset, SmoothNeighbours.Selection(laid.faces), tolerance.over(laid))
+        val unscoped = MoveWork.smoothCandidates - start
+        assertEquals(laid.faces.size.toLong(), unscoped)
+        assertTrue(step.first() < unscoped)
+        val expected = Resurfacing(laid, all, tolerance).result()
+        assertEquals(expected.vertices.map { it.position }, moved.vertices.map { it.position })
+        assertEquals(expected.properties.volume, moved.properties.volume)
+        assertTrue(other.faces.all { moved.faceCalled(it.name) === it })
+        return step
+    }
 
     private fun movesWithTheBends(shape: Shape, loose: Double = 0.0) {
         val body = network(shape, loose)

@@ -32,7 +32,7 @@ class PreferencesTabsTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         setContent { Column(Modifier.width(PREFERENCES_WIDTH)) { PreferencesPages(workspace) } }
         waitForIdle()
-        SettingsSection.entries.forEach { section ->
+        SettingsPages.entries.forEach { section ->
             val node = onAllNodes(
                 SemanticsMatcher("the tab's title ${section.title}") {
                     it.config.getOrNull(SemanticsProperties.Text)?.joinToString() == section.title

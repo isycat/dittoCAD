@@ -36,15 +36,15 @@ class CadGitModule(private val workspace: Workspace) : EditorExtension {
 
         host.gitCommand(Language.spoken.gitCmdCommit(), Language.spoken.gitCmdCommitDesc()) {
             git.selectedTab = GitTab.CHANGES
-            workspace.panels.unfold(Panel.GIT)
+            workspace.panels.show(Panel.GIT)
         }
         host.gitCommand(Language.spoken.gitCmdSwitchBranch(), Language.spoken.gitCmdSwitchBranchDesc()) {
             git.selectedTab = GitTab.BRANCHES
-            workspace.panels.unfold(Panel.GIT)
+            workspace.panels.show(Panel.GIT)
         }
         host.gitCommand(Language.spoken.gitCmdNewBranch(), Language.spoken.gitCmdNewBranchDesc()) {
             git.selectedTab = GitTab.BRANCHES
-            workspace.panels.unfold(Panel.GIT)
+            workspace.panels.show(Panel.GIT)
             git.pendingDialog = GitDialogState.NewBranch(startPoint = null)
         }
         host.gitCommand(Language.spoken.gitCmdFetch(), Language.spoken.gitCmdFetchDesc()) {
@@ -60,7 +60,7 @@ class CadGitModule(private val workspace: Workspace) : EditorExtension {
             git.requestRefresh()
         }
         host.gitCommand(Language.spoken.gitCmdTogglePanel(), Language.spoken.gitCmdTogglePanelDesc()) {
-            workspace.panels[Panel.GIT] = workspace.panels[Panel.GIT].let { it.copy(collapsed = !it.collapsed) }
+            workspace.panels.run { fold(Panel.GIT, !folded(Panel.GIT)) }
         }
     }
 

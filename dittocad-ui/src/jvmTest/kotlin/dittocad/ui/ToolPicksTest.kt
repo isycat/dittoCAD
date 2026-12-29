@@ -41,14 +41,14 @@ class ToolPicksTest {
     @Test
     fun aClickTakesOutAFilletsLastEdgeAndTheToolStaysOpenWithNoFailure() {
         val features = fillet().let { sample.part.features.size }
-        assertEquals(1, sample.toolPicks())
+        assertEquals(1, sample.toolPicks()?.size)
         sample.pickThrough(Pick.OnEdge(edge), adding = true)
         assertTrue(blend().isEmpty, "its last edge taken out")
-        assertEquals(0, sample.toolPicks())
+        assertEquals(0, sample.toolPicks()?.size)
         assertIs<OpenTool.Operation>(sample.openTool(), "still open")
         assertEquals(emptyList(), sample.evaluation.problems, "nothing picked is no failure")
         sample.pickThrough(Pick.OnEdge(edge), adding = true)
-        assertEquals(1, sample.toolPicks(), "picked again")
+        assertEquals(1, sample.toolPicks()?.size, "picked again")
         sample.pickThrough(Pick.OnEdge(edge), adding = true)
         sample.applyTool()
         assertNull(sample.openTool(), "Enter closes it")
@@ -66,10 +66,10 @@ class ToolPicksTest {
 
         sample.view.select(Selection.Edges(listOf(edge)))
         workspace.runCommand(checkNotNull(HoldTools.PLANE.opener).id)
-        assertEquals(1, sample.toolPicks())
+        assertEquals(1, sample.toolPicks()?.size)
         sample.clearToolPicks()
         assertEquals(Selection.Empty, sample.view.selection)
-        assertEquals(0, sample.toolPicks())
+        assertEquals(0, sample.toolPicks()?.size)
         assertIs<OpenTool.Construct>(sample.openTool(), "the plane tool stays open")
         assertNull((sample.openTool() as OpenTool.Construct).tool.made, "showing nothing")
     }
@@ -84,7 +84,7 @@ class ToolPicksTest {
         sample.view.constructClicked(Pick.OnEdge(edge))
         assertIs<OpenTool.Construct>(sample.openTool(), "still the tool")
         assertTrue(sample.inspectsPicks.not(), "still the tool's panel, not the edge's")
-        assertEquals(1, sample.toolPicks())
+        assertEquals(1, sample.toolPicks()?.size)
     }
 
     @Test

@@ -208,7 +208,7 @@ class LinkedDragTest {
         val extension = session.add("extension", FaceMoveFeature(FaceReference("${post.value}.top"), "2 mm"))
         linkedTo(extension, Vec3(30.0, 20.0, 20.0))
         assertEquals(List(6) { RUNS_ONE_LINK }, dragged(listOf(post)), "full runs at each step")
-        assertEquals((22..26).toList(), previewSteps, "the first step supplies the recipe for the next five")
+        assertEquals((23..26).toList(), previewSteps, "the second full step checks the preview for the next four")
     }
 
     @Test

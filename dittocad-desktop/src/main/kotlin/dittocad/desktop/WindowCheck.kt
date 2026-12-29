@@ -22,6 +22,8 @@ import dittocad.ui.Tab
 import dittocad.ui.ViewportTrace
 import dittocad.ui.Workspace
 import dittocad.ui.caught
+import dittocad.ui.change
+import dittocad.ui.newDocument
 import dittocad.ui.pointerWork
 import toolkit.ui.host.SceneWindow
 import toolkit.ui.host.showNewerPictures
@@ -81,11 +83,12 @@ fun windowCheck(files: List<String>, edits: List<String> = emptyList()): Nothing
     // As the app opens with no file named: the warm-up's model evaluated on the engine's thread while the window opens.
     val warm = InterfaceWarmUp(workspace.evaluations.warming)
     // One the host ends the process for: the check thread ends it first, as the check has run.
-    val ending = { fault: Throwable ->
+    val failed = { fault: Throwable ->
         check.ended(fault)
         while (true) java.util.concurrent.locks.LockSupport.park()
     }
-    runOnHost(check.program, workspace, check.window, listOf(OFF_SCREEN_RUN), ending, check::caught) {
+    val failure = WindowFailure(ending = check::ending, failed = failed, uncaught = check::caught)
+    runOnHost(check.program, workspace, check.window, listOf(OFF_SCREEN_RUN), failure) {
         if (check.failing.value && check.failed.compareAndSet(false, true)) error("the window check's failure in composition")
         // As the app opens: the GPU and the interface warmed up after the first frame, while the first file opens.
         Opened(workspace, check.surface, card = null, warm)
@@ -113,6 +116,11 @@ private class WindowCheckRun(private val files: List<String>, private val edits:
     val failing = mutableStateOf(false)
     val failed = java.util.concurrent.atomic.AtomicBoolean(false)
     private val relaunched = java.util.concurrent.atomic.AtomicReference<java.nio.file.Path?>(null)
+
+    /** What fails ends the window: its documents are written while it is still up, as the app writes them. */
+    fun ending(fault: Throwable) {
+        recovery.keep(workspace, fault)
+    }
 
     /**
      * What ended the window: the failure the check asks for writes the documents and would start the app again on them,
@@ -153,15 +161,23 @@ private class WindowCheckRun(private val files: List<String>, private val edits:
         // The size the check's clicks and drags are laid out for.
         WindowWaits.onWindow { frame.setSize(WINDOW_WIDTH, WINDOW_HEIGHT) }
         WindowWaits.watch(frame, pace)
-        if (edits.isNotEmpty()) windowEdits(workspace, surface, desktopFiles, edits, frame)
+        if (edits.isNotEmpty()) windowEdits(workspace, surface, desktopFiles, edits - INTERFACE_FAILS, frame)
         files.forEach { file ->
             WindowRun(workspace, scene, File(file), surface, { window.frame }, pace).check()
+            println("Window check: ${surface.describe()}")
             faults.peek()?.let { stop("${File(file).name}: something failed as it opened and was used: $it") }
         }
         // The edit warm-up the app makes once a file opens, made here to the end: the AOT cache the exe's training run
         // trains on this check then holds what a user's first cut, pull and fillet resize run.
         if (edits.isEmpty() && !EditWarmUp.madeHolding()) stop("an edit of the edit warm-up did not hold")
-        if (edits.isEmpty()) recovered(workspace, kept, failing, relaunched)
+        // The window goes with the failure made, so that comes last, after the files.
+        if (INTERFACE_FAILS in edits) {
+            WindowWaits.onWindow {
+                workspace.newDocument()
+                workspace.front?.let { it.change(it.part.withParameter("size", "20 mm")) }
+            }
+        }
+        if (edits.isEmpty() || INTERFACE_FAILS in edits) recovered(workspace, kept, failing, relaunched)
     }
 }
 
@@ -198,7 +214,7 @@ private fun checkWorkspace(kept: Path, surface: ModelDrawing, files: DesktopFile
     surface,
     bugReports = reportsIn(kept, window),
     hostKeymap = program.settings.keymap,
-    hostPanels = program.panels,
+    interfaceSettings = program.settings.interfaceSettings,
 )
 
 /** Makes each of [edits] in [window], as [WINDOW_EDITS] names them, in place of the check's own steps. */
@@ -224,9 +240,13 @@ private fun windowEdits(workspace: Workspace, surface: ViewedSurface, files: Des
                 val steps = WindowSteps(onWindow, awaitUntil) { stop("$edit: $it") }
                 graphicsLost(workspace, surface, { middleColoured(picture()) }, steps)
             }
+            TWO_DOCUMENTS -> {
+                val picture = { windowPicture(window).getOrElse { stop("$edit: the window's pixels could not be taken: ${it.message}") } }
+                twoDocuments(workspace, surface, { middleColoured(picture()) }, WindowSteps(onWindow, awaitUntil) { stop("$edit: $it") })
+            }
             FILE_PICKERS -> {
                 val steps = WindowSteps(onWindow, awaitUntil) { stop("$edit: $it") }
-                filePickers(PickerWindow(workspace, files.picker, target, { windowPicture(window) }, steps))
+                filePickers(PickerWindow(workspace, files.dialog, target, window, { windowPicture(window) }, steps))
             }
         }
     }
@@ -242,7 +262,7 @@ private fun closeAndWait(window: java.awt.Window?) {
         runCatching { window.dispose() }
         closed.countDown()
     }
-    closed.await()
+    HangGuard.waitingFor({ "the window closing" }) { closed.await() }
 }
 
 private fun stop(message: String): Nothing = throw WindowCheckFailed(message)
@@ -260,7 +280,7 @@ private fun <T : Any> waitFor(what: String, standing: () -> String = { "" }, val
 }
 
 /** How much of [picture]'s middle half is coloured, as a model is and the window around it is not. */
-private fun middleColoured(picture: androidx.compose.ui.graphics.ImageBitmap): Double {
+internal fun middleColoured(picture: androidx.compose.ui.graphics.ImageBitmap): Double {
     val pixels = picture.toPixelMap()
     val looked = (picture.height / QUARTER until picture.height - picture.height / QUARTER step LOOK_STEP).flatMap { y ->
         (picture.width / QUARTER until picture.width - picture.width / QUARTER step LOOK_STEP).map { x -> x to y }
@@ -329,11 +349,17 @@ private class WindowRun(
      * interface, not only the interface: at least [SCREENSHOT_COVERED] of the picture's middle half is coloured.
      */
     private fun screenshot() {
+        // The orbit's last frame, not one on the way to it.
+        WindowWaits.shown(surface)
         val picture = windowPicture(window()).getOrElse {
             stop("$name: a bug report could not take the window's pixels: ${it.message}")
         }
         val share = middleColoured(picture)
         val shown = "%.1f%% of its middle coloured".format(share * PERCENT)
+        System.getProperty(PICTURES_PROPERTY)?.let { File(it) }?.let { folder ->
+            folder.mkdirs()
+            ImageIO.write(picture.toAwtImage(), "png", folder.resolve("${file.nameWithoutExtension}-screenshot.png"))
+        }
         if (share < SCREENSHOT_COVERED) {
             // Kept for a person to look at: this has read 0.7% and 1.2% of a model that reads 18% in most runs.
             val folder = File(System.getProperty(PICTURES_PROPERTY) ?: System.getProperty("java.io.tmpdir")).also { it.mkdirs() }
@@ -411,7 +437,12 @@ private class WindowRun(
             mouse(MouseEvent.MOUSE_RELEASED, at, 0)
             mouse(MouseEvent.MOUSE_CLICKED, at, 0)
             WindowWaits.still("a click at $at on $name")
-            if (onWindowThread { session.view.selection }.let { it is Selection.Faces || it is Selection.Part }) return at
+            val picked = onWindowThread { session.view.selection }
+            if (picked is Selection.Faces ||
+                picked is Selection.Part
+            ) {
+                return at.also { println("Window check: $name: a click at $at picked $picked") }
+            }
         }
         stop("$name: no click near the viewport's middle picked a face or its part (last: ${onWindowThread { session.view.selection }})")
     }

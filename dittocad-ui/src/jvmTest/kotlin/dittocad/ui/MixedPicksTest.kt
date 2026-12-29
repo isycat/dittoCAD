@@ -137,10 +137,10 @@ class MixedPicksTest {
         }
         waitForIdle()
         assertEquals(Selection.Mixed(listOf(top), emptyList(), listOf(vertex(Vec3(0.0, 0.0, 0.0)))), sample.view.selection)
-        onNodeWithText("1 face, 1 vertex of ", substring = true).assertExists()
+        onNode(inspectorTitled("1 face, 1 vertex")).assertExists()
         onNodeWithText("Distance").assertExists()
         assertTrue(Units.shown.length(20.0).startsWith("20"))
-        onNodeWithText(drawn(Units.shown.length(20.0))).assertExists()
+        onNode(reads(Units.shown.length(20.0))).assertExists()
     }
 
     @Test

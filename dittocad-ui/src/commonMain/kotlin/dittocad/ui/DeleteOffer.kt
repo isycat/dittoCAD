@@ -1,11 +1,5 @@
 package dittocad.ui
 
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
@@ -77,24 +71,16 @@ internal fun Session.deleteQuestion(offer: DeleteOffer): Question {
         if (count == 1) Language.spoken.t1ElementBuildsOn2(offer.named) else Language.spoken.elementsBuildOn(count, offer.named),
         DELETE_QUESTION,
         listOf(
-            Answer(Language.spoken.deleteAll(all), default = true) { deleteNow(offer.features + offer.dependents, offer.holders) },
-            Answer(KEEP_THEM) { deleteNow(offer.features, offer.holders) },
             Answer(CANCEL, escape = true) { view.deleteOffer = null },
+            Answer(KEEP_THEM) { deleteNow(offer.features, offer.holders) },
+            Answer(Language.spoken.deleteAll(all), default = true, deletes = true) {
+                deleteNow(offer.features + offer.dependents, offer.holders)
+            },
         ),
-    ) {
-        // Each is a link: pointing at it lights it, a click picks it, and the question stays until answered.
-        FlowRow(Modifier.widthIn(max = DETAIL_WIDTH).padding(top = 4.dp)) {
-            offer.dependents.forEachIndexed { index, id ->
-                val feature = offer.from.featureOrNull(id) ?: return@forEachIndexed
-                PickLink(this@deleteQuestion, Selection.Feature(id), feature.name, DELETE_DEPENDENT)
-                if (index < offer.dependents.lastIndex) Text(", ", style = MaterialTheme.typography.bodyMedium)
-            }
-        }
-    }
+        about = offer.dependents.mapNotNull { offer.from.featureOrNull(it)?.name }.joinToString(),
+    )
 }
 
-/** Marks the question a delete with dependents asks, and each feature it names. */
+/** Marks the question a delete with dependents asks. */
 const val DELETE_QUESTION = "delete-question"
-const val DELETE_DEPENDENT = "delete-dependent"
 private val KEEP_THEM: String get() = Language.spoken.keepThem()
-private val DETAIL_WIDTH = 520.dp

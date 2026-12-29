@@ -5,7 +5,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * dittoCAD asks for files and folders in its own window alone (FilePicker): no system file dialog, AWT's, Swing's,
+ * dittoCAD asks for files and folders in its own window alone (FileQuestions): no system file dialog, AWT's, Swing's,
  * Windows' or a native library's, is used by any of its modules. The browser's app is apart: a page cannot read the
  * disk, and its file input is the only way a browser lets a person hand it a file.
  */

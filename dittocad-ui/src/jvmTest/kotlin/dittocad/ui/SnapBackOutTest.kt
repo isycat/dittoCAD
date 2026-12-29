@@ -20,9 +20,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Owner, 2026-11-26 (UX-26): with the move tool open and an arrow tapped, waiting for a click on the model, a click on
- * nothing, Escape or a right click backs out of that wait alone; the tool stays open with what it moved. The next one
- * then closes the tool, one layer a press (docs/ux-standards.md §8).
+ * With the move tool open and an arrow tapped, waiting for a click on the model, Escape backs out of that wait alone; the
+ * tool stays open with what it moved, and the next Escape closes it, one layer a press. A click on nothing or a right
+ * click leaves it waiting (docs/ux-standards.md §8).
  */
 @OptIn(ExperimentalTestApi::class)
 class SnapBackOutTest {
@@ -68,21 +68,27 @@ class SnapBackOutTest {
     }
 
     @Test
-    fun aClickOnNothingBacksOutOfTheSnapThenConfirmsTheTool() = uiTest {
+    fun aClickOnNothingOrARightClickLeavesItWaiting() = uiTest {
         movedThenTapped()
-        onNodeWithContentDescription("model view").performMouseInput { click(Offset(4f, 4f)) }
-        backedOutOfTheSnapAlone("A click on nothing")
-        onNodeWithContentDescription("model view").performMouseInput { click(Offset(4f, 4f)) }
+        val waiting = session.view.reaching
+        val view = onNodeWithContentDescription("model view")
+        view.performMouseInput { click(Offset(4f, 4f)) }
         waitForIdle()
-        assertNull(session.view.tool, "a second click on nothing confirms the tool")
-        assertEquals(-SHIFT, left(), 1e-9, "and keeps its move")
+        assertEquals(waiting, session.view.reaching, "a click on nothing")
+        view.performMouseInput { rightClick(Offset(4f, 4f)) }
+        waitForIdle()
+        assertEquals(waiting, session.view.reaching, "a right click")
+        assertEquals(-SHIFT, left(), 1e-9, "what it moved is kept")
     }
 
     @Test
-    fun aRightClickBacksOutOfTheSnapAlone() = uiTest {
+    fun aClickOnNothingWithNoWaitConfirmsTheTool() = uiTest {
         movedThenTapped()
-        onNodeWithContentDescription("model view").performMouseInput { rightClick(Offset(4f, 4f)) }
-        backedOutOfTheSnapAlone("A right click")
+        assertTrue(workspace.runKeys("Escape"))
+        onNodeWithContentDescription("model view").performMouseInput { click(Offset(4f, 4f)) }
+        waitForIdle()
+        assertNull(session.view.tool, "the tool is confirmed")
+        assertEquals(-SHIFT, left(), 1e-9, "and keeps its move")
     }
 
     private companion object {

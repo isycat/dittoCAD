@@ -4,7 +4,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.ControlCamera
 import androidx.compose.material.icons.outlined.Draw
-import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.OpenWith
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -23,7 +22,6 @@ enum class KeyScope(
     private val id: String? = null,
 ) {
     BUG_REPORT({ Language.spoken.inABugReport() }, Icons.Outlined.BugReport, { it.reporting?.draft != null }),
-    FILE_PICKER({ Language.spoken.inTheFilePicker() }, Icons.Outlined.FolderOpen, { it.picking }),
     MOVE_TOOL({ Language.spoken.inATool() }, Icons.Outlined.OpenWith, { it.front?.toolOpen == true }),
     SKETCH({ Language.spoken.inASketch() }, Icons.Outlined.Draw, { it.front?.view?.sketch?.feature != null }),
     MOVABLE_PICKED({ Language.spoken.withSomethingToMovePicked() }, Icons.Outlined.ControlCamera, {

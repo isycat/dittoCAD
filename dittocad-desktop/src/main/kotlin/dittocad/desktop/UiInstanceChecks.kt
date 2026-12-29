@@ -4,8 +4,6 @@
 
 package dittocad.desktop
 
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.PartId
 import dittocad.model.document.PartLink
@@ -175,7 +173,6 @@ internal fun UiRun.plusMenu(row: String) {
     val plus =
         step("finding the plus") { nodesTagged(ADD_BUTTON).firstOrNull()?.boundsInRoot } ?: fail("$name: the hierarchy shows no plus")
     clickAt(plus.center, "the plus")
-    val found = { nodesTagged(ADD_MENU).firstOrNull { it.config.getOrNull(SemanticsProperties.Text)?.any { t -> t.text == row } == true } }
-    if (!settles("the plus's menu") { found() != null }) fail("$name: the plus's menu does not list $row")
-    clickAt(step("finding $row") { found()!!.boundsInRoot.center }, row)
+    if (!settles("the plus's menu") { menuRow(ADD_MENU, row) != null }) fail("$name: the plus's menu does not list $row")
+    clickAt(step("finding $row") { checkNotNull(menuRow(ADD_MENU, row)).center }, row)
 }

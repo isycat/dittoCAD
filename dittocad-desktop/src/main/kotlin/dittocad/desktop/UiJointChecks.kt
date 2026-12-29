@@ -136,6 +136,7 @@ internal fun UiRun.pinStops(): String {
         workspace.places.inspectorAlways(true)
         session.view.select(Selection.Empty)
     }
+    clickInInspector("Slide stops")
     listOf("From" to "-20", "To" to "5").forEach { (field, typed) -> typeInto(field, typed) }
     val stops = step("the stops") { session.document.joints.last().let { it.value to it.upTo } }
     if (!stops.first.startsWith("-20") ||
@@ -159,21 +160,22 @@ internal fun UiRun.pinStops(): String {
  * scrolls it; null where scrolling never shows it.
  */
 internal fun UiRun.shownInInspector(tag: String): androidx.compose.ui.geometry.Rect? {
-    fun box() = step("finding $tag") {
+    fun box() = standing(tag) {
         nodesTagged(tag).lastOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == tag }?.boundsInRoot
     }
-    repeat(SCROLLS) {
+    val panels = step("the inspector") { inspectorPanels() }.ifEmpty { return null }
+    // Each of them scrolls by itself.
+    repeat(SCROLLS * panels.size) { turn ->
         box()?.takeIf { it.height >= MIN_SHOWN }?.let { return it }
-        val panel = step("the inspector") { nodesTagged(INSPECTOR_PANEL).firstOrNull()?.boundsInRoot } ?: return null
-        clickAt(panel.center, "the inspector, scrolled down", wheel = WHEEL_NOTCHES)
+        clickAt(panels[turn % panels.size].center, "the inspector, scrolled down", wheel = WHEEL_NOTCHES)
     }
     return box()?.takeIf { it.height >= MIN_SHOWN }
 }
 
 /**
  * `joint-offer` (milestone M6): [plateAndPin] seen from straight above in parallel, the pin grabbed on the window and
- * let go on the plate by the hole: "Make joint" is asked for the joint the drop suggests, nothing made yet; M, its
- * underlined letter, makes that joint, and it holds.
+ * let go on the plate by the hole: "Make joint" is asked for the joint the drop suggests, nothing made yet; Enter
+ * makes that joint, and it holds.
  */
 internal fun UiRun.jointOffer(): String {
     val session = plateAndPin()
@@ -193,13 +195,13 @@ internal fun UiRun.jointOffer(): String {
     }
     val offered = step("the joint offered") { session.view.jointOffer?.holds } ?: fail("$name: Make joint asked with no joint offered")
     if (step("the joints") { session.document.joints }.isNotEmpty()) fail("$name: a joint was made before it was taken")
-    key(KeyEvent.VK_M, 'm', "M, Make joint")
+    key(KeyEvent.VK_ENTER, '\n', "Enter, Make joint")
     val problems = settled(session, "the joint made")
     val holds = step("the joints") { session.document.joints.map { it.holds } }
     if (holds != listOf(offered)) fail("$name: Make joint made $holds, not the ${offered.word} offered")
     if (problems.isNotEmpty()) fail("$name: the ${offered.word} made: ${problems.joinToString("; ")}")
-    if (nodesTagged(JOINT_QUESTION).isNotEmpty()) fail("$name: Make joint is still asked once M made it")
-    return "a pin let go on a plate asked Make joint for a ${offered.word}; M made it, and it holds"
+    if (nodesTagged(JOINT_QUESTION).isNotEmpty()) fail("$name: Make joint is still asked once Enter made it")
+    return "a pin let go on a plate asked Make joint for a ${offered.word}; Enter made it, and it holds"
 }
 
 /** The last value box [field] of the inspector clicked, [typed] typed and Enter. */
@@ -270,7 +272,7 @@ internal fun UiRun.hinge(): String {
         workspace.places.inspectorAlways(true)
         session.view.select(Selection.Empty)
     }
-    clickInInspector("Hinge")
+    chooseInInspector("Joint", "Hinge")
     if (!settles("the joint a hinge") { session.document.joints.singleOrNull()?.holds == JointKind.HINGE }) {
         fail("$name: Hinge chosen left the joint ${session.document.joints.map { it.holds }}")
     }
@@ -295,23 +297,6 @@ internal fun UiRun.hinge(): String {
     return "a pin's joint made a Hinge in the inspector; dragged up the pin stayed put; held at 30 deg of 0 to 90, it holds"
 }
 
-/** The inspector's option or button showing [text] clicked, the inspector scrolled down until it shows it. */
-internal fun UiRun.clickInInspector(text: String) {
-    if (!settles("the inspector's $text") { boundsOfText(INSPECTOR_PANEL, text) != null }) {
-        fail("$name: the inspector shows no $text")
-    }
-    repeat(SCROLLS) {
-        val box = step("finding $text") { boundsOfText(INSPECTOR_PANEL, text) }
-        if (box != null && box.height >= MIN_SHOWN) {
-            clickAt(box.center, text)
-            return
-        }
-        val panel = step("the inspector") { nodesTagged(INSPECTOR_PANEL).firstOrNull()?.boundsInRoot } ?: fail("$name: no inspector")
-        clickAt(panel.center, "the inspector, scrolled down", wheel = WHEEL_NOTCHES)
-    }
-    fail("$name: the inspector's $text cannot be scrolled into view")
-}
-
 internal val PIN = PartId("P2")
 private const val FREEDOM = "Slides along Z, turns about Z"
 private const val HOLE_X = 20.0
@@ -320,8 +305,8 @@ private const val ON_AXIS = 1e-4
 private const val SLID = 1.0
 private const val DRAG_UP = 60f
 private const val FAR_UP = 300f
-private const val SCROLLS = 20
-private const val WHEEL_NOTCHES = 3f
-private const val MIN_SHOWN = 8f
+internal const val SCROLLS = 20
+internal const val WHEEL_NOTCHES = 3f
+internal const val MIN_SHOWN = 8f
 private const val STOPPED_AT = 15.0
 private const val PIN_TOP = 30.0

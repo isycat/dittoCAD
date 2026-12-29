@@ -34,13 +34,13 @@ import com.isycat.editormodule.host.sessionHome
 import com.isycat.editormodule.host.swallowsChordSpace
 import dittocad.ui.DittoOnHost
 import dittocad.ui.ProjectRecovery
-import dittocad.ui.pickerDialogs
 import dittocad.ui.reportKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import toolkit.files.filePath
 import toolkit.ui.AwtWindowControls
 import toolkit.ui.CustomTitleBar
@@ -66,13 +66,14 @@ import kotlin.system.exitProcess
  *
  * [args] are the host runner's own (`--off-screen`, `--timed`, `--quit-after`, files); [ditto]'s home is where the
  * person's choices, unsaved work and logs are kept, and [workspace]'s parts and drawings are the documents. [main] is
- * composed in the window before what it holds; [failed] is told what failed before the process ends with 1.
+ * composed in the window before what it holds. A failure that ends the window is told to [failure], and the host's copies of the
+ * unsaved work are written before the window goes; the process then ends with 1.
  */
 internal fun runDittoWindow(
     ditto: DittoProgram,
     args: Array<String>,
     workspace: dittocad.ui.Workspace,
-    failed: (Throwable) -> Unit,
+    failure: WindowFailure,
     main: @Composable AppWindowScope.() -> Unit,
 ): Nothing {
     val program = ditto.program
@@ -93,11 +94,25 @@ internal fun runDittoWindow(
     val log = Log(file = kept.log)
     javax.swing.SwingUtilities.invokeAndWait(toolkit.ui.SwingPainting::dark)
     if (!run.offScreen) javax.swing.SwingUtilities.invokeAndWait(toolkit.ui.SwingPainting::tiled)
+    var editor: RunningEditor? = null
     val ran = runCatching {
-        toolkit.ui.host.runApplication {
+        toolkit.ui.host.runApplication(
+            onFailure = { fault ->
+                log.error("${program.name} failed", fault)
+                // The host's copies are written whatever becomes of dittoCAD's own.
+                try {
+                    failure.ending(fault)
+                } finally {
+                    editor?.keepAfterFailure()
+                }
+            },
+        ) {
             val scope = rememberCoroutineScope()
             val running = remember {
-                RunningEditor(ditto, workspace, scope, kept, log, onQuit = ::exitApplication).also { it.open(run) }
+                RunningEditor(ditto, workspace, scope, kept, log, onQuit = ::exitApplication).also {
+                    editor = it
+                    it.open(run)
+                }
             }
             val session = running.session
             LaunchedEffect(Unit) { running.projects?.run() }
@@ -115,10 +130,9 @@ internal fun runDittoWindow(
             }
         }
     }
-    ran.exceptionOrNull()?.let { failure ->
-        log.error("${program.name} failed", failure)
-        System.err.println("${program.name}: it failed: $failure")
-        failed(failure)
+    ran.exceptionOrNull()?.let { fault ->
+        System.err.println("${program.name}: it failed: $fault")
+        failure.failed(fault)
     }
     exitProcess(if (ran.isSuccess) 0 else 1)
 }
@@ -132,7 +146,7 @@ private class RunningEditor(
     workspace: dittocad.ui.Workspace,
     scope: CoroutineScope,
     kept: SessionHome,
-    log: Log,
+    private val log: Log,
     onQuit: () -> Unit,
 ) {
     private val projectCopies = kept.recovery?.let { HostRecovery(ditto.home.resolve(PROJECT_RECOVERY).filePath) }
@@ -153,8 +167,8 @@ private class RunningEditor(
         ditto.program,
         listOf(dittocad.ui.DittoCadModule(workspace), dittocad.ui.CadGitModule(workspace)),
         scope,
-        // Open and Save As ask in dittoCAD's own picker, drawn in the window.
-        workspace.pickerDialogs() ?: com.isycat.editormodule.frame.SystemDialogs,
+        // Open and Save As ask in the file dialog drawn in the window.
+        workspace.fileDialogs ?: com.isycat.editormodule.frame.WindowDialogs,
         kept,
         onQuit = {
             scope.launch {
@@ -178,6 +192,18 @@ private class RunningEditor(
         if (!session.documents.keepForSystemEnd()) return
         projects?.keep()
         withContext(kotlinx.coroutines.Dispatchers.IO) { taken.forEach { (copies, work) -> copies.release(work) } }
+    }
+
+    /** Keeps what is unsaved, files' work and projects', as a failure ends the program: on the window's thread, which waits. */
+    fun keepAfterFailure() {
+        val done = runBlocking {
+            withTimeoutOrNull(KEPT_WITHIN_MILLIS) {
+                session.documents.keepAfterFailure()
+                projects?.keep()
+                true
+            }
+        }
+        if (done == null) log.warning("The unsaved work was not kept within $KEPT_WITHIN_MILLIS ms")
     }
 
     /** Opens the files [run] names, and those the system hands over from here on. */
@@ -214,6 +240,8 @@ private fun DittoWindow(
             icon = icon,
             // Off the screen, it never takes the keyboard from what the person is using.
             focusable = !OffScreen.running,
+            // Seen before anything in the window, also where nothing in it has the keyboard, as in Preferences just opened.
+            onPreviewKeyEvent = workspace::reportKey,
             onKeyEvent = hostKeys(keys),
         ) {
             // Laid out once the window stands where it opens: never first at its size before it is maximised.
@@ -291,9 +319,8 @@ private fun AppWindowScope.DittoFrame(
                 val dialogsOver = remember(workspace) { dittocad.ui.DittoWindows(workspace) }
                 EditorWindow(
                     state, program, dialogsOver, keys, composeKeys = false, search, searching, onSearched, null, controls,
-                    searchScale = window.graphicsConfiguration?.defaultTransform?.scaleX ?: 1.0,
                     // The space Alt+Space types after a chord the keymap runs is the chord's.
-                    onPreviewKey = { workspace.reportKey(it) || swallowsChordSpace(keymap, it) },
+                    onPreviewKey = { swallowsChordSpace(keymap, it) },
                 )
             }
         }
@@ -325,3 +352,6 @@ private const val MILLIS = 1000
 
 /** The directory, beside the host's own for files, the unsaved work in projects is kept in against a crash. */
 private const val PROJECT_RECOVERY = "project-recovery"
+
+/** How long the host's copies may take as a failure ends the program: the host waits ten seconds for all of it. */
+private const val KEPT_WITHIN_MILLIS = 5_000L

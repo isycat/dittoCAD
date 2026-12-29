@@ -6,8 +6,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.text.TextLayoutResult
@@ -26,7 +24,7 @@ import kotlin.test.assertTrue
  * A feature left a no-op because what it acts on is gone is paused, which is often wanted or passing: no failure. Its row
  * says so as it did; it is never marked on the model nor counted as a problem, it waits behind the warning sign, and its
  * inspector card is a warning (regression case 693). Rows never grow with what they say (694); Edit, Suppress and Delete
- * are icons (696).
+ * are icons where their names do not fit (696).
  */
 @OptIn(ExperimentalTestApi::class)
 class PausedIsNoFailureTest {
@@ -66,19 +64,24 @@ class PausedIsNoFailureTest {
     }
 
     @Test
-    fun editSuppressAndDeleteAreIconsNamedInTheirTooltips() = uiTest {
+    fun editSuppressAndDeleteAreIconsWhereTheirNamesDoNotFit() = uiTest {
+        val named = listOf("Edit extrusion" to FixRole.EDIT, "Suppress extrusion" to FixRole.SUPPRESS, "Delete extrusion" to FixRole.DELETE)
         setContent {
-            MaterialTheme {
-                InspectorButtons {
-                    EditAction("Open this element to edit it") {}
-                    SuppressAction(suppressed = false) {}
-                    DeleteButton("Delete this element") {}
+            DittoTheme {
+                Box(Modifier.width(200.dp)) {
+                    FailureCard(
+                        Failure(
+                            "extrusion failed",
+                            null,
+                            fixes = named.map { (label, role) ->
+                                Fix(label, role) {}
+                            },
+                        ),
+                        inline = true,
+                    )
                 }
             }
         }
-        listOf(EDIT_TITLE, SUPPRESS, DELETE_TITLE).forEach { title ->
-            onAllNodesWithText(title).assertCountEquals(0)
-            onNodeWithContentDescription(title).fetchSemanticsNode()
-        }
+        named.forEach { (title, _) -> onNodeWithContentDescription(title).fetchSemanticsNode() }
     }
 }

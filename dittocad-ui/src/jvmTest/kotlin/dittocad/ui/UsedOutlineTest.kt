@@ -5,7 +5,6 @@ import dittocad.model.document.BodyId
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceLink
 import dittocad.model.document.Feature
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
@@ -42,7 +41,7 @@ class UsedOutlineTest {
     fun theFacesOutlineIsUsedOnceExtrudesFollowsTheFaceAndUnlinks() {
         part.newSketch(faceLink = FaceLink(BodyId(plate.value), "${plate.value}.top"))
         val sketch = sketch()
-        assertTrue(workspace.answerQuestion("U"), "a sketch started on a face asks to use its outline, and U says so")
+        assertTrue(workspace.answerQuestion("Enter"), "a sketch started on a face asks to use its outline, and Enter says so")
         assertEquals(4, definition().curves.size)
         assertEquals(4, definition().constraints.count { it is SketchConstraint.UsesEdge })
         assertNull(part.outlineToUse(sketch), "every edge is used: nothing more to use")

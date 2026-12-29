@@ -3,13 +3,13 @@ package dittocad.desktop
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.PointerButton
 import dittocad.model.document.PartId
-import dittocad.ui.ACTION_BAR
 import dittocad.ui.APP_ROOT
 import dittocad.ui.ASSEMBLY_ROW
 import dittocad.ui.PART_ROW
 import dittocad.ui.Pick
 import dittocad.ui.ROW_FOLD
 import dittocad.ui.ROW_RENAME
+import dittocad.ui.SELECTION_ACTIONS
 import dittocad.ui.Selection
 import dittocad.ui.Session
 import dittocad.ui.WARNINGS
@@ -277,7 +277,7 @@ private fun UiRun.modelPicks(session: Session): String? {
         session.view.selection.takeIf { it != lit }?.let { "lit ${lit?.javaClass?.simpleName}, picked ${it.javaClass.simpleName}" }
     }
     val kinds = step("reading what is picked") { session.view.selection.javaClass.simpleName }
-    val bar = step("finding the actions") { nodesTagged(ACTION_BAR).isNotEmpty() }
+    val bar = step("finding the actions") { nodesTagged(SELECTION_ACTIONS).isNotEmpty() }
     println("WALK model clicks | ${tries.size - differ.size} of ${tries.size} picked what was lit; the last picked $kinds")
     return when {
         differ.isNotEmpty() -> differ.distinct().joinToString()
@@ -295,7 +295,7 @@ private fun litAs(session: Session, hovering: Pick?): Selection = when (hovering
     else -> Selection.Empty
 }
 
-private const val WHOLE_ROW = 30f
+private const val WHOLE_ROW = 27f
 private const val CLICKS = 8
 private const val WALKED = "Walked"
 private const val MATERIAL = "Material"

@@ -5,7 +5,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * Every effect that scrolls or reveals, in dittoCAD and in compose-lib, does it in a frame of its own
+ * Every effect that scrolls or reveals, does it in a frame of its own
  * ([com.isycat.compose.components.inFrameOfItsOwn]) before its first scroll: started while the composition that asked
  * for it is still being applied, a scroll measures a list anew inside it, the runtime refuses and the recomposer stops,
  * the window's panels left as they were (the elements panel on Wabeco, 2026-11-17).
@@ -27,11 +27,7 @@ class EffectScrollsTest {
 
     private val root = File("..").canonicalFile
 
-    private fun sources(): List<File> = (
-        root.listFiles().orEmpty().filter {
-            it.name.startsWith("dittocad-")
-        } + root.resolve("compose-lib")
-        )
+    private fun sources(): List<File> = root.listFiles().orEmpty().filter { it.name.startsWith("dittocad-") }
         .flatMap { module -> module.resolve("src").listFiles().orEmpty().filter { it.name.endsWith("Main") || it.name == "main" } }
         .flatMap { it.walkTopDown().filter { file -> file.extension == "kt" }.toList() }
 }

@@ -32,10 +32,10 @@ internal fun UiRun.cornerChoice(): String {
     pictured("tool-accurate corners")
     var last: Any? = null
     settles("$EVEN offered, standing still") {
-        val now = boundsOfText(INSPECTOR_PANEL, EVEN)
+        val now = inspectorText(EVEN)
         (now != null && now == last).also { last = now }
     }
-    val even = step(EVEN) { boundsOfText(INSPECTOR_PANEL, EVEN) }
+    val even = step(EVEN) { inspectorText(EVEN) }
         ?: fail("$name: the fillet offers no $EVEN, its inspector shows ${inspectorTexts()}")
     clickAt(even.center, EVEN)
     settled(session, "even corners").takeIf { it.isNotEmpty() }?.let { fail("$name: even corners: ${it.joinToString("; ")}") }

@@ -57,29 +57,24 @@ class KeyHandlersTest {
         // The keyboard's home: shortcuts before what has the keyboard, then the keymap. And the bug report's layer, which
         // is over the window and hands the keys nothing in it took to the keymap, as the home does.
         "ui/DittoFrame.kt" to 3,
-        // A menu's letters.
-        "ui/App.kt" to 1,
-        // Fields' Enter, Escape and the undo keys, the one path every value field takes.
-        "ui/ValueKeys.kt" to 1,
+        // Fields' Enter, Escape and the undo keys: the one path every text field takes, and the one every number field does.
+        "ui/ValueKeys.kt" to 3,
+        // A value opened by the tool just made: Escape takes the tool back.
+        "ui/Fields.kt" to 1,
         // Dialogs' and popups' keys, read from the keymap.
         "ui/DialogKeys.kt" to 1,
         // The code editor: what is typed is code, its keys its own.
         "ui/ScriptEditor.kt" to 1,
         // A size's field on the model: what is typed is the value; Delete takes out what it stands for.
-        "ui/Dimensions.kt" to 1,
+        "ui/Dimensions.kt" to 2,
         // The same field while a sketch tool draws: Tab goes to the next size, Enter draws, Escape gives it back.
         "ui/SketchDrawingInput.kt" to 1,
-        // The key recorder: every key pressed is the binding being recorded.
-        // The one search box: Escape empties what is typed in it, then puts it away; every other key is the search.
-        "ui/SettingsSearch.kt" to 1,
-        // A field's focusing click: any key ends it; the key itself is left to the field, never taken.
-        "ui/FocusClick.kt" to 1,
-        // The file picker: its keys come before the field in it that has the keyboard, read from the keymap; a field keeps
-        // only the keys it types and edits with.
-        "ui/FilePickerView.kt" to 1,
+        // A question over the model: Escape gives the answer that changes nothing.
+        "ui/HeadsUpQuestions.kt" to 1,
         // The host's window, drawn for a check: the keys nothing in it took go on to the host, as its window hands them on.
-        // dittoCAD's window on the host: every key pressed in it goes to the host's router, which hands it to the keymap.
-        "desktop/DittoWindow.kt" to 1,
+        // dittoCAD's window on the host: every key pressed in it goes to the host's router, which hands it to the keymap; the
+        // bug report's key is heard before, as the host's own pages have nothing focused to hear it.
+        "desktop/DittoWindow.kt" to 2,
     )
 
     @Test

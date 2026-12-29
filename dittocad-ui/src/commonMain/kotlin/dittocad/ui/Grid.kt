@@ -9,6 +9,8 @@ import dittocad.viewport.Camera
 import dittocad.viewport.Framing
 import dittocad.viewport.GridLine
 import dittocad.viewport.GridLines
+import dittocad.viewport.GridShown
+import dittocad.viewport.GroundField
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.log10
@@ -29,6 +31,14 @@ data class GridStyle(val apart: Float, val lineWidth: Float, val line: Color, va
 internal class Grids {
     private var made: Pair<Lattice, List<GridLine>>? = null
 
+    private var carried = Transform.IDENTITY to Transform.IDENTITY
+
+    // How what is drawn is carried onto the world's ground, found once for each way the world is carried there.
+    private fun toGround(drawnFrom: Transform): Transform {
+        if (carried.first != drawnFrom) carried = drawnFrom to drawnFrom.inverse()
+        return carried.second
+    }
+
     /** How many lists of lines this has made. */
     var linesMade = 0
         private set
@@ -42,24 +52,27 @@ internal class Grids {
      * view ([groundDepth]), so turning about where that line meets the ground keeps it, and the same view, however it
      * was come to, has the same grid. It fades from where that line meets the ground, or, looking up, the eye's foot.
      *
-     * [RINGS] rings of coarser lines round it reach a hundred times as far over the ground, whatever the view: where that line
-     * meets the ground near the eye, as looking up at a model from below, the first ring's lines alone stopped well short
-     * of the model and read as a second ground somewhere else (owner, 2026-11-24).
+     * In a [field] it shows round the parts, in [RINGS] rings of ever coarser lines that reach a hundred times as far over
+     * the ground, whatever the view: where that line meets the ground near the eye, as looking up at a model from below,
+     * the first ring's lines alone stop well short of the model and read as a second ground somewhere else. With none it
+     * is one ring of lines, falling with the square of how far they are from the ground right under the camera.
      */
-    fun of(framing: Framing, style: GridStyle, drawnFrom: Transform = Transform.IDENTITY): GridLines {
+    fun of(framing: Framing, style: GridStyle, field: GroundField?, drawnFrom: Transform = Transform.IDENTITY): GridLines {
         val (camera, width, height) = framing
         val ray = camera.ray(width / 2.0, height / 2.0, width, height)
         val (origin, direction) = ray.origin to ray.direction
         val meets = direction.z.takeIf { abs(it) > GRAZING }?.let { -origin.z / it }?.takeIf { it >= ray.from }
-        val centre = meets?.let { origin + direction * it } ?: Vec3(origin.x, origin.y, 0.0)
+        val under = Vec3(camera.eye.x, camera.eye.y, 0.0)
+        val centre = if (field == null) under else meets?.let { origin + direction * it } ?: Vec3(origin.x, origin.y, 0.0)
         val step = gridStep(camera, height, style.apart, groundDepth(origin, direction))
         val start = Vec3(floor(centre.x / step) * step, floor(centre.y / step) * step, 0.0)
-        val lattice = Lattice(start, step, style, drawnFrom)
+        val lattice = Lattice(start, step, style, drawnFrom, if (field == null) 1 else RINGS)
         val lines = made?.takeIf { it.first == lattice }?.second ?: linesOf(lattice).also {
             made = lattice to it
             linesMade++
         }
-        return GridLines(lines, drawnFrom.point(centre), step * LINES, style.lineWidth)
+        val shown = field?.let { GridShown(it, toGround(drawnFrom)) }
+        return GridLines(lines, drawnFrom.point(centre), step * LINES, style.lineWidth, shown)
     }
 }
 
@@ -72,12 +85,12 @@ internal fun groundDepth(origin: Vec3, direction: Vec3): Double = abs(origin.z) 
 
 /**
  * Where a grid's lattice starts on the world's ground ([start]), how far apart its lines are, its style, how the world
- * is carried to where the model is drawn ([drawnFrom]): all its lines depend on.
+ * is carried to where the model is drawn ([drawnFrom]), and in how many [rings] they lie: all its lines depend on.
  */
-private data class Lattice(val start: Vec3, val step: Double, val style: GridStyle, val drawnFrom: Transform)
+private data class Lattice(val start: Vec3, val step: Double, val style: GridStyle, val drawnFrom: Transform, val rings: Int)
 
 /** Each ring's lines, the first's first: a ring's lattice starts where the first's does, to its own spacing. */
-private fun linesOf(lattice: Lattice): List<GridLine> = (0 until RINGS).flatMap { level ->
+private fun linesOf(lattice: Lattice): List<GridLine> = (0 until lattice.rings).flatMap { level ->
     val spread = GridLines.RING.toDouble().pow(level)
     val step = lattice.step * spread
 

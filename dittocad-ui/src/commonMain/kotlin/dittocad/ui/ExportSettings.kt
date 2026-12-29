@@ -3,14 +3,16 @@ package dittocad.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -20,73 +22,125 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.isycat.compose.components.Dropdown
-import com.isycat.compose.components.DropdownOption
-import com.isycat.compose.components.HoverTooltip
+import com.isycat.compose.ditto.Button
+import com.isycat.compose.ditto.ButtonKind
+import com.isycat.compose.ditto.IconButton
+import com.isycat.compose.ditto.Option
+import com.isycat.compose.ditto.PropertyRow
+import com.isycat.compose.ditto.SelectField
 import dittocad.code.units.Dimension
 import dittocad.exchange.mesh.MeshUnit
 import dittocad.model.exchange.MeshDetail
 import dittocad.model.exchange.MeshFiles
 import dittocad.model.exchange.MeshForm
+import dittocad.model.exchange.MeshSettings
+import com.isycat.compose.ditto.Field as SharedField
 
 /**
  * How volumes are meshed for export and for slicers: Low, Medium or High detail, or
  * Custom, with its surface deviation, normal angle and longest side (blank for no limit) typed as any value is; the unit
- * the file counts in; and, where [files] is asked, one file or a file per volume. Kept by [exporting] for the next time.
+ * the file counts in; and one file or a file per volume. Kept by [exporting] for the next time.
  */
 @Composable
-fun MeshSettingsFields(exporting: MeshExporting, files: Boolean) {
+fun MeshSettingsFields(exporting: MeshExporting) {
+    PropertyRow(Language.spoken.detail()) { MeshDetailChoice(exporting) }
+    if (exporting.settings.detail == MeshDetail.CUSTOM) MeshLimit.entries.forEach { MeshLimitField(exporting, it) }
+    PropertyRow(Language.spoken.unit()) { MeshUnitChoice(exporting) }
+    PropertyRow(Language.spoken.files()) {
+        SelectField(
+            MeshFiles.entries.map { Option(it, it.title) },
+            exporting.settings.files,
+            { exporting.change(exporting.settings.copy(files = it)) },
+            Language.spoken.files(),
+            Modifier.weight(1f).testTag(MESH_FILES),
+        )
+    }
+    MeshProblem(exporting)
+}
+
+/** Settings, Mesh export: what [MeshSettingsFields] asks, but how many files, which each export asks for itself. */
+internal fun SettingRows.meshSettings(exporting: MeshExporting) {
     val settings = exporting.settings
-    SettingRow(Language.spoken.detail()) {
-        Dropdown(
-            MeshDetail.entries.map { DropdownOption(it, it.title) },
-            settings.detail,
-            { exporting.change(settings.copy(detail = it)) },
-            Modifier.width(CHOICE_WIDTH).testTag(MESH_DETAIL),
-        )
+    val first = MeshSettings()
+    select(Language.spoken.detail(), MeshDetail.entries.map { it to it.title }, Chosen(settings.detail, first.detail), MESH_DETAIL) {
+        exporting.change(exporting.settings.copy(detail = it))
     }
-    // Searched in the settings, each value shows where the search finds it.
-    if (settings.detail == MeshDetail.CUSTOM && settingShown(Language.spoken.surfaceDeviation())) {
-        NumberField(Language.spoken.surfaceDeviation(), settings.deviation, expressionCheck(emptyMap(), Dimension.LENGTH), {
-            exporting.change(exporting.settings.copy(deviation = it))
-        })
-    }
-    if (settings.detail == MeshDetail.CUSTOM && settingShown(Language.spoken.normalAngle())) {
-        NumberField(Language.spoken.normalAngle(), settings.angle, expressionCheck(emptyMap(), Dimension.ANGLE), {
-            exporting.change(exporting.settings.copy(angle = it))
-        })
-    }
-    if (settings.detail == MeshDetail.CUSTOM && settingShown(Language.spoken.longestSide())) {
-        NumberField(
-            Language.spoken.longestSide(),
-            settings.longestSide.orEmpty(),
-            { text -> if (text.isBlank()) FieldCheck.Valid(null, "") else expressionCheck(emptyMap(), Dimension.LENGTH)(text) },
-            { exporting.change(exporting.settings.copy(longestSide = it.ifBlank { null })) },
-            placeholder = Language.spoken.noLimit(),
-        )
-    }
-    SettingRow(Language.spoken.unit()) {
-        Dropdown(
-            MeshUnit.entries.map { DropdownOption(it, it.title) },
-            settings.unit,
-            { exporting.change(settings.copy(unit = it)) },
-            Modifier.width(CHOICE_WIDTH).testTag(MESH_UNIT),
-        )
-    }
-    if (files) {
-        SettingRow(Language.spoken.files()) {
-            Dropdown(
-                MeshFiles.entries.map { DropdownOption(it, it.title) },
-                settings.files,
-                { exporting.change(settings.copy(files = it)) },
-                Modifier.width(CHOICE_WIDTH).testTag(MESH_FILES),
-            )
+    if (settings.detail == MeshDetail.CUSTOM) {
+        MeshLimit.entries.forEach { limit ->
+            val take = { typed: String -> exporting.change(limit.put(exporting.settings, typed)) }
+            value(limit.title, limit.of(settings), limit.of(first), limit::check, take, limit.placeholder.orEmpty())
         }
     }
-    settings.problem?.let { problem ->
-        Text(problem, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+    select(Language.spoken.unit(), MeshUnit.entries.map { it to it.title }, Chosen(settings.unit, first.unit), MESH_UNIT) {
+        exporting.change(exporting.settings.copy(unit = it))
     }
+    if (settings.problem != null) whole(Language.spoken.meshExport()) { MeshProblem(exporting) }
 }
+
+@Composable
+private fun RowScope.MeshDetailChoice(exporting: MeshExporting) = SelectField(
+    MeshDetail.entries.map { Option(it, it.title) },
+    exporting.settings.detail,
+    { exporting.change(exporting.settings.copy(detail = it)) },
+    Language.spoken.detail(),
+    Modifier.weight(1f).testTag(MESH_DETAIL),
+)
+
+@Composable
+private fun RowScope.MeshUnitChoice(exporting: MeshExporting) = SelectField(
+    MeshUnit.entries.map { Option(it, it.title) },
+    exporting.settings.unit,
+    { exporting.change(exporting.settings.copy(unit = it)) },
+    Language.spoken.unit(),
+    Modifier.weight(1f).testTag(MESH_UNIT),
+)
+
+@Composable
+private fun MeshProblem(exporting: MeshExporting) = exporting.settings.problem?.let { problem ->
+    Text(problem, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+}
+
+/** What a mesh of custom detail is held to, each typed as a value: how it is kept in the settings, and how it is checked. */
+private enum class MeshLimit(
+    private val said: () -> String,
+    val dimension: Dimension,
+    val of: (MeshSettings) -> String,
+    val put: (MeshSettings, String) -> MeshSettings,
+    val mayBeNone: Boolean = false,
+) {
+    DEVIATION(
+        { Language.spoken.surfaceDeviation() },
+        Dimension.LENGTH,
+        { it.deviation },
+        { settings, typed -> settings.copy(deviation = typed) },
+    ),
+    ANGLE({ Language.spoken.normalAngle() }, Dimension.ANGLE, { it.angle }, { settings, typed -> settings.copy(angle = typed) }),
+    LONGEST_SIDE(
+        { Language.spoken.longestSide() },
+        Dimension.LENGTH,
+        { it.longestSide.orEmpty() },
+        { settings, typed -> settings.copy(longestSide = typed.ifBlank { null }) },
+        mayBeNone = true,
+    ),
+    ;
+
+    val title: String get() = said()
+
+    /** What its box says while empty, where it may be left so. */
+    val placeholder: String? get() = if (mayBeNone) Language.spoken.noLimit() else null
+
+    fun check(typed: String): FieldCheck =
+        if (mayBeNone && typed.isBlank()) FieldCheck.Valid(null, "") else expressionCheck(emptyMap(), dimension)(typed)
+}
+
+@Composable
+private fun MeshLimitField(exporting: MeshExporting, limit: MeshLimit) = NumberField(
+    limit.title,
+    limit.of(exporting.settings),
+    limit::check,
+    { exporting.change(limit.put(exporting.settings, it)) },
+    placeholder = limit.placeholder.orEmpty(),
+)
 
 /**
  * The slicers Send to slicer opens meshes in, as Settings lists them: each its name, the form it takes, and how it
@@ -96,51 +150,53 @@ fun MeshSettingsFields(exporting: MeshExporting, files: Boolean) {
 @Composable
 fun SlicerSettings(slicers: Slicers) {
     val chosen = slicers.chosen
-    // Searched in the settings, the slicers show where the search finds one of them, or their heading.
-    if (!settingShown(slicers.entries.joinToString(" ") { it.name })) return
     slicers.entries.forEachIndexed { index, slicer ->
-        Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("$SLICER_ROW$index")) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(slicer == chosen, onClick = { slicers.choose(slicer) }, modifier = Modifier.pointerTarget())
-                Field(slicer.name, { slicers.edit(index, slicer.copy(name = it)) }, Modifier.weight(1f))
-                Dropdown(
-                    MeshForm.entries.map { DropdownOption(it, it.extension.uppercase()) },
+        Column(
+            Modifier.widthIn(max = SLICER_WIDTH).fillMaxWidth().padding(vertical = 6.dp).testTag("$SLICER_ROW$index"),
+            Arrangement.spacedBy(6.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(slicer == chosen, onClick = { slicers.choose(slicer) }, modifier = Modifier.pointerTarget().size(20.dp))
+                SharedField(slicer.name, {
+                    slicers.edit(index, slicer.copy(name = it))
+                }, Language.spoken.name(), Modifier.weight(1f).typingField { it.hasFocus })
+                SelectField(
+                    MeshForm.entries.map { Option(it, it.extension.uppercase()) },
                     slicer.form,
                     { slicers.edit(index, slicer.copy(form = it)) },
-                    Modifier.padding(start = 8.dp).width(FORM_WIDTH),
+                    Language.spoken.slicerFileType(),
+                    Modifier.width(FORM_WIDTH),
                 )
-                PanelButton(Icons.Outlined.Delete, "Remove ${slicer.name}") { slicers.remove(index) }
+                IconButton(Icons.Outlined.Delete, Language.spoken.removeNamed(slicer.name), { slicers.remove(index) })
             }
-            Row(Modifier.padding(start = RADIO_WIDTH), verticalAlignment = Alignment.CenterVertically) {
-                val missing = slicers.found(slicer) == false
-                Field(
-                    slicer.launch,
-                    { slicers.edit(index, slicer.copy(launch = it)) },
-                    Modifier.weight(1f).testTag("$SLICER_LAUNCH$index"),
-                    code = true,
-                    invalid = slicer.launch.isNotBlank() && missing,
-                    placeholder = Language.spoken.cProgramFilesSlicerSlicerExe(),
-                    end = if (missing) {
-                        {
-                            HoverTooltip(tooltip = { Tip(NOT_FOUND) }) {
-                                Icon(
-                                    Icons.Outlined.WarningAmber,
-                                    NOT_FOUND,
-                                    Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.tertiary,
-                                )
-                            }
-                        }
-                    } else {
-                        null
-                    },
-                )
-            }
+            val missing = slicer.launch.isNotBlank() && slicers.found(slicer) == false
+            SharedField(
+                slicer.launch,
+                { slicers.edit(index, slicer.copy(launch = it)) },
+                Language.spoken.howSlicerStarts(slicer.name),
+                Modifier.padding(start = RADIO_WIDTH, end = END_WIDTH).typingField { it.hasFocus }.testTag("$SLICER_LAUNCH$index"),
+                placeholder = Language.spoken.cProgramFilesSlicerSlicerExe(),
+                error = NOT_FOUND.takeIf { missing },
+                room = missing,
+                code = true,
+                trail = {
+                    if (missing) {
+                        Icon(
+                            Icons.Outlined.WarningAmber,
+                            NOT_FOUND,
+                            Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.tertiary,
+                        )
+                    }
+                },
+            )
         }
     }
-    Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        PanelButton(Icons.Outlined.Add, "Add a slicer", modifier = Modifier.testTag(ADD_SLICER)) { slicers.add() }
-        PanelButton(Icons.Outlined.RestartAlt, Language.spoken.putBackTheBuiltInSlicers()) { slicers.reset() }
+    Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(Language.spoken.addASlicer(), { slicers.add() }, Modifier.testTag(ADD_SLICER), icon = Icons.Outlined.Add)
+        Button(Language.spoken.putBackTheBuiltInSlicers(), {
+            slicers.reset()
+        }, kind = ButtonKind.Text, icon = Icons.AutoMirrored.Outlined.Undo)
     }
 }
 
@@ -157,6 +213,9 @@ const val SLICER_ROW = "slicer-row-"
 const val SLICER_LAUNCH = "slicer-launch-"
 const val ADD_SLICER = "add-slicer"
 
-private val CHOICE_WIDTH = 160.dp
 private val FORM_WIDTH = 88.dp
-private val RADIO_WIDTH = 48.dp
+
+// A slicer's radio button and its button at the end, each with the gap beside it, which its command stands between.
+private val RADIO_WIDTH = 28.dp
+private val END_WIDTH = 36.dp
+private val SLICER_WIDTH = 640.dp

@@ -1,5 +1,6 @@
 package dittocad.viewport
 
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import kotlin.math.pow
 
@@ -18,19 +19,30 @@ class GridLine(val from: Vec3, val to: Vec3, val argb: Int, val level: Int = 0) 
     val spread: Float get() = GridLines.RING.toDouble().pow(level).toFloat()
 }
 
+/** The [field] a grid shows in, on the world's ground, where [ground] carries what is drawn. */
+class GridShown(val field: GroundField, val ground: Transform = Transform.IDENTITY) {
+    /** How much of the grid shows at [point], where it is drawn. */
+    fun at(point: Vec3): Float = ground.point(point).let { field.at(it.x, it.y) }
+
+    internal fun drawsAs(other: GridShown?): Boolean = other != null && field.sameAs(other.field) && ground == other.ground
+}
+
 /**
- * The grid under the model: its [lines], each [width] pixels wide, in rings round [centre]. The first ring's lines are
- * full near it and fade smoothly to nothing [reach] from it; each further ring's lines, [RING] times as far apart, come
- * in as the ring inside fades and fade out [RING] times as far: as [fadeAt] says. So the grid reaches the ground far off
- * however near the eye the middle of the view meets it.
+ * The grid under the model: its [lines], each [width] pixels wide.
+ *
+ * Shown in a field, [shown], they are spaced in rings round [centre]: the first ring's lines are full near it and give way
+ * at [reach] to the next ring's, [RING] times as far apart, which reach [RING] times as far, as [fadeAt] says; how strong
+ * they all are at a place of the ground is the field's to say. Without a field they fall from [centre] with the square of
+ * how far off they are, to nothing [reach] from it.
  */
-class GridLines(val lines: List<GridLine>, val centre: Vec3, val reach: Double, val width: Float) {
-    /** How much of a line of ring [level] shows at [point]: as its ring comes in and fades out. */
+class GridLines(val lines: List<GridLine>, val centre: Vec3, val reach: Double, val width: Float, val shown: GridShown? = null) {
+    /** How much of a line of ring [level] shows at [point]: as its ring comes in and fades out, in the field it shows in. */
     fun fadeAt(point: Vec3, level: Int = 0): Float {
         val away = (point - centre).length
+        if (shown == null) return (1 - (away / reach).pow(2)).coerceAtLeast(0.0).toFloat()
         val outer = reach * RING.toDouble().pow(level)
         val inner = if (level == 0) 0f else smooth(away / (outer / RING))
-        return smooth(away / outer) * (1 - inner)
+        return smooth(away / outer) * (1 - inner) * shown.at(point)
     }
 
     /** How much of the grid shows at [point] of the ground, its lines there as bright as this share of their own. */
@@ -46,8 +58,9 @@ class GridLines(val lines: List<GridLine>, val centre: Vec3, val reach: Double, 
 
     /**
      * Whether this grid draws as [other] does: the same list of lines, fading from the same centre over the same
-     * reach, at the same width. A grid made again for the same view is another object that draws the same.
+     * reach, at the same width, in the same field. A grid made again for the same view is another object that draws the same.
      */
     fun drawsAs(other: GridLines?): Boolean =
-        other != null && other.lines === lines && other.centre == centre && other.reach == reach && other.width == width
+        other != null && other.lines === lines && other.centre == centre && other.reach == reach && other.width == width &&
+            (shown?.drawsAs(other.shown) ?: (other.shown == null))
 }

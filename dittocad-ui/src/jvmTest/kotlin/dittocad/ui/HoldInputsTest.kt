@@ -6,6 +6,7 @@ import androidx.compose.ui.test.MouseButton
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import dittocad.model.document.Part
@@ -49,11 +50,10 @@ class HoldInputsTest {
     fun aRightClickOnAToolWithAHoldMenuOpensIt() = uiTest {
         part.newSketch()
         setContent { DittoScreen(workspace) }
-        val circle = SketchCommands.toolCommand(SketchTool.CIRCLE)
-        onNodeWithContentDescription(SketchTool.CIRCLE.title + keysOf(workspace, circle))
+        onNodeWithContentDescription(SketchTool.CIRCLE.title)
             .performMouseInput { click(center, MouseButton.Secondary) }
         waitForIdle()
-        assertEquals(SketchWays.of(SketchTool.CIRCLE), workspace.holdMenus.open)
+        onNodeWithText("Circle from 2 points").assertExists()
         assertEquals(SketchTool.SELECT, part.view.sketch.tool, "and no tool is taken")
     }
 
@@ -63,7 +63,7 @@ class HoldInputsTest {
             assertNotNull(keysReaching(workspace, way.id), "${way.title} has no keys")
         }
         // A sequence is written with a space: a comma would read as two separate shortcuts (owner, 2026-11-24).
-        assertEquals(" (P F)", keysOf(workspace, Commands.PLANE_ON_FACE), "its tool's key, then its letter")
+        assertEquals("P F", keysReaching(workspace, Commands.PLANE_ON_FACE), "its tool's key, then its letter")
     }
 
     private companion object {

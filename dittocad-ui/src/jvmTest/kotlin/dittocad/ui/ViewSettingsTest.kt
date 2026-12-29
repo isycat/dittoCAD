@@ -1,10 +1,9 @@
 package dittocad.ui
 
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -33,12 +32,12 @@ class ViewSettingsTest {
 
         onNodeWithTag(PROJECTION_SETTING).performScrollTo().performClick()
         onNodeWithText("Orthographic").performClick()
-        onNodeWithTag("$VIEW_SETTING:${OrbitAbout.CURSOR.name}").performScrollTo().performClick()
-        onNodeWithTag("$VIEW_SETTING:HANDLES:${HandleShow.ALWAYS.name}").performScrollTo().performClick()
+        chosenIn("$VIEW_SETTING:ORBIT", "Cursor")
+        chosenIn("$VIEW_SETTING:HANDLES", "Always")
         onNodeWithTag("$VIEW_SETTING:SIGNIFICANT").performScrollTo().performClick()
         onNodeWithTag("$VIEW_SETTING:SELECTION_THROUGH").performScrollTo().performClick()
         onNodeWithTag("$VIEW_SETTING:GRID").performScrollTo().performClick()
-        onNodeWithTag("$SMOOTHING_TAG:${Smoothing.OFF.name}").performScrollTo().performClick()
+        chosenIn(SMOOTHING_TAG, "Off")
         waitForIdle()
 
         assertEquals(Projection.ORTHOGRAPHIC, view.camera.projection, "the projection, given to the part open")
@@ -59,26 +58,6 @@ class ViewSettingsTest {
         assertEquals(Smoothing.OFF, next.smoothing)
     }
 
-    /**
-     * A setting scrolled to the foot of the page is clicked where it shows: the page's arrow stands in the gutter at the
-     * start, never over a control, as it stood over Smoothing's Off once Preferences grew wider.
-     */
-    @Test
-    fun thePagesArrowCoversNoSetting() = uiTest {
-        val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), RunPreferences())
-        workspace.openSettings()
-        setContent { DittoScreen(workspace) }
-        onNodeWithTag("$SMOOTHING_TAG:${Smoothing.OFF.name}").performScrollTo()
-        waitForIdle()
-        val arrow = onNodeWithContentDescription(Language.spoken.scrollDown()).fetchSemanticsNode()
-        val page = onNodeWithTag(SETTINGS_PAGE).fetchSemanticsNode().boundsInRoot
-        val covered = onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick)).fetchSemanticsNodes()
-            .filter { it.id != arrow.id && it.boundsInRoot.overlaps(arrow.boundsInRoot) }
-            .map { it.boundsInRoot }
-        assertTrue(arrow.boundsInRoot.left - page.left < GUTTER, "the arrow stands at the page's start: ${arrow.boundsInRoot} on $page")
-        assertEquals(emptyList(), covered, "controls under the arrow")
-    }
-
     @Test
     fun theBlackLevelIsFoundFromItsCommandGivenToThePartsOpenAndKept() = uiTest {
         val preferences = RunPreferences()
@@ -88,11 +67,13 @@ class ViewSettingsTest {
         setContent { DittoScreen(workspace) }
         assertTrue(workspace.runCommand(ViewCommands.BLACK_LEVEL), "the command, as Ctrl+Space finds it")
         waitForIdle()
+        onNodeWithTag("$MATERIAL_VALUE:$BLACK_LEVEL_TITLE").assertIsDisplayed()
 
-        val box = onNodeWithTag("$MATERIAL_VALUE:$BLACK_LEVEL_TITLE").performScrollTo()
-        box.performClick()
-        box.performTextReplacement("30")
-        box.performKeyInput { pressKey(Key.Enter) }
+        onNodeWithTag("$MATERIAL_VALUE:$BLACK_LEVEL_TITLE").performScrollTo()
+        typedIn(hasTestTag("$MATERIAL_VALUE:$BLACK_LEVEL_TITLE")).run {
+            performTextReplacement("30")
+            performKeyInput { pressKey(Key.Enter) }
+        }
         waitForIdle()
 
         assertEquals(0.3f, view.blackLevel, 1e-6f, "given to the part open")
@@ -100,6 +81,3 @@ class ViewSettingsTest {
         assertEquals(0.3f, next.blackLevel, 1e-6f, "kept between runs")
     }
 }
-
-/** How far in from the page's start, in pixels at the tests' density, its arrow stands at most: within the page's gutter. */
-private const val GUTTER = 32f

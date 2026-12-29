@@ -53,8 +53,8 @@ class EquationCurveCommandTest {
         part.newSketch()
         assertTrue(workspace.runCommand(SketchCommands.EQUATION_CURVE))
         setContent { DittoScreen(workspace) }
-        onNode(hasTestTag("$NUMBER_FIELD:y")).performTextReplacement("x * x / 40 mm")
-        onNode(hasTestTag("$NUMBER_FIELD:y")).performKeyInput { pressKey(Key.Enter) }
+        typedIn(hasTestTag("$NUMBER_FIELD:y")).performTextReplacement("x * x / 40 mm")
+        typedIn(hasTestTag("$NUMBER_FIELD:y")).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals(EquationForm.OfX("x * x / 40 mm"), curve().form)
         val end = solved().geometry.points.getValue(curve().end)

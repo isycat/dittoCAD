@@ -13,7 +13,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.ExtrudeFeature
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.FeatureOutcome
@@ -134,7 +133,7 @@ class FaceLinksTest {
         }
         pickTop()
         assertTrue((sample.view.selection as Selection.Faces).faces.single().face.name.value.startsWith("F1.top"), "the top is picked")
-        onNode(hasContentDescription("Extrude (E)") and hasAnyAncestor(hasTestTag(SELECTION_ACTIONS))).performClick()
+        onNode(hasContentDescription("Extrude") and hasAnyAncestor(hasTestTag(SELECTION_ACTIONS))).performClick()
         waitForIdle()
         madeOne()
         pickTop(MouseButton.Secondary)

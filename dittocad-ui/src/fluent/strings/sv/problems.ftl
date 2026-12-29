@@ -577,6 +577,7 @@ problem-the-faces-round-them-do = Ytorna runt dem stänger inte luckan de lämna
 problem-the-file-ends-inside-an = Filen slutar inuti en entitet
 problem-the-fillet-would-stop-partway = Rundningen { $a1 } skulle sluta en bit längs kanten den rundar, { $a2 } och { $a3 } möts skarpt bortom
 problem-the-fillet-is-too-large = Rundningen är för stor för denna kant: dess kula når { $a1 } kant(er) bredvid
+problem-the-fillet-leaves-a-side = Rundningen lämnar en sida av sin skärare tillbakavikt mot kroppen
 problem-the-fillet-passes-over-onto = Rundningen går över { $a1 } till { $a2 }, en mindre rundning som fortsätter efter den
 problem-the-fillet-runs-on-into = Rundningen fortsätter in i en rundning på { $a1 }, inte bredare än rundningen, och kan inte sluta där
 problem-the-fillet-s-ball-does = Rundningens kula ryms inte mellan { $a1 } och { $a2 } längs hela kanten

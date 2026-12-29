@@ -9,7 +9,7 @@ import androidx.compose.runtime.setValue
 import com.isycat.editormodule.Command
 import com.isycat.editormodule.Log
 import com.isycat.editormodule.frame.EditorWindow
-import com.isycat.editormodule.frame.SystemDialogs
+import com.isycat.editormodule.frame.WindowDialogs
 import com.isycat.editormodule.frame.rememberHostSearch
 import com.isycat.editormodule.host.DesktopHost
 import com.isycat.editormodule.host.HostDocuments
@@ -42,7 +42,7 @@ fun DittoScreen(workspace: Workspace) {
                 program.mainView,
                 madeKeymap = workspace.keymap.keymap,
             )
-        val dialogs = workspace.pickerDialogs() ?: SystemDialogs
+        val dialogs = workspace.fileDialogs ?: WindowDialogs
         HostDocuments(
             APP_NAME,
             HostExtensions.of(listOf(DittoCadModule(workspace), CadGitModule(workspace))),

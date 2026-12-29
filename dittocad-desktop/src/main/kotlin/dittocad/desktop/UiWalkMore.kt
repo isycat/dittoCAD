@@ -20,7 +20,6 @@ import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.movingPart
 import dittocad.ui.ASSEMBLY_ROW
 import dittocad.ui.Commands
-import dittocad.ui.PART_ROW
 import dittocad.ui.Selection
 import dittocad.ui.Session
 import dittocad.ui.SketchCommands
@@ -148,7 +147,7 @@ private fun UiRun.valueTyped(session: Session, what: String): Boolean {
     return placed && step("$what open") { session.view.opening != null } && workspace.keysOwned
 }
 
-private const val WHOLE = 30f
+private const val WHOLE = 27f
 private const val RECT_X = 30.0
 private const val RECT_Y = 20.0
 

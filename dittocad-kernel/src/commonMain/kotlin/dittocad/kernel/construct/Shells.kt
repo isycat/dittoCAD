@@ -618,7 +618,8 @@ private fun shiftedShoulder(body: Body, face: Face, by: Vec3, tolerance: Toleran
 /** [shifted] of [body] carried [by], by the first way that makes it. */
 private fun shiftedAny(body: Body, shifted: Face, by: Vec3, tolerance: Tolerance, going: () -> Boolean): Body {
     val face = shifted.name
-    shiftedShoulder(body, shifted, by, tolerance)?.let { return it }
+    val pocket = alongNormal(shifted, by, tolerance)?.let { SweptVolumes.acrossPocket(body, shifted, it, tolerance) }
+    (pocket ?: shiftedShoulder(body, shifted, by, tolerance))?.let { return it }
     // A flat face with no blend beside it is stepped onto its walls first: the walls stay where they are.
     stepFirst(body, shifted, by, tolerance)?.let { return it }
     return try {

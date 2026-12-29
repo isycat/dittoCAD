@@ -39,7 +39,7 @@ class KeymapTest {
     fun everyDefaultIsKeysTheKeymapReadsAndWritesBackAsWritten() {
         val keys = CadKeys()
         CadKeys.DEFAULTS.forEach { (command, written) ->
-            assertEquals(written, keys.keysFor(command)?.takeIf { HOST_OS != HostOs.MAC } ?: written, "$command's keys")
+            assertEquals(written, keys.chordsFor(command).joinToString(KEYS_OR, transform = ::keysWritten), "$command's keys")
         }
         assertEquals(Commands.PEEK, keys.commandFor("Ctrl", setOf(KeyScope.MOVE_TOOL)), "a held command's modifier alone")
     }

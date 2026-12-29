@@ -2,25 +2,27 @@ package dittocad.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.NonRestartableComposable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
-import com.isycat.compose.components.HoverTooltip
-import dittocad.model.document.FeatureDefinition
+import com.isycat.compose.ditto.DittoIcons
+import com.isycat.compose.ditto.IconButton
+import com.isycat.compose.ditto.IconSize
+import com.isycat.compose.ditto.PropertyRow
+import com.isycat.compose.ditto.ReferenceField
+import com.isycat.compose.ditto.Tooltip
 import dittocad.model.document.FeatureId
 import dittocad.model.document.HandleNames
 import dittocad.model.document.HandleOwner
@@ -47,7 +49,7 @@ const val LINK_MARK = "link-mark"
 fun LinkMark(linked: Boolean) {
     Box(Modifier.size(MARK_ROOM), contentAlignment = Alignment.Center) {
         if (linked) {
-            HoverTooltip(tooltip = { Tip(LINKED) }) {
+            Tooltip(LINKED) {
                 Icon(Icons.Outlined.Link, LINKED, Modifier.size(MARK).testTag(LINK_MARK), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -63,67 +65,76 @@ private val MARK_ROOM = 24.dp
  * where it is now; and what it froze, each with Link again. A sketch it follows is named by a link that opens it.
  */
 @Composable
-fun LinksSection(session: Session, feature: FeatureId) {
+@NonRestartableComposable
+internal fun PanelStack.LinksSection(session: Session, feature: FeatureId, after: @Composable ColumnScope.() -> Unit = {}) {
     val part = session.part
     val links = part.linksOf(feature)
     val frozen = part.frozenOf(feature)
     val snapped = session.document.snapLinksOf(part.id, HandleOwner.Feature(feature))
     if (links.isEmpty() && frozen.isEmpty() && snapped.isEmpty()) return
-    Heading(Language.spoken.links())
-    SnapLinkRows(session, snapped)
-    links.forEach { link ->
-        Row(Modifier.fillMaxWidth().testTag(LINK_ROW), verticalAlignment = Alignment.CenterVertically) {
-            LinkName(session, link, Modifier.weight(1f))
-            val unlinked = part.unlinking(feature, link, session.evaluation)
-            UnlinkButton(enabled = unlinked != null) { unlinked?.let(session::change) }
-        }
+    InspectorSection(Panel.LINKS, Language.spoken.links()) {
+        Pieces(
+            snapped.map { snapPiece(session, it) } + links.map { link ->
+                piece {
+                    PieceLine(Modifier.testTag(LINK_ROW)) {
+                        LinkName(session, link, Modifier.weight(1f))
+                        val unlinked = part.unlinking(feature, link, session.evaluation)
+                        UnlinkButton(enabled = unlinked != null) { unlinked?.let(session::change) }
+                    }
+                }
+            } + frozen.map { link ->
+                piece {
+                    PieceLine(Modifier.testTag(FROZEN_ROW)) {
+                        Caption(Language.spoken.frozenFrom())
+                        LinkName(session, link, Modifier.weight(1f))
+                        val relinked = part.relinking(feature, link)
+                        RelinkButton(enabled = relinked != null) { relinked?.let(session::change) }
+                    }
+                }
+            },
+        )
+        after()
     }
-    frozen.forEach { link ->
-        Row(Modifier.fillMaxWidth().testTag(FROZEN_ROW), verticalAlignment = Alignment.CenterVertically) {
-            Caption(Language.spoken.frozenFrom(), Modifier)
-            LinkName(session, link, Modifier.weight(1f))
-            val relinked = part.relinking(feature, link)
-            PanelButton(Icons.Outlined.Link, RELINK_TITLE, enabled = relinked != null) { relinked?.let(session::change) }
+}
+
+/** [link], made by snapping, by what it was snapped to, with Unlink, which leaves what it moved where it is. */
+internal fun snapPiece(session: Session, link: SnapLink) = piece {
+    PieceLine(Modifier.testTag(SNAP_LINK_ROW)) {
+        Caption(link.holds)
+        Text(session.describe(link), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        // Tied anew by a click on the model, as where it was tied is gone or another place is wanted (CON-04).
+        RelinkButton(enabled = session.handlesHeldBy(link) != null) { session.linkAgain(link) }
+        UnlinkButton { session.unlinkSnap(link) }
+    }
+    // A part that cannot hold says so here, with why; it holds again once what it is tied to is back.
+    val problem = session.resultOf(link.to.part).evaluation.takeIf {
+        link !in session.resultOf(link.handle.part).evaluation.links.held
+    }?.let {
+        link.notHolding(it.bodies.laidOutView(), it.datums, SketchPoints.of(it.sketches))
+    }
+    // A link at a distance, as a face held off another, keeps that distance, typed here; a facing turned about a line, its angle.
+    if (problem != null || link.offset.isNotBlank()) {
+        PieceRows {
+            problem?.let {
+                Text(
+                    Language.spoken.notHolding(FailureWords.said(it.message)),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag(LINK_NOT_HOLDING),
+                )
+            }
+            if (link.offset.isNotBlank()) LinkOffset(session, link)
         }
     }
 }
 
-/** Each of [links] made by snapping, by what it was snapped to, with Unlink, which leaves what it moved where it is. */
+/** How far [link] holds what it moves from what it is tied to: a distance, or the angle it is turned by. */
 @Composable
-fun SnapLinkRows(session: Session, links: List<SnapLink>) = links.forEach { link ->
-    Row(Modifier.fillMaxWidth().testTag(SNAP_LINK_ROW), verticalAlignment = Alignment.CenterVertically) {
-        Caption(link.holds, Modifier)
-        Text(session.describe(link), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).padding(start = 6.dp))
-        // Tied anew by a click on the model, as where it was tied is gone or another place is wanted (CON-04).
-        PanelButton(Icons.Outlined.Link, RELINK_TITLE, enabled = session.handlesHeldBy(link) != null) { session.linkAgain(link) }
-        UnlinkButton { session.unlinkSnap(link) }
-    }
-    // A part that cannot hold says so here, with why; it holds again once what it is tied to is back.
-    session.resultOf(link.to.part).evaluation.takeIf { link !in session.resultOf(link.handle.part).evaluation.links.held }?.let {
-        link.notHolding(it.bodies.laidOutView(), it.datums, SketchPoints.of(it.sketches))
-    }?.let { problem ->
-        Text(
-            Language.spoken.notHolding(FailureWords.said(problem.message)),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.padding(start = 6.dp).testTag(LINK_NOT_HOLDING),
-        )
-    }
-    // A link at a distance, as a face held off another, keeps that distance, typed here; a facing turned about a line, its angle.
-    if (link.offset.isNotBlank()) {
-        val field = link.leadingField
-        val check = expressionCheck(parametersInScope(session), field.dimension)
-        NumberField(
-            field.label,
-            link.offset.trim().removePrefix(
-                "-",
-            ).trim().removeSurrounding("(", ")"),
-            check,
-            {
-                session.settingOffset(link, it)
-            },
-        )
-    }
+private fun LinkOffset(session: Session, link: SnapLink) {
+    val field = link.leadingField
+    val check = expressionCheck(parametersInScope(session), field.dimension)
+    val written = link.offset.trim().removePrefix("-").trim().removeSurrounding("(", ")")
+    NumberField(field.label, written, check, { session.settingOffset(link, it) })
 }
 
 /** What a link part holds, in words before what it is tied to: its location, its facing, its aim, or what was snapped. */
@@ -136,11 +147,11 @@ internal val SnapLink.holds: String get() = when {
 
 /** The links made by snapping a handle of [owner] of part [part], under their heading, where there are any. */
 @Composable
-fun SnapLinksSection(session: Session, part: PartId, owner: HandleOwner) {
+@NonRestartableComposable
+internal fun PanelStack.SnapLinksSection(session: Session, part: PartId, owner: HandleOwner) {
     val links = session.document.snapLinksOf(part, owner)
     if (links.isEmpty()) return
-    Heading(Language.spoken.links())
-    SnapLinkRows(session, links)
+    InspectorSection(Panel.LINKS, Language.spoken.links()) { Pieces(links.map { snapPiece(session, it) }) }
 }
 
 /** Marks each row of a link made by snapping. */
@@ -150,17 +161,20 @@ const val SNAP_LINK_ROW = "snap-link-row"
 const val LINK_NOT_HOLDING = "link-not-holding"
 
 /**
- * A row of an inspector, [label] before the sketch [sketch]'s name as a link that opens it, where a choice's pill stands
- * in other rows, as tall.
+ * A row of an inspector, [label] before the sketch [sketch]'s name in a field that opens it.
  */
 @Composable
 fun SketchRow(label: String, session: Session, sketch: FeatureId) {
     val found = session.part.featureOrNull(sketch)?.takeIf { it.definition is SketchFeature }
-    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-        FieldLabel(label)
-        Box(Modifier.weight(1f).height(CHOICE_HEIGHT), contentAlignment = Alignment.CenterStart) {
-            SketchLink(found?.name ?: session.nameOf(sketch), found?.let { { session.openSketch(it.id) } })
-        }
+    PropertyRow(label) {
+        ReferenceField(
+            found?.name ?: session.nameOf(sketch),
+            { found?.let { session.openSketch(it.id) } },
+            label,
+            Modifier.weight(1f).testTag(SKETCH_LINK),
+            Icons.Outlined.Draw,
+            enabled = found != null,
+        )
     }
 }
 
@@ -181,27 +195,31 @@ private fun SketchLink(name: String, opens: (() -> Unit)?, tag: String = SKETCH_
 
 /** Cuts a link: an x, named Unlink under the pointer, as every link's row has at its end. */
 @Composable
-fun UnlinkButton(enabled: Boolean = true, onClick: () -> Unit) = PanelButton(Icons.Outlined.Close, UNLINK_TITLE, enabled, onClick = onClick)
+internal fun UnlinkButton(enabled: Boolean = true, onClick: () -> Unit) =
+    IconButton(DittoIcons.Close, UNLINK_TITLE, onClick, size = IconSize.Small, enabled = enabled)
+
+@Composable
+private fun RelinkButton(enabled: Boolean, onClick: () -> Unit) =
+    IconButton(Icons.Outlined.Link, RELINK_TITLE, onClick, size = IconSize.Small, enabled = enabled)
 
 /** [feature]'s name, or its id where it is gone. */
 fun Session.nameOf(feature: FeatureId): String = part.featureOrNull(feature)?.name ?: feature.value
 
+/** What [link] reads, by name alone. */
+internal fun Session.nameOf(link: Link): String = when (link) {
+    is Link.Sketch -> nameOf(link.sketch)
+    is Link.Face -> describe(link.face).replaceFirstChar(Char::uppercase)
+    is Link.Plane -> Language.spoken.thePlane(nameOf(link.plane))
+}
+
 /** What [link] reads, by name: a sketch as a link that opens it, a face by the feature that made it, a plane by its name. */
 @Composable
-internal fun LinkName(session: Session, link: Link, modifier: Modifier) {
-    val part = session.part
-    val named = session::nameOf
-    when (link) {
-        is Link.Sketch -> {
-            val sketch = part.featureOrNull(link.sketch)?.takeIf { it.definition is SketchFeature }
-            Box(modifier) { SketchLink(sketch?.name ?: named(link.sketch), sketch?.let { { session.openSketch(it.id) } }, LINKED_SKETCH) }
-        }
-        is Link.Face -> Text(
-            session.describe(link.face).replaceFirstChar(Char::uppercase),
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = modifier,
-        )
-        is Link.Plane -> Text(Language.spoken.thePlane(named(link.plane)), style = MaterialTheme.typography.bodyMedium, modifier = modifier)
+internal fun LinkName(session: Session, link: Link, modifier: Modifier) = Box(modifier) {
+    val sketch = (link as? Link.Sketch)?.let { session.part.featureOrNull(it.sketch) }?.takeIf { it.definition is SketchFeature }
+    if (link is Link.Sketch) {
+        SketchLink(session.nameOf(link), sketch?.let { { session.openSketch(it.id) } }, LINKED_SKETCH)
+    } else {
+        Text(session.nameOf(link), style = MaterialTheme.typography.bodyMedium)
     }
 }
 

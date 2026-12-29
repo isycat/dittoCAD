@@ -41,7 +41,7 @@ class ManyPicksTitleTest {
         session.view.select(Selection.Faces(session.view.shown.faces.filter { it.body == "F1" }.take(3)))
         Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
-        onNodeWithText("3 faces of ").assertExists()
+        onNodeWithText("3 faces").assertExists()
         onNodeWithText("3 faces on 1 volume").assertDoesNotExist()
         onNodeWithTag(MADE_BY).assertTextEquals("block").performClick()
         waitForIdle()
@@ -53,7 +53,7 @@ class ManyPicksTitleTest {
         session.view.select(Selection.Edges(listOf(edge("F1.side0"), edge("F1.side1"), edge("F1.side2"))))
         Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
-        onNodeWithText("3 edges of ").assertExists()
+        onNodeWithText("3 edges").assertExists()
         onNodeWithTag(MADE_BY).assertTextEquals("block")
     }
 

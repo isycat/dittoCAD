@@ -91,10 +91,10 @@ Drafted 2026-11-08 for the reference review; nothing here is built until it is a
 └───────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Title bar** (compose-lib's, done): the app's icon and name, the menu, a tab per open document with a + for the
-  start page, the command search, undo and redo, the window buttons.
-- **Viewport:** fills the window under the title bar. Panels float over it with the theme's rounded corners. A click
-  on a panel's title bar folds it to its title or opens it; a drag on it carries the panel anywhere over the viewport,
+- **Title bar** (the host's, done): the app's icon and name, the menu, the start page, a tab per open document, the
+  command search, undo and redo, the window buttons.
+- **Viewport:** fills the window under the title bar. Panels float over it with the theme's rounded corners. A press
+  on a panel's heading folds it to its heading or opens it; a drag on it carries the panel anywhere over the viewport,
   where it floats, or docks at the edge it is let go near; its inner edge resizes it. Where each is is kept per user.
   An empty part offers what to start with in the middle of the viewport, dismissable.
 - **Elements panel** (left): the part's composition, not a history. Each element lists what it is made of: additive
@@ -159,7 +159,7 @@ Drafted 2026-11-08 for the reference review; nothing here is built until it is a
   there to keep.
 - **Links made by snapping** (regression case 289): whenever a handle is snapped to something, a click on it and then on
   a vertex, an edge, a face or a principal plane, or the move handle's origin point dropped on a vertex or an edge,
-  the heads-up place asks "Create link?" with Always, Yes, No and Never, and nothing waits on the answer; the next
+  the heads-up place asks "Create link?" with Never, No, Always and Yes, and nothing waits on the answer; the next
   edit takes it as No. Always and Never are kept as "Link when snapping" in Settings, General, where they are changed
   back. A link keeps the handle reaching that place, dragged the way it was snapped (the arrow, the origin point's
   three, the size or the extension), as the place moves; it is named by the faces it lies on, so it lasts through
@@ -310,10 +310,10 @@ Every tool (move, rotate, scale, and those to come) behaves the same way (owner,
 
 ## Commands, keys, menus
 
-- The palette (Ctrl+Space, compose-lib's) finds commands, elements, parameters and faces by name, the selection's
+- The palette (Ctrl+Space, the shared quick search) finds commands, elements, parameters and faces by name, the selection's
   actions first.
 - The menu holds the same commands, grouped by what they act on.
-- A keybinding editor in Settings (a tab, as cardSTUDIO's): every command, its keys, conflicts shown as they are made,
+- A keybinding editor in Settings (the host's page): every command, its keys, conflicts shown as they are made,
   kept per user.
 
 ## Face links

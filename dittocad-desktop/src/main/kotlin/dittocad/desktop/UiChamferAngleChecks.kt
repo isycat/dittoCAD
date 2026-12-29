@@ -28,10 +28,10 @@ internal fun UiRun.chamferAngle(): String {
     val before = second()
     var last: Any? = null
     settles("$ANGLE offered, standing still") {
-        val now = boundsOfText(INSPECTOR_PANEL, ANGLE)
+        val now = inspectorText(ANGLE)
         (now != null && now == last).also { last = now }
     }
-    val angle = step(ANGLE) { boundsOfText(INSPECTOR_PANEL, ANGLE) }
+    val angle = step(ANGLE) { inspectorText(ANGLE) }
         ?: fail("$name: the chamfer offers no $ANGLE, its inspector shows ${inspectorTexts()}")
     clickAt(angle.center, ANGLE)
     typeInto(ANGLE, TYPED_ANGLE)

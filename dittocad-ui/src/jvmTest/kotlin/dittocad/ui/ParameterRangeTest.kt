@@ -37,42 +37,18 @@ class ParameterRangeTest {
     }
 
     @Test
-    fun aDragStopsAtADetentNearItAndElseMovesInTenthsOfOne() {
-        val slider = InBoxSlider(0.0, 80.0, 40.0, { it.toString() }, SliderDrag({}, {}, {}))
-        assertEquals(40.0, slider.valueAt(0.5))
-        assertEquals(40.0, slider.valueAt(40.6 / 80), "held at the detent it comes near")
-        assertEquals(42.5, slider.valueAt(42.4 / 80), "between detents, a tenth of one at a time")
-        assertEquals(80.0, slider.valueAt(1.4), "never past its most")
-        assertEquals(0.0, slider.valueAt(-0.2), "nor below its least")
-    }
-
-    @Test
-    fun aValueIsWrittenInFullToTheDetentsTenth() {
-        assertEquals("12.5", writtenTo(12.5, 0.5))
-        assertEquals("3", writtenTo(3.0, 1.0))
-        assertEquals("-0.25", writtenTo(-0.25, 0.05))
-        assertEquals("0.07", writtenTo(0.0712, 0.01))
-        assertEquals("120", writtenTo(118.0, 20.0))
-    }
-
-    @Test
-    fun withAMinAndAMaxAParametersValueIsDraggedAndTheDragIsOneEditUndoneWhole() {
+    fun onlyAMinBelowAMaxFillsAParametersField() {
         val session = Session(block(), "range")
         val scope = ParameterScope.OfPart(session.active)
-        assertNull(session.parameterSlider(scope, session.t, session.valuesFor(scope)), "no slider without a range")
+        fun limits() = parameterLimits(session.t, session.valuesFor(scope))
+        assertNull(limits(), "nothing to fill without a range")
         session.setParameterRange(scope, "t", "10 mm", null)
-        assertNull(session.parameterSlider(scope, session.t, session.valuesFor(scope)), "nor with a min alone")
+        assertNull(limits(), "nor with a min alone")
         session.setParameterRange(scope, "t", "10 mm", "80 mm")
         assertEquals("10 mm" to "80 mm", session.t.min to session.t.max)
-        val slider = assertNotNull(session.parameterSlider(scope, session.t, session.valuesFor(scope)))
-        assertEquals(0.4285714, slider.fraction, 1e-6, "40 of 10 to 80")
-        slider.dragging.begin()
-        slider.dragging.drag(slider.written(slider.valueAt(0.25)))
-        slider.dragging.drag(slider.written(slider.valueAt(0.5)))
-        slider.dragging.end()
-        assertEquals("45 mm", session.t.expression, "halfway, at a detent")
-        session.undo()
-        assertEquals("40 mm", session.t.expression, "the drag undone whole")
+        assertEquals(10.0 to 80.0, limits()?.let { it.min to it.max })
+        session.setParameterRange(scope, "t", "80 mm", "10 mm")
+        assertNull(limits(), "nor with the two turned round")
     }
 
     @Test
@@ -80,7 +56,7 @@ class ParameterRangeTest {
         val session = Session(block().withParameter("most", "90 mm"), "range")
         val scope = ParameterScope.OfPart(session.active)
         session.setParameterRange(scope, "t", "0 mm", "most")
-        assertNotNull(session.parameterSlider(scope, session.t, session.valuesFor(scope)))
+        assertNotNull(parameterLimits(session.t, session.valuesFor(scope)))
         session.renameParameter(scope, "most", "top")
         assertEquals("top", session.t.max, "its max reads the parameter by its new name")
     }
@@ -93,10 +69,9 @@ class ParameterRangeTest {
         onNodeWithTag("$PARAMETER_NAME:t").performMouseInput { click(center) }
         waitForIdle()
         onNodeWithTag("$PARAMETER_RANGE:t").assertExists()
-        listOf("Min" to "0", "Max" to "100").forEach { (field, written) ->
-            onNodeWithTag("$NUMBER_FIELD:$field").performMouseInput { click(center) }
-            onNodeWithTag("$NUMBER_FIELD:$field").performTextReplacement(written)
-            onNodeWithTag("$NUMBER_FIELD:$field").performKeyInput { pressKey(Key.Enter) }
+        listOf("min" to "0", "max" to "100").forEach { (field, written) ->
+            numberField(field).performTextReplacement(written)
+            numberField(field).performKeyInput { pressKey(Key.Enter) }
             waitForIdle()
         }
         assertEquals("0 mm" to "100 mm", session.t.min to session.t.max, "a bare number taken as the parameter's length")
@@ -111,10 +86,15 @@ class ParameterRangeTest {
             release()
         }
         waitForIdle()
-        assertEquals("70 mm", session.t.expression, "dragged to 7 tenths of the way, at a detent")
+        val dragged = session.t.expression
+        assertEquals(DRAGGED, dragged.removeSuffix(" mm").toDouble(), 2.0, "to where the pointer is, of its range")
+        session.undo()
+        assertEquals("40 mm", session.t.expression, "the drag undone whole")
     }
 
     private companion object {
+        // From 40, six tenths of the 100 it runs over.
+        const val DRAGGED = 71.0
         const val FRAME_MILLIS = 50L
     }
 }

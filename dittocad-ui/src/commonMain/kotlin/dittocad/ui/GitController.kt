@@ -25,6 +25,8 @@ sealed interface GitDialogState {
 
     data class NewTag(val target: String?) : GitDialogState
 
+    data class DeleteTag(val name: String) : GitDialogState
+
     data class DiscardConfirm(val item: CadGitItem, val change: GitChange) : GitDialogState
 
     data class RevertConfirm(val commit: GitCommit) : GitDialogState

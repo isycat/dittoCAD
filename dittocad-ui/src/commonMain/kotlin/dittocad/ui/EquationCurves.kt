@@ -75,8 +75,7 @@ fun EquationCurveSection(session: Session, feature: FeatureId, curve: EquationCu
             sketch.copy(curves = sketch.curves.map { if (it.id == curve.id) change(it as EquationCurve) else it })
         }
     }
-    Heading(equationName(curve))
-    Choice(Language.spoken.formula(), EquationKind.entries, EquationKind.of(curve.form), EquationKind::title) { kind ->
+    ListChoice(Language.spoken.formula(), EquationKind.entries, EquationKind.of(curve.form), EquationKind::title) { kind ->
         edit { it.copy(form = kind.form, from = kind.from, to = kind.to) }
     }
     val variable = curve.form.variable

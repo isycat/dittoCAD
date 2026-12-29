@@ -1,5 +1,7 @@
 package dittocad.desktop
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import dittocad.ui.CONSTRUCT_WAY
 import dittocad.ui.HOLD_MENU
 import dittocad.ui.HoldTools
@@ -77,7 +79,17 @@ private fun UiRun.lineMenu() {
     }
     val rows = step("the menu's rows") { workspace.holdRows(HoldTools.LINE).map { it.title } }
     if (FROM_POINTS !in rows || rows.first() != CREATE_LINE) fail("$name: two corners picked, the line's hold menu lists $rows")
-    val shown = step("the rows shown") { rows.filter { nodesTagged(it).isNotEmpty() } }
+    val shown =
+        step("the rows shown") {
+            rows.filter { row ->
+                nodes.any { node ->
+                    node.config.getOrNull(SemanticsProperties.Text).orEmpty().any {
+                        it.text ==
+                            row
+                    }
+                }
+            }
+        }
     if (shown != rows) fail("$name: the line's hold menu shows $shown of $rows")
     val lit = step("the row lit") { rows[workspace.holdMenus.lit] }
     if (lit != CREATE_LINE) fail("$name: the line's hold menu lights \"$lit\", not \"$CREATE_LINE\"")

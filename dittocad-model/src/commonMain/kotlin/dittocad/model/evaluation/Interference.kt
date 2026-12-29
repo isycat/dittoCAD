@@ -97,7 +97,7 @@ object Interference {
     ): Candidates {
         val boxes = PartBoxes.of(document, madeOf, bodiesOf, placements, before, made)
         // Only the parts of a pair are ever asked of: a part moved costs no body moved until a pair of it is asked.
-        return Candidates(boxes.paired.associateWith(boxes::volumesOf), placements, boxes, meshOf, threshold, meshTolerance)
+        return Candidates(placements, boxes, meshOf, threshold, meshTolerance)
     }
 
     /** [box] carried by [at]: the box round its eight corners moved, as large as the box it was or larger. */
@@ -110,12 +110,11 @@ object Interference {
     }
 
     /**
-     * Parts' bodies, each part's [own] placed as [placements] says when first asked, and the [pairs] of parts whose boxes
+     * Parts' bodies, placed as [placements] says when first asked, and the [pairs] of parts whose boxes
      * meet. Two bodies whose meshes, by [meshOf], come nowhere near each other are never intersected exactly
      * ([MeshOverlap]). A pin seated in a matching bore is shown clear without intersecting either.
      */
     class Candidates internal constructor(
-        private val volumes: Map<PartId, List<Volume>>,
         private val placements: Map<PartId, Transform>,
         /** The parts' boxes, which the next search starts from ([PartBoxes.of]). */
         val boxes: PartBoxes,
@@ -126,8 +125,23 @@ object Interference {
         /** The pairs of parts whose boxes meet. */
         val pairs: List<Pair<PartId, PartId>> get() = boxes.pairs
 
-        // The parts' volumes laid out in their parts, which the exact search intersects ([Volume.laidOut]).
-        private val own: Map<PartId, List<Body>> = volumes.mapValues { (_, each) -> each.map(Volume::laidOut) }
+        private val reads = KeyedSlots<PartId, Read> { Read(it) }
+
+        private inner class Read(val id: PartId) {
+            val prepared by lazy { Prepared(id) }
+        }
+
+        private inner class Prepared(id: PartId) {
+            val bodies = boxes.volumesOf(id).laidOut()
+            val shapes = bodies.map { Shape(id, it) }
+            val meshes = bodies.associateWith { PlacedMesh(id, it) }
+            val placedBoxes = bodies.associateWith { PlacedBox() }
+        }
+
+        // Publish the lazy value first so workers sharing a part lay out its bodies only once.
+        private fun prepared(id: PartId): Prepared = reads.of(id).prepared
+
+        private fun read(id: PartId) = reads.existing(id)?.prepared
 
         // How near one mesh must come to the other for the two to be intersected exactly: within what the two meshes may
         // each be off their solids, whatever the threshold, so an overlap thinner than the threshold is still found and
@@ -149,14 +163,15 @@ object Interference {
             @OptIn(ExperimentalAtomicApi::class)
             fun placedOf(part: PartId): List<Pair<Body, Body>> = placed.getOrPut(part) {
                 val at = placements[part] ?: Transform.IDENTITY
-                own.getValue(part).zip(shapes.getValue(part)) { body, shape ->
+                val data = prepared(part)
+                data.bodies.zip(data.shapes) { body, shape ->
                     body to
                         if (at == Transform.IDENTITY &&
                             !copies
                         ) {
                             body
                         } else {
-                            body.transformedAlike(at, shape.get(), placedBoxes.getValue(part).getValue(body).faces)
+                            body.transformedAlike(at, shape.get(), data.placedBoxes.getValue(body).faces)
                         }
                 }.also { placedSoFar.addAndFetch(it.size) }
             }
@@ -197,8 +212,6 @@ object Interference {
             }
         }
 
-        private val shapes: Map<PartId, List<Shape>> = own.mapValues { (part, bodies) -> bodies.map { Shape(part, it) } }
-
         /**
          * A body's mesh placed where its part stands: placed once however many pairs it is in and whichever worker asks,
          * since a placed mesh is only read; let go once no pair left to ask is of its part ([letGo]). Each worker
@@ -232,16 +245,13 @@ object Interference {
         /** A placed mesh and the triangles it reads, shared with every other part placing the same mesh. */
         private class Using(val shared: SharedTriangles.Held, val placed: MeshOverlap.Placed)
 
-        private val sharedTriangles = SharedTriangles(own.size)
+        private val sharedTriangles = SharedTriangles(boxes.paired.size)
 
         /** How many meshes' triangles this search made so far: one a mesh however many parts place it (work counted). */
         val trianglesMade: Int get() = sharedTriangles.made
 
         /** How many meshes' triangles this search holds now: none of parts no pair left reads. */
         val trianglesHeld: Int get() = sharedTriangles.held
-
-        private val meshes: Map<PartId, Map<Body, PlacedMesh>> =
-            own.mapValues { (part, bodies) -> bodies.associateWith { PlacedMesh(part, it) } }
 
         /**
          * A body's box placed where its part stands, and its faces', worked out on the first copy placed and given every
@@ -266,14 +276,12 @@ object Interference {
             }
         }
 
-        private val placedBoxes: Map<PartId, Map<Body, PlacedBox>> = own.mapValues { (_, bodies) -> bodies.associateWith { PlacedBox() } }
-
         /**
          * The box of [placed], a body of [part] placed where it stands, as [own] has it before it is placed: a copy's as
          * the first copy's, the body's own where it stands unmoved and is not copied.
          */
         private fun boxOf(part: PartId, own: Body, placed: Body): Aabb =
-            if (placed === own) own.bounds else placedBoxes.getValue(part).getValue(own).of(placed)
+            if (placed === own) own.bounds else prepared(part).placedBoxes.getValue(own).of(placed)
 
         @OptIn(ExperimentalAtomicApi::class)
         private val boxesSoFar = AtomicInt(0)
@@ -303,9 +311,10 @@ object Interference {
          * each worker's own copies it lets go of itself ([letGo]), once it asks nothing.
          */
         fun letGo(part: PartId) {
-            meshes[part]?.values?.forEach(PlacedMesh::drop)
-            shapes[part]?.forEach(Shape::drop)
-            placedBoxes[part]?.values?.forEach(PlacedBox::drop)
+            val data = read(part) ?: return
+            data.meshes.values.forEach(PlacedMesh::drop)
+            data.shapes.forEach(Shape::drop)
+            data.placedBoxes.values.forEach(PlacedBox::drop)
         }
 
         /**
@@ -314,7 +323,7 @@ object Interference {
          * it stands where it was drawn, are the caller's to let go of.
          */
         fun letGoOfReads(part: PartId) {
-            shapes[part]?.forEach(Shape::letGoOfReads)
+            read(part)?.shapes?.forEach(Shape::letGoOfReads)
         }
 
         @OptIn(ExperimentalAtomicApi::class)
@@ -344,8 +353,8 @@ object Interference {
         /** Whether [one] of part [a] and [other] of part [b], as each part has them, may take up the same space. */
         @OptIn(ExperimentalAtomicApi::class)
         private fun mayMeet(a: PartId, one: Body, b: PartId, other: Body, room: MeshOverlap.Room): Boolean {
-            val first = meshes.getValue(a).getValue(one).get()
-            val second = meshes.getValue(b).getValue(other).get()
+            val first = prepared(a).meshes.getValue(one).get()
+            val second = prepared(b).meshes.getValue(other).get()
             // The meshes are looked at first: most pairs are far apart, and looking makes next to no garbage.
             if (first != null && second != null && !MeshOverlap.mayOverlap(first, second, near, room)) {
                 apartSoFar.incrementAndFetch()
@@ -375,8 +384,8 @@ object Interference {
         // Whether two bodies, each of a part as the part has it and placed, are proven to share a point of both their insides.
         @OptIn(ExperimentalAtomicApi::class)
         private fun surely(one: Pair<PartId, Pair<Body, Body>>, other: Pair<PartId, Pair<Body, Body>>): Boolean {
-            val first = meshes.getValue(one.first).getValue(one.second.first).get() ?: return false
-            val second = meshes.getValue(other.first).getValue(other.second.first).get() ?: return false
+            val first = prepared(one.first).meshes.getValue(one.second.first).get() ?: return false
+            val second = prepared(other.first).meshes.getValue(other.second.first).get() ?: return false
             val inBoth = { point: Vec3 -> insideBoth(point, one.second.second, other.second.second) }
             return (
                 MeshOverlap.provenDeep(first, second, meshTolerance, inBoth) ||
@@ -402,9 +411,10 @@ object Interference {
         fun likelyWork(pair: Pair<PartId, PartId>): Long {
             val (a, b) = pair
             val (atA, atB) = (placements[a] ?: Transform.IDENTITY) to (placements[b] ?: Transform.IDENTITY)
-            return volumes.getValue(a).sumOf { one ->
+            val others = boxes.volumesOf(b)
+            return boxes.volumesOf(a).sumOf { one ->
                 val box = placedBox(one.placedBounds(), atA)
-                volumes.getValue(b).filter { placedBox(it.placedBounds(), atB).overlaps(box) }.sumOf { other ->
+                others.filter { placedBox(it.placedBounds(), atB).overlaps(box) }.sumOf { other ->
                     // Each read through the solid it was moved from, which every placement of it shares: none moved for it.
                     likelyWork(one.solidRead(), atA after one.movedBy(), other.solidRead(), atB after other.movedBy())
                 }
@@ -489,8 +499,8 @@ object Interference {
             room: MeshOverlap.Room,
         ): FacesNear? {
             if (meshTolerance <= 0.0) return null
-            val first = meshes.getValue(one.first).getValue(one.second).get() ?: return null
-            val second = meshes.getValue(other.first).getValue(other.second).get() ?: return null
+            val first = prepared(one.first).meshes.getValue(one.second).get() ?: return null
+            val second = prepared(other.first).meshes.getValue(other.second).get() ?: return null
             val reach = Booleans.reachOf(placedOne, placedOther)
             val (ofOne, ofOther) = first.triangles to second.triangles
             val pairs = MeshOverlap.facesNear(first, second, near + reach, room).mapTo(LinkedHashSet()) { pair ->
@@ -525,31 +535,96 @@ object Interference {
     private fun thickness(mass: MassProperties): Double = if (mass.area > 0.0) 2 * mass.volume / mass.area else 0.0
 }
 
-/**
- * Each mesh's triangles ([MeshOverlap.Triangles]) made once for all the parts placing it that are still being asked
- * about, whichever worker asks first, and let go once the last of them is let go: [slots] lists, one per slot, of the
- * meshes held now, each list replaced whole as a mesh is added or let go, so no worker ever waits on another.
- */
+// One slot per hash encountered in this search, branching on successive bits up to the width of the hash.
+@OptIn(ExperimentalAtomicApi::class)
+private class SearchSlots<T> {
+    private class Slot<T>(val hash: Int) {
+        val entries = AtomicReference<List<T>>(emptyList())
+        val low = AtomicReference<Slot<T>?>(null)
+        val high = AtomicReference<Slot<T>?>(null)
+    }
+
+    private val first = AtomicReference<Slot<T>?>(null)
+
+    operator fun get(key: Any): AtomicReference<List<T>> = checkNotNull(slot(key.hashCode(), create = true)).entries
+
+    fun existing(key: Any): List<T> = slot(key.hashCode(), create = false)?.entries?.load().orEmpty()
+
+    private fun slot(hash: Int, create: Boolean): Slot<T>? {
+        var next = first
+        var bits = hash
+        while (true) {
+            val found = next.load() ?: if (create) next.install(hash) else return null
+            if (found.hash == hash) return found
+            next = if (bits and 1 == 0) found.low else found.high
+            bits = bits ushr 1
+        }
+    }
+
+    private fun AtomicReference<Slot<T>?>.install(hash: Int): Slot<T> {
+        compareAndSet(null, Slot(hash))
+        return checkNotNull(load())
+    }
+}
+
+// One slot per key asked for in this search, found by its hash's successive bits and then by the key itself: keys of one
+// hash, once its bits are spent, follow one another along the low branches. A slot's value is made by whoever installs
+// it, once, and found again by every thread that asks for the same key.
+@OptIn(ExperimentalAtomicApi::class)
+private class KeyedSlots<K : Any, V : Any>(private val make: (K) -> V) {
+    private class Slot<K, V>(val key: K, val hash: Int, val value: V) {
+        val low = AtomicReference<Slot<K, V>?>(null)
+        val high = AtomicReference<Slot<K, V>?>(null)
+    }
+
+    private val first = AtomicReference<Slot<K, V>?>(null)
+
+    /** The value of [key], made the first time any thread asks for it. */
+    fun of(key: K): V = checkNotNull(slot(key, create = true)).value
+
+    /** The value of [key] where one was made, else null. */
+    fun existing(key: K): V? = slot(key, create = false)?.value
+
+    private fun slot(key: K, create: Boolean): Slot<K, V>? {
+        val hash = key.hashCode()
+        var next = first
+        var bits = hash
+        while (true) {
+            val found = next.load() ?: if (create) next.install(key, hash) else return null
+            if (found.hash == hash && found.key == key) return found
+            next = if (bits and 1 == 0) found.low else found.high
+            bits = bits ushr 1
+        }
+    }
+
+    private fun AtomicReference<Slot<K, V>?>.install(key: K, hash: Int): Slot<K, V> {
+        compareAndSet(null, Slot(key, hash, make(key)))
+        return checkNotNull(load())
+    }
+}
+
+/** Each mesh's triangles shared by the workers until the last placed mesh reading them is let go. */
 @OptIn(ExperimentalAtomicApi::class)
 internal class SharedTriangles(slots: Int) {
     /** One mesh's triangles, made by whoever reads them first, and how many placed meshes read them now. */
-    class Held(val mesh: BodyMesh) {
-        val triangles: MeshOverlap.Triangles by lazy { MeshOverlap.Triangles(mesh).also { made++ } }
-        val users = AtomicInt(0)
-        internal var made = 0
+    inner class Held(val mesh: BodyMesh) {
+        val triangles: MeshOverlap.Triangles by lazy { MeshOverlap.Triangles(mesh).also { built.incrementAndFetch() } }
+        val users = AtomicInt(1)
     }
 
-    private val lists = Array(maxOf(1, slots)) { AtomicReference<List<Held>>(emptyList()) }
+    private val capacity = maxOf(1, slots)
+    private val lists = SearchSlots<Held>()
+
+    private fun listOf(mesh: BodyMesh) = lists[(mesh.hashCode() and Int.MAX_VALUE) % capacity]
+
+    private val built = AtomicInt(0)
+    private val active = AtomicInt(0)
 
     /** How many meshes' triangles were made so far: one a mesh while any part placing it is held (work counted). */
-    val made: Int get() = lists.sumOf { list -> list.load().sumOf { it.made } } + madeLetGo.load()
+    val made: Int get() = built.load()
 
     /** How many meshes' triangles are held now. */
-    val held: Int get() = lists.sumOf { it.load().size }
-
-    private val madeLetGo = AtomicInt(0)
-
-    private fun listOf(mesh: BodyMesh) = lists[(mesh.hashCode() and Int.MAX_VALUE) % lists.size]
+    val held: Int get() = active.load()
 
     /** The triangles of [mesh], read by one more placed mesh: the same as every other part's placing it reads now. */
     fun of(mesh: BodyMesh): Held {
@@ -558,27 +633,35 @@ internal class SharedTriangles(slots: Int) {
             val now = list.load()
             val found = now.firstOrNull { it.mesh === mesh }
             if (found != null) {
-                found.users.incrementAndFetch()
-                // Let go meanwhile by its last reader: no longer listed, so this one is read alone.
-                if (list.load().any { it === found }) return found
-                found.users.decrementAndFetch()
+                // Once the last reader releases a mesh, another reader can help remove it but cannot reclaim it.
+                val users = found.users.load()
+                if (users == 0) {
+                    forget(found)
+                } else if (found.users.compareAndSet(users, users + 1)) {
+                    return found
+                }
                 continue
             }
-            val made = Held(mesh).also { it.users.store(1) }
-            if (list.compareAndSet(now, now + made)) return made
+            val made = Held(mesh)
+            if (list.compareAndSet(now, now + made)) {
+                active.incrementAndFetch()
+                return made
+            }
         }
     }
 
     /** One placed mesh no longer reads [held]: let go once none does. */
     fun release(held: Held) {
-        if (held.users.decrementAndFetch() > 0) return
+        if (held.users.decrementAndFetch() == 0) forget(held)
+    }
+
+    private fun forget(held: Held) {
         val list = listOf(held.mesh)
         while (true) {
             val now = list.load()
             if (now.none { it === held }) return
-            if (held.users.load() > 0) return
             if (list.compareAndSet(now, now.filterNot { it === held })) {
-                madeLetGo.addAndFetch(held.made)
+                active.decrementAndFetch()
                 return
             }
         }

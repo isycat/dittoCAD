@@ -20,7 +20,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import com.isycat.compose.components.HoverTooltip
+import com.isycat.compose.ditto.Tooltip
 import dittocad.code.Span
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.SourceEdit
@@ -28,8 +28,8 @@ import kotlin.math.roundToInt
 
 /**
  * A problem found running [source], shown where it is in the code (regression case 605): [span] underlined, what [says]
- * and how to fix it in a tooltip on a mark at the end of its line, and the [edit] that fixes it, where one is known, a
- * click or Alt+Enter away.
+ * and how to fix it in a tooltip on a mark at the end of its line, and the [edit] that fixes it, where one is known,
+ * offered from a bulb beside it or with Alt+Enter.
  */
 class CodeProblem(val source: String, val span: Span, val says: String, val edit: SourceEdit?)
 
@@ -69,30 +69,31 @@ internal fun DrawScope.drawProblemLine(layout: TextLayoutResult, span: Span, col
     }
 }
 
-/** The mark at the end of [problem]'s last line in the code [layout] lays out, with the fix, which [fix] makes. */
+/** The mark at the end of [problem]'s last line in the code [layout] lays out, with a bulb where something mends it, which [offers] says. */
 @Composable
-internal fun ProblemMark(problem: CodeProblem, layout: TextLayoutResult, fix: (SourceEdit) -> Unit) {
+internal fun ProblemMark(problem: CodeProblem, layout: TextLayoutResult, offers: () -> Unit) {
     val length = layout.layoutInput.text.length
     val row = layout.getLineForOffset(problem.span.end.coerceIn(0, length))
     val at = IntOffset(layout.getLineRight(row).roundToInt(), layout.getLineTop(row).roundToInt())
     Row(Modifier.offset { at }.padding(start = MARK_GAP), verticalAlignment = Alignment.CenterVertically) {
-        HoverTooltip(tooltip = { Tip(problem.says) }) {
+        if (problem.edit != null) {
+            val shows = Language.spoken.showIntentions()
+            Tooltip(shows, keys = listOf("Alt", "Enter")) {
+                Icon(
+                    Icons.Outlined.Lightbulb,
+                    shows,
+                    Modifier.padding(end = MARK_GAP).size(MARK).testTag(CODE_FIX).clickable(onClick = offers),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Tooltip(problem.says) {
             Icon(
                 Icons.Outlined.ErrorOutline,
                 problem.says,
                 Modifier.size(MARK).testTag(CODE_PROBLEM),
                 tint = MaterialTheme.colorScheme.error,
             )
-        }
-        problem.edit?.let { edit ->
-            HoverTooltip(tooltip = { Tip("${edit.says} (Alt+Enter)") }) {
-                Icon(
-                    Icons.Outlined.Lightbulb,
-                    edit.says,
-                    Modifier.padding(start = MARK_GAP).size(MARK).testTag(CODE_FIX).clickable { fix(edit) },
-                    tint = MaterialTheme.colorScheme.tertiary,
-                )
-            }
         }
     }
 }

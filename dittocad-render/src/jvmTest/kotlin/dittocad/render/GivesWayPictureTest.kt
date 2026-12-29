@@ -45,7 +45,7 @@ class GivesWayPictureTest {
             Backdrop(BACKGROUND, null),
             emptyList(),
         )
-        return ReadbackImage().imageOf(frame).pixels().also { writeImage("gives-way-$name", it) }
+        return ReadbackImage().pictureOf(frame).pixels().also { writeImage("gives-way-$name", it) }
     }
 
     /** How many pixels, away from the model's own outline, [one] and [other] draw otherwise. */

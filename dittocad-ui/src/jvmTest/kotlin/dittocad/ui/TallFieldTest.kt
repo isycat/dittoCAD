@@ -11,6 +11,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.TextArea
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -25,7 +26,7 @@ class TallFieldTest {
     fun aTallFieldsFirstLineIsAtItsTop() = uiTest {
         setContent {
             Box(Modifier.width(400.dp)) {
-                Field("linked face", {}, Modifier.fillMaxWidth().heightIn(min = 160.dp).testTag("tall"), singleLine = false)
+                TextArea("linked face", {}, "About", Modifier.fillMaxWidth().testTag("tall"), least = 8)
             }
         }
         waitForIdle()

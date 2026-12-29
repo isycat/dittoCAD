@@ -384,7 +384,7 @@ internal class CarriedCut(
 
     private class Tried(val made: Body, val pastLow: Boolean, val pastHigh: Boolean, val isolated: Boolean)
 
-    private class AttemptLog {
+    private class AttemptLog(val run: List<CarriedCut>) {
         val seen = LinkedHashSet<Triple<Double, Double, Boolean>>()
         var firstFailed: Outcome.Failed? = null
     }
@@ -393,7 +393,7 @@ internal class CarriedCut(
         stillWanted()
         val c = carry(stopLow, stopHigh)
         if (!log.seen.add(Triple(c.low, c.high, wholeRim(c)))) return null
-        val out = outcomeOf { tried(on, stopLow, stopHigh) }
+        val out = outcomeOf { tried(on, c, stopLow, stopHigh, log.run) }
         if (out is Outcome.Failed && log.firstFailed == null) log.firstFailed = out
         return out
     }
@@ -437,10 +437,12 @@ internal class CarriedCut(
      * further past that end than the ball's own radius, it has run on into the volume there, and the cut is made again
      * with the wedge stopped at that end.
      */
-    fun result(on: Body): Body {
+    fun result(on: Body): Body = result(on, emptyList())
+
+    private fun result(on: Body, run: List<CarriedCut>): Body {
         stillWanted()
         if (!ball.turns) CarriedRevolvedRing(ball, blendName, tolerance).build(on)?.let { return it }
-        val log = AttemptLog()
+        val log = AttemptLog(run)
         if (!convex) {
             // Of a fillet in pieces, what one leaves standing of its wedge the next may cover.
             tryConcaveStopped(on, log)?.takeUnless { mode == Mode.ONWARD && joints.isEmpty() && wedgeFaces(it) > 0 }?.let { return it }
@@ -572,8 +574,7 @@ internal class CarriedCut(
     private fun wholeRim(carry: Carry): Boolean =
         path.period != null && (edge.isClosed || (carry.freeLow && carry.freeHigh && ending.isNotEmpty() && edge.curve.period != null))
 
-    private fun tried(on: Body, stopLow: Boolean, stopHigh: Boolean): Tried {
-        val carry = carry(stopLow, stopHigh)
+    private fun tried(on: Body, carry: Carry, stopLow: Boolean, stopHigh: Boolean, run: List<CarriedCut>): Tried {
         val whole = wholeRim(carry)
         val wedge = ended(if (whole) wedgeBuilder.ring() else wedgeBuilder.wedge(carry.low, carry.high))
         val tool = grown?.ended(wedge, tolerance) ?: wedge
@@ -584,7 +585,60 @@ internal class CarriedCut(
         val (pastLow, pastHigh) = pastFlags(carry, ends, whole)
         val allMine = mine.size == lumps.size
         val done = if (allMine || pastLow || pastHigh) made else resolveExtraLumps(on, tool, mine to lumps, carry to ends, whole)
-        return Tried(done, pastLow, pastHigh, allMine || (!pastLow && !pastHigh))
+        val clean = if (!pastLow && !pastHigh) trimmedAtSmoothRims(on, done, carry, stopLow to stopHigh, run) else done
+        return Tried(clean, pastLow, pastHigh, allMine || (!pastLow && !pastHigh))
+    }
+
+    private fun rimPlanes(on: Body, done: Body, carry: Carry, stopLow: Boolean, stopHigh: Boolean): List<Pair<Plane, Vec3>> {
+        if (!convex || wholeRim(carry)) return emptyList()
+        val ends = listOfNotNull(endAt(carry.from).takeIf { stopLow }, endAt(carry.to).takeIf { stopHigh })
+        return if (ends.isEmpty() || !done.foldsCutter(on, name)) emptyList() else ends.flatMap(::smoothRimPlanes)
+    }
+
+    /**
+     * [on] cut by the wedge clipped at each stopped end's smooth rim plane when [done] folded its cutter: when an edge
+     * ends slantwise where a side meets a curved face smoothly, a square end cap tilts past that rim into the curved face.
+     */
+    private fun trimmedAtSmoothRims(on: Body, done: Body, carry: Carry, stopped: Pair<Boolean, Boolean>, run: List<CarriedCut>): Body {
+        val (stopLow, stopHigh) = stopped
+        val planes = rimPlanes(on, done, carry, stopLow, stopHigh)
+        if (planes.isEmpty()) return done
+        // Only the last wedge leaves no joint for another wedge to meet.
+        if (run.lastOrNull() === this) {
+            MadeUpEnds(body, run.map { it.edge }, size, name, tolerance).cleanClosure(done)?.let { return it }
+        }
+        val low = if (stopLow) clamped(carry.from - size / speed(carry.from)) else carry.low
+        val high = if (stopHigh) clamped(carry.to + size / speed(carry.to)) else carry.high
+        return outcomeOf {
+            val base = ended(wedgeBuilder.wedge(low, high))
+            val clipped = planes.fold(base) { left, (plane, kept) ->
+                left.lessPast(plane, kept, "$name.past", tolerance).takeUnless { it.isEmpty } ?: aside()
+            }
+            val (made, lumps) = cut(on, grown?.ended(clipped, tolerance) ?: clipped)
+            val allMine = lumps.isNotEmpty() && lumps.all(::holdsEdge)
+            made.takeIf { allMine && !it.foldsCutter(on, name) && BodyCheck.wholeSince(it, listOf(on), tolerance) }
+        }.orNull() ?: done
+    }
+
+    private fun clamped(at: Double): Double =
+        (path as? IntersectionCurve)?.takeIf { it.period == null }?.let { at.coerceIn(it.knots.first(), it.knots.last()) } ?: at
+
+    private fun smoothRimPlanes(end: Vertex): List<Pair<Plane, Vec3>> {
+        val along = edge.awayFrom(end)
+        val other = if (end === edge.startVertex) edge.endVertex else edge.startVertex
+        return listOf(ball.first, ball.second).flatMap { face ->
+            face.edges.filter { it !== edge && (it.startVertex === end || it.endVertex === end) }.mapNotNull { rim ->
+                val next = body.facesOn(rim).singleOrNull { it !== face } ?: return@mapNotNull null
+                val across = (rim.awayFrom(end) cross face.normalAt(end.position)).takeIf {
+                    next.name !in own && smoothAlong(rim, face, next, tolerance) && it.length > tolerance.angular
+                } ?: return@mapNotNull null
+                val unit = across.normalized()
+                val kept = if ((unit dot along) >= 0.0) unit else -unit
+                (Plane(Frame.fromZ(end.position, kept)) to kept).takeIf {
+                    (kept dot along) > tolerance.angular && ((other.position - end.position) dot kept) > tolerance.linear
+                }
+            }
+        }
     }
 
     private fun pastFlags(carry: Carry, ends: List<Double>, whole: Boolean): Pair<Boolean, Boolean> {
@@ -995,7 +1049,7 @@ internal class CarriedCut(
             }
         }
 
-        private fun foldPieces(body: Body, pieces: List<CarriedCut>): Body = pieces.fold(body) { cut, piece -> piece.result(cut) }
+        private fun foldPieces(body: Body, pieces: List<CarriedCut>): Body = pieces.fold(body) { cut, piece -> piece.result(cut, pieces) }
 
         private fun strictOk(body: Body, built: Body, tolerance: Tolerance): Boolean = BodyCheck.wholeSince(built, listOf(body), tolerance)
 

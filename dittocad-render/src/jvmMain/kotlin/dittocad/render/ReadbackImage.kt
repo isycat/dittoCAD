@@ -153,8 +153,18 @@ class ReadbackImage {
     }
 
     /**
+     * [frame] as a picture with pixels of its own, to be kept or written to a file: it stays as it is once newer frames
+     * are made and once this is gone, which [imageOf]'s does not.
+     */
+    fun pictureOf(frame: ModelFrame): Image = synchronized(making) {
+        imageOf(frame)
+        Image.makeFromBitmap(synchronized(this) { kept.last() }.pixels)
+    }
+
+    /**
      * [frame] as an image: drawn anew only where it differs from the frame drawn last. One frame is made at a time; the
-     * frames kept are guarded by this only while they change, so the window never waits for the GPU to see them.
+     * frames kept are guarded by this only while they change, so the window never waits for the GPU to see them. Its
+     * pixels are this one's and go with it: a picture that outlives it is asked of [pictureOf].
      */
     fun imageOf(frame: ModelFrame): Image = synchronized(making) {
         val key = FrameKey(frame)
