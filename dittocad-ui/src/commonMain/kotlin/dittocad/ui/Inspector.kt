@@ -3,20 +3,14 @@
 
 package dittocad.ui
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Autorenew
 import androidx.compose.material.icons.outlined.CenterFocusStrong
@@ -28,10 +22,7 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.NonRestartableComposable
 import androidx.compose.runtime.SideEffect
@@ -46,13 +37,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.Action
 import com.isycat.compose.ditto.ActionRow
@@ -60,8 +49,12 @@ import com.isycat.compose.ditto.Button
 import com.isycat.compose.ditto.ButtonKind
 import com.isycat.compose.ditto.Ditto
 import com.isycat.compose.ditto.DittoIcons
-import com.isycat.compose.ditto.FieldButton
+import com.isycat.compose.ditto.Icon
+import com.isycat.compose.ditto.IconButton
+import com.isycat.compose.ditto.IconSize
+import com.isycat.compose.ditto.ItemList
 import com.isycat.compose.ditto.LabelColumn
+import com.isycat.compose.ditto.ListItem
 import com.isycat.compose.ditto.PropertyRow
 import com.isycat.compose.ditto.PropertyRows
 import com.isycat.compose.ditto.ReadValue
@@ -326,13 +319,12 @@ private fun PanelStack.Selected(session: Session, selection: Selection) {
         is Selection.Bodies -> {
             MainPanel(session, title, icon) { VolumeReading(session) }
             InspectorSection(Panel.VOLUMES, Language.spoken.volumes()) {
-                Pieces(
+                ItemList(
                     selection.ids.map { body ->
-                        piece {
-                            PieceLine { Text(bodyName(session, body.value), style = MaterialTheme.typography.bodyMedium) }
-                            PieceRows { BodyRows(session, body) }
-                        }
+                        ListItem(body, bodyName(session, body.value), settings = { BodyRows(session, body) }, open = true)
                     },
+                    picked = null,
+                    onPick = {},
                 )
             }
         }
@@ -541,7 +533,7 @@ private fun CheckOverlapsRow(session: Session) = OnOffRow(
 /** A mark beside a control whose value is set elsewhere, [where] its tooltip. */
 @Composable
 private fun SetElsewhereMark(where: String) = Tooltip(where) {
-    Icon(Icons.Outlined.Settings, where, Modifier.padding(horizontal = 4.dp).size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    Icon(Icons.Outlined.Settings, where, Modifier.padding(horizontal = 4.dp), size = 16.dp, tint = Ditto.colors.onSurfaceVariant)
 }
 
 /** Why the document's Check for overlaps cannot be switched on: the settings have it off. */
@@ -570,29 +562,27 @@ private fun PanelStack.JointsSection(session: Session) {
     val joined = session.joined()
     var open by remember(session) { mutableStateOf<Int?>(0) }
     InspectorSection(Panel.JOINTS, Language.spoken.joints()) {
-        Pieces(
+        ItemList(
             joints.mapIndexed { index, joint ->
-                {
-                    PieceLine(Modifier.pointerTarget().clickable { open = index.takeIf { open != index } }) {
-                        Text(joint.name, style = MaterialTheme.typography.bodyMedium)
-                        val between = listOf(joint.a, joint.b).joinToString { session.document.part(it.part).name }
-                        Caption(between, Modifier.weight(1f).wrapContentWidth(Alignment.End))
-                        FieldButton(DittoIcons.Close, Language.spoken.deleteThisJointThePartsIt()) {
+                ListItem(
+                    index,
+                    joint.name,
+                    value = listOf(joint.a, joint.b).joinToString { session.document.part(it.part).name },
+                    wrong = joined.problems[index]?.let { problem ->
+                        val hint = problem.remedy?.let(FailureWords::said)
+                        listOfNotNull(Language.spoken.doesNotHold(joint.name), FailureWords.said(problem.message), hint).joinToString("\n")
+                    }.orEmpty(),
+                    settings = { JointRows(session, index, joint, redundant = index in joined.redundant) },
+                    trail = {
+                        val removes = Language.spoken.deleteThisJointThePartsIt()
+                        IconButton(DittoIcons.Close, removes, {
                             session.setJoints(joints.filterIndexed { at, _ -> at != index })
-                        }
-                    }
-                    joined.problems[index]?.let { problem ->
-                        PieceRows {
-                            val hint = problem.remedy?.let(FailureWords::said)
-                            FailureCard(
-                                Failure(Language.spoken.doesNotHold(joint.name), FailureWords.said(problem.message), hint = hint),
-                                inline = true,
-                            )
-                        }
-                    }
-                    if (open == index) PieceRows { JointRows(session, index, joint, redundant = index in joined.redundant) }
-                }
+                        }, size = IconSize.Small)
+                    },
+                )
             },
+            picked = open,
+            onPick = { open = it },
         )
     }
 }
@@ -970,8 +960,9 @@ private fun ReflectedMark() = Tooltip(REFLECTED_TIP) {
     Icon(
         Icons.Outlined.Flip,
         REFLECTED_TIP,
-        Modifier.padding(horizontal = 6.dp).size(16.dp).testTag(REFLECTED_MARK),
-        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        Modifier.padding(horizontal = 6.dp).testTag(REFLECTED_MARK),
+        size = 16.dp,
+        tint = Ditto.colors.onSurfaceVariant,
     )
 }
 
@@ -1101,7 +1092,7 @@ internal fun Session.rowsAcross(pattern: PatternFeature): Across {
 private fun Session.repeatedName(source: FeatureId, body: BodyId?): String =
     body?.let { bodyName(this, it.value) } ?: part.featureOrNull(source)?.name ?: source.value
 
-/** Marks the switch of a volume an element acts on, or is kept from, by the volume's id. */
+/** Marks the row of a volume an element acts on, or is kept from, by the volume's id. */
 const val ACTS_ON = "acts-on"
 
 /**
@@ -1119,32 +1110,23 @@ internal fun PanelStack.TargetsSection(
 ) {
     if (rows.isEmpty()) return
     InspectorSection(Panel.VOLUMES, Language.spoken.volumes()) {
-        Pieces(
+        ItemList(
             rows.map { decision ->
-                {
-                    val name = bodyName(session, decision.body.value)
-                    val ink = MaterialTheme.colorScheme.run { if (decision.included) onSurface else onSurfaceVariant }
-                    PieceLine {
-                        Text(
-                            name,
-                            Modifier.weight(1f),
-                            ink,
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Caption(whyActsOn(decision.reason), Modifier.testTag("$ACTS_ON_WHY:${decision.body.value}"))
-                        OnOff(decision.included, { switch(decision.body, it) }, name, Modifier.testTag("$ACTS_ON:${decision.body.value}"))
-                    }
-                }
+                ListItem(
+                    decision.body,
+                    bodyName(session, decision.body.value),
+                    value = whyActsOn(decision.reason),
+                    on = decision.included,
+                    modifier = Modifier.testTag("$ACTS_ON:${decision.body.value}"),
+                )
             },
+            picked = null,
+            onPick = {},
+            onSwitch = switch,
         )
         foot()
     }
 }
-
-/** Marks the words saying why a volume is acted on, or not, by the volume's id. */
-const val ACTS_ON_WHY = "acts-on-why"
 
 /** Why an element acts on a volume, or does not, as its row in the inspector says it: of the volume, in a few plain words. */
 internal fun whyActsOn(reason: TargetReason): String = when (reason) {

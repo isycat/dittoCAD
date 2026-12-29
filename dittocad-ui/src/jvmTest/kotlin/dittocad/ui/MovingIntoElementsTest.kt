@@ -9,7 +9,6 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import dittocad.model.document.ElementId
@@ -87,7 +86,7 @@ class MovingIntoElementsTest {
     @Test
     fun whatIsInAnElementStandsRightOfItAndWhatComesAfterItLinesUpWithIt() = uiTest {
         setContent { DittoScreen(workspace) }
-        onNodeWithContentDescription("Unfold").performClick()
+        onNode(rowButton("Unfold")).performClick()
         fun left(text: String) = onAllNodesWithText(text, useUnmergedTree = true).onFirst().fetchSemanticsNode().boundsInRoot.left
         assertTrue(left("disc") > left("boss"), "the boss's disc stands right of the boss")
         assertEquals(left("boss"), left("plate"), 0.5f, "the part's plate, after the boss, lines up with it")
@@ -110,7 +109,7 @@ class MovingIntoElementsTest {
         assertEquals(left(VOLUME_ROW, "plate"), left(ELEMENT_ROW, "group"), 0.5f, "the element stands as any row at its level")
         val block = sample.part.features.single { it.name == "block" }.id
         sample.change(checkNotNull(sample.part.movingInto(Selection.Feature(block), group)))
-        onNodeWithContentDescription("Unfold").performClick()
+        onNode(rowButton("Unfold")).performClick()
         waitForIdle()
         (before - (VOLUME_ROW to "block")).forEach { (row, at) ->
             assertEquals(at, left(row.first, row.second), 0.5f, "${row.second} stays put as the element comes to hold the block")

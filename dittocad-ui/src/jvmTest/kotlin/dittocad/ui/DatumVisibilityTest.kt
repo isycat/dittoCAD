@@ -3,13 +3,11 @@ package dittocad.ui
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
-import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.SketchPlane
 import kotlin.test.Test
@@ -38,7 +36,7 @@ class DatumVisibilityTest {
         Workspace(bracket).let { made -> setContent { DittoScreen(made) } }
         assertTrue(shown(deck))
         // Its row's eye, as any element's.
-        onNode(hasContentDescription("Hide") and inRowOf("deck"), useUnmergedTree = true).performClick()
+        onNode(rowButton("Hide") and inRowOf("deck"), useUnmergedTree = true).performClick()
         assertTrue(deck in bracket.view.hiddenDatums, "hidden from its row")
         // Hidden and still selected, it is drawn faint, so what is picked is seen (report 581).
         assertTrue(shown(deck), "selected, a hidden plane is drawn")
@@ -47,7 +45,7 @@ class DatumVisibilityTest {
             bracket.view.selection,
             "a hidden plane stays selected, so the hide key shows it again (report 264)",
         )
-        onNode(hasContentDescription("Show") and inRowOf("deck"), useUnmergedTree = true).performClick()
+        onNode(rowButton("Show") and inRowOf("deck"), useUnmergedTree = true).performClick()
         assertTrue(shown(deck), "shown again from its row")
         // Selected and hidden as a volume is, then every hidden thing shown again.
         bracket.view.select(Selection.Feature(deck))

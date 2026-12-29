@@ -1,10 +1,14 @@
 package dittocad.ui
 
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
 import dittocad.kernel.check.MassProperties
@@ -48,6 +52,10 @@ class CutThroughTwoTest {
         assertEquals(listOf(left), cutBy(cut), "made at the origin, inside the left block alone")
         dragTo(cut, listOf(Change(Target.Origin(0), "35 mm")))
         return cut
+    }
+
+    private fun ComposeUiTest.says(volume: BodyId, why: String) {
+        onNode(hasText(why) and hasAnyAncestor(hasTestTag("$ACTS_ON:${volume.value}")), useUnmergedTree = true).assertExists()
     }
 
     @Test
@@ -131,22 +139,22 @@ class CutThroughTwoTest {
         val cut = session.cutAcross()
         session.view.select(Selection.Feature(cut))
         Workspace(session).let { made -> setContent { DittoScreen(made) } }
-        onNodeWithTag("$ACTS_ON:${left.value}").assertIsOn()
-        onNodeWithTag("$ACTS_ON:${right.value}").assertIsOn()
+        onNode(switchOf(left.value), useUnmergedTree = true).assertIsOn()
+        onNode(switchOf(right.value), useUnmergedTree = true).assertIsOn()
         onNodeWithTag("$ACTS_ON:${far.value}").assertDoesNotExist()
         val steps = session.undoSteps.size
-        onNodeWithTag("$ACTS_ON:${right.value}").performSemanticsAction(SemanticsActions.OnClick)
+        onNode(switchOf(right.value), useUnmergedTree = true).performSemanticsAction(SemanticsActions.OnClick)
         waitForIdle()
         assertEquals(listOf(left), session.cutBy(cut))
         assertEquals(TargetReason.EXCLUDED, session.evaluation.targetsOf(cut)?.decisions?.single { it.body == right }?.reason)
         assertEquals(BLOCK, session.volumeOf(right), 1e-6)
         assertEquals(steps + 1, session.undoSteps.size, "one change to undo")
-        onNodeWithTag("$ACTS_ON:${right.value}").assertIsOff()
+        onNode(switchOf(right.value), useUnmergedTree = true).assertIsOff()
         // Kept out, it stays out wherever the cut is carried over it.
         session.dragTo(cut, listOf(Change(Target.Origin(0), "38 mm")))
         waitForIdle()
         assertEquals(listOf(left), session.cutBy(cut))
-        onNodeWithTag("$ACTS_ON:${right.value}").performSemanticsAction(SemanticsActions.OnClick)
+        onNode(switchOf(right.value), useUnmergedTree = true).performSemanticsAction(SemanticsActions.OnClick)
         waitForIdle()
         assertEquals(listOf(left, right), session.cutBy(cut), "let in again, where it stands decides")
         assertEquals(BLOCK - 8 * 20 * 20, session.volumeOf(right), 1e-6)
@@ -161,19 +169,19 @@ class CutThroughTwoTest {
         session.dragTo(cut, listOf(Change(Target.Origin(0), "30 mm")))
         session.view.select(Selection.Feature(cut))
         Workspace(session).let { made -> setContent { DittoScreen(made) } }
-        onNodeWithTag("$ACTS_ON_WHY:${left.value}").assertTextEquals("Overlaps")
-        onNodeWithTag("$ACTS_ON_WHY:${right.value}").assertTextEquals("Only touches")
-        onNodeWithTag("$ACTS_ON:${right.value}").assertIsOff()
-        onNodeWithTag("$ACTS_ON:${right.value}").performSemanticsAction(SemanticsActions.OnClick)
+        says(left, "Overlaps")
+        says(right, "Only touches")
+        onNode(switchOf(right.value), useUnmergedTree = true).assertIsOff()
+        onNode(switchOf(right.value), useUnmergedTree = true).performSemanticsAction(SemanticsActions.OnClick)
         waitForIdle()
         assertEquals(listOf(left, right), session.cutBy(cut), "let in by hand")
-        onNodeWithTag("$ACTS_ON_WHY:${right.value}").assertTextEquals("Switched on by you")
-        onNodeWithTag("$ACTS_ON:${left.value}").performSemanticsAction(SemanticsActions.OnClick)
+        says(right, "Switched on by you")
+        onNode(switchOf(left.value), useUnmergedTree = true).performSemanticsAction(SemanticsActions.OnClick)
         waitForIdle()
-        onNodeWithTag("$ACTS_ON_WHY:${left.value}").assertTextEquals("Switched off by you")
-        onNodeWithTag("$ACTS_ON:${right.value}").performSemanticsAction(SemanticsActions.OnClick)
+        says(left, "Switched off by you")
+        onNode(switchOf(right.value), useUnmergedTree = true).performSemanticsAction(SemanticsActions.OnClick)
         waitForIdle()
-        onNodeWithTag("$ACTS_ON_WHY:${right.value}").assertTextEquals("Only touches")
+        says(right, "Only touches")
         assertEquals(emptyList<BodyId>(), session.cutBy(cut))
     }
 

@@ -343,6 +343,10 @@ class PanelStacksTest {
         assertTrue(panels.docked(Edge.Right, listOf(Panel.ELEMENTS.key)) && panels.folded(Panel.ELEMENTS))
         assertEquals(listOf(360.dp, 300.dp), listOf(panels.width(Edge.Left), panels.width(Edge.Right)))
         assertTrue(Edge.entries.none { panels.docked(it, listOf(Panel.GIT.key)) }, "it floats")
+        store.write("panel.git", "left:bottom,open,240")
+        val docked = Workspace(session, preferences, panelsBefore = overPanelsPlaces(store)).panels
+        assertTrue(docked.docked(Edge.Left, listOf(Panel.GIT.key)))
+        assertTrue("low|git" in docked.saved.lines(), "docked at the foot, it stands there still: ${docked.saved}")
     }
 
     @Test

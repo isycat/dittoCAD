@@ -1,10 +1,10 @@
 package dittocad.desktop
 
+import com.isycat.compose.ditto.DarkColors
 import com.isycat.compose.startup.SplashArt
 import com.isycat.compose.startup.SplashColors
 import com.isycat.compose.startup.SplashLayout
 import com.isycat.compose.startup.SplashWord
-import dittocad.ui.DittoColorScheme
 import dittocad.ui.PanelCornerRadius
 import dittocad.ui.Session
 import java.awt.image.BufferedImage
@@ -20,13 +20,13 @@ val OPENING_STEPS = listOf(OPENING_WORKSPACE, OPENING_WINDOW)
  * the name, "ditto" in the text colour and "CAD" in the accent, with the icon over its end, screen-blended onto it.
  */
 fun dittoCard(): SplashArt {
-    val colors = DittoColorScheme
+    val colors = DarkColors
     return SplashArt(
-        name = listOf(SplashWord("ditto", colors.onBackground), SplashWord("CAD", colors.primary)),
+        name = listOf(SplashWord("ditto", colors.onSurface), SplashWord("CAD", colors.primary)),
         colors = SplashColors(
-            colors.surfaceContainerLow,
+            colors.surfaceLow,
             colors.outlineVariant,
-            colors.surfaceVariant,
+            colors.surfaceHighest,
             colors.primary,
             colors.onSurfaceVariant,
         ),

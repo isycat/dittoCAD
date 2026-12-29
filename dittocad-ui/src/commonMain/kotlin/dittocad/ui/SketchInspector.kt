@@ -8,6 +8,7 @@ import androidx.compose.ui.platform.testTag
 import com.isycat.compose.ditto.Action
 import com.isycat.compose.ditto.ActionRow
 import com.isycat.compose.ditto.Button
+import com.isycat.compose.ditto.ItemList
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.topology.FaceName
@@ -65,7 +66,11 @@ internal fun PanelStack.SketchConstraints(
     val solved = session.evaluation.sketches[feature]
     val names = SketchNames(sketch, solved)
     InspectorSection(Panel.CONSTRAINTS, Language.spoken.constraints(), actions = { Caption("${shown.size}") }) {
-        Pieces(shown.map { index -> piece { ConstraintRow(session, feature, sketch, solved, names, index, editable = index !in fielded) } })
+        ItemList(
+            shown.map { index -> constraintItem(session, feature, sketch, solved, names, index, editable = index !in fielded) },
+            picked = null,
+            onPick = {},
+        )
         foot()
     }
 }

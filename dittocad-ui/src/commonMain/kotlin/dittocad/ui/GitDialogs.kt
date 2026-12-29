@@ -3,8 +3,6 @@ package dittocad.ui
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.CallSplit
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -17,6 +15,8 @@ import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.Button
 import com.isycat.compose.ditto.ButtonKind
 import com.isycat.compose.ditto.DialogWidth
+import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.Icon
 import com.isycat.compose.ditto.PropertyRow
 
 /** What the Git panel asks before it goes on, over the window: a name, an address, or whether to lose or undo something. */
@@ -103,8 +103,8 @@ private fun NewBranchDialog(git: GitController, dialog: GitDialogState.NewBranch
         val start = dialog.startPoint ?: git.snapshot?.let { it.branch ?: it.detachedHash }
         if (start != null) {
             PropertyRow(Language.spoken.gitBasedOn()) {
-                Icon(Icons.AutoMirrored.Outlined.CallSplit, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(start, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Icon(Icons.AutoMirrored.Outlined.CallSplit, null, size = 14.dp, tint = Ditto.colors.onSurfaceVariant)
+                Text(start, style = Ditto.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }

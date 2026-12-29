@@ -2,7 +2,6 @@ package dittocad.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -12,6 +11,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.Ditto
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -86,7 +86,7 @@ fun RegionsOverlay(session: Session, camera: () -> Camera, width: Int, height: I
         session.regionsIn(profile).map { Input.Region(profile.sketch, it) }
     }.toSet()
     val hovered = if (session.awaitsSketches) session.view.regionHovered else context?.hovered
-    val colours = MaterialTheme.colorScheme
+    val colours = Ditto.colors
     val regions = sketches.flatMap { sketch ->
         val solved = session.evaluation.sketches.getValue(sketch)
         regionsOf(solved).map { region ->
@@ -100,7 +100,7 @@ fun RegionsOverlay(session: Session, camera: () -> Camera, width: Int, height: I
     }
     val outlines = session.profileOutlines(order)
     val measurer = rememberTextMeasurer()
-    val number = MaterialTheme.typography.labelLarge.copy(color = colours.onPrimary)
+    val number = Ditto.type.label.copy(color = colours.onPrimary)
     Canvas(Modifier.fillMaxSize()) {
         regions.forEach { (region, loops) ->
             val outline = Path().apply {

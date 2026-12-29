@@ -23,7 +23,7 @@ class SketchElementsTest {
         session.editSketch(sketch) { it.withCircle(Placed.Free(Vec2(0.0, 0.0)), Vec2(5.0, 0.0)) }
         val circle = sketchOf(session, sketch)!!.curves.single()
         session.editSketch(sketch) { it.constrained(SketchConstraint.Radius(circle.id, "5 mm")) }
-        setContent { Column { SketchElementRows(session, sketch, 0) } }
+        setContent { Column { ElementsContent(session) } }
         val radius = sketchOf(session, sketch)!!.constraints.last { it is SketchConstraint.Radius }
         onNodeWithText(drawn("Radius 5 mm of circle R 5 mm")).assertExists("the radius is named by what it holds")
         assertEquals(ConstraintKind.DIMENSION, kindOf(radius))

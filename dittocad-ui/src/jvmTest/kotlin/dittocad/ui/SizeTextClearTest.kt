@@ -2,7 +2,6 @@ package dittocad.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
@@ -36,7 +35,7 @@ class SizeTextClearTest {
         val label = from + (to - from) * 0.8
         val annotations = listOf(Annotation.Span(from, to, null, "70", label = label), Annotation.Note(middle, blank, fixed = true))
         setContent {
-            MaterialTheme {
+            DittoTheme {
                 Box(Modifier.size(width.dp, height.dp).testTag("sizes")) { Dimensions(annotations, camera, width, height) }
             }
         }

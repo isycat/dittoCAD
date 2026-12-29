@@ -31,3 +31,18 @@ private fun Expression.inUnitOf(other: Expression, values: (String) -> Quantity?
     val written = unit?.let { bare.copy(unit = it) } ?: return this
     return if (this is Expression.Negation) Expression.Negation(written) else written
 }
+
+/**
+ * A sum or product of bare numbers alone, taken in [unit]: `20 + 4` as `20 mm + 4 mm`, `10 * 2` as `10 mm * 2`. Null
+ * where it holds a name, a function or a unit, which say themselves what they are.
+ */
+fun Expression.takenIn(unit: Unit): Expression? = when (this) {
+    is Expression.Literal -> if (this.unit == null) copy(unit = unit) else null
+    is Expression.Negation -> operand.takenIn(unit)?.let(Expression::Negation)
+    is Expression.Name, is Expression.Call -> null
+    is Expression.Binary -> {
+        val second = right.takenIn(unit)
+        val sums = operator == Operator.PLUS || operator == Operator.MINUS
+        left.takenIn(unit)?.takeIf { second != null }?.let { Expression.Binary(operator, it, if (sums) checkNotNull(second) else right) }
+    }
+}

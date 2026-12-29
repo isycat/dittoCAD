@@ -5,7 +5,6 @@ package dittocad.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
@@ -17,6 +16,7 @@ import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.Ditto
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
 import dittocad.kernel.math.Vec2
@@ -32,7 +32,6 @@ import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.SolvedSketch
 import dittocad.model.evaluation.lifted
 import dittocad.model.evaluation.loopPoints
-import dittocad.numbers.Notation
 import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
 import dittocad.viewport.InPart
@@ -57,7 +56,7 @@ fun SketchOverlay(session: Session, camera: () -> Camera, width: Int, height: In
     // Its flat points and curves: those off its plane are drawn in 3D (SpaceSketchOverlay).
     val sketch = sketchOf(session, feature)?.flat() ?: return
     val solved = session.evaluation.sketches[feature] ?: return
-    val colors = MaterialTheme.colorScheme
+    val colors = Ditto.colors
     val palette =
         SketchColours(defined = colors.onSurface, free = colors.primary, picked = Picked, conflict = colors.error, axis = colors.outline)
     val related = relatedSketches(session, feature).mapNotNull { id ->

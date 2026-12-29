@@ -33,8 +33,9 @@ own, `Model: <name>`, and `tools/check-model-rules.sh` refuses the push without 
   and no element for a dependency.
 - **Model: hierarchy.** The hierarchy of elements is not a timeline or a history. Its order follows dependencies and
   priority, never the order things were done.
-- **Model: non-destructive.** Everything stays editable. A file from an older format opens and builds as it did, each
-  retired kind migrated into what it is now.
+- **Model: non-destructive.** Everything stays editable.
+- **Older files.** Until the app is launched, files of older formats need not open. When the format changes, the files
+  in the repository are rewritten into the current form; no code converts older files on open.
 - **Model: closed kinds.** The stored kinds and the element kinds are a closed set (`ElementKindsTest`,
   `ObjectModelTest`). Adding, removing or renaming one needs the reference explicit approval first.
 - **Model: plain words.** Docs, comments, tests and commit messages state plain rules. No chat messages or quotes are
@@ -293,7 +294,8 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   **surface deviation** (how far a triangle may stray from the exact surface), **normal angle** (how far the surface may
   turn across one triangle) and **longest side**. Never "tessellation", "resolution", "quality" in a label.
 - **slicer**: the printing program a mesh is sent to; **Print** (Ctrl+P; never "Send to slicer", owner 2026-12-02) writes one mesh of what is picked, or of the
-  document, and opens it there. Each slicer in Settings has a name, a form and how it starts: a program and its
+  document, and opens it in the slicer last chosen in **Export**, whose last kind is **Slicer** (none chosen yet: the
+  first found on the computer). Each slicer in Settings has a name, a form and how it starts: a program and its
   arguments, or an address; `$file` is the mesh's path and `$uri` its `file:` address. The list starts as the slicers
   **installed** on the computer, found where they are; **Find installed slicers** looks again.
 - **warning**: something worth knowing where nothing failed, such as two parts that **overlap**, listed behind the

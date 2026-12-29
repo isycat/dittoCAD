@@ -1,6 +1,6 @@
 package dittocad.ui
 
-import androidx.compose.material3.darkColorScheme
+import com.isycat.compose.ditto.DarkColors
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Plane
@@ -119,7 +119,7 @@ class MeasuredSizesTypedTest {
 
     @Test
     fun sizesThatCanBeActedOnAreNeverGreyAndOnlyThoseThatCannotAre() {
-        val colours = darkColorScheme()
+        val colours = DarkColors
         assertEquals(
             listOf(SizeLook.INFORMATION, SizeLook.INTERACTIVE, SizeLook.INTERACTIVE, SizeLook.INTERACTIVE),
             SizeLook.of(shown = 1, live = 1, driven = 2),

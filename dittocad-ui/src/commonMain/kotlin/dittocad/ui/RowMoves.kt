@@ -1,25 +1,15 @@
 package dittocad.ui
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import dittocad.model.document.BodyId
 import dittocad.model.document.Carrying
 import dittocad.model.document.ElementId
 import dittocad.model.document.Feature
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.PartId
-import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.Evaluation
-import dittocad.model.evaluation.OrderStep
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.ScopeOrder
-import dittocad.model.evaluation.buildsOn
 import dittocad.model.evaluation.orderOf
 import dittocad.model.evaluation.reparentingSketch
 import dittocad.model.evaluation.solvedFirst
@@ -42,205 +32,79 @@ sealed interface Drop {
 }
 
 /**
- * A volume's or an element's row carried in the elements panel, to move what it stands for. Let go on the middle of an
- * element's row it goes into that element, on the part's row to the part's own level; let go nearer another row's top or
- * bottom it goes before or after that row, at its level, and everything there takes the order the list then shows. Only
- * a place it can go to takes it; an element it goes into is [opened] to show it.
+ * Where rows carried in the elements panel can go, and what letting them go there does. A volume or an element goes into
+ * an element, another part, or beside another row, everything at that level taking the order the list then shows; a part
+ * or an assembly into an assembly or beside another. An element gone into is [opened] to show it.
  */
-class RowCarry(private val session: Session, private val opened: (ElementId) -> Unit = {}) {
-    /** What is carried, while a row is. */
-    var carried: Selection? by mutableStateOf(null)
-        private set
+class RowMoves(private val session: Session, private val opened: (ElementId) -> Unit = {}) {
+    // The place last asked about while carrying, and the answer, so moves of the pointer over it ask nothing anew.
+    private var asked: Triple<List<Selection>, Drop, String?>? = null
 
-    /** How far the carried row has been pulled from where it stands. */
-    var by: Offset by mutableStateOf(Offset.Zero)
-        private set
-
-    /** Where what is carried would go if it were let go now; null where nowhere would take it. */
-    var over: Drop? by mutableStateOf(null)
-        private set
-
-    /** Where a row would go between others, as the line it would stand on in the window: its start and length. */
-    var line: Pair<Offset, Float>? by mutableStateOf(null)
-        private set
-
-    /** Why the row cannot go where the pointer is, between rows the dependency graph keeps it from; null where it can. */
-    var held: String? by mutableStateOf(null)
-        private set
-
-    /** Where in the window [held] is said: under the row that will not take it in, or on the line it cannot go to. */
-    var heldAt: Offset? by mutableStateOf(null)
-        private set
-
-    // The places last asked about while carrying, and the answers, so moves of the pointer over them ask nothing anew.
-    private var asked: Pair<Drop.Beside, RowPlace?>? = null
-    private var askedInto: Pair<Into, String?>? = null
-    private var askedAcross: Pair<Into, Carrying?>? = null
-
-    // Where each row that can take something into it, and each row that can be carried, stands in the window.
-    private val takers = HashMap<Into, Rect>()
-    private val rows = HashMap<Selection, Rect>()
-
-    /** Notes where the row standing for [into] is in the window, so it can take what is carried. */
-    fun stands(into: Into, bounds: Rect) {
-        takers[into] = bounds
+    /** Why [items] cannot go to [drop], null where they can; [NOWHERE] where that is no place for them and nothing need be said. */
+    fun refuses(items: List<Selection>, drop: Drop): String? {
+        asked?.takeIf { it.first == items && it.second == drop }?.let { return it.third }
+        val each = items.map { whyNot(it, drop) }
+        val why = each.firstOrNull { !it.isNullOrEmpty() } ?: NOWHERE.takeIf { each.all { it == NOWHERE } }
+        asked = Triple(items, drop, why)
+        return why
     }
 
-    /** Notes where the row of [item], one that can be carried, is in the window, so a carried row can go beside it. */
-    fun row(item: Selection, bounds: Rect) {
-        rows[item] = bounds
-    }
-
-    /** Forgets the row of [item], and the place [into] it stood for, gone from the list; carried, it is let go where it stood. */
-    fun forget(item: Selection, into: Into?) {
-        rows.remove(item)
-        into?.let(takers::remove)
-        if (carried == item) {
-            over = null
-            letGo()
-        }
-    }
-
-    /** Takes hold of [item]'s row. */
-    fun take(item: Selection) {
-        carried = item
-        by = Offset.Zero
-        over = null
-        line = null
-        held = null
-        heldAt = null
+    /** Moves [items] to [drop] in their order, as one edit, and picks them there; what cannot go stays. */
+    fun move(items: List<Selection>, drop: Drop) {
         asked = null
-        askedInto = null
-        askedAcross = null
-    }
-
-    /** Pulls the carried row [by] from where it stands, the pointer being at [pointer] in the window. */
-    fun pull(by: Offset, pointer: Offset) {
-        val item = carried ?: return
-        this.by = by
-        if (pulledApart(item, pointer)) return
-        // The middle of a row that takes things in; else the nearer half of another row.
-        val taker = takers.entries.firstOrNull { (into, bounds) -> pointer in bounds.middle(into) && moved(item, into) != null }
-        val unreached = taker?.key?.let { unreachedInto(item, it) }
-        val near = rows.entries.firstOrNull { (row, bounds) -> row != item && pointer in bounds }?.let { (row, bounds) ->
-            Drop.Beside(row, after = pointer.y > bounds.center.y)
+        if (refuses(items, drop) != null) return
+        asked = null
+        val into = (drop as? Drop.Inside)?.into?.part
+        session.oneStep.of {
+            var at = drop
+            items.forEach { item ->
+                if (whyNot(item, at) == null) moveOne(item, at)
+                // Each after the one before it, so that they keep their order.
+                if ((at as? Drop.Beside)?.after == true) at = Drop.Beside(item, after = true)
+            }
         }
-        val placing = near?.let { placeBeside(item, it) }
-        val inside = taker?.key?.takeIf { unreached == null }?.let(Drop::Inside)
-        over = inside ?: near?.takeIf { placing is RowPlace.To && unreached == null }
-        held = unreached ?: (placing as? RowPlace.Held)?.why?.takeIf { inside == null }
-        line = near?.takeIf { taker == null && placing != null }?.let(::lineOf)
-        heldAt = held?.let { taker?.value?.bottomLeft ?: line?.first }
+        if (into == null) session.view.select(rowsOf(items))
     }
 
-    // An element or a volume held over another part's row: into that part, where it can go, else why it cannot.
-    private fun pulledAcross(item: Selection, pointer: Offset): Boolean {
-        val (into, bounds) = takers.entries.firstOrNull { (into, bounds) -> into.part != null && pointer in bounds } ?: return false
-        val known = askedAcross?.takeIf { it.first == into } ?: (into to into.part?.let { session.across(item, it) })
-        askedAcross = known
-        over = Drop.Inside(into).takeIf { known.second is Carrying.To }
-        line = null
-        held = (known.second as? Carrying.Held)?.why
-        heldAt = held?.let { bounds.bottomLeft }
-        return true
-    }
-
-    // A part or an assembly carried: into an assembly's row at its middle, else beside another part's or assembly's row.
-    private fun pullMember(item: Selection, pointer: Offset) {
-        val taker = takers.entries.firstOrNull { (into, bounds) ->
-            into.members != null && pointer in bounds.middle(into) && session.movedMember(item, into) != null
-        }
-        val near = rows.entries.firstOrNull { (row, bounds) -> row != item && memberOf(row) != null && pointer in bounds }
-            ?.let { (row, bounds) -> Drop.Beside(row, after = pointer.y > bounds.center.y) }
-        val beside = near?.takeIf { taker == null && session.besideMember(item, it) != null }
-        over = taker?.key?.let(Drop::Inside) ?: beside
-        line = beside?.let(::lineOf)
-        held = null
-        heldAt = null
-    }
-
-    // A part, an assembly or a piece carried, or a row held over another part's, each going by its own rules; else false.
-    private fun pulledApart(item: Selection, pointer: Offset): Boolean = when {
-        memberOf(item) != null -> true.also { pullMember(item, pointer) }
-        item is Selection.Body || item is Selection.Bodies -> true.also { pullPiece(item, pointer) }
-        // A half of a blend stands under its blend, as a piece under its cut.
-        item is Selection.Faces -> true.also { pullPiece(item, pointer, HALF_HELD) }
-        else -> pulledAcross(item, pointer)
-    }
-
-    // A piece goes nowhere, and says why wherever it is held over another row.
-    private fun pullPiece(item: Selection, pointer: Offset, why: String = PIECE_HELD) {
-        val near = rows.entries.firstOrNull { (row, bounds) -> row != item && pointer in bounds }
-        over = null
-        line = null
-        held = why.takeIf { near != null }
-        heldAt = near?.value?.bottomLeft
-    }
-
-    // The line a row put where [drop] says would stand on: the top or the bottom of the row it goes beside.
-    private fun lineOf(drop: Drop.Beside): Pair<Offset, Float>? = rows[drop.beside]?.let { bounds ->
-        Offset(bounds.left, if (drop.after) bounds.bottom else bounds.top) to bounds.width
-    }
-
-    // Why [item] cannot go [into] a row, asked once while the pointer stays on that row.
-    private fun unreachedInto(item: Selection, into: Into): String? {
-        val known = askedInto?.takeIf { it.first == into } ?: (into to moved(item, into)?.let(session::unreachedIn))
-        askedInto = known
-        return known.second
-    }
-
-    // Where [item] would go by [drop], asked once while the pointer stays on that half of that row.
-    private fun placeBeside(item: Selection, drop: Drop.Beside): RowPlace? {
-        val known = asked?.takeIf { it.first == drop } ?: (drop to session.place(item, drop))
-        asked = known
-        return known.second
-    }
-
-    /** Lets go of the carried row: what it stands for goes where it is over, and is selected there. */
-    fun letGo() {
-        val item = carried ?: return
+    private fun moveOne(item: Selection, drop: Drop) {
         if (memberOf(item) != null) {
-            when (val drop = over) {
+            when (drop) {
                 is Drop.Inside -> session.movedMember(item, drop.into)
                 is Drop.Beside -> session.besideMember(item, drop)
-                null -> null
-            }?.let { next ->
-                session.changeDocument(next)
-                session.view.select(item)
-            }
-        } else {
-            val across = (over as? Drop.Inside)?.into?.part
-            if (across != null) session.carryAcross(item, across)
-            when (val drop = over?.takeIf { across == null }) {
-                is Drop.Inside -> moved(item, drop.into)?.also { drop.into.element?.let(opened) }
-                is Drop.Beside -> session.placing(item, drop)
-                null -> null
-            }?.let { next ->
-                session.change(next)
-                session.view.select(item)
-            }
+            }?.let(session::changeDocument)
+            return
         }
-        carried = null
-        by = Offset.Zero
-        over = null
-        line = null
-        held = null
-        heldAt = null
-        asked = null
-        askedInto = null
-        askedAcross = null
+        when (drop) {
+            is Drop.Inside -> drop.into.part?.let { session.carryAcross(item, it) }
+                ?: moved(item, drop.into)?.let { next ->
+                    drop.into.element?.let(opened)
+                    session.change(next)
+                }
+            is Drop.Beside -> session.placing(item, drop)?.let(session::change)
+        }
     }
 
-    // An element's or a sketch's row takes things into it at its middle, leaving its top and bottom for going beside it;
-    // the part's row, which nothing goes beside, takes them anywhere on it.
-    private fun Rect.middle(into: Into): Rect = when {
-        (into.element == null && into.sketch == null && into.members == null) || into.part != null -> this
-        else -> Rect(left, top + height / EDGE_SHARE, right, bottom - height / EDGE_SHARE)
+    private fun whyNot(item: Selection, drop: Drop): String? = when {
+        // A piece stands under its cut, and a half of a blend under its blend: neither goes anywhere, and says why.
+        item is Selection.Body || item is Selection.Bodies -> PIECE_HELD
+        item is Selection.Faces -> HALF_HELD
+        memberOf(item) != null -> NOWHERE.takeUnless { takesMember(item, drop) }
+        drop is Drop.Beside -> when (val place = session.place(item, drop)) {
+            is RowPlace.To -> null
+            is RowPlace.Held -> place.why
+            null -> NOWHERE
+        }
+        drop is Drop.Inside && drop.into.part != null -> when (val across = session.across(item, drop.into.part)) {
+            is Carrying.To -> null
+            is Carrying.Held -> across.why
+            null -> NOWHERE
+        }
+        else -> moved(item, (drop as Drop.Inside).into).let { if (it == null) NOWHERE else session.unreachedIn(it) }
     }
 
-    private companion object {
-        // A row's top and bottom thirds place a row beside it rather than in it: only its middle takes it in.
-        const val EDGE_SHARE = 3f
+    private fun takesMember(item: Selection, drop: Drop): Boolean = when (drop) {
+        is Drop.Inside -> drop.into.members != null && session.movedMember(item, drop.into) != null
+        is Drop.Beside -> session.besideMember(item, drop) != null
     }
 
     /**
@@ -248,7 +112,7 @@ class RowCarry(private val session: Session, private val opened: (ElementId) -> 
      * sketch in another, let go on the part's row, out to the part's own level as well; anything else into an element.
      */
     private fun moved(item: Selection, into: Into): Part? {
-        if (into.members != null || into.part != null) return null
+        if (into.members != null) return null
         val sketch = (item as? Selection.Feature)?.id?.takeIf { sketchOf(session, it) != null }
         val parent = sketch?.let { session.rowsInside()[it] }
         return when {
@@ -259,10 +123,12 @@ class RowCarry(private val session: Session, private val opened: (ElementId) -> 
             else -> session.part.movingInto(item, into.element)
         }
     }
-}
 
-/** What carries rows in the elements panel; none outside it. */
-val LocalRowCarry = staticCompositionLocalOf<RowCarry?> { null }
+    companion object {
+        /** Said of a place that takes nothing of what is carried, where there is nothing to explain. */
+        const val NOWHERE = ""
+    }
+}
 
 /**
  * The part with [item], a volume or an element, moved into [into], or to the part's own level where that is null; null

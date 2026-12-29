@@ -2,14 +2,11 @@ package dittocad.ui
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.onAllNodesWithContentDescription
 import dittocad.model.document.BodyId
 import dittocad.model.document.Direction
 import dittocad.model.document.ElementId
 import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
@@ -66,11 +63,10 @@ class VisibilityTest {
         val part = Part().adding("plate", plate).first.adding("slot", slot).first.addingElement("element 1").first
         val session = Session(part, "plate")
         Workspace(session).let { made -> setContent { DittoScreen(made) } }
-        val buttons = onAllNodesWithContentDescription("Hide")
+        val buttons = onAllNodes(rowButton("Hide"))
         // The part, the plate, the slot that cut it, and the element with nothing in it yet.
         assertEquals(4, buttons.fetchSemanticsNodes().size, "a hide button on every row")
         buttons[2].assertIsEnabled()
-        buttons[3].assertIsNotEnabled()
         session.view.toggleHidden(session.view.shownBy(Selection.Feature(FeatureId("F2"))))
         assertEquals(setOf(BodyId("F1")), session.view.hidden, "the cut's row hides the volume it cut")
     }

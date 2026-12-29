@@ -2,10 +2,8 @@ package dittocad.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -20,23 +18,13 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntRect
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupPositionProvider
-import androidx.compose.ui.window.PopupProperties
 import com.isycat.compose.ditto.Choice
 import com.isycat.compose.ditto.ColourPicker
 import com.isycat.compose.ditto.Ditto
@@ -46,6 +34,7 @@ import com.isycat.compose.ditto.Popover
 import com.isycat.compose.ditto.PropertyRow
 import com.isycat.compose.ditto.PropertyRows
 import com.isycat.compose.ditto.ReferenceField
+import com.isycat.compose.ditto.Side
 import com.isycat.compose.ditto.ViewSwitch
 import dittocad.exchange.step.Colour
 import dittocad.model.document.Material
@@ -138,7 +127,6 @@ private enum class Tint(private val titleSaid: () -> String) {
  */
 @Composable
 private fun MaterialPopup(material: Material, begin: () -> Unit, end: () -> Unit, close: () -> Unit, onChange: (Material) -> Unit) {
-    val gap = with(LocalDensity.current) { POPUP_GAP.roundToPx() }
     val ends by rememberUpdatedState(end)
     val whole = remember { PopupEdit() }
     DisposableEffect(whole) { onDispose { if (whole.begun) ends() } }
@@ -147,63 +135,44 @@ private fun MaterialPopup(material: Material, begin: () -> Unit, end: () -> Unit
         whole.begun = true
         onChange(to)
     }
-    Popup(remember(gap) { Beside(gap) }, onDismissRequest = close, properties = PopupProperties(focusable = true)) {
-        ClosesOnEscape(close)
-        // The popup has the keyboard from the moment it opens, so Escape reaches it wherever in it the keyboard is.
-        val keyboard = remember { FocusRequester() }
-        LaunchedEffect(Unit) { keyboard.requestFocus() }
-        val escapes = Modifier.dialogKeys(LocalKeys.current, cancel = close)
-        Popover(Modifier.width(POPUP_WIDTH).testTag(MATERIAL_POPUP).then(escapes).focusRequester(keyboard).focusable()) {
-            var tint by remember { mutableStateOf(Tint.BASE) }
-            ViewSwitch(Tint.entries.map { Choice(it, it.title) }, tint, { tint = it })
-            // Each colour keeps its own hue in the picker.
-            key(tint) {
-                ColourPicker(
-                    (if (tint == Tint.BASE) material.base else material.emissive).color(),
-                    { picked ->
-                        set(
-                            if (tint ==
-                                Tint.BASE
-                            ) {
-                                material.copy(base = picked.colour())
-                            } else {
-                                material.copy(emissive = picked.colour())
-                            },
-                        )
-                    },
-                    Modifier.fillMaxWidth().typingField { it.hasFocus },
-                )
-            }
-            PropertyRows {
-                LevelRow(Language.spoken.metallic(), material.metallic) { set(material.copy(metallic = it)) }
-                LevelRow(Language.spoken.roughness(), material.roughness) { set(material.copy(roughness = it)) }
-                LevelRow(Language.spoken.opacity(), material.opacity) { set(material.copy(opacity = it)) }
-                // How strongly it glows: its emissive colour up to ten times over, past which any colour is white.
-                LevelRow(GLOW, material.emissiveIntensity, Material.MOST_GLOW) { set(material.copy(emissiveIntensity = it)) }
-            }
-            // The materials saved, to pick one or to save this one by a name.
-            LocalMaterials.current?.let { library -> MaterialLibrarySection(library, material, set) }
+    ClosesOnEscape(close)
+    // The popup has the keyboard from the moment it opens: the window's own keys, as undo, are heard in it too.
+    val keys = Modifier.dialogKeys(LocalKeys.current, cancel = close)
+    Popover(close, Modifier.width(POPUP_WIDTH).testTag(MATERIAL_POPUP).then(keys), Side.Left, clearOfPanel = true) {
+        var tint by remember { mutableStateOf(Tint.BASE) }
+        ViewSwitch(Tint.entries.map { Choice(it, it.title) }, tint, { tint = it })
+        // Each colour keeps its own hue in the picker.
+        key(tint) {
+            ColourPicker(
+                (if (tint == Tint.BASE) material.base else material.emissive).color(),
+                { picked ->
+                    set(
+                        if (tint ==
+                            Tint.BASE
+                        ) {
+                            material.copy(base = picked.colour())
+                        } else {
+                            material.copy(emissive = picked.colour())
+                        },
+                    )
+                },
+                Modifier.fillMaxWidth().typingField { it.hasFocus },
+            )
         }
+        PropertyRows {
+            LevelRow(Language.spoken.metallic(), material.metallic) { set(material.copy(metallic = it)) }
+            LevelRow(Language.spoken.roughness(), material.roughness) { set(material.copy(roughness = it)) }
+            LevelRow(Language.spoken.opacity(), material.opacity) { set(material.copy(opacity = it)) }
+            // How strongly it glows: its emissive colour up to ten times over, past which any colour is white.
+            LevelRow(GLOW, material.emissiveIntensity, Material.MOST_GLOW) { set(material.copy(emissiveIntensity = it)) }
+        }
+        // The materials saved, to pick one or to save this one by a name.
+        LocalMaterials.current?.let { library -> MaterialLibrarySection(library, material, set) }
     }
 }
 
 /** What is set while the popup is open, one edit however much that is: whether it has [begun]. */
 private class PopupEdit(var begun: Boolean = false)
-
-/** Beside what opened it, on its left where there is room and else on its right, and within the window. */
-private class Beside(private val gap: Int) : PopupPositionProvider {
-    override fun calculatePosition(
-        anchorBounds: IntRect,
-        windowSize: IntSize,
-        layoutDirection: LayoutDirection,
-        popupContentSize: IntSize,
-    ): IntOffset {
-        val left = anchorBounds.left - gap - popupContentSize.width
-        val right = (anchorBounds.right + gap).coerceAtMost(windowSize.width - popupContentSize.width)
-        val top = anchorBounds.top.coerceAtMost(windowSize.height - popupContentSize.height)
-        return IntOffset(if (left >= 0) left else right.coerceAtLeast(0), top.coerceAtLeast(0))
-    }
-}
 
 /** A level from none to all, labelled [label], in the popup: see [Level]. */
 @Composable
@@ -275,6 +244,3 @@ internal val GLOW: String get() = Language.spoken.glow()
 private val SWATCH_DOT = 12.dp
 private val GLOW_DOT = 6.dp
 private val POPUP_WIDTH = 260.dp
-
-// How far the popup stands from what opened it: clear of the panel that holds it.
-private val POPUP_GAP = 22.dp

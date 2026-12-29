@@ -1,6 +1,6 @@
 package dittocad.ui
 
-import androidx.compose.material3.darkColorScheme
+import com.isycat.compose.ditto.DarkColors
 import dittocad.exchange.step.StepExport
 import dittocad.exchange.step.StepPart
 import dittocad.exchange.step.StepSolid
@@ -108,7 +108,7 @@ class PartOpenedPlacesNoOtherTest {
         // Nothing picked lists none of the faces drawn: a large file's every face was named for its first drawing so.
         val shown = session.view.shown
         assertEquals(emptyList(), highlightedFaces(session, Selection.Empty))
-        marksOf(shown, Highlights(emptyList(), emptyList(), emptySet(), whole = false), session.view.reacher(), darkColorScheme(), {
+        marksOf(shown, Highlights(emptyList(), emptyList(), emptySet(), whole = false), session.view.reacher(), DarkColors, {
             false
         })
         assertEquals(0L, shown.work.count, "faces named for nothing picked, or to mark the faces drawn")

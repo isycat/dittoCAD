@@ -162,10 +162,12 @@ class GitPanelUiTest {
         assertEquals(Selection.Feature(FeatureId("F1")), session.view.selection, "clicking changed element selects it in 3D viewport")
 
         // Expand inline YAML property diff.
-        onNodeWithTag("$GIT_DIFF_TOGGLE:${change.path}", useUnmergedTree = true).performClick()
+        onNode(rowFold and hasAnyAncestor(hasTestTag("$GIT_CHANGE_ROW:${change.path}")), useUnmergedTree = true).performClick()
         settle(workspace.git)
         onNodeWithTag(GIT_DIFF_BOX).assertExists()
-        listOf("10 mm", "16 mm").forEach { onNode(hasText(drawn(it)) and hasAnyAncestor(hasTestTag(GIT_DIFF_BOX))).assertExists() }
+        listOf("10 mm", "16 mm").forEach {
+            onNode(hasText(it) and hasAnyAncestor(hasTestTag(GIT_DIFF_BOX)), useUnmergedTree = true).assertExists()
+        }
     }
 
     @Test
@@ -265,8 +267,8 @@ class GitPanelUiTest {
         assertTrue(largeResult.hasMore, "1000-commit repo offers Load more")
         assertEquals(smallResult.backendCalls, largeResult.backendCalls, "same backend snapshot work for 10 vs 1000 commits")
         assertTrue(
-            largeResult.renderedRows <= GitController.COMMIT_PAGE,
-            "lazy list composes bounded rows even for 1000 commits: ${largeResult.renderedRows}",
+            largeResult.renderedRows <= GitController.COMMIT_PAGE + 1,
+            "one page of rows and Load more, even for 1000 commits: ${largeResult.renderedRows}",
         )
     }
 

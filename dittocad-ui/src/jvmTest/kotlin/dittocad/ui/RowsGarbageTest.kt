@@ -26,6 +26,9 @@ private const val ASSEMBLIES = 6
 private const val WARM_UP = 30
 private const val JUMPS = 24
 
+/** Frames in which the list has come to rest. */
+private const val GLIDE = 60
+
 /** A part picked in another assembly shows a screen of rows anew; what each costs is counted in bytes, never timed. */
 @OptIn(ExperimentalTestApi::class)
 @Alone
@@ -51,20 +54,28 @@ class RowsGarbageTest {
         val workspace = Workspace(session)
         setContent { DittoScreen(workspace) }
         waitForIdle()
+        // The rows in view at each frame that were not at the one before: the list glides to what is picked.
+        mainClock.autoAdvance = false
+        var inView = emptySet<Any>()
+        var rows = 0
         // Each pick in the next assembly along, somewhere else in it.
         val jump = { index: Int ->
             session.view.select(Selection.Part(PartId("P${index % ASSEMBLIES * PER_ASSEMBLY + index % 7 + 1}")))
-            repeat(4) { mainClock.advanceTimeByFrame() }
-            waitForIdle()
+            repeat(GLIDE) {
+                mainClock.advanceTimeByFrame()
+                waitForIdle()
+                val shown = session.view.folds.list.layoutInfo.visibleItemsInfo.mapTo(HashSet()) { it.key }
+                rows += (shown - inView).size
+                inView = shown
+            }
         }
         repeat(WARM_UP, jump)
         val threads = ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
         val allocated = { threads.getThreadAllocatedBytes(threads.allThreadIds).filter { it > 0 }.sum() }
-        PanelWork.by.clear()
+        rows = 0
         val before = allocated()
         repeat(JUMPS) { jump(WARM_UP + it) }
         val bytes = allocated() - before
-        val rows = PanelWork.by["TreeRow"] ?: 0
         assertTrue(rows >= JUMPS * 10, "$rows rows shown anew for $JUMPS jumps")
         val each = bytes / rows
         println("a row shown anew allocates ${each / 1024} kB, $rows rows for $JUMPS jumps")

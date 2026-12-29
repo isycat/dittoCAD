@@ -16,7 +16,6 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FitScreen
 import androidx.compose.material.icons.outlined.Upload
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -50,7 +49,6 @@ import com.isycat.compose.ditto.ViewSwitch
 import dittocad.code.units.Dimension
 import dittocad.drawing.DrawingEvaluator
 import dittocad.drawing.DrawingProblem
-import dittocad.drawing.DrawnDimension
 import dittocad.exchange.sheet.SheetPicture
 import dittocad.model.document.CuttingLine
 import dittocad.model.document.DimensionKind
@@ -91,7 +89,7 @@ fun DrawingScreen(workspace: Workspace, tab: Tab.Drawing, modifier: Modifier = M
     val editor = workspace.drawingEditors.of(tab)
     val made = session.drawn(tab.drawing)
     editor.drawn = made?.drawn
-    editor.accent = MaterialTheme.colorScheme.primary
+    editor.accent = Ditto.colors.primary
     val picture = made?.picture ?: blankSheet(drawing)
     val places = workspace.layouts.of(tab)
     val area = remember { ViewRoom() }
@@ -330,22 +328,23 @@ private fun labelCheck(text: String): FieldCheck =
 @Composable
 private fun DimensionsSection(editor: DrawingEditor, drawing: Drawing) {
     val drawn = editor.drawn?.dimensions.orEmpty().associateBy { it.dimension.id }
-    Pieces(drawing.dimensions.map { dimension -> piece { DimensionRow(editor, drawing, dimension, drawn[dimension.id]) } })
-}
-
-@Composable
-private fun DimensionRow(editor: DrawingEditor, drawing: Drawing, dimension: DrawingDimension, drawn: DrawnDimension?) {
-    PieceLine {
-        Text(drawn?.text ?: Language.spoken.notMeasured(), Modifier.weight(1f), style = Ditto.type.body)
-        drawing.viewsById[dimension.view]?.let { Caption(Language.spoken.pickerOnView(nameOf(it))) }
-        IconButton(
-            Icons.Outlined.Close,
-            Language.spoken.removeDimension(),
-            { editor.session.removeDimension(drawing.id, dimension.id) },
-            size = IconSize.Small,
-        )
-    }
-    PieceRows { DimensionValues(editor, drawing, dimension) }
+    ItemList(
+        drawing.dimensions.map { dimension ->
+            ListItem(
+                dimension.id,
+                drawn[dimension.id]?.text ?: Language.spoken.notMeasured(),
+                value = drawing.viewsById[dimension.view]?.let { Language.spoken.pickerOnView(nameOf(it)) }.orEmpty(),
+                settings = { DimensionValues(editor, drawing, dimension) },
+                open = true,
+                trail = {
+                    val removes = { editor.session.removeDimension(drawing.id, dimension.id) }
+                    IconButton(Icons.Outlined.Close, Language.spoken.removeDimension(), removes, size = IconSize.Small)
+                },
+            )
+        },
+        picked = null,
+        onPick = {},
+    )
 }
 
 /** How [dimension] measures what it is on. */

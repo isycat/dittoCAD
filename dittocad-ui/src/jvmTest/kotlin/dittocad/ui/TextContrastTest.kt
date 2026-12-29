@@ -2,6 +2,7 @@ package dittocad.ui
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import com.isycat.compose.ditto.DarkColors
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -12,7 +13,7 @@ import kotlin.test.assertEquals
  * construction). Outline colours are for lines and borders: no text is written in them.
  */
 class TextContrastTest {
-    private val scheme = DittoColorScheme
+    private val scheme = DarkColors
 
     private val writing = mapOf(
         "onSurface" to scheme.onSurface,
@@ -25,10 +26,10 @@ class TextContrastTest {
 
     private val surfaces = mapOf(
         "surface" to scheme.surface,
-        "surfaceContainerLow" to scheme.surfaceContainerLow,
+        "surfaceContainerLow" to scheme.surfaceLow,
         "surfaceContainer" to scheme.surfaceContainer,
-        "surfaceContainerHigh" to scheme.surfaceContainerHigh,
-        "surfaceContainerHighest" to scheme.surfaceContainerHighest,
+        "surfaceContainerHigh" to scheme.surfaceHigh,
+        "surfaceContainerHighest" to scheme.surfaceHighest,
         "surfaceBright" to scheme.surfaceBright,
     )
 

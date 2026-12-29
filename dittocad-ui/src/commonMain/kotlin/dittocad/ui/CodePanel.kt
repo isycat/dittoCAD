@@ -20,7 +20,6 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.SwapHoriz
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.NonRestartableComposable
 import androidx.compose.runtime.State
@@ -46,6 +45,7 @@ import com.isycat.compose.ditto.ButtonKind
 import com.isycat.compose.ditto.Ditto
 import com.isycat.compose.ditto.Floating
 import com.isycat.compose.ditto.FloatingContent
+import com.isycat.compose.ditto.Icon
 import com.isycat.compose.ditto.IconButton
 import com.isycat.compose.ditto.IconSize
 import com.isycat.compose.ditto.Keycaps
@@ -150,7 +150,7 @@ private fun CodeField(session: Session, feature: FeatureId, code: ToolInput.Code
     val failed = problem?.takeIf { !typed.changed }?.let { codeProblemOf(it, code.source) }
     if (failed != null) {
         Row(Modifier.padding(top = 4.dp).testTag(CODE_FAILURE), Arrangement.spacedBy(8.dp)) {
-            Icon(Icons.Outlined.ErrorOutline, null, Modifier.size(Ditto.sizes.smallIcon), tint = Ditto.colors.error)
+            Icon(Icons.Outlined.ErrorOutline, null, size = Ditto.sizes.smallIcon, tint = Ditto.colors.error)
             Text(failed.says, style = Ditto.type.caption, color = Ditto.colors.error)
         }
     }
@@ -199,7 +199,7 @@ private fun RunSaid(icon: ImageVector, tint: Color, says: String) = Row(
     Arrangement.spacedBy(5.dp),
     Alignment.CenterVertically,
 ) {
-    Icon(icon, null, Modifier.size(STATUS_ICON), tint = tint)
+    Icon(icon, null, size = STATUS_ICON, tint = tint)
     Text(says, style = Ditto.type.caption, color = Ditto.colors.onSurfaceVariant)
 }
 

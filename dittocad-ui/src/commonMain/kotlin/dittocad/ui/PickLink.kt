@@ -1,13 +1,9 @@
 package dittocad.ui
 
-import androidx.compose.foundation.clickable
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.testTag
-import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.TextLink
 
 /**
  * A link to something on the model or in the document: [words] in the accent colour; pointing at it lights
@@ -15,23 +11,23 @@ import com.isycat.compose.ditto.Ditto
  * of what something lies on, is one (report 620).
  */
 @Composable
-fun PickLink(session: Session, target: Selection, words: String, tag: String = PICK_LINK) = Text(
-    words,
-    style = Ditto.type.body,
-    color = MaterialTheme.colorScheme.primary,
-    modifier = Modifier.testTag(tag).pointerHoverIcon(PointerIcon.Hand).pointerTarget()
-        .pointerPresses(target) { step ->
-            when (step.kind) {
-                StepKind.ENTER -> session.view.pointing = target
-                StepKind.EXIT -> if (session.view.pointing == target) session.view.pointing = null
-                else -> Unit
-            }
-        }
-        .clickable {
-            if (session.view.pointing == target) session.view.pointing = null
-            session.view.select(target)
-        },
-)
+fun PickLink(session: Session, target: Selection, words: String, tag: String = PICK_LINK) =
+    TextLink(words, { session.follow(target) }, Modifier.testTag(tag).pointerTarget(), onPoint = { session.point(target, it) })
+
+/** Picks [target], as a link to it does; what pointing at the link lit goes out. */
+internal fun Session.follow(target: Selection) {
+    point(target, false)
+    view.select(target)
+}
+
+/** Lights [target] while the pointer is [over] a link to it. */
+internal fun Session.point(target: Selection, over: Boolean) {
+    if (over) {
+        view.pointing = target
+    } else if (view.pointing == target) {
+        view.pointing = null
+    }
+}
 
 /** Marks each link to something picked or named in the inspector. */
 const val PICK_LINK = "pick-link"

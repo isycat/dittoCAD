@@ -1,12 +1,10 @@
 package dittocad.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -17,11 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.PriorityHigh
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
@@ -30,19 +24,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.Action
 import com.isycat.compose.ditto.ActionRow
-import com.isycat.compose.ditto.Button
 import com.isycat.compose.ditto.ButtonKind
 import com.isycat.compose.ditto.Ditto
 import com.isycat.compose.ditto.Floating
+import com.isycat.compose.ditto.Icon
+import com.isycat.compose.ditto.NoticeAction
+import com.isycat.compose.ditto.NoticeBar
+import com.isycat.compose.ditto.Tone
 import com.isycat.compose.ditto.Tooltip
 import com.isycat.compose.ditto.floating
 import dittocad.kernel.geometry.Tolerance
@@ -407,18 +403,15 @@ private fun lettersShown(session: Session, failure: Failure): List<Pair<String, 
 
 /** A face's letter, as a failure's words name it ([Failure.lettered]), on the face: the error's colour, as its marker. */
 @Composable
-private fun FaceLetter(letter: String) = Surface(
-    shape = RoundedCornerShape(4.dp),
-    color = MaterialTheme.colorScheme.error,
-    modifier = Modifier.testTag("$FACE_LETTER:$letter"),
-) {
-    Text(
-        letter,
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onError,
-        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-    )
-}
+private fun FaceLetter(letter: String) =
+    Box(Modifier.testTag("$FACE_LETTER:$letter").background(Ditto.colors.error, RoundedCornerShape(4.dp))) {
+        Text(
+            letter,
+            style = Ditto.type.small,
+            color = Ditto.colors.surface,
+            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+        )
+    }
 
 /** Marks a face's letter on the model, as a failure names it: `face-letter:A`. */
 const val FACE_LETTER = "face-letter"
@@ -431,96 +424,60 @@ private fun anchorOf(session: Session, failure: Failure): Vec3? =
 // Hovered, it says the failure in full; clicked, it picks what failed, whose inspector shows its card.
 @Composable
 private fun Marker(session: Session, failure: Failure) = Tooltip(failure.said()) {
-    Surface(
-        onClick = { failure.feature?.let { session.view.select(Selection.Feature(it)) } },
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.error,
-        modifier = Modifier.size(MARKER).testTag(FAILURE_MARKER),
+    Box(
+        Modifier.size(MARKER).testTag(FAILURE_MARKER).clip(CircleShape).background(Ditto.colors.error)
+            .pointerTarget().clickable { failure.feature?.let { session.view.select(Selection.Feature(it)) } },
+        Alignment.Center,
     ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Icon(Icons.Outlined.PriorityHigh, failure.what, Modifier.size(MARKER_ICON), tint = MaterialTheme.colorScheme.onError)
-        }
+        Icon(Icons.Outlined.PriorityHigh, failure.what, size = MARKER_ICON, tint = Ditto.colors.surface)
     }
 }
 
 /**
  * [failure] said, as compact as it reads: what failed, why, where known, and what may help where it says more than why;
  * then its fixes as buttons, the likeliest first and filled; then editing, suppressing or deleting what failed. Over the
- * model it floats, as a card; in a panel, [inline], it stands on a ground of the error's colour. Where the panel offers
- * its feature's actions already, [actions] false leaves them off the card, so nothing is offered twice.
+ * model it floats, as a card; in a panel, [inline], it is a notice of the panel's. Where the panel offers its feature's
+ * actions already, [actions] false leaves them off the card, so nothing is offered twice.
  */
 @Composable
 fun FailureCard(failure: Failure, modifier: Modifier = Modifier, inline: Boolean = false, actions: Boolean = true) {
-    if (inline) {
-        val ground = failureColour(failure).copy(alpha = INLINE_GROUND)
-        FailureWords(
-            failure,
-            actions,
-            inline = true,
-            modifier = modifier.fillMaxWidth().testTag(FAILURE_CARD).background(ground, MaterialTheme.shapes.medium).padding(10.dp),
-        )
-    } else {
-        FailureWords(
-            failure,
-            actions,
-            inline = false,
-            modifier.width(CARD_WIDTH).floating(Floating.Panel).testTag(FAILURE_CARD).padding(horizontal = 14.dp, vertical = 12.dp),
-        )
-    }
-}
-
-@Composable
-private fun failureColour(failure: Failure): Color = if (failure.paused) WarningColour else MaterialTheme.colorScheme.error
-
-@Composable
-private fun FailureWords(failure: Failure, actions: Boolean, inline: Boolean, modifier: Modifier) {
     // A fault of dittoCAD's own is reported in a click, the window and the document as they are with it.
     val report = LocalReportFault.current?.takeIf { failure.fault }?.let { Fix(REPORT_IT) { it() } }
     val (fixes, featureActions) = (listOfNotNull(report) + failure.fixes).partition { it.role == FixRole.FIX }
-    Column(modifier, Arrangement.spacedBy(8.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Icon(Icons.Outlined.ErrorOutline, null, Modifier.size(MARKER_ICON), tint = failureColour(failure))
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                SharedText(failure.what, style = Ditto.type.body.copy(fontWeight = FontWeight.SemiBold), lines = Int.MAX_VALUE)
-                failure.why?.replaceFirstChar(Char::uppercase)?.let {
-                    if (inline) Text(it, style = Ditto.type.body, color = Ditto.colors.onSurfaceVariant) else Caption(it)
-                }
-                // What may help, where it is not what the reason says already (report 588).
-                failure.hint?.takeUnless { hint -> failure.why?.let { sameWords(it, hint) } == true }?.let {
-                    Caption(Language.spoken.pickerTryHint(FailureWords.said(it)))
-                }
-            }
-        }
-        if (fixes.isNotEmpty()) {
-            FlowRow(
-                Modifier.fillMaxWidth(),
-                Arrangement.spacedBy(Ditto.sizes.gap, if (inline) Alignment.Start else Alignment.End),
-                Arrangement.spacedBy(Ditto.sizes.gap),
-            ) {
-                fixes.forEachIndexed { index, fix ->
-                    // A fix that works aside says so on its own button at once, and is not pressed again meanwhile:
-                    // a pulse at the heads-up place faded long before a search of a minute ended.
-                    val working = fix.working()
-                    Button(
-                        working ?: fix.label,
-                        fix.apply,
-                        Modifier.testTag(fix.label),
-                        if (index == 0) ButtonKind.Main else ButtonKind.Plain,
-                        enabled = working == null,
-                    )
-                }
-            }
-        }
+    val placed = if (inline) modifier.fillMaxWidth() else modifier.width(CARD_WIDTH).floating(Floating.Panel).padding(bottom = 8.dp)
+    Column(placed.testTag(FAILURE_CARD), Arrangement.spacedBy(8.dp)) {
+        NoticeBar(
+            failure.what,
+            Modifier.fillMaxWidth(),
+            tone = if (failure.paused) Tone.Warning else Tone.Failed,
+            about = listOfNotNull(failure.why?.replaceFirstChar(Char::uppercase), failure.saidHint()).joinToString("\n"),
+            // A fix that works aside says so on its own button at once, and is not pressed again meanwhile.
+            actions = fixes.mapIndexed { index, fix ->
+                val working = fix.working()
+                NoticeAction(
+                    working ?: fix.label,
+                    if (index == 0) ButtonKind.Main else ButtonKind.Plain,
+                    enabled = working == null,
+                    onClick = fix.apply,
+                )
+            },
+            inPanel = true,
+        )
         if (actions && featureActions.isNotEmpty()) {
             ActionRow(
                 featureActions.map { fix ->
                     val kind = if (fix.role == FixRole.DELETE) ButtonKind.Delete else ButtonKind.Plain
                     Action(fix.label, checkNotNull(fix.role.icon), kind, onClick = fix.apply)
                 },
+                if (inline) Modifier else Modifier.padding(horizontal = 12.dp),
             )
         }
     }
 }
+
+/** What may help, where it is not what the reason says already (report 588). */
+private fun Failure.saidHint(): String? = hint?.takeUnless { tried -> why?.let { sameWords(it, tried) } == true }
+    ?.let { Language.spoken.pickerTryHint(FailureWords.said(it)) }
 
 /** Whether [hint] says no more than [why]: the same words, or words [why] holds, as written or cased otherwise. */
 internal fun sameWords(why: String, hint: String): Boolean {
@@ -540,7 +497,6 @@ private val MARKER = 22.dp
 private val LETTER_GAP = 4.dp
 private val MARKER_ICON = 16.dp
 private val CARD_WIDTH = 320.dp
-private const val INLINE_GROUND = 0.12f
 private val CARD_TOP = 64.dp
 private val CARD_GAP = 8.dp
 

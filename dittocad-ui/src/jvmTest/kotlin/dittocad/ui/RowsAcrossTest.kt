@@ -1,7 +1,5 @@
 package dittocad.ui
 
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Document
@@ -26,7 +24,6 @@ import kotlin.test.assertTrue
 class RowsAcrossTest {
     private val first = PartId("P1")
     private val second = PartId("P2")
-    private val row = Rect(0f, 100f, 200f, 132f)
 
     // A part with a cube sized by its own width, and an element holding a post; a second part, empty, 20 mm along X.
     private fun session(at: Vec3 = Vec3(20.0, 0.0, 0.0)): Session {
@@ -40,19 +37,15 @@ class RowsAcrossTest {
         return Session(document, "across").also { it.view.enterPart(first) }
     }
 
-    private fun carried(session: Session, item: Selection): RowCarry = RowCarry(session).apply {
-        stands(Into(null, part = second), row)
-        take(item)
-        pull(Offset(0f, 40f), row.center)
-    }
+    private val ontoLid = Drop.Inside(Into(null, part = second))
 
     @Test
     fun aVolumeCarriedOntoAnotherPartGoesThereWhereItStoodWithItsParameter() {
         val session = session()
-        val carry = carried(session, Selection.Feature(FeatureId("F1")))
-        assertEquals(Drop.Inside(Into(null, part = second)), carry.over, "the other part's row takes it")
-        assertNull(carry.held)
-        carry.letGo()
+        val moves = RowMoves(session)
+        val cubes = listOf<Selection>(Selection.Feature(FeatureId("F1")))
+        assertNull(moves.refuses(cubes, ontoLid), "the other part's row takes it")
+        moves.move(cubes, ontoLid)
         val left = session.document.part(first)
         val lid = session.document.part(second)
         assertTrue(left.features.none { it.name == "cube" }, "gone from the part it was in")
@@ -71,10 +64,10 @@ class RowsAcrossTest {
     @Test
     fun betweenPartsStandingAlikeAVolumeGoesLooseAndAnElementWhole() {
         val session = session(at = Vec3.ZERO)
-        carried(session, Selection.Feature(FeatureId("F1"))).letGo()
+        RowMoves(session).move(listOf(Selection.Feature(FeatureId("F1"))), ontoLid)
         assertNull(session.document.part(second).features.single { it.name == "cube" }.element, "at the part's own level")
         session.view.enterPart(first)
-        carried(session, Selection.Element(ElementId("E1"))).letGo()
+        RowMoves(session).move(listOf(Selection.Element(ElementId("E1"))), ontoLid)
         val lid = session.document.part(second)
         val posts = lid.elements.single { it.name == "posts" }
         assertNull(posts.parent)
@@ -90,10 +83,10 @@ class RowsAcrossTest {
                 it.copy(elements = it.elements + Element(ElementId("E2"), "posts 2", link = ElementLink(ElementId("E1"))), nextElement = 3)
             },
         )
-        val carry = carried(session, Selection.Element(ElementId("E1")))
-        assertNull(carry.over, "nowhere takes it")
-        assertEquals("posts 2 is an instance of what would leave", carry.held)
-        carry.letGo()
+        val moves = RowMoves(session)
+        val posts = listOf<Selection>(Selection.Element(ElementId("E1")))
+        assertEquals("posts 2 is an instance of what would leave", moves.refuses(posts, ontoLid))
+        moves.move(posts, ontoLid)
         assertTrue(session.document.part(first).elements.any { it.name == "posts" }, "it stays")
     }
 }

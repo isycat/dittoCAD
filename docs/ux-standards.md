@@ -39,8 +39,9 @@ own, `Model: <name>`, and `tools/check-model-rules.sh` refuses the push without 
   and no element for a dependency.
 - **Model: hierarchy.** The hierarchy of elements is not a timeline or a history. Its order follows dependencies and
   priority, never the order things were done.
-- **Model: non-destructive.** Everything stays editable. A file from an older format opens and builds as it did, each
-  retired kind migrated into what it is now.
+- **Model: non-destructive.** Everything stays editable.
+- **Older files.** Until the app is launched, files of older formats need not open. When the format changes, the files
+  in the repository are rewritten into the current form; no code converts older files on open.
 - **Model: closed kinds.** The stored kinds and the element kinds are a closed set (`ElementKindsTest`,
   `ObjectModelTest`). Adding, removing or renaming one needs the reference explicit approval first.
 - **Model: plain words.** Docs, comments, tests and commit messages state plain rules. No chat messages or quotes are
@@ -123,20 +124,17 @@ model, in the inspector and in Ctrl+Space. Different things never look the same,
 different. In the elements panel that means:
 
 - **One row, whatever it stands for.** Every row (a part, an assembly, an element, a volume, a sketch, construction
-  geometry, a piece of a split) is laid out, picked, carried, folded, renamed, hidden and given its menu by one path
-  (`TreeRow`). What a row stands for gives only its icon, its name and what it offers. A click picks it, Ctrl or Cmd
+  geometry, a piece of a split, a line of the open sketch) is laid out, picked, carried, folded, renamed and hidden by
+  compose-lib's `Tree`, its plain rows, never the segmented list. What a row stands for gives only its icon, its name
+  and what it offers (`RowLooks`), and what is done with it goes through one place (`RowActs`, `RowMoves`). A click picks it, Ctrl or Cmd
   adds or takes it out, Shift picks the range, a double click opens it where it opens, a slow second click or F2
   renames it, the right button opens its menu, and it can be carried: what it stands for goes where it is let go
   where the model lets it go there, and where not, the row says why at the drop (a piece of a split stays under the
   cut that made it). Rows of one part, the document's parts and assemblies, or a split's pieces are picked together;
   a row of another of these replaces them. `TreeRowsTest` goes through every kind.
-- **Same indent, same tier.** Every row of one level has its icon in one column. Each level in has its icons one fixed
-  step in from those of the level it is in, so the tier always shows in where the icon stands. A row's fold arrow
-  stands in the step before its icon, under the icon of the row it is in; no icon ever stands where a fold arrow goes.
-  At the list's own level there is room for fold arrows only where a row there folds (the owner, 2026-11-18: no empty
-  gutter): a list of which nothing folds
-  starts at its edge. This is how VS Code's explorer and Finder's list view stand, and another app's feature and assembly
-  lists.
+- **Same indent, same tier.** Every row of one level has its icon in one column, each level one fixed step in from the
+  level it is in, so the tier always shows in where the icon stands. A row's fold arrow stands just before its icon, and
+  a row that does not fold keeps that room, as the shared tree has it.
 - **A row that holds rows folds.** Parts and assemblies always hold things, so they always fold (the owner,
   2026-11-18). Every part and assembly row has a working fold
   arrow, and so does every other row holding rows (an element holding anything, a cut by a plane above its pieces, a
@@ -206,8 +204,8 @@ dittoCAD wears the shared ditto design: its colours, type, corners and parts com
 the editor module host draws its tab bar, menu, quick search, Preferences and dialogs with too. A shared part is used as it
 is, never copied or drawn again here. What is still Material's gets the design's colours, type and corners from `DittoOnHost`,
 inside the host's theme; `DittoTheme` is the same with the design's theme round it, for what stands in no window of the
-host's. `DittoColorScheme` gives the same colours to what is drawn outside a composition. `OwnLookOnHostTest` checks that
-the two agree and that every place that shows the host's editor has `DittoOnHost`; nothing calls the host's own runners
+host's. Colours, type and icons are read from `Ditto` and `DarkColors`, never from `MaterialTheme`. `OwnLookOnHostTest` checks that
+Material's parts agree with it and that every place that shows the host's editor has `DittoOnHost`; nothing calls the host's own runners
 (`runEditor`, `runBrowserEditor`), which leave Material's parts as they come. Text and icons that name no colour take the
 design's text colour wherever they stand, so a page with no surface under it never reads black on dark:
 `PreferencesWindowTest` reads every text on every page. Preferences, the host's for every app, lists its pages down a rail
@@ -799,7 +797,8 @@ Already built, each held by its test:
   row alone (report 558): RowRangeTest;
 - Ctrl+A selects everything in the edit context: SelectAllTest;
 - Ctrl+D duplicates what is selected: DuplicateTest;
-- the arrow keys step through the elements panel's rows: RowStepsTest;
+- the arrow keys step through the elements panel's rows: Up and Down to the next, Right opens a row and then goes into it,
+  Left folds it and then goes to the row holding it: RowStepsTest;
 - Tab and Shift+Tab move between the inspector's fields, taking what was typed: TabFieldsTest;
 - the inspector shows what is selected, at the innermost level: in an open sketch, the points, curves, constraints or
   regions picked, each with its values and its sizes to edit and only the constraints that involve it, what can be done
@@ -810,6 +809,8 @@ Already built, each held by its test:
 - the mouse's back and forward buttons and Ctrl+Alt+Left/Ctrl+Alt+Right step through recent selections, as JetBrains'
   IDEs go back and forward; Ctrl+Tab brings to front the tab used before, Ctrl+Shift+Tab the one used longest ago
   (report 585, TabCommands, ShortcutsTest).
+- F6 takes the keyboard round the window, the title bar, the panels and the view, Shift+F6 the other way; it stays where
+  that takes it, while a click anywhere but in a field leaves it with the view (SharedBehaviourTest).
 - **Shortcuts work whatever has the keyboard** (report 585). A key held with Ctrl, Alt or Cmd reaches the keymap before
   whatever has the keyboard; a text field keeps its own Ctrl keys but Ctrl+Space and Ctrl+Tab. A click leaves the
   keyboard with the window unless it lands in a text field, so no button, row or card keeps it, and Space or Enter held
@@ -895,8 +896,14 @@ Already built, each held by its test:
   of one named thing. The free side edge sizes the column, 220 to 560 wide, and the foot the panel; a double press there
   puts the size back. Tab hides every panel while the view has the keyboard, and shows them again; an open tool shows them.
   Where they stand is kept from run to run, the same in every tab.
-- **What stands over the model stays clear of the panels.** The view cube stands at the top beside the panels at the
+- **The view cube is compose-lib's `ViewCube`.** A press on a face, an edge or a corner looks from there, on the one looked
+  from already from behind; its two arrows turn a quarter. A drag never turns the view: it carries the cube to another
+  corner or to the middle of the top or bottom edge, an outline shows where it lands, and it stays there from run to run
+  (ViewCubeTest, PlacementTest).
+- **What stands over the model stays clear of the panels.** The view cube starts at the top beside the panels at the
   right, the view menu's eye at the bottom right, beside the panels where there is no room under them (EyeCornerTest).
+  Each moves aside by itself, the cube for panels at its height, the eye for those at the foot. A panel let go in the lower
+  half of a side docks at its foot, in the upper half at its top.
   Bare icons over the model are drawn in the quiet text colour with a soft dark shadow, never white; words over it
   stand in a label of their own.
 - **Show FPS** puts the frame rate at the viewport's top left, beside the left edge's panels, as ditto3D's viewport
@@ -1315,6 +1322,11 @@ has a test:
 - **A section is a panel of its own.** What an inspector shows stands in panels one under another, each headed in the
   accent, folded by one press on its heading. A heading's buttons (Parameters' +) stand at its end, before the arrow;
   an empty panel shows its heading alone (InspectorLooksTest).
+- **A list in a panel is the shared one.** Parameters, links, constraints, face rotations and locations, joints, the volumes
+  a cut acts on, a drawing's dimensions, changed files and commits are `ItemList`s of `ListItem`s, never pieces drawn here: a
+  name that goes somewhere is `onFollow`, what is wrong with one `wrong`, its rows `settings`, a button at its end `trail`.
+  A click on a parameter's name opens its least and most values, a double click, F2 or its menu renames it (RenameTest,
+  ParameterRangeTest). A failure said in a panel is the shared `NoticeBar` (ProblemsReadableTest).
 - **An element's constraints come after its fields** (report 191). The constraints an element holds, a prism's
   Regular among them, stand under one Constraints heading after every field of its own, so no field reads as a
   constraint and the section ends where the next heading or the panel does (ConstraintsSectionEndsTest).

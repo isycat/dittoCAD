@@ -7,6 +7,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import com.isycat.compose.ditto.DarkColors
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Document
@@ -48,7 +49,7 @@ class WarningSurfaceTest {
         val drawn = session.collisionBodies()
         assertTrue(drawn.isNotEmpty())
         assertTrue(drawn.all { it.color == WarningColour.toRgb() })
-        assertNotEquals(WarningColour, DittoColorScheme.error)
+        assertNotEquals(WarningColour, DarkColors.error)
     }
 
     /**

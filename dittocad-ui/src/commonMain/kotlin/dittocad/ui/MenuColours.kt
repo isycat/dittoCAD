@@ -1,9 +1,9 @@
 package dittocad.ui
 
-import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import com.isycat.compose.ditto.DittoColors
 
 /**
  * The colours of a menu the platform draws, as a text field's Cut, Copy, Paste and Select all: those of the app's own
@@ -12,7 +12,7 @@ import androidx.compose.ui.graphics.compositeOver
 data class MenuColours(val background: Color, val text: Color, val hover: Color, val disabled: Color)
 
 /** The colours of the app's own menus in [scheme]: its container, its words, a pointer's hover over an item. */
-fun menuColoursOf(scheme: ColorScheme): MenuColours = MenuColours(
+fun menuColoursOf(scheme: DittoColors): MenuColours = MenuColours(
     background = scheme.surfaceContainer,
     text = scheme.onSurface,
     hover = scheme.onSurface.copy(alpha = HOVER).compositeOver(scheme.surfaceContainer),

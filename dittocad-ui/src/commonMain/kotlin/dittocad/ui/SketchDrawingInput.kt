@@ -1,14 +1,10 @@
 package dittocad.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -21,10 +17,8 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.components.outerShadow
-import com.isycat.compose.ditto.Ditto
 import com.isycat.compose.ditto.Field
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
@@ -42,7 +36,7 @@ internal fun DrawingSizeField(session: Session) {
     val home = LocalHome.current
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    val shape = MaterialTheme.shapes.small
+    val shape = RoundedCornerShape(8.dp)
     Field(
         input.current,
         { typed ->

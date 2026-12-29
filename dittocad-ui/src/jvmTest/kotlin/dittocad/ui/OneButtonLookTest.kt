@@ -3,17 +3,19 @@ package dittocad.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.Button
 import com.isycat.compose.ditto.ButtonKind
+import com.isycat.compose.ditto.Ditto
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -30,18 +32,18 @@ class OneButtonLookTest {
         var accent = Color.Unspecified
         setContent {
             DittoTheme {
-                accent = MaterialTheme.colorScheme.primary
+                accent = Ditto.colors.primary
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     FailureCard(Failure("Fillet failed", null, fixes = listOf(Fix("fix") {})), inline = true)
                     Button("Export", {}, Modifier.testTag("dialog"), kind = ButtonKind.Main)
                 }
             }
         }
-        listOf("fix", "dialog").forEach { tag ->
-            val pixels = onNodeWithTag(tag).captureToImage().toPixelMap()
+        listOf(hasText("fix") and hasClickAction(), hasTestTag("dialog")).forEach { button ->
+            val pixels = onNode(button).captureToImage().toPixelMap()
             // Just inside its left edge, half way down: its fill, clear of its corner and its words.
             val fill = pixels[EDGE, pixels.height / 2]
-            assertTrue(near(fill, accent), "$tag filled $fill, not the accent $accent")
+            assertTrue(near(fill, accent), "${button.description} filled $fill, not the accent $accent")
         }
     }
 

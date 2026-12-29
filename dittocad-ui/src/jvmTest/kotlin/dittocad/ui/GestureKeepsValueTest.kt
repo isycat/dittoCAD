@@ -83,7 +83,7 @@ class GestureKeepsValueTest {
         session.setParameterRange(ParameterScope.OfPart(session.active), "t", "0 mm", "100 mm")
         Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
-        fun box(): SemanticsNodeInteraction = onNodeWithTag("$NUMBER_FIELD:t")
+        fun box(): SemanticsNodeInteraction = onNodeWithTag("$NUMBER_FIELD:t", useUnmergedTree = true)
         fun written() = session.part.parameters.single { it.name == "t" }.expression
         box().performTouchInput { swipeAlong(Offset(width * 0.8f, height / 2f), Offset(STEP / 4, -STEP)) }
         waitForIdle()

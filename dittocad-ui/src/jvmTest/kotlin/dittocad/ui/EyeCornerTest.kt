@@ -1,10 +1,16 @@
 package dittocad.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onChildren
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.CubePlace
 import com.isycat.compose.ditto.Edge
 import dittocad.model.document.BodyId
 import kotlin.test.Test
@@ -25,7 +31,7 @@ class EyeCornerTest {
 
     @Test
     fun withRoomUnderThePanelsItStandsInTheCornerWithTheCubeOverIt() = uiTest {
-        workspace.places.cube = Anchor.BOTTOM_RIGHT
+        workspace.places.cube = CubePlace.BottomRight
         session.view.select(Selection.Body(BodyId.of(session.part.features.first().id)))
         setContent { DittoScreen(workspace) }
         waitForIdle()
@@ -40,7 +46,7 @@ class EyeCornerTest {
 
     @Test
     fun wherePanelsNeedTheCornerBothStandBesideThem() = uiTest {
-        workspace.places.cube = Anchor.BOTTOM_RIGHT
+        workspace.places.cube = CubePlace.BottomRight
         val part = (1..40).fold(session.part) { part, n -> part.withParameter("size_$n", "$n mm") }
         session.change(part)
         session.view.select(Selection.Empty)
@@ -73,5 +79,36 @@ class EyeCornerTest {
         waitForIdle()
         assertEquals(area().right - 26f, at(VIEW_MENU).center.x, 1f, "the eye alone in the corner")
         assertEquals(area().right - 16f, at(VIEW_CUBE).right, 1f, "and in the corner with none there")
+    }
+
+    @Test
+    fun aPanelDockedLowMovesTheEyeAsideAndLeavesTheCubeItsCorner() = uiTest {
+        val low = RunPreferences()
+        low["panel-places"] = "Right|||false||inspector|inspector\nlow|inspector"
+        val workspace = Workspace(session, low)
+        session.view.select(Selection.Body(BodyId.of(session.part.features.first().id)))
+        setContent { DittoScreen(workspace) }
+        waitForIdle()
+        val inspector = workspace.at(Panel.INSPECTOR)
+        assertEquals(area().bottom - 16f, inspector.bottom, 1f, "at the foot of its side")
+        assertTrue(inspector.top > area().top + 150f, "and no higher than it needs: $inspector")
+        assertEquals(inspector.left - 8f, at(VIEW_MENU).right, 1f, "the eye beside it")
+        assertEquals(area().right - 16f, at(VIEW_CUBE).right, 1f, "the cube in its own corner")
+    }
+
+    @Test
+    fun theActionBarEndsBeforeTheEyeWhereAPanelAtTheFootMovesIt() = uiTest {
+        val low = RunPreferences()
+        low["panel-places"] = "Left|||false||elements|elements\nRight|||false||inspector|inspector\nlow|elements,inspector"
+        val workspace = Workspace(session, low)
+        session.view.select(Selection.Feature(session.part.features.first().id))
+        setContent { Box(Modifier.size(1100.dp, 800.dp)) { DittoScreen(workspace) } }
+        waitForIdle()
+        fun bar() = onNodeWithTag(SELECTION_ACTIONS).onChildren().fetchSemanticsNodes().map { it.boundsInRoot }
+        assertTrue(bar().maxOf { it.right } <= at(VIEW_MENU).left, "${bar()} ends before ${at(VIEW_MENU)}")
+        assertTrue(bar().minOf { it.left } >= workspace.at(Panel.ELEMENTS).right, "and begins past the panel at the left: ${bar()}")
+        workspace.foldPanels()
+        waitForIdle()
+        assertEquals(area().center.x, (bar().minOf { it.left } + bar().maxOf { it.right }) / 2, 24f, "in the middle where it fits")
     }
 }

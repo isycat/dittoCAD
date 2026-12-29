@@ -8,8 +8,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Lightbulb
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -20,6 +18,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.Icon
 import com.isycat.compose.ditto.Tooltip
 import dittocad.code.Span
 import dittocad.model.evaluation.Problem
@@ -82,8 +82,9 @@ internal fun ProblemMark(problem: CodeProblem, layout: TextLayoutResult, offers:
                 Icon(
                     Icons.Outlined.Lightbulb,
                     shows,
-                    Modifier.padding(end = MARK_GAP).size(MARK).testTag(CODE_FIX).clickable(onClick = offers),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Modifier.padding(end = MARK_GAP).testTag(CODE_FIX).clickable(onClick = offers),
+                    size = MARK,
+                    tint = Ditto.colors.onSurfaceVariant,
                 )
             }
         }
@@ -91,8 +92,9 @@ internal fun ProblemMark(problem: CodeProblem, layout: TextLayoutResult, offers:
             Icon(
                 Icons.Outlined.ErrorOutline,
                 problem.says,
-                Modifier.size(MARK).testTag(CODE_PROBLEM),
-                tint = MaterialTheme.colorScheme.error,
+                Modifier.testTag(CODE_PROBLEM),
+                size = MARK,
+                tint = Ditto.colors.error,
             )
         }
     }

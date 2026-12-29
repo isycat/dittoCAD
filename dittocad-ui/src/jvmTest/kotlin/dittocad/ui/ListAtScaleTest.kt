@@ -1,10 +1,6 @@
 package dittocad.ui
 
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import dittocad.model.document.ElementId
@@ -98,7 +94,7 @@ class ListAtScaleTest {
     fun scrollingComposesTheRowsThatComeIntoView() = uiTestOfBlocks { session, _, _ ->
         PanelWork.by.clear()
         repeat(SCROLLS) { step ->
-            onNodeWithTag(ELEMENTS_LIST).performScrollToIndex((step + 1) * SCROLL_STEP)
+            onNode(elementRows).performScrollToIndex((step + 1) * SCROLL_STEP)
             waitForIdle()
         }
         assertEquals(null, PanelWork.by[LISTED], "the rows were listed again for a scroll: ${PanelWork.by}")
@@ -112,7 +108,7 @@ class ListAtScaleTest {
         PanelWork.by.clear()
         repeat(FOLDS) { fold ->
             // The element's own arrow: the part's row folds too.
-            val arrow = androidx.compose.ui.test.hasContentDescription(if (fold % 2 == 0) "Unfold" else "Fold") and
+            val arrow = rowButton(if (fold % 2 == 0) "Unfold" else "Fold") and
                 androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag(ELEMENT_ROW))
             onNode(arrow, useUnmergedTree = true).performClick()
             waitForIdle()
@@ -126,17 +122,16 @@ class ListAtScaleTest {
         val (session, ids, _) = blocks()
         val carried = ids[CARRIED]
         session.view.select(Selection.Feature(carried))
-        val carry = RowCarry(session)
-        val passed = (CARRIED - PASSED until CARRIED).map { ids[it] }
-        passed.forEachIndexed { at, id -> carry.row(Selection.Feature(id), Rect(0f, at * ROW_TALL, ROW_WIDE, (at + 1) * ROW_TALL)) }
-        carry.take(Selection.Feature(carried))
+        val moves = RowMoves(session)
+        val item = listOf<Selection>(Selection.Feature(carried))
+        val passed = (CARRIED - PASSED until CARRIED).map { Selection.Feature(ids[it]) }
         val listed = session.listings.work.count
         val ordered = session.placings.worked
-        // Up over each row, several moves of the pointer over each.
-        (PASSED * ROW_TALL.toInt() downTo 0 step PULL).forEach { y ->
-            carry.pull(Offset(0f, y - PASSED * ROW_TALL), Offset(ROW_WIDE / 2, y.toFloat()))
+        // Up over each row, several moves of the pointer over each half of each.
+        passed.asReversed().forEach { row ->
+            listOf(true, false).forEach { after -> repeat(PULLS) { moves.refuses(item, Drop.Beside(row, after)) } }
         }
-        assertTrue(carry.over != null, "the row would go somewhere")
+        assertEquals(null, moves.refuses(item, Drop.Beside(passed.first(), after = false)), "the row would go there")
         assertTrue(session.listings.work.count - listed <= 1, "levels listed while carrying: ${session.listings.work.count - listed}")
         // Each half of each row passed is one place, weighed by a few orders of the level at most.
         val weighed = session.placings.worked - ordered
@@ -146,9 +141,7 @@ class ListAtScaleTest {
     private companion object {
         const val CARRIED = 700
         const val PASSED = 10
-        const val ROW_TALL = 30f
-        const val ROW_WIDE = 200f
-        const val PULL = 3
+        const val PULLS = 5
 
         // The tries a place makes (alone at a few priorities, then shifted) and the fallback.
         const val ORDERS_A_PLACE = 7

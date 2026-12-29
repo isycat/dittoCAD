@@ -2,7 +2,6 @@ package dittocad.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -37,7 +36,7 @@ class SizeBoxKeptTest {
         var driven by mutableStateOf(listOf(before, open))
         var closed = 0
         setContent {
-            MaterialTheme {
+            DittoTheme {
                 Box(Modifier.size(width.dp, height.dp)) {
                     Dimensions(emptyList(), camera, width, height, driven = driven, editing = open.key, closed = { closed++ })
                 }

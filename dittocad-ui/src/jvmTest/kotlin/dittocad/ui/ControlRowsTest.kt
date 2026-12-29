@@ -35,7 +35,7 @@ class ControlRowsTest {
     }
 
     private companion object {
-        val LABEL = Regex("""Text\("[^"]*", style = MaterialTheme\.typography\.bodyMedium, modifier = Modifier\.weight\(1f\)\)""")
+        val LABEL = Regex("""Text\("[^"]*", style = Ditto\.type\.body, modifier = Modifier\.weight\(1f\)\)""")
         val SHARED = setOf("OnOffRow.kt", "SettingRows.kt", "ThreeDMouseSettings.kt")
         val SWITCH = Regex("""(?<![\w.])Switch\(""")
     }

@@ -625,12 +625,6 @@ class PartView(internal val session: Session) {
     /** Where the view turning puts its right, straight up or down: an open sketch's x axis; null to keep its own. */
     var turningRight: Vec3? by mutableStateOf(null)
 
-    /**
-     * Quarter turns about the vertical asked for, as [dittocad.viewport.Camera.spun] takes them, which the viewport eases
-     * through in turn; those asked for while it turns are added on, and it lets go of them all once it is there.
-     */
-    var spinning: Int by mutableStateOf(0)
-
     /** A handle clicked: the next click on the model brings its size to what it picks; null while nothing waits. */
     var reaching: Reaching? by mutableStateOf(null)
 
@@ -1512,10 +1506,10 @@ private const val HALF = 0.5
 fun makerOf(face: FaceKey): FeatureId = if (ofAnotherPart(face.body)) FeatureId(face.body) else makerOf(face.name)
 
 /**
- * Turns the view to [view] of the world's, as the view cube shows it and the grid lies: its Top looks down the world's
- * vertical, whatever frame the model is drawn in.
+ * Turns the view to look from [direction] in the world's axes, as the view cube shows them and the grid lies: Top looks
+ * down the world's vertical, whatever frame the model is drawn in.
  */
-fun PartView.turnToWorlds(view: CubeView) {
+fun PartView.turnToWorlds(direction: Vec3) {
     turningRight = null
-    turning = camera.fromWorld(view.direction)
+    turning = camera.fromWorld(direction)
 }

@@ -24,7 +24,8 @@ internal fun ComposeUiTest.numberField(label: String): SemanticsNodeInteraction 
 
 /** The text of the number field marked with [label] while it is typed in, with no press of its own. */
 @OptIn(ExperimentalTestApi::class)
-internal fun ComposeUiTest.numberText(label: String): SemanticsNodeInteraction = onNode(textOf(hasTestTag("$NUMBER_FIELD:$label")))
+internal fun ComposeUiTest.numberText(label: String): SemanticsNodeInteraction =
+    onNode(textOf(hasTestTag("$NUMBER_FIELD:$label")), useUnmergedTree = true)
 
 /** The field of [axis], X, Y or Z, in the row of three named [label], once it is typed in. */
 @OptIn(ExperimentalTestApi::class)
@@ -35,11 +36,11 @@ internal fun ComposeUiTest.axisField(label: String, axis: String): SemanticsNode
 @OptIn(ExperimentalTestApi::class)
 internal fun ComposeUiTest.typedIn(field: SemanticsMatcher): SemanticsNodeInteraction {
     val text = textOf(field)
-    if (onAllNodes(text).fetchSemanticsNodes().isEmpty()) {
-        onNode(field).performMouseInput { click(center) }
+    if (onAllNodes(text, useUnmergedTree = true).fetchSemanticsNodes().isEmpty()) {
+        onNode(field, useUnmergedTree = true).performMouseInput { click(center) }
         waitForIdle()
     }
-    return onNode(text)
+    return onNode(text, useUnmergedTree = true)
 }
 
 /** The text field that [field] is, or that stands in it. */

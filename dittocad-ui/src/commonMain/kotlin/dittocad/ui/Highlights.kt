@@ -1,6 +1,6 @@
 package dittocad.ui
 
-import androidx.compose.material3.ColorScheme
+import com.isycat.compose.ditto.DittoColors
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.viewport.Apart
@@ -29,7 +29,7 @@ internal fun marksOf(
     scene: Scene,
     highlights: Highlights,
     reach: PicksReach,
-    colors: ColorScheme,
+    colors: DittoColors,
     seeThrough: (String) -> Boolean,
     kept: MarksKept? = null,
 ): List<Mark?> {
@@ -248,13 +248,13 @@ private class LaidMarks(
 internal class Marking(
     private val scene: Scene,
     private val highlights: Highlights,
-    private val colors: ColorScheme,
+    private val colors: DittoColors,
     private val reach: PicksReach,
     private val seeThrough: (String) -> Boolean,
 ) {
-    private val faded = Mark(colors.background.toRgb(), DARKENED, layer = MarkLayer.FADED)
+    private val faded = Mark(colors.surface.toRgb(), DARKENED, layer = MarkLayer.FADED)
     private val failure = Mark(colors.error.toRgb(), FAILED)
-    private val gone = Mark(colors.background.toRgb(), GONE, opacity = LAST_GOOD)
+    private val gone = Mark(colors.surface.toRgb(), GONE, opacity = LAST_GOOD)
     private val lit = litMarks(highlights.whole)
     private val clear = Mark(colors.primary.toRgb(), 0.0)
 

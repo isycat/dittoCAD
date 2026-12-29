@@ -3,6 +3,7 @@ package dittocad.ui
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
+import com.isycat.compose.ditto.ItemList
 import dittocad.model.document.Anchor
 import dittocad.model.document.Axis
 import dittocad.model.document.ConstructionFeature
@@ -43,7 +44,7 @@ class LinkPartRowsTest {
 
     @Test
     fun eachPartSaysWhatItHoldsAndATurnedFacingsAngleIsTypedAsAnAngle() = uiTest {
-        setContent { DittoTheme { Pieces(listOf(located, facing).map { snapPiece(session, it) }) } }
+        setContent { DittoTheme { ItemList(listOf(located, facing).map { snapItem(session, it) }, null, {}) } }
         waitForIdle()
         assertEquals(2, onAllNodesWithTag(SNAP_LINK_ROW).fetchSemanticsNodes().size, "one row a part")
         onNodeWithText("Located at").assertExists()

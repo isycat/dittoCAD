@@ -200,8 +200,18 @@ data class Camera(
         )
     }
 
-    /** Looking from [quarters] quarter turns further round the vertical, anticlockwise seen from above, at the same tilt. */
-    fun spun(quarters: Int): Camera = copy(yaw = yaw + quarters * QUARTER_TURN)
+    /**
+     * Turned to look from the way [facing] of the world's, with [right] of the world's to the right on the screen: all of
+     * a turn a camera that never rolls takes. Within rounding of a quarter, it is that quarter exactly.
+     */
+    fun turnedAs(facing: Vec3, right: Vec3): Camera {
+        fun exact(angle: Double) = quarterNearest(angle).takeIf { abs(it - angle) < POLE } ?: angle
+        val turned = copy(
+            yaw = exact(atan2(-right.x, right.y)),
+            pitch = exact(atan2(facing.z, sqrt(facing.x * facing.x + facing.y * facing.y))),
+        )
+        return turned.copy(turnedToFace = turned.facing.let { maxOf(abs(it.x), abs(it.y), abs(it.z)) >= 1 - SQUARE })
+    }
 
     companion object {
         const val DEFAULT_FIELD_OF_VIEW = 0.7

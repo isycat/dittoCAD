@@ -4,6 +4,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
@@ -29,6 +30,7 @@ import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RotationAxis
 import dittocad.model.document.rotationsHeld
+import dittocad.model.evaluation.Names
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
 import kotlin.test.Test
@@ -44,6 +46,7 @@ import kotlin.test.assertTrue
  */
 @OptIn(ExperimentalTestApi::class)
 class FaceAdjustmentsInspectorTest {
+    private val inItem = hasAnyAncestor(hasTestTag(INSPECTOR_ITEM))
     private val top = FaceReference("F1.top")
     private val side = FaceReference("F1.side0")
     private val turn = FaceRotation(top, RotationAxis.Edge(EdgeReference(top, side)), "10 deg")
@@ -63,7 +66,10 @@ class FaceAdjustmentsInspectorTest {
         waitForIdle()
         onNodeWithTag("$INSPECTOR_SECTION:$FACE_ADJUSTMENTS").assertExists()
         assertEquals(2, onAllNodes(hasTestTag(INSPECTOR_ITEM), useUnmergedTree = true).fetchSemanticsNodes().size)
-        onAllNodes(hasTestTag(ITEM_LINK), useUnmergedTree = true)[0].performScrollTo().performClick()
+        onAllNodes(
+            hasText(Names.ofFace(session.part, top.value, session.evaluation)) and inItem,
+            useUnmergedTree = true,
+        )[0].performScrollTo().performClick()
         waitForIdle()
         val picked = assertNotNull(session.view.selection as? Selection.Faces, "the link picks the face")
         assertTrue(picked.faces.single().face.name.value.startsWith("F1.top"), "${picked.faces}")

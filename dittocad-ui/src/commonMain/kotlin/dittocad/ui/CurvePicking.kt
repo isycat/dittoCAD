@@ -11,6 +11,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.Ditto
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
@@ -161,7 +162,7 @@ fun CurvesOverlay(session: Session, camera: () -> Camera, width: Int, height: In
     val picked = (feature?.let(session::pathOf) as? PathReference.Curves)
         ?.let { path -> path.curves.map { SketchCurveKey(path.sketch, it) } }
         .orEmpty().toSet()
-    val colours = androidx.compose.material3.MaterialTheme.colorScheme
+    val colours = Ditto.colors
     val curves = drawnCurves(session, camera(), width to height)
     Canvas(Modifier.fillMaxSize()) {
         curves.forEach { (key, screen) ->

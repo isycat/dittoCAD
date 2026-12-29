@@ -3,8 +3,14 @@ package dittocad.ui
 import dittocad.model.document.PartId
 import dittocad.model.exchange.MeshForm
 
+/** One of the export dialog's kinds: a form of file, or a slicer, which is started with one. */
+sealed interface ExportKind
+
+/** The parts meshed in one file and opened in the slicer chosen, as Print does. */
+data object SlicerExport : ExportKind
+
 /** What a part can be exported as, each a form of file other programs read, with what it holds, and its mesh form where it is a mesh. */
-enum class ExportForm(val form: FileForm, val title: String, private val holdsSaid: () -> String, val mesh: MeshForm? = null) {
+enum class ExportForm(val form: FileForm, val title: String, private val holdsSaid: () -> String, val mesh: MeshForm? = null) : ExportKind {
     STEP(FileForm.STEP, "STEP", { Language.spoken.exactSolidsWithTheirFacesNames() }),
     STL(FileForm.STL, "STL", { Language.spoken.aMeshOfEveryVolumeFor() }, MeshForm.STL),
     THREE_MF(FileForm.THREE_MF, "3MF", { Language.spoken.aMeshOfEveryVolumeEach() }, MeshForm.THREE_MF),
@@ -18,6 +24,9 @@ enum class ExportForm(val form: FileForm, val title: String, private val holdsSa
     companion object {
         /** The forms that are meshes. */
         val MESHES: List<ExportForm> = entries.filter { it.mesh != null }
+
+        /** The form of file a mesh in [mesh] is. */
+        fun of(mesh: MeshForm): ExportForm = MESHES.first { it.mesh == mesh }
     }
 }
 

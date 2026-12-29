@@ -8,54 +8,17 @@ import androidx.compose.ui.test.performMouseInput
 import dittocad.kernel.math.Vec3
 import dittocad.viewport.Camera
 import kotlin.math.PI
-import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
-import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNull
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
-/** The view cube's faces, edges and corners, found under the pointer as a user points at them, and its turn arrows. */
+/** The shared view cube turning dittoCAD's camera, which never rolls, and the camera's own turns to a view. */
 @OptIn(ExperimentalTestApi::class)
 class ViewCubeTest {
-    private val size = 104f
     private val front = Camera(Vec3.ZERO, 100.0, 0.0, 0.0).turnedTo(StandardView.FRONT.direction)
-    private val top = front.turnedTo(StandardView.TOP.direction)
-
-    @Test
-    fun theMiddleOfTheFaceInFrontIsThatFacesView() {
-        assertEquals(CubeView(0, -1, 0), viewAt(front, Offset(size / 2, size / 2), size, size))
-    }
-
-    @Test
-    fun aFacesCornersAndEdgesAreTheViewsAcrossThem() {
-        val half = size / 2
-        // The front face spans this far either side of the middle, less a pixel to stay on it.
-        val reach = half / sqrt(3f) * CUBE_FILL - 1f
-        assertEquals(CubeView(-1, -1, 1), viewAt(front, Offset(half - reach, half - reach), size, size), "top left corner")
-        assertEquals(CubeView(1, -1, -1), viewAt(front, Offset(half + reach, half + reach), size, size), "bottom right corner")
-        assertEquals(CubeView(0, -1, 1), viewAt(front, Offset(half, half - reach), size, size), "top edge")
-        assertEquals(null, viewAt(front, Offset(1f, 1f), size, size), "beyond the cube")
-    }
-
-    @Test
-    fun fromAboveTheTopFacesTheViewerWithTheFrontAtTheBottom() {
-        assertEquals(CubeView(0, 0, 1), viewAt(top, Offset(size / 2, size / 2), size, size))
-        val reach = size / 2 / sqrt(3f) * CUBE_FILL - 1f
-        assertEquals(CubeView(0, -1, 1), viewAt(top, Offset(size / 2, size / 2 + reach), size, size), "the front edge is at the bottom")
-    }
-
-    @Test
-    fun aClickOnTheViewAlreadyShownTurnsToTheOppositeOne() {
-        assertEquals(CubeView(0, 1, 0), lookFrom(front, CubeView(0, -1, 0)), "front again is the back")
-        assertEquals(CubeView(0, 0, 1), lookFrom(front, CubeView(0, 0, 1)), "another face is that face")
-        assertEquals(CubeView(0, 0, -1), lookFrom(top, CubeView(0, 0, 1)), "top again is the bottom")
-        val corner = front.turnedTo(CubeView(1, -1, 1).direction)
-        assertEquals(CubeView(-1, 1, -1), lookFrom(corner, CubeView(1, -1, 1)), "a corner again is the corner opposite")
-        assertEquals(CubeView(0, -1, 0), lookFrom(front.orbited(0.01, 0.0), CubeView(0, -1, 0)), "turned off it, it is that view again")
-    }
 
     @Test
     fun theTopAndBottomKeepTheTurnToTheNearestQuarter() {
@@ -71,46 +34,44 @@ class ViewCubeTest {
     }
 
     @Test
-    fun theArrowsAreFoundOnlyWhileShown() {
-        fun arc(degrees: Double) = arcPoint(size, size, degrees)
-        assertEquals(CubeSpin.ANTICLOCKWISE, spinAt(arc(66.0), size, size, shown = true))
-        assertEquals(CubeSpin.CLOCKWISE, spinAt(arc(24.0), size, size, shown = true))
-        assertNull(spinAt(arc(66.0), size, size, shown = false), "hidden, they are not there to click")
-        assertNull(spinAt(arc(150.0), size, size, shown = true), "only by the top right")
-        assertNull(spinAt(Offset(size / 2, size / 2), size, size, shown = true), "the cube itself is not an arrow")
-    }
-
-    @Test
-    fun eachArrowTurnsTheViewTheWayItPointsAQuarterTurn() {
-        // How far round the screen, anticlockwise, the X axis is drawn: the view turning anticlockwise turns what it
-        // shows clockwise on the screen, as turning a camera does (regression case 159).
-        fun xAngle(camera: Camera) = camera.onScreen(Vec3.X).let { atan2(it.y, it.x) }
-        val bottom = front.turnedTo(-Vec3.Z)
-        for (camera in listOf(top, bottom)) {
-            CubeSpin.entries.forEach { spin ->
-                val turned = camera.spun(spin.quarters(camera))
-                val by = (xAngle(turned) - xAngle(camera) + 3 * PI) % (2 * PI) - PI
-                assertEquals(-spin.onScreen * PI / 2, by, 1e-9, "$spin from ${if (camera == top) "above" else "below"}")
+    fun aTurnOfTheCubesIsTheCamerasOwn() {
+        for (yaw in listOf(-3.0, -0.9, 0.0, 1.2, 2.9)) {
+            for (pitch in listOf(-PI / 2, -0.7, 0.0, 0.55, PI / 2)) {
+                val seen = Camera(Vec3.ZERO, 100.0, yaw, pitch)
+                val again = Camera(Vec3.ZERO, 100.0, 0.4, 0.2).turnedAs(seen.facing, seen.right)
+                assertEquals(yaw, again.yaw, 1e-12, "yaw at $yaw, $pitch")
+                assertEquals(pitch, again.pitch, 1e-12, "pitch at $yaw, $pitch")
             }
         }
+        assertEquals(front, front.orbited(0.4, 0.3).turnedAs(front.facing, front.right), "a face's view exactly")
+        assertTrue(front.turnedAs(front.facing, front.right).orthographic, "and parallel, as a face's view is")
+        assertTrue(!front.turnedAs(front.orbited(0.1, 0.1).facing, front.orbited(0.1, 0.1).right).orthographic)
     }
 
+    /** A press on a face turns to it exactly, once more to the one behind, from any part's frame; its arrows turn a quarter. */
     @Test
-    fun theArrowsShowWhileThePointerIsOverTheCubeAndTurnTheView() = uiTest {
-        val asked = mutableListOf<Int>()
-        val turned = mutableListOf<CubeView>()
-        setContent { ViewCube({ top }, { turned += it }, { asked += it }) }
+    fun aPressTurnsTheViewAndAnArrowAQuarter() = uiTest {
+        val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
+        val view = checkNotNull(workspace.front).view
+        setContent { DittoScreen(workspace) }
+        view.worldCamera = view.worldCamera.turnedTo(StandardView.FRONT.direction)
+        waitForIdle()
         val cube = onNodeWithTag(VIEW_CUBE)
-        cube.performMouseInput {
-            val at = arcPoint(width.toFloat(), height.toFloat(), degrees = 60.0)
-            moveTo(center)
-            moveTo(at)
-            click(at)
-        }
-        assertEquals(listOf(CubeSpin.ANTICLOCKWISE.quarters(top)), asked)
         cube.performMouseInput { click(center) }
-        assertEquals(listOf(CubeView(0, 0, -1)), turned, "the top again turns to the bottom")
+        waitForIdle()
+        assertEquals(StandardView.BACK.direction, view.worldCamera.facing.rounded(), "the front again is the back")
+        assertTrue(view.camera.turnedToFace && view.camera.orthographic)
+        view.worldCamera = view.worldCamera.turnedTo(StandardView.TOP.direction)
+        waitForIdle()
+        val before = view.worldCamera
+        cube.performMouseInput { click(arcPoint(width.toFloat(), height.toFloat(), degrees = 60.0)) }
+        waitForIdle()
+        assertNotEquals(before.yaw, view.worldCamera.yaw)
+        assertEquals(0.0, before.right dot view.worldCamera.right, 1e-9, "a quarter round")
+        assertEquals(1.0, view.worldCamera.facing.z, 1e-12, "still from the top")
     }
+
+    private fun Vec3.rounded() = Vec3(kotlin.math.round(x) + 0.0, kotlin.math.round(y) + 0.0, kotlin.math.round(z) + 0.0)
 }
 
 /** The point of the turn arrows' arc [degrees] round from the right, on a cube drawn [width] by [height]. */

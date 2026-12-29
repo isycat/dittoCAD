@@ -8,8 +8,6 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -21,6 +19,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -50,9 +49,9 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
-import com.isycat.compose.ditto.AroundView
 import com.isycat.compose.ditto.Button
 import com.isycat.compose.ditto.ButtonKind
+import com.isycat.compose.ditto.Ditto
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -149,6 +148,8 @@ fun DittoKeyed(
     val home = remember { FocusRequester() }
     // Whether the keyboard is anywhere in the content, home or a field in it, as it was told last.
     val holds = remember { booleanArrayOf(false) }
+    // Whether the last key sends the keyboard on to another part of the window, as F6 does: it stays where that takes it.
+    val sentOn = remember { booleanArrayOf(false) }
     val scope = rememberCoroutineScope()
     // In a document of the host's, the keyboard went elsewhere in the window may have gone to the host's own field, as
     // quick search's, or to what dittoCAD draws over the window: it comes home a frame later only if nothing took it, in
@@ -189,12 +190,13 @@ fun DittoKeyed(
             val keys = Modifier.onFocusChanged {
                 holds[0] = it.hasFocus
                 workspace.keysAway = it.hasFocus && !it.isFocused
-                if (!it.hasFocus) regain()
+                if (!it.hasFocus && !sentOn[0]) regain()
             }.focusRequester(home).focusable(enabled = shown)
                 // Every key the content hears is offered to the keymap in it, whatever in it takes the key: the host,
                 // handed it too as left over, never runs it again.
                 .onPreviewKeyEvent {
                     workspace.heardKeys.heard(it)
+                    if (it.type == KeyEventType.KeyDown) sentOn[0] = keysOf(it)?.let(::chordOf) in workspace.keymap.betweenAreas
                     shortcut(workspace, it)
                 }
                 .onKeyEvent { handleKey(workspace, it) }
@@ -206,14 +208,12 @@ fun DittoKeyed(
             // Files dropped anywhere on the window, the start page and the title bar too, open each in a tab; the open file
             // picker takes them instead.
             val drops = workspace.files?.takeIf { !workspace.picking }?.let { files -> Modifier.fileDrops(files::openDropped) } ?: Modifier
-            Surface(
+            Box(
                 modifier.testTag(APP_ROOT).then(placed).then(keys).then(sideButtons).then(drops).followsDrags(checkNotNull(drag)) {
                     origin[0]
-                },
-                color = MaterialTheme.colorScheme.background,
-            ) {
-                AroundView(panels = workspace.overViews, onTab = false) { Box(content = content) }
-            }
+                }.clipToBounds().background(Ditto.colors.surface),
+                content = content,
+            )
         }
     }
 }
@@ -395,14 +395,8 @@ private fun keyDown(workspace: Workspace, event: KeyEvent): Boolean {
     if (workspace.keysElsewhere && !passesFields(event) && !escapes) return false
     // A size typed while a sketch tool draws takes the keys it types first; a heads-up question's letters come next.
     return workspace.front?.let { typedSize(it, event) } == true ||
-        keysOf(event)?.let { workspace.keysTaken(it, keyName(event.key)) } == true ||
-        hidesPanels(workspace, event)
+        keysOf(event)?.let { workspace.keysTaken(it, keyName(event.key)) } == true
 }
-
-/** Tab alone, which nothing else took while the view has the keyboard, hides every panel over it, or shows them again. */
-private fun hidesPanels(workspace: Workspace, event: KeyEvent): Boolean =
-    event.key == Key.Tab && !event.isShiftPressed && !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed &&
-        (workspace.shown is Tab.Part || workspace.shown is Tab.Drawing) && workspace.overViews.hideOrShow()
 
 /** Asks what becomes of a part's changes before its tab closes: saved first, lost, or the tab kept open. */
 @Composable

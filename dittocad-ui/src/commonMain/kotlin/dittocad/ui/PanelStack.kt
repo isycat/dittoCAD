@@ -15,6 +15,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import com.isycat.compose.ditto.Ditto
 import com.isycat.compose.ditto.Edge
 import com.isycat.compose.ditto.LocalPanelsKept
 import com.isycat.compose.ditto.OneOffPanel
@@ -129,7 +130,7 @@ internal fun PanelStack.ToolPanel(
 @Composable
 @NonRestartableComposable
 internal fun PanelStack.WaitPanel(title: String, icon: ImageVector?, cancel: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
-    AskingPanel(title, icon, {}, cancel, false, content)
+    AskingPanel(title, icon, cancel, null, true, content, Ditto.words.cancel)
 
 @Composable
 @NonRestartableComposable
@@ -137,14 +138,15 @@ private fun PanelStack.AskingPanel(
     title: String,
     icon: ImageVector?,
     apply: () -> Unit,
-    cancel: () -> Unit,
+    cancel: (() -> Unit)?,
     applies: Boolean,
     content: @Composable ColumnScope.() -> Unit,
+    main: String = Ditto.words.apply,
 ) {
     val keys = keys
     tool = {
         // The window's keys already apply and cancel the tool, and a size just opened on the model is being typed in.
-        OneOffPanel(title, apply, cancel, Modifier.fillMaxWidth().testTag(TOOL_PANEL), icon = icon, enabled = applies, takesKeys = false) {
+        OneOffPanel(title, apply, cancel, Modifier.fillMaxWidth().testTag(TOOL_PANEL), main, icon, applies, takesKeys = false) {
             Tagged(TOOL_ROWS, keys, content)
         }
     }

@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Hexagon
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
@@ -37,6 +36,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.Ditto
 import dittocad.kernel.math.Vec3
 import dittocad.viewport.Camera
 import dittocad.viewport.Ray
@@ -91,7 +91,7 @@ fun DragHandles(
     near: Boolean = false,
 ) {
     SideEffect { PanelWork.seen("DragHandles") }
-    val colors = MaterialTheme.colorScheme
+    val colors = Ditto.colors
     val density = LocalDensity.current
     val view = session.view
     val held = view.dragging
@@ -1078,6 +1078,11 @@ const val GIZMO_LABEL_AT = 1.25f
 /** The colour a handle under the pointer, or held, lights whole in: white, every handle alike (owner, 2026-11-20). */
 internal val HANDLE_LIT = Color.White
 internal const val LIT_WIDER = 1.3f
+
+// The model's axes' colours, wherever an axis is drawn.
+internal val X_AXIS = Color(0xFFE5534B)
+internal val Y_AXIS = Color(0xFF57AB5A)
+internal val Z_AXIS = Color(0xFF539BF5)
 
 // The arrows in the model's axes' colours, as the view cube draws them; faded where one points at the viewer within
 // this cosine, as moonshine fades its own.

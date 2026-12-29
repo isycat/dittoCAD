@@ -2,12 +2,13 @@ package dittocad.desktop
 
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import dittocad.model.document.PartId
 import dittocad.ui.APP_ROOT
 import dittocad.ui.ASSEMBLY_ROW
 import dittocad.ui.PART_ROW
 import dittocad.ui.Pick
-import dittocad.ui.ROW_FOLD
 import dittocad.ui.ROW_RENAME
 import dittocad.ui.SELECTION_ACTIONS
 import dittocad.ui.Selection
@@ -95,13 +96,18 @@ private fun UiRun.pickRow(session: Session, row: Rect) {
     clickAt(row.center, "a part's row")
 }
 
+/** The fold arrows of the elements panel's rows. */
+private fun UiRun.foldArrows(): List<Rect> = nodes.filter { node ->
+    node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { it.startsWith("Fold ") || it.startsWith("Unfold ") }
+}.map { it.boundsInRoot }
+
 private fun UiRun.pickedPart(session: Session): PartId? = session.view.selection.let { it as? Selection.Part }?.id
 
 private fun UiRun.foldLists(session: Session, row: Rect): String? {
     val part = pickedPart(session) ?: return "no part picked by its row"
     val arrow =
         step("finding its fold arrow") {
-            nodesTagged(ROW_FOLD).firstOrNull { it.boundsInRoot.center.y in row.top..row.bottom }?.boundsInRoot
+            foldArrows().firstOrNull { it.center.y in row.top..row.bottom }
         }
             ?: return "no fold arrow on the part's row"
     clickAt(arrow.center, "the part's fold arrow")

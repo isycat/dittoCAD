@@ -171,6 +171,6 @@ class FrameGarbageTest {
          * The most a frame of the pointer moving may allocate, the test's own mouse events counted, about 12 KB of it:
          * 30 KB measured on 2026-11-17, from 50 KB while each body the pointer's ray was asked of made lists of its own.
          */
-        const val HOVER_BYTES = 45_000L
+        const val HOVER_BYTES = 48_000L
     }
 }

@@ -4,7 +4,6 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.click
-import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
@@ -53,7 +52,7 @@ class RowRangeTest {
         click(VOLUME_ROW, "plate", listOf(Key.ShiftLeft))
         assertEquals(Selection.Rows(listOf(plate, slots)), bracket.view.selection)
         // Opened, the boss's rows are drawn and in the range, upwards as well as down.
-        onNode(hasContentDescription("Unfold")).performClick()
+        onNode(rowButton("Unfold")).performClick()
         waitForIdle()
         click(VOLUME_ROW, "plate")
         click(VOLUME_ROW, "disc", listOf(Key.ShiftLeft))

@@ -2,6 +2,7 @@ package dittocad.ui
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
@@ -38,9 +39,13 @@ class LinkNotHoldingTest {
         session.change(session.part.updating(plate) { it.copy(suppressed = true) })
         setContent { DittoTheme { PanelsAlone { SnapLinksSection(session, part.id, link.handle.of) } } }
         waitForIdle()
-        onNodeWithTag(LINK_NOT_HOLDING).assertTextContains("Not holding", substring = true)
+        onNode(NOT_HOLDING, useUnmergedTree = true).assertExists()
         session.change(session.part.updating(plate) { it.copy(suppressed = false) })
         waitForIdle()
-        onNodeWithTag(LINK_NOT_HOLDING).assertDoesNotExist()
+        onNode(NOT_HOLDING, useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    private companion object {
+        val NOT_HOLDING = hasText("Not holding", substring = true)
     }
 }

@@ -17,8 +17,6 @@ import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Sync
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.NonRestartableComposable
 import androidx.compose.runtime.remember
@@ -33,7 +31,9 @@ import com.isycat.compose.ditto.Button
 import com.isycat.compose.ditto.ButtonKind
 import com.isycat.compose.ditto.Choice
 import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.Icon
 import com.isycat.compose.ditto.IconButton
+import com.isycat.compose.ditto.LoadingMark
 import com.isycat.compose.ditto.NoticeBar
 import com.isycat.compose.ditto.SegmentedChoice
 import com.isycat.compose.ditto.Tone
@@ -48,7 +48,6 @@ const val GIT_TABS = "git-tabs"
 const val GIT_UNSAVED_BANNER = "git-unsaved-banner"
 const val GIT_CONFLICT_ROW = "git-conflict-row"
 const val GIT_CHANGE_ROW = "git-change-row"
-const val GIT_DIFF_TOGGLE = "git-diff-toggle"
 const val GIT_DIFF_BOX = "git-diff-box"
 const val GIT_COMMIT_FIELD = "git-commit-field"
 const val GIT_COMMIT_BUTTON = "git-commit-button"
@@ -66,7 +65,7 @@ internal fun PanelStack.GitPanel(workspace: Workspace, session: Session) {
     val active = git.activeFor(session) ?: return
     // Both made once, as the Elements panel's are.
     val marks = remember<@Composable RowScope.() -> Unit>(git) {
-        { if (git.busy) CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp) }
+        { if (git.busy) LoadingMark(size = 16.dp) }
     }
     val holds = remember<@Composable ColumnScope.() -> Unit>(workspace, session, active) { { GitPanelContent(workspace, session, active) } }
     add(
@@ -125,7 +124,7 @@ private fun GitRepoSnapshot.branchName(): String =
 @Composable
 private fun BranchLine(git: GitController, snapshot: GitRepoSnapshot) =
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
-        Icon(Icons.Outlined.AccountTree, null, Modifier.size(Ditto.sizes.smallIcon), tint = Ditto.colors.onSurfaceVariant)
+        Icon(Icons.Outlined.AccountTree, null, size = Ditto.sizes.smallIcon, tint = Ditto.colors.onSurfaceVariant)
         Text(
             snapshot.branchName(),
             Modifier.weight(1f),

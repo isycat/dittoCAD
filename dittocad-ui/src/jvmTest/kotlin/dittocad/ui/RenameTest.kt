@@ -116,12 +116,12 @@ class RenameTest {
         setContent { DittoScreen(workspace) }
         session.view.select(Selection.Part(session.active))
         waitForIdle()
-        onNodeWithTag("$PARAMETER_NAME:thickness").performMouseInput { click(center, MouseButton.Secondary) }
+        onNodeWithTag("$PARAMETER_ROW:thickness").performMouseInput { click(onName, MouseButton.Secondary) }
         waitForIdle()
         onNodeWithText("Rename").performClick()
         waitForIdle()
-        typedIn(hasTestTag(PARAMETER_RENAME)).performTextReplacement("depth")
-        typedIn(hasTestTag(PARAMETER_RENAME)).performKeyInput { pressKey(Key.Enter) }
+        onNode(NAME_TYPED, useUnmergedTree = true).performTextReplacement("depth")
+        onNode(NAME_TYPED, useUnmergedTree = true).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         val names = session.parametersOf(ParameterScope.OfPart(session.active)).map { it.name }
         assertTrue("depth" in names && "thickness" !in names, "$names")
@@ -137,41 +137,41 @@ class RenameTest {
         waitForIdle()
         val scope = ParameterScope.OfPart(session.active)
         val before = session.document
-        onNodeWithTag("$PARAMETER_NAME:thickness").performMouseInput { doubleClick(center) }
+        onNodeWithTag("$PARAMETER_ROW:thickness").performMouseInput { doubleClick(onName) }
         waitForIdle()
-        typedIn(hasTestTag(PARAMETER_RENAME)).assertIsFocused()
+        onNode(NAME_TYPED, useUnmergedTree = true).assertIsFocused()
         // Escape puts the name back, changing nothing.
-        typedIn(hasTestTag(PARAMETER_RENAME)).performTextReplacement("depth")
-        typedIn(hasTestTag(PARAMETER_RENAME)).performKeyInput { pressKey(Key.Escape) }
+        onNode(NAME_TYPED, useUnmergedTree = true).performTextReplacement("depth")
+        onNode(NAME_TYPED, useUnmergedTree = true).performKeyInput { pressKey(Key.Escape) }
         waitForIdle()
-        onNodeWithTag(PARAMETER_RENAME).assertDoesNotExist()
+        onNode(NAME_TYPED, useUnmergedTree = true).assertDoesNotExist()
         assertEquals(before, session.document, "Escape renames nothing")
         // A name already taken, and one that is no name, are refused with why; Enter takes neither.
-        onNodeWithTag("$PARAMETER_NAME:thickness").performMouseInput { doubleClick(center) }
+        onNodeWithTag("$PARAMETER_ROW:thickness").performMouseInput { doubleClick(onName) }
         waitForIdle()
-        typedIn(hasTestTag(PARAMETER_RENAME)).performTextReplacement("hole")
+        onNode(NAME_TYPED, useUnmergedTree = true).performTextReplacement("hole")
         onNodeWithText("hole is already a parameter").assertExists()
-        typedIn(hasTestTag(PARAMETER_RENAME)).performKeyInput { pressKey(Key.Enter) }
+        onNode(NAME_TYPED, useUnmergedTree = true).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
-        typedIn(hasTestTag(PARAMETER_RENAME)).assertIsFocused()
-        typedIn(hasTestTag(PARAMETER_RENAME)).performTextReplacement("2wide")
+        onNode(NAME_TYPED, useUnmergedTree = true).assertIsFocused()
+        onNode(NAME_TYPED, useUnmergedTree = true).performTextReplacement("2wide")
         onNodeWithText("'2wide' is not a name: a letter or _, then letters, digits or _").assertExists()
-        typedIn(hasTestTag(PARAMETER_RENAME)).performKeyInput { pressKey(Key.Enter) }
+        onNode(NAME_TYPED, useUnmergedTree = true).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals(before, session.document, "a refused name renames nothing")
         // A name it can take: Enter renames it, and every expression that read it reads the new name.
-        typedIn(hasTestTag(PARAMETER_RENAME)).performTextReplacement("depth")
+        onNode(NAME_TYPED, useUnmergedTree = true).performTextReplacement("depth")
         onNodeWithText("is not a name", substring = true).assertDoesNotExist()
-        typedIn(hasTestTag(PARAMETER_RENAME)).performKeyInput { pressKey(Key.Enter) }
+        onNode(NAME_TYPED, useUnmergedTree = true).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
-        onNodeWithTag(PARAMETER_RENAME).assertDoesNotExist()
+        onNode(NAME_TYPED, useUnmergedTree = true).assertDoesNotExist()
         val names = session.parametersOf(scope).map { it.name }
         assertTrue("depth" in names && "thickness" !in names, "$names")
         val read = before.parts.single { it.id == session.active }.features.count { "thickness" in it.definition.toString() }
         assertTrue(read > 0, "the sample reads thickness somewhere")
         assertTrue(session.part.features.none { "thickness" in it.definition.toString() }, "what read it follows")
         assertEquals(read, session.part.features.count { "depth" in it.definition.toString() })
-        onNodeWithTag("$PARAMETER_NAME:depth").assertExists()
+        onNodeWithTag("$PARAMETER_ROW:depth").assertExists()
     }
 
     private companion object {

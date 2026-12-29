@@ -7,6 +7,7 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.window.Window
+import com.isycat.compose.ditto.DarkColors
 import com.isycat.compose.startup.OpeningCard
 import com.isycat.editormodule.frame.LocalWindowLaidOut
 import dittocad.render.ReadbackImage
@@ -14,7 +15,6 @@ import dittocad.render.SurfaceAsked
 import dittocad.render.startGpuAhead
 import dittocad.ui.DesktopFiles
 import dittocad.ui.DesktopGitBackend
-import dittocad.ui.DittoColorScheme
 import dittocad.ui.DittoScreen
 import dittocad.ui.DrawingCommands
 import dittocad.ui.EditWarmUp
@@ -108,7 +108,7 @@ fun main(args: Array<String>) {
     Direct3DStart.start()
     // So is wgpu: its library, its instance and the adapters it finds, ready for the GPU's context on the window.
     startGpuAhead(sharing = launch.sharesPictures)
-    darkWindows(java.awt.Color(DittoColorScheme.background.toArgb()))
+    darkWindows(java.awt.Color(DarkColors.surface.toArgb()))
     if (launch.orbitCheck != null) System.setProperty("dittocad.frameStats", "true")
     runCheck(launch)
     launch.snapshot?.let { return writeSnapshots(it, launch.files) }

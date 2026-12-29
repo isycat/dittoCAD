@@ -3,11 +3,9 @@ package dittocad.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -15,6 +13,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.ProgressBar
 
 /** Marks what shows a file being opened. */
 const val OPENING_BAR = "opening-bar"
@@ -44,22 +44,16 @@ fun OpeningBar(workspace: Workspace, modifier: Modifier = Modifier) {
         showing -> workspace.front?.title.orEmpty() to Language.spoken.drawing()
         else -> return
     }
-    val colours = MaterialTheme.colorScheme
+    val colours = Ditto.colors
     Column(
-        modifier.width(CARD).background(colours.surfaceContainerHigh, MaterialTheme.shapes.medium).padding(16.dp).testTag(OPENING_BAR),
+        modifier.width(CARD).background(colours.surfaceHigh, RoundedCornerShape(12.dp)).padding(16.dp).testTag(OPENING_BAR),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         horizontalAlignment = Alignment.Start,
     ) {
-        Text(name, style = MaterialTheme.typography.titleSmall, color = colours.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(name, style = Ditto.type.panelTitle, color = colours.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
         // How long reading or meshing takes is not known as it goes: the bar runs, until making begins or it is written.
-        // No bar has the dot that marks its end: it read as a fault, the bar seeming to stop short.
-        if (reading != null || meshing != null) {
-            LinearProgressIndicator(Modifier.fillMaxWidth(), color = colours.primary)
-        } else {
-            val share = filled.to(barShare(loading))
-            LinearProgressIndicator({ share }, Modifier.fillMaxWidth(), color = colours.primary, drawStopIndicator = {})
-        }
-        Text(stage, style = MaterialTheme.typography.bodySmall, color = colours.onSurfaceVariant)
+        ProgressBar(if (reading != null || meshing != null) null else filled.to(barShare(loading)))
+        Text(stage, style = Ditto.type.small, color = colours.onSurfaceVariant)
     }
 }
 

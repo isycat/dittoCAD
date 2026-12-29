@@ -2,7 +2,7 @@ package dittocad.ui
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import dittocad.kernel.check.MassProperties
 import dittocad.model.document.Anchor
@@ -229,7 +229,7 @@ class FailureFixesTest {
         var reported = 0
         val fault = Failure("probe failed", "dittoCAD stopped on a fault of its own", fault = true)
         setContent { DittoTheme { CompositionLocalProvider(LocalReportFault provides { reported++ }) { FailureCard(fault) } } }
-        onNodeWithTag(REPORT_IT).performClick()
+        onNodeWithText(REPORT_IT).performClick()
         assertEquals(1, reported, "a bug report started")
     }
 }

@@ -1,7 +1,6 @@
 package dittocad.ui
 
 import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
@@ -13,50 +12,6 @@ import com.isycat.compose.ditto.DittoMaterial
 import dittocad.viewport.Rgb
 import toolkit.ui.interfaceFonts
 import com.isycat.compose.ditto.DittoTheme as SharedTheme
-
-/**
- * The shared design's colours ([DarkColors]) by Material's names, as [DittoMaterial] gives them to Material's components, for
- * what is drawn outside a composition: the model's marks, the opening card, the window behind the interface.
- */
-val DittoColorScheme = with(DarkColors) {
-    darkColorScheme(
-        primary = primary,
-        onPrimary = onPrimary,
-        primaryContainer = primaryContainer,
-        onPrimaryContainer = onPrimaryContainer,
-        secondary = primary,
-        onSecondary = onPrimary,
-        secondaryContainer = secondaryContainer,
-        onSecondaryContainer = onSecondaryContainer,
-        tertiary = tertiary,
-        onTertiary = surface,
-        tertiaryContainer = tertiaryContainer,
-        onTertiaryContainer = onTertiaryContainer,
-        background = surface,
-        onBackground = onSurface,
-        surface = surface,
-        onSurface = onSurface,
-        surfaceVariant = surfaceHighest,
-        onSurfaceVariant = onSurfaceVariant,
-        surfaceTint = primary,
-        surfaceDim = surface,
-        surfaceBright = surfaceBright,
-        surfaceContainerLowest = surfaceLowest,
-        surfaceContainerLow = surfaceLow,
-        surfaceContainer = surfaceContainer,
-        surfaceContainerHigh = surfaceHigh,
-        surfaceContainerHighest = surfaceHighest,
-        inverseSurface = inverseSurface,
-        inverseOnSurface = inverseOnSurface,
-        error = error,
-        onError = surface,
-        errorContainer = errorContainer,
-        onErrorContainer = onErrorContainer,
-        outline = outline,
-        outlineVariant = outlineVariant,
-        scrim = scrim,
-    )
-}
 
 /** What the geometry decides in a body's favour, as a cut target found from overlap. */
 val Included = DarkColors.success
@@ -80,7 +35,7 @@ val CutRed = DarkColors.cut
 val PanelCornerRadius = 12.dp
 
 /** The colours of the menus the platform draws. */
-val DittoMenuColours = menuColoursOf(DittoColorScheme)
+val DittoMenuColours = menuColoursOf(DarkColors)
 
 /** The shared design's theme with dittoCAD's look in it ([DittoOnHost]), for what stands in no window of the host's. */
 @Composable

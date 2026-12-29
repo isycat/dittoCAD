@@ -7,23 +7,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.Icon
 import com.isycat.compose.ditto.InlineEdit
 
 /**
@@ -35,7 +29,7 @@ import com.isycat.compose.ditto.InlineEdit
 fun GroupName(session: Session, number: Int, modifier: Modifier) {
     val name = session.groupName(number)
     var editing by remember(number) { mutableStateOf(false) }
-    val colors = MaterialTheme.colorScheme
+    val colors = Ditto.colors
     val home = LocalHome.current
     Row(modifier.testTag(GROUP_NAME), verticalAlignment = Alignment.CenterVertically) {
         if (!editing) {
@@ -43,10 +37,10 @@ fun GroupName(session: Session, number: Int, modifier: Modifier) {
             Text(
                 name,
                 start,
-                style = MaterialTheme.typography.headlineMedium.copy(shadow = halo(colors.background)),
+                style = Ditto.type.headsUp.copy(shadow = halo(colors.surface)),
                 color = colors.primary,
             )
-            Icon(Icons.Outlined.Edit, RENAME_GROUP, start.padding(start = 8.dp).size(20.dp), tint = colors.onSurfaceVariant)
+            Icon(Icons.Outlined.Edit, RENAME_GROUP, start.padding(start = 8.dp), size = 20.dp, tint = colors.onSurfaceVariant)
             return@Row
         }
         InlineEdit(
@@ -57,7 +51,7 @@ fun GroupName(session: Session, number: Int, modifier: Modifier) {
                 home?.requestFocus()
             },
             Modifier.width(GROUP_FIELD).typingField { it.hasFocus }.testTag(GROUP_RENAME),
-            style = MaterialTheme.typography.headlineMedium,
+            style = Ditto.type.headsUp,
             height = GROUP_HEIGHT,
             takesEmpty = true,
         )

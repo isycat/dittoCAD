@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import com.isycat.compose.ditto.DarkColors
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
@@ -71,7 +72,7 @@ class HighlightContrastTest {
         val scene = Scene(bodies)
         val faces = { body: SceneBody -> body.body.faces.map { FaceKey(body.id, it) } }
         val highlights = Highlights(picked = faces(bodies[2]), pointed = faces(bodies[1]), failed = emptySet(), whole = false)
-        val marks = marksOf(scene, highlights, PicksReach.ALL, DittoColorScheme, { false })
+        val marks = marksOf(scene, highlights, PicksReach.ALL, DarkColors, { false })
         val camera = Camera.framing(bodies.map { it.body.bounds }.reduce { a, b -> a.union(b) }, projection = Projection.ORTHOGRAPHIC)
             .turnedTo(Vec3.Z, Vec3.X)
         val background = Rgb(0x11, 0x11, 0x18)

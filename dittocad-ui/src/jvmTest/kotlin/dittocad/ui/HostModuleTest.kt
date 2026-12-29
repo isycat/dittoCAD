@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import com.isycat.compose.ditto.DarkColors
 import com.isycat.editormodule.Command
 import com.isycat.editormodule.Log
 import com.isycat.editormodule.host.DesktopHost
@@ -321,10 +322,10 @@ class HostModuleTest {
         assertEquals(APP_NAME, title.text)
         val split = "ditto".length
         val dittoSpan = title.spanStyles.first { it.start == 0 && it.end == split }
-        assertEquals(DittoColorScheme.onSurface, dittoSpan.item.color)
+        assertEquals(DarkColors.onSurface, dittoSpan.item.color)
         assertEquals(FontWeight.Normal, dittoSpan.item.fontWeight)
         val cadSpan = title.spanStyles.first { it.start == split && it.end == APP_NAME.length }
-        assertEquals(DittoColorScheme.primary, cadSpan.item.color)
+        assertEquals(DarkColors.primary, cadSpan.item.color)
         assertEquals(FontWeight.Bold, cadSpan.item.fontWeight)
     }
 }

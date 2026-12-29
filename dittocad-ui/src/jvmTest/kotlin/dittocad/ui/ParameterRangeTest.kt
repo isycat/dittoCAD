@@ -66,7 +66,7 @@ class ParameterRangeTest {
         val session = Session(block(), "range").also { it.view.select(Selection.Part(it.active)) }
         Workspace(session).let { made -> setContent { DittoScreen(made) } }
         onNodeWithTag("$PARAMETER_RANGE:t").assertDoesNotExist()
-        onNodeWithTag("$PARAMETER_NAME:t").performMouseInput { click(center) }
+        onNodeWithTag("$PARAMETER_ROW:t").performMouseInput { click(onName) }
         waitForIdle()
         onNodeWithTag("$PARAMETER_RANGE:t").assertExists()
         listOf("min" to "0", "max" to "100").forEach { (field, written) ->
@@ -75,7 +75,7 @@ class ParameterRangeTest {
             waitForIdle()
         }
         assertEquals("0 mm" to "100 mm", session.t.min to session.t.max, "a bare number taken as the parameter's length")
-        onNodeWithTag("$NUMBER_FIELD:t").performMouseInput {
+        onNodeWithTag("$NUMBER_FIELD:t", useUnmergedTree = true).performMouseInput {
             moveTo(Offset(width * 0.1f, height / 2f))
             press()
             listOf(0.3f, 0.5f, 0.7f).forEach { across ->

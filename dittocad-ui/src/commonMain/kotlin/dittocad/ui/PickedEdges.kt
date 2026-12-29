@@ -2,10 +2,8 @@ package dittocad.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
@@ -13,8 +11,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.Ditto
 import dittocad.kernel.math.Vec3
-import dittocad.viewport.drawnAt
 import dittocad.viewport.drawnPoints
 import kotlin.math.ceil
 
@@ -45,7 +43,7 @@ fun PickedEdges(session: Session, pickables: Pickables, aimOf: () -> Aim, hovere
     val shownVertices = vertices.map { it to true } +
         listOfNotNull((hovered as? Pick.OnVertex)?.key?.takeIf { it !in vertices }?.let { it to false })
     if (shownEdges.isEmpty() && shownVertices.isEmpty()) return
-    val accent = MaterialTheme.colorScheme.primary
+    val accent = Ditto.colors.primary
     val through = session.view.selectionThrough
 
     // What is hidden of a picked edge or vertex shows faintly; of one under the pointer, never.

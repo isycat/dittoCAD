@@ -6,7 +6,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
-import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -337,7 +336,7 @@ class ProfilePickingTest {
         assertTrue(top in shown())
         clicks(30.0, 10.0)
         assertTrue(regionsPicked(session.view.selection).isEmpty(), "${session.view.selection}")
-        onNode(hasContentDescription("Show") and row, useUnmergedTree = true).performClick()
+        onNode(rowButton("Show") and row, useUnmergedTree = true).performClick()
         waitForIdle()
         assertTrue(base in shown(), "shown again")
     }

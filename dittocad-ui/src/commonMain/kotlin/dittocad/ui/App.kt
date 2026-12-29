@@ -26,8 +26,6 @@ import androidx.compose.material.icons.outlined.CenterFocusStrong
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material.icons.outlined.Widgets
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -48,6 +46,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,14 +55,19 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.isycat.compose.ditto.BarPlace
+import com.isycat.compose.ditto.BesidePanels
 import com.isycat.compose.ditto.Breadcrumbs
 import com.isycat.compose.ditto.Button
 import com.isycat.compose.ditto.ButtonKind
 import com.isycat.compose.ditto.Crumb
+import com.isycat.compose.ditto.CubeLanding
+import com.isycat.compose.ditto.CubePlace
+import com.isycat.compose.ditto.CubeSpot
 import com.isycat.compose.ditto.Ditto
 import com.isycat.compose.ditto.DittoIcons
 import com.isycat.compose.ditto.Edge
 import com.isycat.compose.ditto.Floating
+import com.isycat.compose.ditto.Icon
 import com.isycat.compose.ditto.IconButton
 import com.isycat.compose.ditto.LocalParameters
 import com.isycat.compose.ditto.MenuItem
@@ -126,15 +130,6 @@ private fun ColumnScope.PartScreen(workspace: Workspace, session: Session, shown
             session.view.turningRight = null
         }
     }
-    LaunchedEffect(session.view.spinning != 0) {
-        var made = 0
-        while (session.view.spinning != made) {
-            val quarters = session.view.spinning - made
-            spinView(session, quarters)
-            made += quarters
-        }
-        session.view.spinning = 0
-    }
     // A name in a value goes to its parameter, whose panel opens where it is folded away.
     val goTo = { name: String ->
         session.goToParameter(name)
@@ -174,50 +169,65 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
         Viewport(session, menu = menu, opens = { pick, before -> climb(session, pick, before) }, modifier = Modifier.fillMaxSize())
         StartList(workspace, session, Modifier.align(Alignment.Center))
         val cube = workspace.places.cube
+        val spot = remember(cube) { CubeSpot(cube) { workspace.places.cube = it } }
+        val carried = if (spot.carried) CARRIED else 0f
         val barAt = workspace.places.bar.at
         // How wide what stands at the bottom's middle is, so the status at the left's foot ends before it.
         val footMiddle = if (barAt == BarPlace.At.Bottom) area.bar else 0.dp
         val wide = maxWidth
-        val anchored = @Composable { side: Edge?, top: Boolean -> if (cube.at(side, top)) PlacedViewCube(session, workspace.places) }
+        val anchored = @Composable { side: Edge?, top: Boolean -> if (cube.at(side, top)) PlacedViewCube(session, spot) }
         // A tool that opens, and what is to take the keys in the inspector, show there even where the panels are hidden or folded.
         val toolOpen = watched(session) { session.openTool() != null }
         LaunchedEffect(toolOpen) { if (toolOpen) places.hidden = false }
         val focusing = session.view.focusing != null
         LaunchedEffect(focusing) { if (focusing) places.show(Panel.INSPECTOR) }
-        val besideRight = places.past(Edge.Right, area.panels)
+        val density = LocalDensity.current
         val eyeRoom = eyeRoom(cube.at(Edge.Right, false))
         SideEffect { places.eyeRoom = eyeRoom }
         // No status bar (regression case 229): the status floats at the left's foot, the eye at the right's.
         Column(
-            Modifier.align(Alignment.BottomStart).padding(PANEL_EDGE).zIndex(if (area.anchorSlot != null) CARRIED else 0f),
+            Modifier.align(Alignment.BottomStart).padding(PANEL_EDGE).zIndex(carried),
             verticalArrangement = Arrangement.spacedBy(PANEL_GAP),
         ) {
             anchored(Edge.Left, false)
             // Standing over the model, so what is written on it keeps clear of it as of the panels.
             val standing = standingOver(area, STATUS_LINE) { true }
-            FloatingStatus(session, standing.widthIn(max = ((wide - footMiddle) / 2 - PANEL_EDGE).coerceAtLeast(0.dp)))
+            FloatingStatus(session, standing.widthIn(max = ((wide - footMiddle) / 2 + area.barShift - PANEL_EDGE).coerceAtLeast(0.dp)))
         }
-        EyeCorner(workspace, places.eyeBeside, besideRight, if (cube.at(Edge.Right, false)) ({ anchored(Edge.Right, false) }) else null)
-        // At a top corner the cube stands beside the panels there, which begin at the edge.
+        EyeCorner(
+            workspace,
+            places,
+            Modifier.zIndex(carried),
+            if (cube.at(Edge.Right, false)) ({ anchored(Edge.Right, false) }) else null,
+        )
+        // At a top corner the cube stands beside the panels there that come as high.
         SIDES.forEach { side ->
-            val past = places.past(side, area.panels)
-            Box(
-                Modifier.align(if (side == Edge.Left) Alignment.TopStart else Alignment.TopEnd)
-                    .padding(start = past, top = PANEL_GAP, end = past).zIndex(if (area.anchorSlot != null) CARRIED else 0f),
-            ) { anchored(side, true) }
+            BesidePanels(places, side, low = false, Modifier.zIndex(carried), PaddingValues(PANEL_EDGE, PANEL_GAP)) { anchored(side, true) }
         }
         // In the middle of an edge the cube stands inside the action bar there.
+        fun inside(top: Boolean) =
+            PANEL_EDGE + if (barAt == (if (top) BarPlace.At.Top else BarPlace.At.Bottom)) ACTION_BAR_HEIGHT + PANEL_GAP else 0.dp
         listOf(true, false).forEach { top ->
-            val inside = if (barAt == (if (top) BarPlace.At.Top else BarPlace.At.Bottom)) ACTION_BAR_HEIGHT + PANEL_GAP else 0.dp
             Box(
-                Modifier.align(if (top) Alignment.TopCenter else Alignment.BottomCenter).padding(PANEL_EDGE)
-                    .padding(top = if (top) inside else 0.dp, bottom = if (top) 0.dp else inside),
+                Modifier.align(if (top) Alignment.TopCenter else Alignment.BottomCenter)
+                    .padding(top = if (top) inside(true) else 0.dp, bottom = if (top) 0.dp else inside(false)).zIndex(carried),
             ) { anchored(null, top) }
         }
         DockedActionBar(workspace, session, besidePanels(places, area.panels), Modifier.fillMaxSize())
         // A hold menu opened by its key stands over the middle of the bar, or where the bar would be.
-        Box(Modifier.align(Alignment.BottomCenter).padding(bottom = PANEL_EDGE).height(ACTION_BAR_HEIGHT)) { KeyedHoldMenu(workspace) }
-        AnchorSlotShown()
+        Box(Modifier.align(Alignment.BottomCenter).offset(x = area.barShift).padding(bottom = PANEL_EDGE).height(ACTION_BAR_HEIGHT)) {
+            KeyedHoldMenu(workspace)
+        }
+        CubeLanding(spot) { place ->
+            when (place) {
+                CubePlace.TopLeft -> PaddingValues(start = places.pastAtTop(Edge.Left, area, density), top = PANEL_GAP)
+                CubePlace.TopRight -> PaddingValues(end = places.pastAtTop(Edge.Right, area, density), top = PANEL_GAP)
+                CubePlace.Top -> PaddingValues(top = inside(true))
+                CubePlace.Bottom -> PaddingValues(bottom = inside(false))
+                CubePlace.BottomLeft -> PaddingValues(start = PANEL_EDGE, bottom = PANEL_EDGE + FLOATING_STATUS + PANEL_GAP)
+                CubePlace.BottomRight -> PaddingValues(end = places.eyeEdge(), bottom = OVER_EYE)
+            }
+        }
         FrameRateShown(workspace, places, area, Modifier.align(Alignment.TopStart))
         val foot = PANEL_EDGE + FLOATING_STATUS + PANEL_GAP + if (cube.at(Edge.Left, false)) CUBE_SIZE + PANEL_GAP else 0.dp
         PartPanels(workspace, session, places) { side -> margins(if (side == Edge.Left) foot else PANEL_EDGE + eyeRoom) }
@@ -298,7 +308,8 @@ private fun FrameRateShown(workspace: Workspace, places: PanelPlaces, area: View
     FrameRateReadout(
         rate,
         modifier.offset {
-            val panels = area.panels.filter { places.docked(Edge.Left, listOf(it)) }.mapNotNull(places::bounds)
+            val foot = area.origin.y + (FPS_TOP + ACTION_BAR_HEIGHT).toPx()
+            val panels = area.panels.filter { places.docked(Edge.Left, listOf(it)) }.mapNotNull(places::bounds).filter { it.top < foot }
             val cube = area.over[VIEW_CUBE].takeIf { workspace.places.cube.at(Edge.Left, true) }
             val docked = (panels + listOfNotNull(cube)).maxOfOrNull { it.right - area.origin.x }
             val inset = docked?.let { it.roundToInt() + PANEL_GAP.roundToPx() } ?: FPS_EDGE.roundToPx()
@@ -340,7 +351,7 @@ private fun Isolation(session: Session) = Row(
     Arrangement.spacedBy(4.dp),
     Alignment.CenterVertically,
 ) {
-    Icon(Icons.Outlined.CenterFocusStrong, null, Modifier.size(PATH_ICON), tint = Ditto.colors.primary)
+    Icon(Icons.Outlined.CenterFocusStrong, null, size = PATH_ICON, tint = Ditto.colors.primary)
     SharedText(ISOLATED, style = Ditto.type.small)
     Button(STOP_ISOLATING, session.view::stopIsolating, modifier = Modifier.pointerTarget(), kind = ButtonKind.Text)
 }
@@ -465,7 +476,7 @@ private fun FloatingStatus(session: Session, modifier: Modifier) {
 /** Whether the part evaluated and how long that took, or its first problem, which a click selects; and the selection in words. */
 @Composable
 private fun Status(session: Session, modifier: Modifier) {
-    val colors = MaterialTheme.colorScheme
+    val colors = Ditto.colors
     // A feature only paused is a warning, behind the sign, never a problem (regression case 693).
     val problems = session.failedProblems()
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
@@ -484,7 +495,7 @@ private fun Status(session: Session, modifier: Modifier) {
         Box {
             Text(
                 state,
-                style = MaterialTheme.typography.bodySmall.copy(shadow = halo(colors.background)),
+                style = Ditto.type.small.copy(shadow = halo(colors.surface)),
                 color = if (first == null) colors.onSurfaceVariant else colors.error,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -498,7 +509,7 @@ private fun Status(session: Session, modifier: Modifier) {
         describe(session, session.view.selection)?.let {
             Text(
                 " · $it",
-                style = MaterialTheme.typography.bodySmall.copy(shadow = halo(colors.background)),
+                style = Ditto.type.small.copy(shadow = halo(colors.surface)),
                 color = colors.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

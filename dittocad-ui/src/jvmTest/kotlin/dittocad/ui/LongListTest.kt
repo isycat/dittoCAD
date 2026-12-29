@@ -112,7 +112,7 @@ class LongListTest {
         session.view.select(Selection.Feature(ids[COUNT / 2]))
         waitForIdle()
         onNode(hasTestTag(VOLUME_ROW) and hasText("block ${COUNT / 2}")).assertIsDisplayed()
-        onNodeWithTag(ELEMENTS_LIST).performScrollToIndex(COUNT)
+        onNode(elementRows).performScrollToIndex(COUNT)
         waitForIdle()
         onNode(hasTestTag(VOLUME_ROW) and hasText("block ${COUNT - 1}")).assertIsDisplayed()
         // The first row gone, the row picked stands a place higher: the list does not go back to it.

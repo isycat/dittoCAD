@@ -11,9 +11,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Link
-import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -60,6 +57,9 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.DittoColors
+import com.isycat.compose.ditto.Icon
 import com.isycat.compose.ditto.LocalMaths
 import com.isycat.compose.ditto.OnModelField
 import dittocad.kernel.math.Vec3
@@ -120,9 +120,9 @@ fun Dimensions(
 ) {
     SideEffect { PanelWork.seen(Language.spoken.dimensions()) }
     val measurer = rememberTextMeasurer()
-    val colors = MaterialTheme.colorScheme
+    val colors = Ditto.colors
     val density = LocalDensity.current
-    val text = MaterialTheme.typography.labelMedium.copy(shadow = halo(colors.background))
+    val text = Ditto.type.small.copy(shadow = halo(colors.surface))
     val project = { p: Vec3 -> camera.project(p, width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) } }
     val sight = sightOf(camera)
     val clear = with(density) { Clear(avoid, CLEAR.toPx(), HANDLE_REACH.toPx(), sight) }
@@ -249,13 +249,13 @@ enum class SizeLook {
 }
 
 /** The colour of the lines and arrows of a size that looks as [look] says, in [colors]. */
-internal fun lineColour(look: SizeLook, colors: ColorScheme): Color = when (look) {
+internal fun lineColour(look: SizeLook, colors: DittoColors): Color = when (look) {
     SizeLook.INTERACTIVE -> colors.primary
     SizeLook.INFORMATION -> colors.outline
 }
 
 /** The colour of the text of a size that looks as [look] says, in [colors]: grey that still reads, for one only shown. */
-internal fun textColour(look: SizeLook, colors: ColorScheme): Color = when (look) {
+internal fun textColour(look: SizeLook, colors: DittoColors): Color = when (look) {
     SizeLook.INTERACTIVE -> colors.primary
     SizeLook.INFORMATION -> colors.onSurfaceVariant
 }
@@ -279,7 +279,8 @@ private fun SizeText(text: String, style: Style, linked: Boolean, modifier: Modi
             Icon(
                 Icons.Outlined.Link,
                 LINKED,
-                Modifier.size(SIZE_MARK).testTag(SIZE_LINK),
+                Modifier.testTag(SIZE_LINK),
+                size = SIZE_MARK,
                 tint = style.text.color,
             )
             Spacer(Modifier.width(LINK_SPACE))

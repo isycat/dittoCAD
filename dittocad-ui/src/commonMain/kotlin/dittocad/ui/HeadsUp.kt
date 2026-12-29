@@ -6,14 +6,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.Icon
 import dittocad.code.units.Dimension
 
 /** Marks the heads-up readout. */
@@ -100,15 +99,16 @@ fun sizeText(handle: Handle, length: Double): String = if (handle.ring) {
 
 @Composable
 private fun Readout(value: String, note: String?, modifier: Modifier, locked: Boolean = false) {
-    val colors = MaterialTheme.colorScheme
-    val shadow = halo(colors.background)
+    val colors = Ditto.colors
+    val shadow = halo(colors.surface)
     Column(modifier.testTag(HEADS_UP), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (locked) {
                 Icon(
                     Icons.Outlined.Lock,
                     null,
-                    Modifier.padding(end = 6.dp).size(28.dp),
+                    Modifier.padding(end = 6.dp),
+                    size = 28.dp,
                     tint = colors.onSurface,
                 )
             }

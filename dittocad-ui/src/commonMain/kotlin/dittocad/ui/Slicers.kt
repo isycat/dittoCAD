@@ -86,7 +86,7 @@ interface SlicerLauncher {
 
 /**
  * The slicers meshes are sent to, kept in [preferences]: the slicers the platform finds installed ([SlicerLauncher.builtIns]) until
- * the user changes it, and the one Send to slicer uses, [chosen]. Only where the platform can start programs
+ * the user changes it, and the one Export and Print use, [chosen]. Only where the platform can start programs
  * ([launcher]) can anything be sent.
  */
 class Slicers(private val preferences: Preferences, private val launcher: SlicerLauncher?) {
@@ -104,7 +104,7 @@ class Slicers(private val preferences: Preferences, private val launcher: Slicer
 
     private var chosenName: String? by mutableStateOf(preferences[CHOSEN])
 
-    /** The slicer Send to slicer uses: the one picked, or else the first found on this machine, or else the first. */
+    /** The slicer Export and Print use: the one last chosen in Export, or else the first found on this machine, or else the first. */
     val chosen: Slicer? get() = entries.firstOrNull { it.name == chosenName }
         ?: entries.firstOrNull { found(it) == true }
         ?: entries.firstOrNull()
@@ -112,7 +112,10 @@ class Slicers(private val preferences: Preferences, private val launcher: Slicer
     /** Whether [slicer]'s program is on this machine; null where that cannot be told. */
     fun found(slicer: Slicer): Boolean? = launcher?.found(slicer.launch)
 
-    /** Uses [slicer] for Send to slicer from now on. */
+    /** Whether [slicer] is started by a program that is not on this machine. */
+    fun missing(slicer: Slicer): Boolean = slicer.launch.isNotBlank() && found(slicer) == false
+
+    /** Uses [slicer] in Export and for Print from now on. */
     fun choose(slicer: Slicer) {
         chosenName = slicer.name
         preferences[CHOSEN] = slicer.name

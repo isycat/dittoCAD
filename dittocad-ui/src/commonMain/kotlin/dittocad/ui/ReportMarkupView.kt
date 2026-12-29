@@ -27,7 +27,6 @@ import androidx.compose.material.icons.outlined.NorthEast
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Square
 import androidx.compose.material.icons.outlined.TextFields
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -247,8 +246,8 @@ private fun Divide() {
 /** A colour to draw in: a round swatch, ringed while it is the colour in use. */
 @Composable
 private fun Swatch(colour: Color, chosen: Boolean, name: String, choose: () -> Unit) {
-    val ring = MaterialTheme.colorScheme.primary
-    val edge = MaterialTheme.colorScheme.outline
+    val ring = Ditto.colors.primary
+    val edge = Ditto.colors.outline
     Tooltip(name) {
         SquareButton(name, Modifier, true, chosen, width = Ditto.sizes.control, onClick = choose) { _ ->
             Canvas(Modifier.size(SWATCH)) {
@@ -287,7 +286,7 @@ internal fun MarkupPicture(
     focus: FocusRequester,
     height: Dp,
 ) = BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-    val colors = MaterialTheme.colorScheme
+    val colors = Ditto.colors
     var focused by remember { mutableStateOf(false) }
     val density = LocalDensity.current
     val room = with(density) { Size(maxWidth.toPx(), height.toPx()) }

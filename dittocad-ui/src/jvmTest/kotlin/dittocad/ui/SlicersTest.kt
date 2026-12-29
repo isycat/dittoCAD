@@ -1,8 +1,18 @@
 package dittocad.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performClick
 import dittocad.model.exchange.MeshDetail
 import dittocad.model.exchange.MeshFile
 import dittocad.model.exchange.MeshForm
@@ -217,6 +227,74 @@ class SlicersTest {
         ExportForm.MESHES.forEach { onNode(hasTestTag(EXPORT_FORM + it.name)).assertExists() }
         onNode(hasTestTag(EXPORT_FORM + ExportForm.STEP.name)).assertDoesNotExist()
         onNode(hasTestTag(EXPORT_MESH_SETTINGS)).assertExists()
+    }
+
+    /** Export's last kind opens the slicer chosen there, in the form it takes, for the parts the dialog is of; Print uses it from then on. */
+    @Test
+    fun exportOpensTheSlicerChosenInItAndPrintUsesItToo() = uiTest {
+        val launcher = Launcher(found = setOf("bambu-studio"))
+        val preferences = RunPreferences()
+        val session = Session(SampleModel.document(), SampleModel.TITLE)
+        val workspace = Workspace(session, preferences, documentFiles = NoFiles, slicerLauncher = launcher)
+        workspace.slicers.add()
+        workspace.slicers.edit(2, Slicer("Potato", "potato://\$uri", MeshForm.STL))
+        setContent { DittoScreen(workspace) }
+        session.view.enterPart(null)
+        val part = session.document.parts.first()
+        session.view.select(Selection.Part(part.id))
+        assertTrue(workspace.runCommand(Commands.EXPORT_MESH))
+        waitForIdle()
+        onNode(hasTestTag(EXPORT_SLICER)).assert(hasAnyDescendant(hasText(".3mf")) or hasText(".3mf"))
+        onNode(hasTestTag(EXPORT_SLICER)).performClick()
+        onNode(hasTestTag(MESH_FILES)).assertDoesNotExist()
+        onNode(hasTestTag(SLICER_CHOICE)).performClick()
+        onNode(hasText(NOT_FOUND)).assertExists("PrusaSlicer's program is not here")
+        onNode(hasText("Potato")).performClick()
+        waitForIdle()
+        onNode(hasTestTag(EXPORT_SLICER)).assert(hasAnyDescendant(hasText(".stl")) or hasText(".stl"))
+        assertEquals("Bambu Studio", workspace.slicers.chosen?.name, "picked is not used: Cancel would change nothing")
+        onNode(hasText("Export") and hasClickAction() and hasAnyAncestor(hasTestTag(EXPORT_DIALOG))).performClick()
+        settleUntil("the mesh sent to the slicer") { launcher.sent.size == 1 }
+        val (mesh, form, slicer) = launcher.sent.single()
+        assertEquals(Triple(part.name, MeshForm.STL, "Potato"), Triple(mesh.name, form, slicer.name))
+        assertNull(workspace.exporting, "the dialog closed")
+        assertTrue(workspace.runCommand(Commands.SEND_TO_SLICER))
+        settleUntil("Print's mesh sent") { launcher.sent.size == 2 }
+        assertEquals("Potato", launcher.sent.last().third.name)
+        assertEquals("Potato", Slicers(preferences, launcher).chosen?.name, "kept for the next start")
+    }
+
+    /** Every kind shows whole at once: one cut off lies under the arrow that scrolls, which takes the press meant for it. */
+    @Test
+    fun exportShowsEveryKindWithoutScrolling() = uiTest {
+        val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), documentFiles = NoFiles, slicerLauncher = Launcher())
+        setContent { DittoScreen(workspace) }
+        assertTrue(workspace.runCommand(Commands.EXPORT))
+        waitForIdle()
+        (listOf(EXPORT_SLICER) + ExportForm.entries.map { EXPORT_FORM + it.name }).forEach { kind ->
+            val shown = onNode(hasTestTag(kind)).fetchSemanticsNode()
+            assertEquals(shown.size.height.toFloat(), shown.boundsInRoot.height, 0.5f, "$kind is cut off")
+        }
+        onNode(hasTestTag(EXPORT_SLICER)).performClick()
+        waitForIdle()
+        onNode(hasTestTag(SLICER_CHOICE)).assertExists()
+    }
+
+    @Test
+    fun withNoSlicersListedTheKindIsOffAndWhereNoneCanStartItIsNotThere() = uiTest {
+        val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), documentFiles = NoFiles, slicerLauncher = Launcher())
+        while (workspace.slicers.entries.isNotEmpty()) workspace.slicers.remove(0)
+        val none = Workspace(Session(SampleModel.document(), SampleModel.TITLE), documentFiles = NoFiles)
+        var shown by mutableStateOf(workspace)
+        setContent { key(shown) { DittoScreen(shown) } }
+        assertTrue(workspace.runCommand(Commands.EXPORT))
+        waitForIdle()
+        onNode(hasTestTag(EXPORT_SLICER)).assertIsNotEnabled()
+        shown = none
+        assertTrue(none.runCommand(Commands.EXPORT))
+        waitForIdle()
+        onNode(hasTestTag(EXPORT_DIALOG)).assertExists()
+        onNode(hasTestTag(EXPORT_SLICER)).assertDoesNotExist()
     }
 
     /** Files that write nothing anywhere. */

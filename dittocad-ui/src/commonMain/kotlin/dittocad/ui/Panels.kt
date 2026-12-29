@@ -110,7 +110,7 @@ private const val PANEL_PLACES = "panel-places"
 /**
  * How the person left the three panels dittoCAD had over its view, which the host's [store] still has, as [dittoPanels]
  * takes it; null where they never moved any. What belongs to the inspector goes with it, and those docked at an edge's
- * bottom stand last at that edge.
+ * bottom stand at its foot.
  */
 fun overPanelsPlaces(store: toolkit.files.Preferences?): String? {
     val had = listOf(
@@ -131,7 +131,8 @@ fun overPanelsPlaces(store: toolkit.files.Preferences?): String? {
         val along = Panel.entries.filter { panel == Panel.INSPECTOR && place.at == null && it.side == Edge.Right && it != panel }
         listOf(line) + along.map { "${place.edge}|||false||${it.key}|${it.key}" }
     }
-    return (widths + lines).joinToString("\n")
+    val low = placed.filter { (_, place) -> place.bottom && place.at == null }.map { (panel, _) -> "low|${panel.key}" }
+    return (widths + lines + low).joinToString("\n")
 }
 
 private val OverPlace.edge: Edge get() = if (side == PanelSide.LEFT) Edge.Left else Edge.Right
@@ -155,11 +156,11 @@ class ViewRoom {
     var origin: Offset by mutableStateOf(Offset.Zero)
     var size: IntSize by mutableStateOf(IntSize.Zero)
 
-    /** While the view cube is carried, where it would stand if let go now. */
-    var anchorSlot: AnchorSlot? by mutableStateOf(null)
-
     /** How long the action bar is at most, nothing while it is not there. */
     var bar: Dp by mutableStateOf(0.dp)
+
+    /** How far from the middle of the view's foot the action bar stands there, towards the right. */
+    var barShift: Dp by mutableStateOf(0.dp)
 
     /**
      * Where the view cube, the action bar, the eye and the status are drawn in the window, each by a key of its own, as it
@@ -181,13 +182,6 @@ fun standingOver(room: ViewRoom, key: Any, stands: () -> Boolean): Modifier {
 /** The view of the tab this stands in, and its panels. */
 val LocalViewRoom = staticCompositionLocalOf { ViewRoom() }
 val LocalPanelPlaces = staticCompositionLocalOf<PanelPlaces?> { null }
-
-/** How far a press is dragged before it carries something: a press with a little shake stays one. */
-internal val CARRY_DEAD_ZONE = 8.dp
-
-/** How strong the place something carried would come to shows, in the accent, and its edge. */
-internal const val DOCK_FILL = 0.1f
-internal const val DOCK_EDGE = 0.5f
 
 /** The space between panels, and between them and the view's edges. */
 val PANEL_GAP = 8.dp

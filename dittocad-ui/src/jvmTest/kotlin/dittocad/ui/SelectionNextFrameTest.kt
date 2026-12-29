@@ -10,6 +10,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performMouseInput
+import com.isycat.compose.ditto.DarkColors
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Document
 import dittocad.model.document.ExtrudeFeature
@@ -147,7 +148,7 @@ class SelectionNextFrameTest {
             val seenThrough = view.seesThrough()
             val kept = MarksKept()
             val unlit = Highlights(emptyList(), emptyList(), emptySet(), whole = false)
-            val baseMarks = marksOf(shown, unlit, reach, DittoColorScheme, seenThrough, kept)
+            val baseMarks = marksOf(shown, unlit, reach, DarkColors, seenThrough, kept)
 
             val target = Selection.Part(PartId("P$count"))
             val askedBefore = Drawing.bodiesAsked
@@ -155,15 +156,15 @@ class SelectionNextFrameTest {
             val litMarkedBefore = kept.afterLitMarked
             val picked = highlightedFaces(session, target)
             val highlights = Highlights(picked, emptyList(), emptySet(), whole = true)
-            val marks = marksOf(shown, highlights, reach, DittoColorScheme, seenThrough, kept)
+            val marks = marksOf(shown, highlights, reach, DarkColors, seenThrough, kept)
             val asked = Drawing.bodiesAsked - askedBefore
             val made = kept.madeAgain - madeBefore
             val litMarked = kept.afterLitMarked - litMarkedBefore
 
             // Scoped marks match unscoped marks face for face, and unchanged bodies report markedAs on pick and unpick.
-            val unscoped = marksOf(shown, highlights, reach, DittoColorScheme, seenThrough)
+            val unscoped = marksOf(shown, highlights, reach, DarkColors, seenThrough)
             assertEquals(unscoped.toList(), marks.toList(), "scoped marks match unscoped for $count parts")
-            val unlitAgain = marksOf(shown, unlit, reach, DittoColorScheme, seenThrough, kept)
+            val unlitAgain = marksOf(shown, unlit, reach, DarkColors, seenThrough, kept)
             val secondBody = shown.bodies[1]
             val secondFirst = shown.idOf(shown.facesOf(secondBody.id).first())
             val secondLast = secondFirst + secondBody.mesh.faces.size - 1

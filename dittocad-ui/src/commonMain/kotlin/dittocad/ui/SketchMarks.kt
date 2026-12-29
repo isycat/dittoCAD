@@ -1,12 +1,11 @@
 package dittocad.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -14,6 +13,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.Icon
 import dittocad.kernel.math.Vec2
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
@@ -87,7 +88,7 @@ fun ConstraintMarks(session: Session, camera: () -> Camera, width: Int, height: 
     val feature = mode.feature ?: return
     val sketch = sketchOf(session, feature) ?: return
     val solved = session.evaluation.sketches[feature] ?: return
-    val colors = MaterialTheme.colorScheme
+    val colors = Ditto.colors
     val density = LocalDensity.current
     val step = with(density) { MARK_STEP.toPx() }
     val lift = with(density) { MARK_LIFT.toPx() }
@@ -103,10 +104,9 @@ fun ConstraintMarks(session: Session, camera: () -> Camera, width: Int, height: 
             }
             val x = (pixel.x + lift + order * step).roundToInt()
             val y = (pixel.y - lift - step).roundToInt()
-            Surface(
-                shape = MaterialTheme.shapes.extraSmall,
-                color = if (item == mode.hovered || picked) colors.surfaceContainerHighest else colors.surfaceContainerHigh,
-                modifier = Modifier.offset { IntOffset(x, y) }.size(MARK).testTag("$CONSTRAINT_MARK:${mark.index}")
+            Box(
+                Modifier.offset { IntOffset(x, y) }.size(MARK).testTag("$CONSTRAINT_MARK:${mark.index}")
+                    .background(if (item == mode.hovered || picked) colors.surfaceHighest else colors.surfaceHigh, RoundedCornerShape(8.dp))
                     .pointerPresses(item) { step ->
                         when (step.kind) {
                             StepKind.ENTER -> mode.hovered = item
@@ -114,9 +114,9 @@ fun ConstraintMarks(session: Session, camera: () -> Camera, width: Int, height: 
                             StepKind.PRESS -> mode.pick(item, adding = step.keyboardModifiers.addsToSelection)
                             else -> Unit
                         }
-                    },
+                    }.padding(MARK_PADDING),
             ) {
-                Box(Modifier.padding(MARK_PADDING)) { Icon(mark.kind.icon, mark.kind.title, tint = tint) }
+                Icon(mark.kind.icon, mark.kind.title, size = MARK - MARK_PADDING * 2, tint = tint)
             }
         }
     }

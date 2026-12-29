@@ -1,7 +1,6 @@
 package dittocad.ui
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,6 +25,7 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
+import com.isycat.compose.ditto.Ditto
 import dittocad.exchange.sheet.SheetMark
 import dittocad.exchange.sheet.SheetPicture
 import dittocad.exchange.sheet.TextAlign
@@ -100,7 +100,7 @@ fun SheetCanvas(picture: SheetPicture, framing: SheetFraming, hand: SheetHand, m
     val slop = LocalViewConfiguration.current.touchSlop
     val shownPicture by rememberUpdatedState(picture)
     val shownHand by rememberUpdatedState(hand)
-    val desk = MaterialTheme.colorScheme.surfaceContainerLowest
+    val desk = Ditto.colors.surfaceLowest
     // Where the press under way went down and was last, and whether it moved past the slop and grabbed a mark.
     val sheetDown = remember { arrayOfNulls<Offset>(1) }
     val sheetLast = remember { arrayOfNulls<Offset>(1) }

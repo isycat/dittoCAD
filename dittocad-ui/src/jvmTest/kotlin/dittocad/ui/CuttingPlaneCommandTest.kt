@@ -1,6 +1,5 @@
 package dittocad.ui
 
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasAnyAncestor
@@ -12,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import com.isycat.compose.ditto.DarkColors
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
@@ -100,7 +100,7 @@ class CuttingPlaneCommandTest {
         session.view.select(Selection.Feature(plane))
         assertTrue(Workspace(session).runCommand(Commands.CUTTING_PLANE))
         assertTrue(plane in shownDatums(session), "selected, the cutting plane is seen")
-        val sheet = androidx.compose.ui.graphics.Color(sheetColour(lit = false, colors = darkColorScheme(), cuts = true))
+        val sheet = androidx.compose.ui.graphics.Color(sheetColour(lit = false, colors = DarkColors, cuts = true))
         assertTrue(sheet.red > 0.8f && sheet.green < 0.4f && sheet.blue < 0.4f, "and red: $sheet")
         session.view.select(Selection.Empty)
         assertFalse(plane in shownDatums(session), "not selected, it is not seen, nor picked")

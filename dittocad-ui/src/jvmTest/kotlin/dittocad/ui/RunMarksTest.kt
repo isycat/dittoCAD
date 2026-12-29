@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import com.isycat.compose.ditto.DarkColors
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.Tessellator
@@ -81,14 +82,14 @@ class RunMarksTest {
         val lit = Highlights(listOf(faceOf(1, 3)), listOf(faceOf(3, 0), faceOf(1, 3)), emptySet(), whole = false)
         // A failure naming no face drawn has every face asked alone.
         val asked = Highlights(lit.picked, lit.pointed, setOf(FaceName("no face drawn")), whole = false)
-        val whole = marksOf(scene, lit, reach, DittoColorScheme, seeThrough)
-        val faceByFace = marksOf(scene, asked, reach, DittoColorScheme, seeThrough)
+        val whole = marksOf(scene, lit, reach, DarkColors, seeThrough)
+        val faceByFace = marksOf(scene, asked, reach, DarkColors, seeThrough)
         assertEquals(faceByFace.toList(), whole.toList())
         assertTrue(whole.count { it != null } > 0 && whole.distinct().size > 3, "marks given: ${whole.distinct()}")
 
         // A failure naming a face: marked so where the face is in reach, faded with the rest of its body where it is not.
         val named = bodies[0].body.faces[1].name
-        val failing = marksOf(scene, Highlights(emptyList(), emptyList(), setOf(named), whole = false), reach, DittoColorScheme, { false })
+        val failing = marksOf(scene, Highlights(emptyList(), emptyList(), setOf(named), whole = false), reach, DarkColors, { false })
         val firstOf = { body: Int -> 1 + bodies.take(body).sumOf { it.mesh.faces.size } }
         val idOf = { body: Int, name: FaceName -> firstOf(body) + bodies[body].mesh.faces.indexOfFirst { it.face.name == name } }
         val reachedFace = idOf(0, named)
@@ -121,8 +122,8 @@ class RunMarksTest {
         fun same(lit: Highlights, step: String) {
             val scene = Scene(bodies.take(2), after)
             assertEquals(
-                marksOf(scene, lit, reach, DittoColorScheme, seeThrough).toList(),
-                marksOf(scene, lit, reach, DittoColorScheme, seeThrough, kept).toList(),
+                marksOf(scene, lit, reach, DarkColors, seeThrough).toList(),
+                marksOf(scene, lit, reach, DarkColors, seeThrough, kept).toList(),
                 step,
             )
         }
@@ -163,8 +164,8 @@ class RunMarksTest {
         for (own in scenes) {
             for (body in listOf(0, 2, 4)) {
                 val scene = Scene(own, SceneBodies.NONE)
-                val marks = marksOf(scene, lit(body), reach, DittoColorScheme, seen, kept)
-                assertEquals(marksOf(scene, lit(body), reach, DittoColorScheme, seen).toList(), marks.toList(), "box $body lit")
+                val marks = marksOf(scene, lit(body), reach, DarkColors, seen, kept)
+                assertEquals(marksOf(scene, lit(body), reach, DarkColors, seen).toList(), marks.toList(), "box $body lit")
                 val first = own.firstAt(1) + 1
                 val alike = (marks as MarkRuns).markedAs(last, first, first + bodies[1].mesh.faces.size - 1)
                 assertEquals(last.isNotEmpty(), alike, "box 1, neither drawn anew nor lit, marked as before")
@@ -195,7 +196,7 @@ class RunMarksTest {
             Highlights(listOf(faceOf(4, 0)), emptyList(), emptySet(), whole = false),
             Highlights(emptyList(), emptyList(), emptySet(), whole = false),
         )
-        val made = looks.map { marksOf(scene, it, reach, DittoColorScheme, { false }, kept) }
+        val made = looks.map { marksOf(scene, it, reach, DarkColors, { false }, kept) }
         val drawn = scene.bodies
         val firsts = drawn.runningFold(1) { first, body -> first + body.mesh.faces.size }
         var passed = 0

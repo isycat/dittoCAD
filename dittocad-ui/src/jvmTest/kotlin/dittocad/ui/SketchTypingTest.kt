@@ -2,7 +2,6 @@ package dittocad.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
@@ -212,7 +211,7 @@ class SketchTypingTest {
         pointer().hover(pixel(50.0, 0.0))
         type("50")
         setContent {
-            MaterialTheme {
+            DittoTheme {
                 Box(Modifier.size(size.first.dp, size.second.dp).testTag("view")) {
                     Dimensions(
                         emptyList(),

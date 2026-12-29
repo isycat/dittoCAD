@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import com.isycat.compose.ditto.DarkColors
 import dittocad.model.document.Assembly
 import dittocad.model.document.AssemblyId
 import dittocad.model.document.BodyId
@@ -36,7 +37,7 @@ class EditStepWorkTest {
             session.view.enter(element)
             val kept = MarksKept()
             val lit = Highlights(emptyList(), emptyList(), emptySet(), whole = false)
-            fun marks(cache: MarksKept?) = with(session.view) { marksOf(shown, lit, reacher(), DittoColorScheme, seesThrough(), cache) }
+            fun marks(cache: MarksKept?) = with(session.view) { marksOf(shown, lit, reacher(), DarkColors, seesThrough(), cache) }
             fun width() = session.resultOf(copy.id).evaluation.bodies.values.single().bounds.max.x
             marks(kept)
             val before = kept.afterChecked

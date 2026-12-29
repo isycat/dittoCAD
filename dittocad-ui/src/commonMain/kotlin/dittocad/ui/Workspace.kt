@@ -5,7 +5,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.type
 import com.isycat.compose.ditto.PanelPlaces
-import com.isycat.compose.ditto.ViewPanels
 import com.isycat.editormodule.host.HostDialogs
 import dittocad.model.document.DrawingId
 import dittocad.model.document.Part
@@ -182,7 +181,7 @@ class Workspace(
     var exporting: Exporting? by mutableStateOf(null)
 
     /** What was exported last, chosen first when the export dialog opens again. */
-    var lastExport: ExportForm by mutableStateOf(ExportForm.STEP)
+    var lastExport: ExportKind by mutableStateOf(ExportForm.STEP)
 
     /** Whether a STEP export carries the dittoCAD document, as last chosen; off at first, as it shares the whole document. */
     var exportsDocument: Boolean by mutableStateOf(false)
@@ -212,9 +211,6 @@ class Workspace(
 
     /** The panels over what the tab in front shows. */
     val panels: PanelPlaces get() = layouts.front
-
-    /** Every panel over the views, for the keys that are about all of them, as Tab. */
-    internal val overViews = ViewPanels()
 
     /** Where the view cube and the action bar stand, and the settings of what stands over the viewport. */
     val places = ViewPlaces(preferences)

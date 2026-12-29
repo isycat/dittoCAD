@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -24,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import com.isycat.compose.components.inFrameOfItsOwn
 import com.isycat.compose.ditto.ButtonGroup
 import com.isycat.compose.ditto.Choice
+import com.isycat.compose.ditto.Ditto
 import com.isycat.compose.ditto.Option
 import com.isycat.compose.ditto.SelectField
 import com.isycat.compose.ditto.Setting
@@ -143,7 +143,7 @@ private fun Sought(workspace: Workspace, title: String, control: @Composable () 
         light.animateTo(0f, tween(SOUGHT_MILLIS))
         workspace.settingSought = null
     }
-    val lit = MaterialTheme.colorScheme.primary.copy(alpha = light.value)
+    val lit = Ditto.colors.primary.copy(alpha = light.value)
     Box(Modifier.bringIntoViewRequester(place).background(lit, RoundedCornerShape(SOUGHT_CORNER))) { control() }
 }
 

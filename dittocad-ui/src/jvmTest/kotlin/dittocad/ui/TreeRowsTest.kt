@@ -1,13 +1,11 @@
 package dittocad.ui
 
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.MouseButton
@@ -15,7 +13,6 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
-import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
@@ -69,7 +66,8 @@ class TreeRowsTest {
     private fun ComposeUiTest.boundsOf(of: SemanticsMatcher, inside: SemanticsMatcher): Rect =
         onNode(of and hasAnyAncestor(inside), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
 
-    private fun ComposeUiTest.iconX(inside: SemanticsMatcher) = boundsOf(hasTestTag(ROW_KIND_ICON), inside).left
+    // Where a row's name starts: its icon stands a set way before it, as its fold arrow does.
+    private fun ComposeUiTest.nameX(name: String, inside: SemanticsMatcher) = boundsOf(hasText(name), inside).left
 
     private val tags = listOf(PART_ROW, ASSEMBLY_ROW, ELEMENT_ROW, VOLUME_ROW, PIECE_ROW)
 
@@ -78,30 +76,20 @@ class TreeRowsTest {
         val session = session()
         Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
-        val top = listOf(row(PART_ROW, "bracket"), row(PART_ROW, "41 - Ressort"), row(ASSEMBLY_ROW, "Blocage vertical"))
-        // The reference case: a part beside an assembly, both at the document's level, their icons in one column.
-        val topX = top.map { iconX(it) }
+        val top = listOf(PART_ROW to "bracket", PART_ROW to "41 - Ressort", ASSEMBLY_ROW to "Blocage vertical")
+        // The reference case: a part beside an assembly, both at the document's level, in one column.
+        val topX = top.map { (tag, name) -> nameX(name, row(tag, name)) }
         assertEquals(1, topX.distinct().size, "the document's own level in one column: $topX")
         val step = with(density) { 22.dp.toPx() }
         // One level in: the bracket's own rows, and the part the assembly holds.
-        val inner = listOf(row(VOLUME_ROW, "plate"), row(ELEMENT_ROW, "boss"), row(VOLUME_ROW, "slots"), row(PART_ROW, "Held"))
-        inner.forEach { assertEquals(topX.first() + step, iconX(it), 0.5f, "one step in: $it") }
-        // Every row of every kind: its lead, then its icon after it, never in the room the fold arrow takes.
-        tags.forEach { tag ->
-            val rows = onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes()
-            assertTrue(rows.isNotEmpty(), "a row of $tag")
-            rows.forEach { node ->
-                val lead = node.children.first { it.config.getOrElseNullable(SemanticsProperties.TestTag) { null } == ROW_LEAD }
-                val icon = node.children.first { it.config.getOrElseNullable(SemanticsProperties.TestTag) { null } == ROW_KIND_ICON }
-                assertTrue(icon.boundsInRoot.left >= lead.boundsInRoot.right - 0.5f, "$tag: its icon after its lead")
-            }
-        }
+        val inner = listOf(VOLUME_ROW to "plate", ELEMENT_ROW to "boss", VOLUME_ROW to "slots", PART_ROW to "Held")
+        inner.forEach { (tag, name) -> assertEquals(topX.first() + step, nameX(name, row(tag, name)), 0.5f, "one step in: $name") }
         // Every part and assembly folds, and so does every row holding rows; a row holding none has no arrow.
-        (top + row(PART_ROW, "Held") + row(ELEMENT_ROW, "boss")).forEach {
-            onNode(hasTestTag(ROW_FOLD) and hasAnyAncestor(it), useUnmergedTree = true).assertExists()
+        (top.map { (tag, name) -> row(tag, name) } + row(PART_ROW, "Held") + row(ELEMENT_ROW, "boss")).forEach {
+            onNode(rowFold and hasAnyAncestor(it), useUnmergedTree = true).assertExists()
         }
         listOf(row(VOLUME_ROW, "plate"), row(VOLUME_ROW, "slots")).forEach {
-            onNode(hasTestTag(ROW_FOLD) and hasAnyAncestor(it), useUnmergedTree = true).assertDoesNotExist()
+            onNode(rowFold and hasAnyAncestor(it), useUnmergedTree = true).assertDoesNotExist()
         }
         // Every row that names something renames it in place, and every row that shows something hides it.
         val named = mapOf(
@@ -111,7 +99,7 @@ class TreeRowsTest {
             row(VOLUME_ROW, "plate") to Selection.Feature(FeatureId("F1")),
         )
         named.forEach { (matcher, stands) ->
-            onNode(hasContentDescription("Hide") and hasAnyAncestor(matcher), useUnmergedTree = true).assertExists()
+            onNode(rowButton("Hide") and hasAnyAncestor(matcher), useUnmergedTree = true).assertExists()
             session.view.renaming = stands
             waitForIdle()
             assertEquals(
@@ -122,10 +110,10 @@ class TreeRowsTest {
             session.view.renaming = null
             waitForIdle()
         }
-        onAllNodes(hasContentDescription("Hide") and hasAnyAncestor(hasTestTag(PIECE_ROW)), useUnmergedTree = true).fetchSemanticsNodes()
+        onAllNodes(rowButton("Hide") and hasAnyAncestor(hasTestTag(PIECE_ROW)), useUnmergedTree = true).fetchSemanticsNodes()
             .let { assertTrue(it.isNotEmpty(), "a piece hides") }
         // The cut's pieces stand under it, and the cut folds them.
-        onNode(hasTestTag(ROW_FOLD) and hasAnyAncestor(row(VOLUME_ROW, "slice")), useUnmergedTree = true).assertExists()
+        onNode(rowFold and hasAnyAncestor(row(VOLUME_ROW, "slice")), useUnmergedTree = true).assertExists()
     }
 
     @Test
@@ -193,7 +181,7 @@ class TreeRowsTest {
             repeat(STEPS) { moveBy(Offset(0f, (to.center.y - from.center.y) / STEPS)) }
         }
         waitForIdle()
-        onNode(hasTestTag(ROW_HELD) and hasText(PIECE_HELD), useUnmergedTree = true).assertExists()
+        onNode(hasText(PIECE_HELD), useUnmergedTree = true).assertExists()
         piece.performMouseInput { release() }
         waitForIdle()
         assertEquals(before, session.document, "nothing changed")
@@ -203,11 +191,11 @@ class TreeRowsTest {
     fun foldsStayAsTheyWereWhenThePanelIsHiddenAndShownAgain() = uiTest {
         val session = session()
         var shown by mutableStateOf(true)
-        setContent { MaterialTheme { if (shown) ElementsContent(session) } }
+        setContent { DittoTheme { if (shown) ElementsContent(session) } }
         waitForIdle()
-        onNode(hasContentDescription("Unfold") and hasAnyAncestor(row(ELEMENT_ROW, "boss")), useUnmergedTree = true).performClick()
+        onNode(rowButton("Unfold") and hasAnyAncestor(row(ELEMENT_ROW, "boss")), useUnmergedTree = true).performClick()
         onNode(
-            hasContentDescription("Fold") and hasAnyAncestor(row(ASSEMBLY_ROW, "Blocage vertical")),
+            rowButton("Fold") and hasAnyAncestor(row(ASSEMBLY_ROW, "Blocage vertical")),
             useUnmergedTree = true,
         ).performClick()
         waitForIdle()
@@ -227,12 +215,18 @@ class TreeRowsTest {
         val session = session()
         Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
-        onNode(hasTestTag(ROW_FOLD) and hasAnyAncestor(row(PART_ROW, "41 - Ressort")), useUnmergedTree = true).performClick()
+        onNode(rowFold and hasAnyAncestor(row(PART_ROW, "41 - Ressort")), useUnmergedTree = true).performClick()
         waitForIdle()
         // A part of one solid keeps both rows: the part's and its solid's.
         onNode(row(PART_ROW, "41 - Ressort")).assertExists()
         onNode(row(VOLUME_ROW, "Ressort")).assertExists()
-        assertEquals(iconX(row(PART_ROW, "41 - Ressort")) + with(density) { 22.dp.toPx() }, iconX(row(VOLUME_ROW, "Ressort")), 0.5f)
+        assertEquals(
+            nameX("41 - Ressort", row(PART_ROW, "41 - Ressort")) + with(density) {
+                22.dp.toPx()
+            },
+            nameX("Ressort", row(VOLUME_ROW, "Ressort")),
+            0.5f,
+        )
     }
 
     @Test
@@ -257,14 +251,14 @@ class TreeRowsTest {
         )
         folding.forEach { matcher ->
             repeat(2) {
-                onNode(hasTestTag(ROW_FOLD) and hasAnyAncestor(matcher), useUnmergedTree = true).performClick()
+                onNode(rowFold and hasAnyAncestor(matcher), useUnmergedTree = true).performClick()
                 mainClock.advanceTimeBy(SPACED)
                 waitForIdle()
                 assertEquals(before, state(), "folding $matcher")
             }
         }
         // A part not being edited lists its rows read only under it, and a click on one opens the part and picks it.
-        onNode(hasTestTag(ROW_FOLD) and hasAnyAncestor(row(PART_ROW, "41 - Ressort")), useUnmergedTree = true).performClick()
+        onNode(rowFold and hasAnyAncestor(row(PART_ROW, "41 - Ressort")), useUnmergedTree = true).performClick()
         waitForIdle()
         assertEquals(before, state())
         onNode(row(VOLUME_ROW, "Ressort")).performClick()
@@ -280,7 +274,7 @@ class TreeRowsTest {
         Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         val boss = row(ELEMENT_ROW, "boss")
-        onNode(hasTestTag(ROW_FOLD) and hasAnyAncestor(boss), useUnmergedTree = true).performClick()
+        onNode(rowFold and hasAnyAncestor(boss), useUnmergedTree = true).performClick()
         onNode(boss).performClick()
         waitForIdle()
         assertEquals(null, session.view.editing, "not opened")

@@ -1,7 +1,9 @@
 package dittocad.ui
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.ExperimentalTestApi
+import com.isycat.compose.ditto.DarkColors
 import com.isycat.compose.ditto.Ditto
 import com.isycat.compose.ditto.DittoColors
 import toolkit.ui.EditorTheme
@@ -18,10 +20,10 @@ import kotlin.test.assertTrue
 class OwnLookOnHostTest {
     @Test
     fun materialsPartsWearTheDesignsColours() = uiTest {
-        var shown = ""
-        setContent { DittoTheme { shown = MaterialTheme.colorScheme.toString() } }
+        var shown = emptyList<Color>()
+        setContent { DittoTheme { with(MaterialTheme.colorScheme) { shown = listOf(primary, surface, onSurface) } } }
         waitForIdle()
-        assertEquals(DittoColorScheme.toString(), shown)
+        assertEquals(listOf(DarkColors.primary, DarkColors.surface, DarkColors.onSurface), shown)
     }
 
     @Test

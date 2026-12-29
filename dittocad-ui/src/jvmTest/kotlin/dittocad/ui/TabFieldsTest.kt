@@ -30,25 +30,29 @@ class TabFieldsTest {
         val numbers = SemanticsMatcher("a number field") { node ->
             node.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("$NUMBER_FIELD:") == true
         }
-        val tags = onAllNodes(numbers).fetchSemanticsNodes().map { it.config[SemanticsProperties.TestTag] }
+        val tags = onAllNodes(numbers, useUnmergedTree = true).fetchSemanticsNodes().map { it.config[SemanticsProperties.TestTag] }
         assertTrue(tags.size >= 2, "two fields at least: $tags")
         val (first, second) = tags
         typedIn(hasTestTag(first)).performTextReplacement("25 mm")
         typedIn(hasTestTag(first)).performKeyInput { pressKey(Key.Tab) }
         waitForIdle()
-        // Past the lock, and the button that takes the first out of the list.
-        repeat(2) {
-            onNode(isFocused()).performKeyInput { pressKey(Key.Tab) }
+        // Past the button that takes the first out of the list and the lock.
+        repeat(STOPS) {
+            onNode(isFocused(), useUnmergedTree = true).performKeyInput { pressKey(Key.Tab) }
             waitForIdle()
         }
-        onNode(textOf(hasTestTag(second))).assertIsFocused()
+        onNode(textOf(hasTestTag(second)), useUnmergedTree = true).assertIsFocused()
         assertEquals("25 mm", sample.part.parameters.single { "$NUMBER_FIELD:${it.name}" == first }.expression, "Tab takes it")
-        onNode(textOf(hasTestTag(second))).performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Tab) } }
+        onNode(textOf(hasTestTag(second)), useUnmergedTree = true).performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Tab) } }
         waitForIdle()
-        repeat(2) {
-            onNode(isFocused()).performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Tab) } }
+        repeat(STOPS) {
+            onNode(isFocused(), useUnmergedTree = true).performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Tab) } }
             waitForIdle()
         }
-        onNode(textOf(hasTestTag(first))).assertIsFocused()
+        onNode(textOf(hasTestTag(first)), useUnmergedTree = true).assertIsFocused()
+    }
+
+    private companion object {
+        const val STOPS = 2
     }
 }

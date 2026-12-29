@@ -8,11 +8,8 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
@@ -72,7 +69,7 @@ class ElementOrderTest {
     fun aVolumeDraggedOutOfAnElementBetweenTheRowsAfterItGoesToThatLevelAndTheEmptiedElementStays() = uiTest {
         val bracket = Session(BracketModel.document(), BracketModel.TITLE)
         Workspace(bracket).let { made -> setContent { DittoScreen(made) } }
-        onNodeWithContentDescription("Unfold").performClick()
+        onNode(rowButton("Unfold")).performClick()
         carry(row(VOLUME_ROW, "bore"), row(VOLUME_ROW, "slots"), top = false)
         assertNull(bracket.part.feature(FeatureId("F3")).element, "the bore is the part's own now")
         val listed = bracket.listed(null)
@@ -155,7 +152,7 @@ class ElementOrderTest {
         assertTrue(workspace.runCommand(Commands.NEW_ELEMENT))
         waitForIdle()
         onNode(typedInto(ROW_RENAME)).performKeyInput { pressKey(Key.Escape) }
-        val eye = hasContentDescription("Hide") or hasContentDescription("Show")
+        val eye = rowButton("Hide") or rowButton("Show")
         onAllNodes(eye and hasAnyAncestor(hasTestTag(ELEMENT_ROW))).assertCountEquals(1)
         onAllNodes(eye and hasAnyAncestor(hasTestTag(VOLUME_ROW))).assertCountEquals(sample.part.features.size)
         // One of the part's volumes hidden: the key hides the rest, then shows them all.

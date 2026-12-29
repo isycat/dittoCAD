@@ -203,7 +203,7 @@ public class StartCheck {
     /** What is clicked in the title bar, what must then be shown, and the key that puts it away. */
     static final List<String[]> TITLE_BAR = List.of(
         new String[] { "The menu", "Preferences", "Escape" },
-        new String[] { "Start: a new document", "Open" },
+        new String[] { "Start", "Open" },
         new String[] { "start-check", "model view" },
         new String[] { "The menu", "Preferences", "Escape" });
 

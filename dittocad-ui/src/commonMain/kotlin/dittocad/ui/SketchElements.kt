@@ -1,25 +1,6 @@
 package dittocad.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import com.isycat.compose.ditto.Ditto
 import dittocad.model.document.EquationCurve
 import dittocad.model.document.FeatureId
 import dittocad.model.document.SketchConstraint
@@ -28,71 +9,29 @@ import dittocad.model.document.SketchCurve
 /** Marks each row of an open sketch's elements in the elements panel, by what it stands for. */
 const val SKETCH_ELEMENT_ROW = "sketch-element"
 
-/**
- * What the open sketch [sketch] is composed of, as rows under its own in the elements panel, [depth] levels in: its
- * curves, then its constraints. A row lights what it stands for in the drawing while the pointer is on it, and a click
- * picks it there, Shift adding it to what is picked; picked, it is filled. A constraint that cannot hold with the others
- * is in the error colour.
- */
-@OptIn(ExperimentalComposeUiApi::class)
-@Composable
-fun SketchElementRows(session: Session, sketch: FeatureId, depth: Int) {
-    val mode = session.view.sketch
-    if (mode.feature != sketch) return
-    val definition = sketchOf(session, sketch) ?: return
-    val solved = session.evaluation.sketches[sketch]
-    val conflicting = solved?.conflicting.orEmpty()
+/** What the row of [item], which sketch [sketch] is drawn of, says: null where it is no longer there. */
+internal fun Session.lineLook(sketch: FeatureId, item: SketchItem): LineLook? {
+    val definition = sketchOf(this, sketch) ?: return null
+    val solved = evaluation.sketches[sketch]
     val names = SketchNames(definition, solved)
-    val curves = definition.curves.map { curve ->
-        val icon = when (curve) {
-            is SketchCurve.Line -> SketchCommands.toolIcon(SketchTool.LINE)
-            is SketchCurve.Circle -> SketchCommands.toolIcon(SketchTool.CIRCLE)
-            is SketchCurve.Arc -> SketchCommands.toolIcon(SketchTool.ARC)
-            is EquationCurve, is SketchCurve.Spline -> EQUATION_ICON
+    return when (item) {
+        is SketchItem.Curve -> definition.curvesById[item.id]?.let { LineLook(iconOf(it), names.curve(item.id), conflict = false) }
+        is SketchItem.Constraint -> definition.constraints.getOrNull(item.index)?.let {
+            LineLook(kindOf(it).icon, names.constraint(it), conflict = item.index in solved?.conflicting.orEmpty())
         }
-        ElementLine(SketchItem.Curve(curve.id), icon, names.curve(curve.id), conflict = false)
-    }
-    val constraints = definition.constraints.mapIndexed { index, constraint ->
-        ElementLine(SketchItem.Constraint(index), kindOf(constraint).icon, names.constraint(constraint), conflict = index in conflicting)
-    }
-    (curves + constraints).forEach { line ->
-        val picked = line.item in mode.picked
-        val colors = MaterialTheme.colorScheme
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = Ditto.sizes.row).testTag("$SKETCH_ELEMENT_ROW:${line.item}")
-                .background(if (picked) colors.secondaryContainer else Color.Transparent, MaterialTheme.shapes.small)
-                .pointerPresses(line.item) { step ->
-                    when (step.kind) {
-                        StepKind.ENTER -> mode.hovered = line.item
-                        StepKind.EXIT -> if (mode.hovered == line.item) mode.hovered = null
-                        StepKind.PRESS -> mode.pick(line.item, adding = step.keyboardModifiers.addsToSelection)
-                        else -> Unit
-                    }
-                },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            RowLead(depth, null) {}
-            val tint = if (line.conflict) colors.error else colors.onSurfaceVariant
-            Icon(line.icon, null, Modifier.padding(horizontal = TREE_GAP).size(ROW_ICON), tint = tint)
-            Text(
-                line.text,
-                style = Ditto.type.body,
-                color = if (line.conflict) {
-                    colors.error
-                } else if (picked) {
-                    colors.onSecondaryContainer
-                } else {
-                    colors.onSurface
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        else -> null
     }
 }
 
-/** A row of a sketch's elements: what it stands for, its icon and its text, and whether it cannot hold with the rest. */
-private class ElementLine(val item: SketchItem, val icon: ImageVector, val text: String, val conflict: Boolean)
+private fun iconOf(curve: SketchCurve): ImageVector = when (curve) {
+    is SketchCurve.Line -> SketchCommands.toolIcon(SketchTool.LINE)
+    is SketchCurve.Circle -> SketchCommands.toolIcon(SketchTool.CIRCLE)
+    is SketchCurve.Arc -> SketchCommands.toolIcon(SketchTool.ARC)
+    is EquationCurve, is SketchCurve.Spline -> EQUATION_ICON
+}
+
+/** A row of a sketch's elements: its icon and its text, and whether it cannot hold with the rest. */
+internal data class LineLook(val icon: ImageVector, val text: String, val conflict: Boolean)
 
 /** The kind of constraint [constraint] is, for its icon: a size of any sort is a dimension. */
 internal fun kindOf(constraint: SketchConstraint): ConstraintKind = when (constraint) {

@@ -2,13 +2,9 @@ package dittocad.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceMoveFeature
@@ -52,15 +48,6 @@ class PausedIsNoFailureTest {
         assertEquals(null, session.pausedWhy(sunk))
         assertTrue(session.failures().any { it.feature == sunk.id }, "shown on the model")
         assertFalse(session.failureOf(session.failedProblems().single()).paused)
-    }
-
-    @Test
-    fun aRowNoteIsOneLineWhateverItSays() = uiTest {
-        val long = "side 2 of \"plate\" cannot move 7 mm that way: the offsets of the faces round a corner do not meet at one point"
-        setContent { MaterialTheme { Box(Modifier.width(160.dp)) { RowNote(long) } } }
-        val layouts = mutableListOf<TextLayoutResult>()
-        onNodeWithTag(ROW_NOTE).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
-        assertEquals(1, layouts.single().lineCount, "one line; the whole in its tooltip")
     }
 
     @Test

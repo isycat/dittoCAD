@@ -2,29 +2,24 @@ package dittocad.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.NonRestartableComposable
-import androidx.compose.runtime.key
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.Action
 import com.isycat.compose.ditto.ActionRow
 import com.isycat.compose.ditto.ButtonKind
 import com.isycat.compose.ditto.Ditto
 import com.isycat.compose.ditto.DittoIcons
-import com.isycat.compose.ditto.FieldButton
-import com.isycat.compose.ditto.Tooltip
+import com.isycat.compose.ditto.IconButton
+import com.isycat.compose.ditto.IconSize
+import com.isycat.compose.ditto.ItemList
+import com.isycat.compose.ditto.ListItem
+import com.isycat.compose.ditto.NameLook
 import dittocad.code.units.Dimension
 import dittocad.kernel.math.Vec2
 import dittocad.model.document.EquationCurve
@@ -83,13 +78,12 @@ internal fun PanelStack.SketchPicksInspector(session: Session, feature: FeatureI
         } else {
             // Several, each by its name with its own values.
             val named = picked.mapNotNull { each -> names.of(each)?.let { each to it } }
-            Pieces(
+            ItemList(
                 named.map { (each, name) ->
-                    piece {
-                        PieceLine { Text(name, style = Ditto.type.body) }
-                        key(each) { PieceRows { PickedItem(session, feature, sketch, solved, each, length) } }
-                    }
+                    ListItem(each, name, settings = { PickedItem(session, feature, sketch, solved, each, length) }, open = true)
                 },
+                picked = null,
+                onPick = {},
             )
         }
     }
@@ -246,7 +240,7 @@ private fun CurveSection(
  * where it holds a size and [editable], that size to edit.
  */
 @Composable
-internal fun ConstraintRow(
+internal fun constraintItem(
     session: Session,
     feature: FeatureId,
     sketch: SketchDefinition,
@@ -254,57 +248,36 @@ internal fun ConstraintRow(
     names: SketchNames,
     index: Int,
     editable: Boolean = true,
-) {
+): ListItem<Int> {
     val constraint = sketch.constraints[index]
-    val conflicting = solved?.conflicting?.contains(index) == true
-    val kind = kindOf(constraint)
-    val ink = MaterialTheme.colorScheme.run { if (conflicting) error else onSurface }
-    PieceLine(Modifier.testTag(CONSTRAINT_ROW)) {
-        Icon(
-            kind.icon,
-            null,
-            Modifier.size(Ditto.sizes.smallIcon),
-            tint = if (conflicting) ink else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Tooltip(names.constraint(constraint), Modifier.weight(1f)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    wordOf(constraint),
-                    color = ink,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                )
-                Text(
-                    names.subject(constraint),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+    val size = sizeOf(constraint).takeIf { editable }
+    return ListItem(
+        index,
+        wordOf(constraint),
+        value = names.subject(constraint).takeIf { size == null }.orEmpty(),
+        about = names.subject(constraint).takeIf { size != null }.orEmpty(),
+        icon = kindOf(constraint).icon,
+        color = if (solved?.conflicting?.contains(index) == true) Ditto.colors.error else Color.Unspecified,
+        wrong = if (solved?.redundant?.contains(index) == true) Language.spoken.repeatsOthers() else "",
+        tip = names.constraint(constraint),
+        look = NameLook.Strong,
+        modifier = Modifier.testTag(CONSTRAINT_ROW),
+        field = size?.let {
+            {
+                val dimension = if (constraint is SketchConstraint.Angle) Dimension.ANGLE else Dimension.LENGTH
+                val check = expressionCheck(session.evaluation.parameters.inScope, dimension)
+                ValueField(holdsOf(constraint), it, check, { typed ->
+                    session.editSketch(feature) { sketch -> sketch.resizedAt(index, typed) }
+                }, Modifier.weight(1f))
             }
-        }
-        val size = sizeOf(constraint)
-        if (editable && size != null) {
-            val dimension = if (constraint is SketchConstraint.Angle) Dimension.ANGLE else Dimension.LENGTH
-            val check = expressionCheck(session.evaluation.parameters.inScope, dimension)
-            ValueField(holdsOf(constraint), size, check, {
-                session.editSketch(feature) { sketch -> sketch.resizedAt(index, it) }
-            }, Modifier.width(PIECE_VALUE))
-        }
-        FieldButton(DittoIcons.Delete, Language.spoken.removeConstraint(index + 1)) {
-            session.editSketch(feature) { it.copy(constraints = it.constraints.filterIndexed { at, _ -> at != index }) }
-            session.view.sketch.picked = session.view.sketch.picked.filterNot { it is SketchItem.Constraint }
-        }
-    }
-    if (solved?.redundant?.contains(index) == true) {
-        Text(
-            Language.spoken.repeatsOthers(),
-            Modifier.padding(start = PIECE_INSET, bottom = 6.dp),
-            WarningColour,
-            style = MaterialTheme.typography.bodySmall,
-        )
-    }
+        },
+        trail = {
+            IconButton(DittoIcons.Delete, Language.spoken.removeConstraint(index + 1), {
+                session.editSketch(feature) { it.copy(constraints = it.constraints.filterIndexed { at, _ -> at != index }) }
+                session.view.sketch.picked = session.view.sketch.picked.filterNot { it is SketchItem.Constraint }
+            }, size = IconSize.Small)
+        },
+    )
 }
 
 /** What [constraint] is called in its list: a dimension by what it sizes, any other by its kind. */

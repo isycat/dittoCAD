@@ -1,7 +1,7 @@
 package dittocad.ui
 
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.ui.geometry.Offset
+import com.isycat.compose.ditto.DarkColors
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Assembly
 import dittocad.model.document.AssemblyId
@@ -203,7 +203,7 @@ class ManyPartsWindowWorkTest {
         // face of every part was marked anew, and each body asked whether it is seen through with its id boxed: 52 bytes
         // a part.
         const val MARKED_PER_PART = 5L
-        val COLOURS = darkColorScheme()
+        val COLOURS = DarkColors
 
         // The chamfer's sizes and handles ask only after the edited part's faces: no more among many parts than few.
         const val SIZED_PER_PART = 5L

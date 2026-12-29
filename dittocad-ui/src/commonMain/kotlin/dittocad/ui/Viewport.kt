@@ -10,8 +10,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -19,12 +17,10 @@ import androidx.compose.runtime.SnapshotMutationPolicy
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -44,8 +40,8 @@ import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.Ditto
 import com.isycat.compose.ui.listenForWheelNotches
-import dittocad.code.units.Dimension
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.FaceMesh
@@ -80,13 +76,11 @@ import dittocad.viewport.FaceKey
 import dittocad.viewport.Framing
 import dittocad.viewport.InPart
 import dittocad.viewport.Look
-import dittocad.viewport.Mark
 import dittocad.viewport.ModelFrame
 import dittocad.viewport.Picking
 import dittocad.viewport.Ray
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
-import dittocad.viewport.annotate
 import dittocad.viewport.depthOf
 import dittocad.viewport.drawnAlong
 import dittocad.viewport.drawnAt
@@ -109,9 +103,9 @@ import kotlin.math.sign
 @Composable
 fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection) -> Unit, modifier: Modifier = Modifier) {
     SideEffect { PanelWork.seen(Language.spoken.viewport()) }
-    val colors = MaterialTheme.colorScheme
+    val colors = Ditto.colors
     val grips = remember(session) { HandleGrips() }
-    BoxWithConstraints(modifier.background(colors.background).clipToBounds().handleGrips(session, grips)) {
+    BoxWithConstraints(modifier.background(colors.surface).clipToBounds().handleGrips(session, grips)) {
         SideEffect { PanelWork.seen("ViewportBody") }
         val density = LocalDensity.current
         val width = with(density) { maxWidth.roundToPx() }.coerceAtLeast(1)
@@ -223,7 +217,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         remember { listenForWheelNotches() }
         val input = Modifier.pointerSteps(session, holdMillis = { gestures.holdMillis(this) }) { gestures.on(this, it) }
         val hiddenLayers = hiddenLayers(session)
-        val background = colors.background.toRgb()
+        val background = colors.surface.toRgb()
         // Painted from the camera as it is when the frame is drawn.
         val gridStyle = GridStyle(
             with(density) { GRID_PIXELS.toPx() },
@@ -1275,15 +1269,12 @@ private fun picked(session: Session, pick: Pick): Boolean = when (pick) {
 
 /** Turns [session]'s view to look from [direction], easing from where it looks now by the shorter way round. */
 suspend fun turnView(session: Session, direction: Vec3, right: Vec3? = null) =
-    easeView(session, session.view.camera.turnedTo(direction, right), shorter = true)
+    easeView(session, session.view.camera.turnedTo(direction, right))
 
-/** Turns [session]'s view [quarters] quarter turns about the vertical, as [Camera.spun] does, easing round that way. */
-suspend fun spinView(session: Session, quarters: Int) = easeView(session, session.view.camera.spun(quarters), shorter = false)
-
-/** Eases [session]'s view from where it looks now to look as [to] does: round the vertical the [shorter] way, or as written. */
-private suspend fun easeView(session: Session, to: Camera, shorter: Boolean) {
+/** Eases [session]'s view from where it looks now to look as [to] does, round the vertical the shorter way. */
+private suspend fun easeView(session: Session, to: Camera) {
     val from = session.view.camera
-    val yaw = if (shorter) ((to.yaw - from.yaw) % FULL_TURN + FULL_TURN + PI) % FULL_TURN - PI else to.yaw - from.yaw
+    val yaw = ((to.yaw - from.yaw) % FULL_TURN + FULL_TURN + PI) % FULL_TURN - PI
     animate(0f, 1f, animationSpec = tween(TURN_MILLIS, easing = FastOutSlowInEasing)) { t, _ ->
         session.view.camera = from.copy(yaw = from.yaw + yaw * t, pitch = from.pitch + (to.pitch - from.pitch) * t)
     }

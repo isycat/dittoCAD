@@ -2,7 +2,6 @@ package dittocad.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,11 +9,12 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -23,7 +23,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -31,15 +30,16 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.Badge
 import com.isycat.compose.ditto.Button
 import com.isycat.compose.ditto.ButtonKind
+import com.isycat.compose.ditto.DarkColors
 import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.ItemList
+import com.isycat.compose.ditto.ListItem
 import com.isycat.compose.ditto.ScrollColumn
 import kotlinx.coroutines.launch
 import kotlin.time.Clock
@@ -56,42 +56,35 @@ internal fun ColumnScope.GitHistoryTab(workspace: Workspace, session: Session, a
     val now = remember(snapshot) { Clock.System.now() }
     val lanes = rows.maxOf { it.laneCount }.coerceAtLeast(LEAST_LANES)
     val step = minOf(LANE_STEP, LANES_ROOM / lanes)
-    HintedLazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth(), after = 0.dp) {
-        itemsIndexed(rows, key = { _, row -> row.commit.hash }) { at, row ->
-            val last = at == rows.lastIndex
-            Row(Modifier.fillMaxWidth()) {
-                CommitLanes(
-                    row,
-                    step,
-                    ends = last && !snapshot.hasMoreCommits,
-                    Modifier.size(
-                        LANE_INSET + step * lanes,
-                        GIT_PIECE + PIECE_GAP,
-                    ),
-                )
-                CommitPiece(
-                    row.commit,
-                    CommitAge.of(row.commit.dateIso, now).told(),
-                    git.selectedCommitHash == row.commit.hash,
-                    at == 0,
-                    last,
-                ) { git.toggleCommit(row.commit.hash) }
-            }
-        }
-        if (snapshot.hasMoreCommits) {
-            item(key = GIT_LOAD_MORE) {
-                Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), Alignment.Center) {
-                    Button(
-                        Language.spoken.gitLoadMore(),
-                        {
-                            git.commitPage += GitController.COMMIT_PAGE
-                            git.requestRefresh()
-                        },
-                        Modifier.testTag(GIT_LOAD_MORE),
-                        kind = ButtonKind.Text,
-                        enabled = !git.busy,
+    ScrollColumn(Modifier.weight(1f, fill = false).fillMaxWidth()) {
+        ItemList(
+            rows.mapIndexed { at, row ->
+                commitItem(row.commit, CommitAge.of(row.commit.dateIso, now).told()) {
+                    val last = at == rows.lastIndex
+                    CommitLanes(
+                        row,
+                        step,
+                        ends = last && !snapshot.hasMoreCommits,
+                        last,
+                        Modifier.width(LANE_INSET + step * lanes).fillMaxHeight(),
                     )
                 }
+            },
+            picked = git.selectedCommitHash,
+            onPick = { hash -> (hash ?: git.selectedCommitHash)?.let(git::toggleCommit) },
+        )
+        if (snapshot.hasMoreCommits) {
+            Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), Alignment.Center) {
+                Button(
+                    Language.spoken.gitLoadMore(),
+                    {
+                        git.commitPage += GitController.COMMIT_PAGE
+                        git.requestRefresh()
+                    },
+                    Modifier.testTag(GIT_LOAD_MORE),
+                    kind = ButtonKind.Text,
+                    enabled = !git.busy,
+                )
             }
         }
     }
@@ -104,49 +97,29 @@ internal fun ColumnScope.GitHistoryTab(workspace: Workspace, session: Session, a
     }
 }
 
-@Composable
-private fun CommitPiece(commit: GitCommit, age: String, lit: Boolean, first: Boolean, last: Boolean, onClick: () -> Unit) {
-    val colors = Ditto.colors
-    val quiet = if (lit) colors.onSecondaryContainer else colors.onSurfaceVariant
-    val shape = if (lit) pieceShape(first = true, last = true) else pieceShape(first, last)
-    Row(
-        Modifier.fillMaxWidth().height(GIT_PIECE).clip(shape).background(if (lit) colors.secondaryContainer else Ditto.raised)
-            .pointerTarget().clickable(onClick = onClick).padding(horizontal = 12.dp).testTag("$GIT_COMMIT_ROW:${commit.shortHash}"),
-        Arrangement.spacedBy(6.dp),
-        Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
-                Text(
-                    commit.subject,
-                    Modifier.weight(1f, fill = false),
-                    if (lit) colors.onSecondaryContainer else colors.onSurface,
-                    style = Ditto.type.body,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                commit.refs.filter { it.kind != GitRefKind.HEAD }.ifEmpty { commit.refs }.take(REFS_SHOWN).forEach { Badge(it.name) }
-            }
-            Text(
-                Language.spoken.gitCommitBy(commit.author, age),
-                color = quiet,
-                style = Ditto.type.caption,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Text(commit.shortHash, color = quiet, style = Ditto.type.caption, fontFamily = FontFamily.Monospace, maxLines = 1)
-    }
-}
+/** [commit] in the history: its subject, who made it and how long ago, its hash and the names that stand at it, beside its [lines]. */
+private fun commitItem(commit: GitCommit, age: String, lines: @Composable () -> Unit) = ListItem(
+    commit.hash,
+    commit.subject,
+    value = commit.shortHash,
+    about = Language.spoken.gitCommitBy(commit.author, age),
+    modifier = Modifier.testTag("$GIT_COMMIT_ROW:${commit.shortHash}"),
+    trail = commit.refs.filter {
+        it.kind != GitRefKind.HEAD
+    }.ifEmpty { commit.refs }.take(REFS_SHOWN).takeIf { it.isNotEmpty() }?.let { refs ->
+        { Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) { refs.forEach { Badge(it.name) } } }
+    },
+    beside = lines,
+)
 
-/** The lines that pass one commit, and its dot on the middle of its piece. The last commit of all has no line after it. */
+/** The lines that pass one commit, and its dot on the middle of its piece, which the [last] of the list has no gap under. */
 @Composable
-private fun CommitLanes(row: GraphRow, apart: Dp, ends: Boolean, modifier: Modifier) {
+private fun CommitLanes(row: GraphRow, apart: Dp, ends: Boolean, last: Boolean, modifier: Modifier) {
     val ground = Ditto.colors.surface
     val palette = GRAPH_PALETTE
     Canvas(modifier) {
         val step = apart.toPx()
-        val middle = GIT_PIECE.toPx() / 2f
+        val middle = (size.height - if (last) 0f else PIECE_GAP.toPx()) / 2f
         val stroke = Stroke(LANE_WIDTH.toPx(), cap = StrokeCap.Round)
         fun at(lane: Int): Float = step * (lane + 1)
         fun edge(edge: GraphEdge, from: Float, to: Float) {
@@ -207,18 +180,24 @@ private fun CommitDetail(workspace: Workspace, session: Session, commit: GitComm
             return@Column
         }
         GitHeading(Language.spoken.gitChangedItems(files.size))
-        files.forEachIndexed { at, file ->
-            val item = itemOf(file.path)
-            val open = git.expandedCommitFile == commit.hash to file.path
-            val key = GitController.commitDiffKey(commit.hash, file.path)
-            val fold = { git.toggleCommitFileDiff(commit, file) }
-            val pick = {
-                selectCadItemInViewport(session, item)
-                fold()
-            }
-            ItemPiece(item, file.kind, open, fold, pick, pieceShape(at == 0, at == files.lastIndex))
-            if (open) DiffRows(git.diffsByKey[key], loading = git.loadingKeys[key] == true)
-        }
+        val byPath = files.associateBy { it.path }
+        val fold = { path: String -> byPath[path]?.let { git.toggleCommitFileDiff(commit, it) } }
+        ItemList(
+            files.map { file ->
+                val key = GitController.commitDiffKey(commit.hash, file.path)
+                changedItem(file.path, itemOf(file.path), file.kind, git.expandedCommitFile == commit.hash to file.path, what = {
+                    DiffRows(git.diffsByKey[key], loading = git.loadingKeys[key] == true)
+                })
+            },
+            picked = null,
+            onPick = { path ->
+                path?.let {
+                    selectCadItemInViewport(session, itemOf(it))
+                    fold(it)
+                }
+            },
+            onOpen = { path, _ -> fold(path) },
+        )
     }
 }
 
@@ -234,4 +213,4 @@ private val LANE_WIDTH = 2.dp
 private val PIECE_GAP = 2.dp
 private val DOT = 4.dp
 private val DOT_ROOM = 6.dp
-private val GRAPH_PALETTE = listOf(DittoColorScheme.primary, WarningColour, Included, Color(0xFF7FD1E8), Color(0xFFE89AC7))
+private val GRAPH_PALETTE = listOf(DarkColors.primary, WarningColour, Included, Color(0xFF7FD1E8), Color(0xFFE89AC7))

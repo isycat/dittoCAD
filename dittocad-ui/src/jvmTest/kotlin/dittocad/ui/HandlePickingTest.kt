@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.DarkColors
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
@@ -173,7 +174,7 @@ class HandlePickingTest {
         waitForIdle()
         val distance = faceHandles().single()
         val tip = onFaceArrow(distance, FACE_HEAD)
-        assertTrue(alike(colourAt(tip), DittoColorScheme.primary), "drawn in the accent: ${colourAt(tip)}")
+        assertTrue(alike(colourAt(tip), DarkColors.primary), "drawn in the accent: ${colourAt(tip)}")
         view().performMouseInput { moveTo(onFaceArrow(distance, SHAFT)) }
         waitForIdle()
         assertTrue(alike(colourAt(tip), HANDLE_LIT), "pointed at by its shaft, its head lights too: ${colourAt(tip)}")
@@ -184,7 +185,7 @@ class HandlePickingTest {
         sample.view.handleShow = HandleShow.NEAR
         sample.view.select(Selection.Feature(plate))
         // From the front left corner, where the plate's start of width and start of height are both seen, far apart.
-        sample.view.camera = sample.view.camera.turnedTo(CubeView(-1, -1, 1).direction)
+        sample.view.camera = sample.view.camera.turnedTo(Vec3(-1.0, -1.0, 1.0))
         Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         val handles = faceHandles()
         val (held, far) = handles.flatMap { a -> handles.map { b -> a to b } }
@@ -200,7 +201,7 @@ class HandlePickingTest {
         }
         waitForIdle()
         assertNotNull(sample.view.dragging, "held")
-        assertFalse(alike(colourAt(farTip), DittoColorScheme.primary), "the far handle does not appear: ${colourAt(farTip)}")
+        assertFalse(alike(colourAt(farTip), DarkColors.primary), "the far handle does not appear: ${colourAt(farTip)}")
         view().performMouseInput { release() }
     }
 

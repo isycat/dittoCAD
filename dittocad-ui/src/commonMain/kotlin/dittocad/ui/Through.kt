@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.ViewInAr
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -21,6 +20,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.Ditto
 import com.isycat.compose.ditto.MenuItem
 import dittocad.model.document.BodyId
 import dittocad.model.document.FeatureId
@@ -90,7 +90,7 @@ fun ThroughList(session: Session, through: Through) {
     val names = if (through.chooses) all.drop(through.listed.size) else all.take(picked.size)
     val others = if (through.chooses) all.take(through.listed.size) else all.drop(picked.size)
     val adding = LocalWindowInfo.current.keyboardModifiers.addsToSelection
-    val colors = MaterialTheme.colorScheme
+    val colors = Ditto.colors
     Box(Modifier.offset { IntOffset(through.at.x.roundToInt(), through.at.y.roundToInt()) }) {
         OpenMenu(::close, THROUGH) {
             val held = through.listed.mapIndexed { index, listed -> session.menuItemOf(through, listed, others[index], adding) }
@@ -201,7 +201,7 @@ internal fun distinct(names: List<String>): List<String> {
  */
 @Composable
 internal fun hiddenLayers(session: Session): List<HiddenLayer> {
-    val colour = MaterialTheme.colorScheme.primary.toArgb()
+    val colour = Ditto.colors.primary.toArgb()
     val (gap, width) = with(LocalDensity.current) { STRIPE_GAP.toPx() to STRIPE_WIDTH.toPx() }
     // Found again only where the selection, the scene or what is see-through changed: the same list every frame the view
     // turns, which the GPU then marks nothing anew for (regression case 628).

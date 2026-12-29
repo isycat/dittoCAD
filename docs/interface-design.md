@@ -104,11 +104,12 @@ Drafted 2026-11-08 for the reference review; nothing here is built until it is a
 - **Inspector** (right): what is selected, or the element being edited: its parameters and expressions, the volumes
   it acts on, each with a switch that keeps it out wherever the element stands, its code for a code element, its diagnostics. With nothing selected it shows the part:
   its parameters, units and material.
-- **View cube** (top right): the camera's orientation, with the X, Y and Z axes from its corner at the origin; a
+- **View cube** (top right): the camera's orientation, with the axes along its edges in their colours; a
   click turns to a face, an edge or a corner view, and a click on the view already shown turns to the opposite one.
   Looking straight down or up keeps the view's turn about the vertical, to the nearest quarter. While the pointer is
   over the cube, two curved arrows by its top right turn the view a quarter turn about the vertical, the way each
-  points, the model turning on the screen the other way. The camera never rolls: Z stays up.
+  points, the model turning on the screen the other way. The camera never rolls: Z stays up. A drag carries the cube to
+  another corner or the middle of the top or bottom edge.
 - **Move handle** (on the model): whatever is selected with an origin of its own (an extrusion of a rectangle or a
   circle, a sketch placed by its own origin, a construction plane or line, a code volume, whose script's zero it is,
   an element, which everything it holds stands from, a part, among the document's parts, a draft's neutral plane, a

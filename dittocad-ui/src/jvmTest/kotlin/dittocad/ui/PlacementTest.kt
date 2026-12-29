@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollTo
 import com.isycat.compose.ditto.BarPlace
+import com.isycat.compose.ditto.CubePlace
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -44,23 +45,23 @@ class PlacementTest {
         val session = checkNotNull(workspace.front)
         setContent { DittoScreen(workspace) }
         val area = onNodeWithContentDescription("model view").fetchSemanticsNode().boundsInRoot
-        assertEquals(Anchor.TOP_RIGHT, workspace.places.cube, "it starts at the top right")
+        assertEquals(CubePlace.TopRight, workspace.places.cube, "it starts at the top right")
         val camera = session.view.camera
         carry(onNodeWithTag(VIEW_CUBE), Offset(area.left + area.width * 0.1f, area.bottom - area.height * 0.1f))
-        assertEquals(Anchor.BOTTOM_LEFT, workspace.places.cube)
+        assertEquals(CubePlace.BottomLeft, workspace.places.cube)
         assertEquals(camera, session.view.camera, "letting go after carrying it turns nothing")
         val cube = onNodeWithTag(VIEW_CUBE).fetchSemanticsNode().boundsInRoot
         assertTrue(cube.left < area.left + area.width / 2 && cube.top > area.top + area.height / 2, "it stands at the bottom left: $cube")
         carry(onNodeWithTag(VIEW_CUBE), Offset(area.center.x, area.top + area.height * 0.1f))
-        assertEquals(Anchor.TOP_CENTRE, workspace.places.cube)
+        assertEquals(CubePlace.Top, workspace.places.cube)
         val centred = onNodeWithTag(VIEW_CUBE).fetchSemanticsNode().boundsInRoot
         assertEquals(area.center.x, centred.center.x, 1f, "it stands in the top's middle")
-        assertEquals(Anchor.TOP_CENTRE, workspace().places.cube, "kept")
+        assertEquals(CubePlace.Top, workspace().places.cube, "kept")
         onNodeWithTag(VIEW_CUBE).performMouseInput { click(center) }
         waitForIdle()
         assertNotEquals(camera, session.view.camera, "a click turns the view as ever")
         workspace.resetLayout()
-        assertEquals(Anchor.TOP_RIGHT, workspace().places.cube, "and it is put back with the panels")
+        assertEquals(CubePlace.TopRight, workspace().places.cube, "and it is put back with the panels")
     }
 
     @Test
@@ -84,8 +85,7 @@ class PlacementTest {
         root.performMouseInput {
             moveTo(Offset(first.left - GRIP_BEFORE, first.center.y) - origin)
             press()
-            // To the right as well: before compose-lib 1.0.22 a long bar pulled straight up lands in the corner.
-            repeat(4) { moveBy(Offset(area.width / 40, (area.top + 40f - first.center.y) / 4)) }
+            repeat(4) { moveBy(Offset(0f, (area.top + 40f - first.center.y) / 4)) }
             release()
         }
         waitForIdle()

@@ -3,19 +3,16 @@ package dittocad.ui
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
-import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
 import dittocad.kernel.geometry.Plane
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
-import dittocad.model.document.FaceConstraintKind
 import dittocad.model.document.FaceDeleteFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureId
 import dittocad.model.document.SketchPlane
-import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -34,7 +31,7 @@ class RowEndsTest {
     @Test
     fun everyRowEndsInTheSameColumn() = uiTest {
         Workspace(bracket).let { made -> setContent { DittoScreen(made) } }
-        val ends = onAllNodes(hasTestTag(ROW_END), useUnmergedTree = true).fetchSemanticsNodes()
+        val ends = onAllNodes(rowButton("Hide") and hasAnyAncestor(hasTestTag(ELEMENTS_LIST)), useUnmergedTree = true).fetchSemanticsNodes()
         assertTrue(ends.size >= 3, "a part, volumes and a plane: ${ends.size} rows")
         assertEquals(1, ends.map { it.boundsInRoot.right }.distinct().size, "one column: ${ends.map { it.boundsInRoot }}")
         assertEquals(1, ends.map { it.boundsInRoot.width }.distinct().size, "the same room on every row")
@@ -48,7 +45,7 @@ class RowEndsTest {
         val session = Session(bracket.adding("gone", FaceDeleteFeature(faces)).first, "gone")
         Workspace(session).let { made -> setContent { DittoScreen(made) } }
         val edit = hasAnyAncestor(hasTestTag(VOLUME_ROW) and hasAnyDescendant(hasText("gone")))
-        onAllNodes(hasContentDescription("Hide") and edit, useUnmergedTree = true).fetchSemanticsNodes().let {
+        onAllNodes(rowButton("Hide") and edit, useUnmergedTree = true).fetchSemanticsNodes().let {
             assertTrue(it.isEmpty(), "no eye that can never be used (report 473)")
         }
         onNode(hasTestTag(EDITED_LINK) and edit, useUnmergedTree = true).performClick()

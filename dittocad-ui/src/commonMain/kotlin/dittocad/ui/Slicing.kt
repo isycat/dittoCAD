@@ -19,7 +19,7 @@ internal fun Session.pickedParts(picked: Selection = view.selection): Set<PartId
     else -> null
 }
 
-/** What sending a mesh to the slicer chosen in Settings is called. */
+/** What sending a mesh to the slicer last chosen in Export is called. */
 val PRINT_TITLE: String get() = Language.spoken.print()
 
 /** Whether what is picked is for a mesh of its own: parts or assemblies, one or several, or nothing, for the whole document. */
@@ -28,7 +28,7 @@ private fun Workspace.meshesPicks(): Boolean = front?.let { it.view.selection ==
 /**
  * Send to slicer and Export mesh, listed under [category]: the parts or assemblies picked, or the whole document with
  * nothing picked, meshed as the mesh export settings say. Send to slicer writes one file and opens it in the slicer
- * chosen in Settings; Export mesh opens the export dialog with the mesh forms alone. In the right-click menu, not on the bar.
+ * last chosen in Export; Export mesh opens the export dialog with the mesh forms alone. In the right-click menu, not on the bar.
  */
 internal fun slicerCommands(category: String) = listOf(
     Command(

@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
+import com.isycat.compose.ditto.DarkColors
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Anchor
 import dittocad.model.document.ConstructionFeature
@@ -127,7 +128,7 @@ class DatumPickingTest {
         waitForIdle()
         val lit = colourAt(dot)
         assertTrue(
-            distance(lit, DittoColorScheme.primary) < distance(before, DittoColorScheme.primary),
+            distance(lit, DarkColors.primary) < distance(before, DarkColors.primary),
             "the point lights under the pointer: $before, then $lit",
         )
         clickAt(dot)

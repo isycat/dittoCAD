@@ -59,6 +59,9 @@ class CadKeys(
     /** [command]'s keys as menus write them, several apart by [KEYS_OR]; null for a command with none. */
     fun keysFor(command: String): String? = chordsFor(command).takeIf { it.isNotEmpty() }?.joinToString(KEYS_OR, transform = ::keysText)
 
+    /** The host's keys that take the keyboard round the parts of the window. */
+    val betweenAreas: List<KeyChord> get() = BETWEEN_AREAS.flatMap(keymap::chords)
+
     /** Every command's keys that has any, by command id, as [keysFor] writes them. */
     val bound: Map<String, String> get() = declarations.mapNotNull { declaration ->
         keysFor(declaration.id)?.let { declaration.id to it }
@@ -132,6 +135,8 @@ class CadKeys(
          */
         private val UNBOUND_HOST_COMMANDS = listOf(com.isycat.editormodule.Command.NEXT_TAB, com.isycat.editormodule.Command.PREVIOUS_TAB)
 
+        private val BETWEEN_AREAS = listOf(com.isycat.editormodule.Command.NEXT_AREA, com.isycat.editormodule.Command.PREVIOUS_AREA)
+
         /** The host's commands' keys in dittoCAD's standard scheme: its next and previous tab take none of dittoCAD's. */
         val HOST_STANDARD: Map<String, List<KeyChord>> = UNBOUND_HOST_COMMANDS.associate { it.id to emptyList() }
 
@@ -150,6 +155,8 @@ class CadKeys(
             Commands.DUPLICATE to "Ctrl+D",
             Commands.ROW_UP to "Up",
             Commands.ROW_DOWN to "Down",
+            RowCommands.ROW_IN to "Right",
+            RowCommands.ROW_OUT to "Left",
             Commands.COPY to "Ctrl+C",
             Commands.PASTE to "Ctrl+V",
             PASTE_AS_COPY to "Ctrl+Shift+V",

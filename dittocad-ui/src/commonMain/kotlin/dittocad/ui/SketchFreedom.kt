@@ -14,7 +14,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Straighten
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -28,6 +27,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.Button
 import com.isycat.compose.ditto.ButtonKind
+import com.isycat.compose.ditto.Ditto
 import com.isycat.compose.ditto.IconButton
 import dittocad.model.document.SketchConstraint
 import dittocad.model.evaluation.SolvedSketch
@@ -64,7 +64,7 @@ fun freedomText(solved: SolvedSketch): String = when {
 fun SketchFreedom(session: Session, solved: SolvedSketch, modifier: Modifier = Modifier) {
     // Kept with the sketch: what is picked from the list stands in panels of its own, the list still open.
     val mode = session.view.sketch
-    val colors = MaterialTheme.colorScheme
+    val colors = Ditto.colors
     val free = freeItems(session, solved)
     val troubled = solved.conflicting.ifEmpty { solved.redundant }
     val colour = when {
@@ -85,7 +85,7 @@ fun SketchFreedom(session: Session, solved: SolvedSketch, modifier: Modifier = M
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(FREEDOM_RING).border(2.dp, colour, CircleShape))
                 Column {
-                    Text(freedomText(solved), style = MaterialTheme.typography.bodyMedium)
+                    Text(freedomText(solved), style = Ditto.type.body)
                     if (solved.conflicting.isEmpty() && solved.redundant.isNotEmpty()) Caption(repeatsText(solved.redundant.size))
                 }
             }
@@ -156,7 +156,7 @@ private fun FreeList(session: Session, solved: SolvedSketch, free: List<SketchIt
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(name, style = MaterialTheme.typography.bodyMedium)
+                    Text(name, style = Ditto.type.body)
                     how?.let { Caption(it) }
                 }
                 fix?.let { change ->
@@ -211,7 +211,7 @@ private fun ConflictList(session: Session, solved: SolvedSketch, listed: Collect
             ) {
                 Text(
                     "${index + 1}. ${names.constraint(constraint)}",
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = Ditto.type.body,
                     modifier = Modifier.weight(1f).pointerPresses(item) { step ->
                         if (step.kind ==
                             StepKind.PRESS

@@ -14,7 +14,6 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Joining
 import dittocad.ui.Commands
 import dittocad.ui.PART_ROW
-import dittocad.ui.ROW_HELD
 import dittocad.ui.Selection
 import dittocad.ui.Session
 import dittocad.ui.VOLUME_ROW
@@ -42,7 +41,7 @@ internal fun UiRun.rowPriority(): String {
     // What the held place says is shown once the window has drawn the row held there: waited for, never read at once.
     carry(FILLET, BLOCK) {
         settles("what the held place says") {
-            said = nodesTagged(ROW_HELD).mapNotNull(::textOf).distinct()
+            said = nodes.mapNotNull(::textOf).filter { it == HELD }.distinct()
             said == listOf(HELD)
         }
     }

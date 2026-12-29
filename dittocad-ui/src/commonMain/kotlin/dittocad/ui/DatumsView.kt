@@ -9,8 +9,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Adjust
 import androidx.compose.material.icons.outlined.East
 import androidx.compose.material.icons.outlined.HorizontalRule
-import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
@@ -24,6 +22,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.DittoColors
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
@@ -78,7 +78,7 @@ fun DatumsOverlay(session: Session, camera: () -> Camera, width: Int, height: In
     SideEffect { PanelWork.seen("DatumsOverlay") }
     val datums = shownDatums(session)
     if (datums.isEmpty()) return
-    val colors = MaterialTheme.colorScheme
+    val colors = Ditto.colors
     val picked = session.pickedDatums()
     val reach = DatumReach.of(session)
     val drawn = Drawn(reach) { point -> camera().project(point, width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) } }
@@ -93,7 +93,7 @@ fun DatumsOverlay(session: Session, camera: () -> Camera, width: Int, height: In
         fun colourOf(id: FeatureId) = when {
             session.cuts(id) -> CutRed
             id in picked || id == hovered -> colors.primary
-            else -> colors.secondary.copy(alpha = MUTED)
+            else -> colors.primary.copy(alpha = MUTED)
         }.let { if (id in session.view.hiddenDatums) it.copy(alpha = it.alpha * HIDDEN_ALPHA) else it }
         sections.forEach { (id, pieces) ->
             pieces.filter { (a, b) -> seen((a + b) * HALF) }.forEach { (a, b) ->
@@ -120,10 +120,10 @@ fun DatumsOverlay(session: Session, camera: () -> Camera, width: Int, height: In
  * The colour, as ARGB, of a construction plane's sheet: the accent where it is [lit], picked or pointed at, else muted;
  * a cutting plane's, [cuts], which shows only while selected, in the colour of a cut.
  */
-fun sheetColour(lit: Boolean, colors: ColorScheme, cuts: Boolean = false, ghost: Boolean = false): Int = when {
+fun sheetColour(lit: Boolean, colors: DittoColors, cuts: Boolean = false, ghost: Boolean = false): Int = when {
     cuts -> CutRed.copy(alpha = SHEET_LIT)
     lit -> colors.primary.copy(alpha = SHEET_LIT)
-    else -> colors.secondary.copy(alpha = SHEET)
+    else -> colors.primary.copy(alpha = SHEET)
 }.let { if (ghost) it.copy(alpha = it.alpha * HIDDEN_ALPHA) else it }.toArgb()
 
 /** Where [plane] meets the faces of [scene]: a piece of line across each triangle it passes through. */

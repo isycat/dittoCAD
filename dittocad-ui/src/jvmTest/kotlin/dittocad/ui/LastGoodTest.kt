@@ -1,6 +1,6 @@
 package dittocad.ui
 
-import androidx.compose.material3.darkColorScheme
+import com.isycat.compose.ditto.DarkColors
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
@@ -38,7 +38,7 @@ class LastGoodTest {
         assertTrue(sunk.view.shown.bodies.none { lastGood(it.id) }, "nothing faded is there to pick")
         val painted = sunk.view.painted
         val nothingLit = Highlights(emptyList(), emptyList(), emptySet(), whole = false)
-        val marks = marksOf(painted, nothingLit, PicksReach.ALL, darkColorScheme(), seeThrough = { false })
+        val marks = marksOf(painted, nothingLit, PicksReach.ALL, DarkColors, seeThrough = { false })
         val fadedMarks = painted.faces.filter { lastGood(it.body) }.map { marks[painted.idOf(it)] }
         assertTrue(fadedMarks.all { it != null && it.opacity < 1.0 }, "seen through: $fadedMarks")
     }

@@ -1,26 +1,13 @@
 package dittocad.ui
 
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntRect
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupPositionProvider
-import androidx.compose.ui.window.PopupProperties
 import com.isycat.compose.ditto.Menu
 import com.isycat.compose.ditto.MenuEntry
 import com.isycat.compose.ditto.MenuItem
 import com.isycat.compose.ditto.MenuLine
 import com.isycat.compose.ditto.Popover
-import com.isycat.compose.ditto.ScrollColumn
 import com.isycat.compose.ditto.Side
 
 const val APP_NAME = "dittoCAD"
@@ -77,29 +64,9 @@ internal fun OpenMenu(
 /** What a press opens under it that is no menu, as a list whose rows have actions of their own; Escape or a press elsewhere closes it. */
 @Composable
 internal fun OpenPopover(close: () -> Unit, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    val gap = with(LocalDensity.current) { POPOVER_GAP.roundToPx() }
-    Popup(remember(gap) { UnderIt(gap) }, onDismissRequest = close, properties = PopupProperties(focusable = true)) {
-        ClosesOnEscape(close)
-        Popover(modifier) { ScrollColumn(content = content) }
-    }
+    ClosesOnEscape(close)
+    Popover(close, modifier, content = content)
 }
-
-/** Under what opened it, or over it where the window has no room there, and within the window. */
-private class UnderIt(private val gap: Int) : PopupPositionProvider {
-    override fun calculatePosition(
-        anchorBounds: IntRect,
-        windowSize: IntSize,
-        layoutDirection: LayoutDirection,
-        popupContentSize: IntSize,
-    ): IntOffset {
-        val under = anchorBounds.bottom + gap
-        val top = if (under + popupContentSize.height <= windowSize.height) under else anchorBounds.top - gap - popupContentSize.height
-        val left = anchorBounds.left.coerceAtMost(windowSize.width - popupContentSize.width)
-        return IntOffset(left.coerceAtLeast(0), top.coerceAtLeast(0))
-    }
-}
-
-private val POPOVER_GAP = 4.dp
 
 /** dittoCAD's menu ([appMenuGroups]) as the host's menu lists a document's commands: the groups apart, each with its keys. */
 internal fun appMenuItems(workspace: Workspace): List<toolkit.ui.MenuItem> = appMenuGroups(workspace).flatMapIndexed { index, group ->

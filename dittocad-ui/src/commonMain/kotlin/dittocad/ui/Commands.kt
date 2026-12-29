@@ -760,7 +760,7 @@ object Commands {
             },
         ) + HoldTools.COMMANDS + StandardView.entries.map { view ->
             Command(viewCommand(view), "${view.title} view", VIEW, Icons.Outlined._3dRotation, available = { it.hasPart() }) {
-                it.session.view.turnToWorlds(view.cube)
+                it.session.view.turnToWorlds(view.direction)
             }
         } + SelectionGroups.COMMANDS + QuickLists.COMMANDS +
         ElementsSearchCommands.ALL + SketchCommands.ALL + DrawingCommands.ALL +
@@ -1058,20 +1058,17 @@ private enum class Primitive(
     val makes: ExtrudeFeature get() = ExtrudeFeature(profile, SIZE, operation = operation)
 }
 
-/** The views a command or the view cube turns to, each by the direction it looks from. */
-enum class StandardView(private val titleSaid: () -> String, val cube: CubeView) {
-    FRONT({ Language.spoken.front() }, CubeView(0, -1, 0)),
-    BACK({ Language.spoken.back() }, CubeView(0, 1, 0)),
-    RIGHT({ Language.spoken.right() }, CubeView(1, 0, 0)),
-    LEFT({ Language.spoken.left() }, CubeView(-1, 0, 0)),
-    TOP({ Language.spoken.top() }, CubeView(0, 0, 1)),
-    BOTTOM({ Language.spoken.bottom() }, CubeView(0, 0, -1)),
-    ISOMETRIC({ Language.spoken.isometric() }, CubeView(1, -1, 1)),
+/** The views a command turns to, each by the direction it looks from in the world's axes. */
+enum class StandardView(private val titleSaid: () -> String, val direction: Vec3) {
+    FRONT({ Language.spoken.front() }, Vec3(0.0, -1.0, 0.0)),
+    BACK({ Language.spoken.back() }, Vec3(0.0, 1.0, 0.0)),
+    RIGHT({ Language.spoken.right() }, Vec3(1.0, 0.0, 0.0)),
+    LEFT({ Language.spoken.left() }, Vec3(-1.0, 0.0, 0.0)),
+    TOP({ Language.spoken.top() }, Vec3(0.0, 0.0, 1.0)),
+    BOTTOM({ Language.spoken.bottom() }, Vec3(0.0, 0.0, -1.0)),
+    ISOMETRIC({ Language.spoken.isometric() }, Vec3(1.0, -1.0, 1.0)),
     ;
 
     /** The words, in the language spoken now. */
     val title: String get() = titleSaid()
-
-    /** The direction it looks from, in the world's axes. */
-    val direction: Vec3 get() = cube.direction
 }

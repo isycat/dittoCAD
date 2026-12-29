@@ -1,11 +1,9 @@
 package dittocad.ui
 
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.Limits
 import com.isycat.compose.ditto.PropertyRow
 import dittocad.code.ExactQuantity
@@ -44,8 +42,7 @@ internal fun ParameterRange(
         val taken = { text: String -> if (text.isBlank()) FieldCheck.Valid("", "") else check(text) }
         taken
     }
-    val room = Modifier.padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 12.dp)
-    PropertyRow(Language.spoken.range(), room.testTag("$PARAMETER_RANGE:${parameter.name}")) {
+    PropertyRow(Language.spoken.range(), Modifier.testTag("$PARAMETER_RANGE:${parameter.name}")) {
         ValueField(MIN, parameter.min.orEmpty(), orNone, { written ->
             session.setParameterRange(scope, parameter.name, written.ifBlank { null }, parameter.max)
         }, Modifier.weight(1f), placeholder = MIN)

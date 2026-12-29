@@ -9,9 +9,6 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -29,6 +26,7 @@ import com.isycat.compose.ditto.Button
 import com.isycat.compose.ditto.ButtonKind
 import com.isycat.compose.ditto.DialogFrame
 import com.isycat.compose.ditto.DialogWidth
+import com.isycat.compose.ditto.Ditto
 import com.isycat.compose.ditto.Field
 import com.isycat.compose.ditto.PropertyRow
 import com.isycat.compose.ditto.ScrollColumn
@@ -94,8 +92,8 @@ internal fun AnswerDialog(
 /** What an [AnswerDialog] says: its [question], where the title doesn't ask it, over what comes of it. */
 @Composable
 internal fun Asked(about: String, question: String = "") {
-    if (question.isNotEmpty()) Text(question, style = MaterialTheme.typography.bodyMedium)
-    Text(about, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (question.isNotEmpty()) Text(question, style = Ditto.type.body)
+    Text(about, style = Ditto.type.body, color = Ditto.colors.onSurfaceVariant)
 }
 
 /** The one text an [AnswerDialog] asks for, which takes the keyboard as it opens; [wrong] says under it why it won't do. */

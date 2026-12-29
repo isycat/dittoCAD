@@ -1,5 +1,6 @@
 package dittocad.desktop
 
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import dittocad.kernel.check.MassProperties
 import dittocad.model.document.BodyId
@@ -9,7 +10,6 @@ import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.ui.ACTS_ON
-import dittocad.ui.ACTS_ON_WHY
 import dittocad.ui.Selection
 import dittocad.ui.Session
 import dittocad.ui.change
@@ -89,7 +89,7 @@ private fun blocksAndCut(part: Part): Part {
 
 /** The inspector says [words] of why the cut acts on [block], or does not. */
 private fun UiRun.says(block: BodyId, words: String) {
-    val tag = "$ACTS_ON_WHY:${block.value}"
+    val tag = "$ACTS_ON:${block.value}"
     if (!settles("$words said of ${block.value}") { nodesTagged(tag).any { textOf(it) == words } }) {
         fail("$name: the inspector says ${step("reading") { nodesTagged(tag).map(::textOf) }} of ${block.value}, not \"$words\"")
     }
@@ -97,7 +97,10 @@ private fun UiRun.says(block: BodyId, words: String) {
 
 /** [block]'s switch in the cut's inspector clicked. */
 private fun UiRun.toggle(block: BodyId) {
-    val at = shownInInspector("$ACTS_ON:${block.value}") ?: fail("$name: no switch for ${block.value} in the inspector")
+    shownInInspector("$ACTS_ON:${block.value}")
+    val at = standing("the switch of ${block.value}") {
+        nodesTagged("$ACTS_ON:${block.value}").firstOrNull { SemanticsProperties.ToggleableState in it.config }?.boundsInRoot
+    } ?: fail("$name: no switch for ${block.value} in the inspector")
     clickAt(at.center, "the switch of ${block.value}")
 }
 

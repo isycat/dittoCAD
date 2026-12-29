@@ -87,7 +87,7 @@ class ParametersTest {
         Workspace(session).let { made -> setContent { DittoScreen(made) } }
         onNodeWithContentDescription("Add parameter").performClick()
         onNode(textOf(hasTestTag(NEW_PARAMETER_NAME))).assertIsFocused()
-        onNodeWithTag("$NUMBER_FIELD:thickness").performClick()
+        onNodeWithTag("$NUMBER_FIELD:thickness", useUnmergedTree = true).performClick()
         waitForIdle()
         onNodeWithTag(NEW_PARAMETER_NAME).assertDoesNotExist()
     }

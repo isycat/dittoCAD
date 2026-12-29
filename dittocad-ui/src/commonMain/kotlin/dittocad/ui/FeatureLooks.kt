@@ -11,8 +11,6 @@ import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.RoundedCorner
 import androidx.compose.material.icons.outlined.ViewInAr
-import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -20,6 +18,8 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.DittoColors
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.ConstructionFeature
@@ -28,7 +28,6 @@ import dittocad.model.document.FaceConstraintFeature
 import dittocad.model.document.FaceDeleteFeature
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.Feature
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.ShellFeature
@@ -100,10 +99,10 @@ fun wordOf(feature: Feature, way: FaceWay? = null): String? = when (feature.defi
  * muted text colour for what reshapes a volume in place.
  */
 @Composable
-fun tintOf(feature: Feature, way: FaceWay? = null): Color = MaterialTheme.colorScheme.tintOf(feature, way)
+fun tintOf(feature: Feature, way: FaceWay? = null): Color = Ditto.colors.tintOf(feature, way)
 
 /** [tintOf] in these colours. */
-internal fun ColorScheme.tintOf(feature: Feature, way: FaceWay? = null): Color {
+internal fun DittoColors.tintOf(feature: Feature, way: FaceWay? = null): Color {
     val colors = this
     return when (tintKindOf(feature, way)) {
         RowTint.SKETCH -> colors.primary

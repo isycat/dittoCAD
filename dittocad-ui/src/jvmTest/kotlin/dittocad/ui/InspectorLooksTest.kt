@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -121,7 +120,7 @@ class InspectorLooksTest {
                 }
                 val measurer = rememberTextMeasurer()
                 val style = Ditto.type.body
-                val caption = MaterialTheme.typography.bodySmall
+                val caption = Ditto.type.small
                 needed = measurer.measure(valueText("hole"), style).size.width +
                     measurer.measure(valueText("= 8 mm"), caption).size.width
             }

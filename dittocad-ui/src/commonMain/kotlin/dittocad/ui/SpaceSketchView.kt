@@ -2,7 +2,6 @@ package dittocad.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -15,6 +14,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.isycat.compose.ditto.Ditto
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Anchor
@@ -611,7 +611,7 @@ fun SpaceSketchOverlay(session: Session, camera: () -> Camera, width: Int, heigh
     val free = freePointsOf(sketch)
     if (free.isEmpty() && !mode.threeD) return
     val solved = session.evaluation.sketches[feature]
-    val colors = MaterialTheme.colorScheme
+    val colors = Ditto.colors
     val measurer = rememberTextMeasurer()
     val points = pointsInModel(solved)
     Canvas(Modifier.fillMaxSize()) {

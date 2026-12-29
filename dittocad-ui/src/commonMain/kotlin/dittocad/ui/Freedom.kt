@@ -8,12 +8,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.Icon
 import com.isycat.compose.ditto.Tooltip
 import dittocad.constraints.Motion
 import dittocad.kernel.math.Vec3
@@ -34,8 +34,9 @@ internal fun FreedomMark(session: Session, part: PartId) {
         Icon(
             if (stays) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
             said,
-            Modifier.padding(horizontal = 6.dp).size(16.dp).testTag(FREEDOM_MARK),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            Modifier.padding(horizontal = 6.dp).testTag(FREEDOM_MARK),
+            size = 16.dp,
+            tint = Ditto.colors.onSurfaceVariant,
         )
     }
 }

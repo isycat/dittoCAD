@@ -1,25 +1,14 @@
 package dittocad.ui
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AdsClick
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.unit.dp
-import com.isycat.compose.ditto.Ditto
 import com.isycat.compose.ditto.MenuItem
 import com.isycat.compose.ditto.PropertyRow
 import com.isycat.compose.ditto.SegmentedChoice
@@ -38,29 +27,12 @@ fun <T> Choice(
     colour: (T) -> Color = { Color.Unspecified },
     onChoose: (T) -> Unit,
 ) = PropertyRow(label) {
-    val measurer = rememberTextMeasurer()
-    val style = Ditto.type.label
-    val names = options.map(name)
-    var room by remember { mutableIntStateOf(Int.MAX_VALUE) }
-    val needed = remember(names, icon == null, style) {
-        if (icon == null) names.sumOf { measurer.measure(valueText(it), style).size.width } else 0
+    val choices = options.map { option ->
+        val drawn = icon?.invoke(option)
+        Option(option, name(option), drawn, iconOnly = drawn != null, color = colour(option))
     }
-    val sides = with(LocalDensity.current) { (SEGMENT_SIDES * options.size).roundToPx() }
-    Box(Modifier.weight(1f).onSizeChanged { room = it.width }.testTag("$CHOICE:$label")) {
-        if (needed + sides > room) {
-            SharedSelectField(options.map { Listed(it, name(it)) }, chosen, onChoose, label, Modifier.fillMaxWidth())
-        } else {
-            val choices = options.map { option ->
-                val drawn = icon?.invoke(option)
-                Option(option, name(option), drawn, iconOnly = drawn != null, color = colour(option))
-            }
-            SegmentedChoice(choices, chosen, onChoose, Modifier.fillMaxWidth(), fill = true)
-        }
-    }
+    SegmentedChoice(choices, chosen, onChoose, Modifier.weight(1f).testTag("$CHOICE:$label"), fill = true)
 }
-
-// What a segment keeps clear on both sides of its name.
-private val SEGMENT_SIDES = 14.dp
 
 /** Marks each row of a few options, by its label. */
 const val CHOICE = "choice"

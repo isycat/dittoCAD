@@ -17,6 +17,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
+import com.isycat.compose.ditto.DarkColors
 import com.isycat.editormodule.extension.DocumentContext
 import com.isycat.editormodule.extension.DocumentSnapshot
 import com.isycat.editormodule.extension.EditorDocument
@@ -388,8 +389,8 @@ private val EXTENSION: String get() = FileForm.PART.extension
  * lavender accent.
  */
 val DittoTitleBarText: AnnotatedString = buildAnnotatedString {
-    withStyle(SpanStyle(color = DittoColorScheme.onSurface, fontWeight = FontWeight.Normal)) { append(APP_NAME_PREFIX) }
-    withStyle(SpanStyle(color = DittoColorScheme.primary, fontWeight = FontWeight.Bold)) { append(APP_NAME_SUFFIX) }
+    withStyle(SpanStyle(color = DarkColors.onSurface, fontWeight = FontWeight.Normal)) { append(APP_NAME_PREFIX) }
+    withStyle(SpanStyle(color = DarkColors.primary, fontWeight = FontWeight.Bold)) { append(APP_NAME_SUFFIX) }
 }
 
 /**

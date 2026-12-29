@@ -3,7 +3,6 @@ package dittocad.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -15,6 +14,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.Ditto
 import com.isycat.compose.ditto.ViewLabel
 import com.isycat.compose.ditto.ViewLabelKind
 import dittocad.kernel.math.Vec3
@@ -29,7 +29,7 @@ import kotlin.math.roundToInt
  */
 @Composable
 fun ReachOverlay(reaching: Reaching, camera: () -> Camera, width: Int, height: Int, planesHalf: Double) {
-    val colors = MaterialTheme.colorScheme
+    val colors = Ditto.colors
     val colour = colors.tertiary
     val foot = onScreen(reaching.handle, camera(), width, height)?.at
     val toward = reaching.toward
@@ -82,7 +82,7 @@ fun ReachOverlay(reaching: Reaching, camera: () -> Camera, width: Int, height: I
  */
 @Composable
 fun PlaceOverlay(aimed: Pair<Vec3, Snapped>, from: Vec3?, camera: () -> Camera, width: Int, height: Int) {
-    val colour = MaterialTheme.colorScheme.tertiary
+    val colour = Ditto.colors.tertiary
     Canvas(Modifier.fillMaxSize()) {
         // The camera read as the overlay is drawn, so a view turning redraws it without composing it again.
         val seen = camera()

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.OutputTransformation
@@ -22,7 +23,6 @@ import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Lightbulb
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -149,9 +149,9 @@ fun ScriptEditor(
     toParameter: (String) -> Unit = {},
     problem: CodeProblem? = null,
 ) {
-    val colors = MaterialTheme.colorScheme
+    val colors = Ditto.colors
     val palette = theme?.palette
-    val background = palette?.background ?: colors.surfaceContainerHigh
+    val background = palette?.background ?: colors.surfaceHigh
     val foreground = palette?.foreground ?: colors.onSurface
     val textStyle = codeStyle(theme).copy(color = foreground)
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
@@ -470,7 +470,7 @@ fun ScriptEditor(
     val caretLine = text.substring(0, state.selection.start.coerceIn(0, text.length)).count { it == '\n' } + 1
     val numbers = gutterNumbers(text, layout)
     // The code fills the editor to its foot, so a click below the last line goes to that line, as an IDE's does.
-    val shape = MaterialTheme.shapes.small
+    val shape = RoundedCornerShape(8.dp)
     val ring = if (focused) Modifier.border(FOCUS_RING, colors.primary, shape) else Modifier.border(1.dp, colors.outlineVariant, shape)
     val topInset = with(LocalDensity.current) { CODE_TOP.roundToPx() }
     BoxWithConstraints(modifier.clip(shape).background(background).then(ring).testTag(SCRIPT_EDITOR)) {
@@ -832,7 +832,7 @@ private fun codeStyle(theme: CodeTheme?): TextStyle {
         font.lineHeightPixels -> font.lineSpacing * size / font.size
         else -> size * font.lineSpacing
     }
-    return MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace, fontSize = size.sp, lineHeight = height.sp)
+    return Ditto.type.body.copy(fontFamily = FontFamily.Monospace, fontSize = size.sp, lineHeight = height.sp)
 }
 
 /** A script's text coloured by [theme], each token by the kind of text its key names, as the field shows it. */

@@ -1,6 +1,6 @@
 package dittocad.ui
 
-import androidx.compose.material3.darkColorScheme
+import com.isycat.compose.ditto.DarkColors
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
@@ -246,6 +246,6 @@ class ManyVolumesLitWorkTest {
 
         // The body edited, laid anew and lit, and a tool's.
         const val MARKED_MOST = 4L
-        val colors = darkColorScheme()
+        val colors = DarkColors
     }
 }

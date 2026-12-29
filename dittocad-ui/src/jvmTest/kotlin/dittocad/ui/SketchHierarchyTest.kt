@@ -1,8 +1,5 @@
 package dittocad.ui
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -34,13 +31,10 @@ class SketchHierarchyTest {
     fun aSketchCarriedOnToAnotherSketchsRowGoesInsideIt() {
         val outer = circleSketch()
         val inner = circleSketch()
-        val carry = RowCarry(part)
-        val row = Rect(0f, 100f, 200f, 132f)
-        carry.stands(Into(null, outer), row)
-        carry.take(Selection.Feature(inner))
-        carry.pull(Offset(0f, 40f), row.center)
-        assertEquals(Drop.Inside(Into(null, outer)), carry.over, "the outer sketch's row would take it")
-        carry.letGo()
+        val moves = RowMoves(part)
+        val onto = Drop.Inside(Into(null, outer))
+        assertEquals(null, moves.refuses(listOf(Selection.Feature(inner)), onto), "the outer sketch's row would take it")
+        moves.move(listOf(Selection.Feature(inner)), onto)
         assertEquals(outer, sketchOf(part, inner)?.parent)
         assertEquals(listOf(inner), relatedSketches(part, outer), "and it is drawn faded while the outer one is edited")
     }

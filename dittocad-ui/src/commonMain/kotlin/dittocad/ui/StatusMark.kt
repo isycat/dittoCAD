@@ -5,7 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -22,6 +21,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.Ditto
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlin.time.Duration.Companion.milliseconds
@@ -33,7 +33,7 @@ import kotlin.time.Duration.Companion.milliseconds
  */
 @Composable
 internal fun StatusMark(session: Session) {
-    val (busy, failed) = MaterialTheme.colorScheme.let { it.primary to it.error }
+    val (busy, failed) = Ditto.colors.let { it.primary to it.error }
     var turned by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(session) {
         snapshotFlow { session.evaluating }.collectLatest { evaluating ->
@@ -84,8 +84,8 @@ internal fun StopWorking(session: Session) {
     if (!slow || !session.canStop) return
     Text(
         Language.spoken.cancel(),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.primary,
+        style = Ditto.type.small,
+        color = Ditto.colors.primary,
         maxLines = 1,
         modifier = Modifier.padding(start = 8.dp).testTag(STOP_WORKING).pointerTarget().clickable { session.stopWorking() },
     )

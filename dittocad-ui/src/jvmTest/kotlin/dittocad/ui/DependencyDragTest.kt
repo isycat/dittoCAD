@@ -3,10 +3,9 @@ package dittocad.ui
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performMouseInput
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.topology.FaceName
@@ -180,12 +179,12 @@ class DependencyDragTest {
         val steps = session.undoSteps.size
         val priorities = session.part.features.map { it.priority }
         carry("Fillet", "block") {
-            onNodeWithTag(ROW_HELD).assertTextEquals("\"Fillet\" comes after \"block\", which it builds on")
+            onNodeWithText("\"Fillet\" comes after \"block\", which it builds on").assertExists()
         }
         assertEquals(listOf("block", "Fillet", "post"), session.names(), "it stays after what it builds on")
         assertEquals(priorities, session.part.features.map { it.priority }, "no priority changed")
         assertEquals(steps, session.undoSteps.size, "nothing to undo")
-        onNode(hasTestTag(ROW_HELD)).assertDoesNotExist()
+        onNodeWithText("\"Fillet\" comes after \"block\", which it builds on").assertDoesNotExist()
     }
 
     @Test
@@ -195,7 +194,7 @@ class DependencyDragTest {
         Workspace(session).let { made -> setContent { DittoScreen(made) } }
         val steps = session.undoSteps.size
         carry("Fillet", "group", ELEMENT_ROW, MIDDLE) {
-            onNodeWithTag(ROW_HELD).assertTextEquals("\"Fillet\" builds on \"block\", which it could not reach from there")
+            onNodeWithText("\"Fillet\" builds on \"block\", which it could not reach from there").assertExists()
         }
         assertNull(session.part.features.single { it.name == "Fillet" }.element, "it stays at the part's level")
         assertEquals(steps, session.undoSteps.size, "nothing to undo")

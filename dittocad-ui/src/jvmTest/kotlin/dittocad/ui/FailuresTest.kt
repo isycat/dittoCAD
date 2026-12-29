@@ -37,7 +37,7 @@ class FailuresTest {
         // Picked, it is said once, in the inspector: what failed, why, and its fixes to click; no card over the model
         // says it again (regression case 587).
         onAllNodesWithTag(FAILURE_CARD).assertCountEquals(1)
-        onAllNodesWithTag(LARGEST).assertCountEquals(1)
+        onAllNodesWithText(LARGEST).assertCountEquals(1)
         // Edit, Suppress and Delete are offered once, as the card's icons, not again as worded buttons above it.
         onAllNodesWithText(SUPPRESS).assertCountEquals(0)
         onAllNodesWithText(EDIT_TITLE).assertCountEquals(0)

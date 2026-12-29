@@ -88,7 +88,8 @@ internal fun <T> keptWithParents(rows: List<T>, depth: (T) -> Int, found: (T) ->
 }
 
 /** What [row] is called, as its row names it. */
-private fun Session.nameOf(row: ListRow): String = when (row) {
+internal fun Session.nameOf(row: ListRow): String = when (row) {
+    is ListRow.OfLine -> lineLook(row.sketch, row.item)?.text.orEmpty()
     is ListRow.Proxied -> nameOf(row.shown)
     is ListRow.InPart -> document.partsById[document.sourceOf(row.part)]?.let { nameIn(it, row.row) }.orEmpty()
     else -> nameIn(part, row)
@@ -105,6 +106,8 @@ private fun nameIn(part: Part, row: ListRow): String = when (row) {
     is ListRow.OfHalf -> row.name
     is ListRow.Proxied -> nameIn(part, row.shown)
     is ListRow.InPart -> nameIn(part, row.row)
+    // A line's name is its sketch's to say, open in the part being edited alone.
+    is ListRow.OfLine -> ""
 }
 
 /** Every key open: as the rows are listed while searched, whatever is folded. */

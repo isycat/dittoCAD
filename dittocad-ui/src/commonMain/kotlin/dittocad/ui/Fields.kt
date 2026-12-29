@@ -1,22 +1,9 @@
 package dittocad.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.hoverable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
@@ -30,27 +17,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.utf16CodePoint
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.Ditto
@@ -60,6 +35,7 @@ import dittocad.code.Checked
 import dittocad.code.ExactQuantity
 import dittocad.code.exactly
 import dittocad.code.parseMaths
+import dittocad.code.takenIn
 import dittocad.code.toMaths
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
@@ -78,8 +54,8 @@ fun Heading(text: String, modifier: Modifier = Modifier, actions: (@Composable R
 ) {
     Text(
         text,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = Ditto.type.small,
+        color = Ditto.colors.onSurfaceVariant,
         modifier = Modifier.weight(1f).semantics { heading() }.testTag(HEADING),
     )
     actions?.invoke(this)
@@ -87,7 +63,7 @@ fun Heading(text: String, modifier: Modifier = Modifier, actions: (@Composable R
 
 @Composable
 fun Caption(text: String, modifier: Modifier = Modifier) =
-    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = modifier)
+    Text(text, style = Ditto.type.small, color = Ditto.colors.onSurfaceVariant, modifier = modifier)
 
 // Every field is this tall at least.
 internal val FIELD_HEIGHT: Dp
@@ -246,14 +222,15 @@ fun expressionCheck(
  * [text] as a field wanting [dimension] keeps it: a bare number is taken in the field's unit, written out, so 10 in a
  * length field is kept as 10 mm and 30 in an angle field as 30 deg. A bare number added to or taken from a length or
  * an angle is taken in its unit the same way, so `thickness + 5` is kept as `thickness + 5 mm`, with the values of
- * names from [parameters]. Anything else is kept as typed.
+ * names from [parameters]. A sum of bare numbers alone is taken in it too, so 20+4 in a length field is kept as
+ * 20 mm + 4 mm. Anything else is kept as typed.
  */
 fun definitionOf(text: String, dimension: Dimension?, parameters: Map<String, Quantity> = emptyMap()): String {
     val typed = text.trim()
     val unit = Units.takenFor(dimension)
     if (unit != null && BARE_NUMBER.matches(typed)) return "$typed ${unit.symbol}"
     val read = parseMaths(typed).valueOrNull() ?: return typed
-    val written = read.withUnitsWritten(parameters::get, Units::takenFor)
+    val written = unit?.let(read::takenIn) ?: read.withUnitsWritten(parameters::get, Units::takenFor)
     return if (written == read) typed else written.toMaths()
 }
 

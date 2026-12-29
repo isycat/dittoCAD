@@ -57,7 +57,7 @@ class ViewCubeOnWorldTest {
 
     /** Turned to [view] as the cube turns it, the view looks from that way of the world's. */
     private fun turnsToWorlds(session: Session, view: StandardView) {
-        session.view.turnToWorlds(view.cube)
+        session.view.turnToWorlds(view.direction)
         val turned = session.view.camera.turnedTo(checkNotNull(session.view.turning), session.view.turningRight)
         session.view.camera = turned
         session.view.turning = null

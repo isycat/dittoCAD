@@ -7,8 +7,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -18,6 +16,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.Icon
 import com.isycat.compose.ditto.MenuItem
 import com.isycat.compose.ditto.MenuLine
 import com.isycat.compose.ditto.MenuNote
@@ -73,16 +73,16 @@ internal fun WarningsSign(session: Session) {
     if (warnings.isEmpty()) return
     val thinner = session.thinnerOverlaps()
     var open by remember { mutableStateOf(false) }
-    val colors = MaterialTheme.colorScheme
+    val colors = Ditto.colors
     Box {
         Row(
             Modifier.pointerTarget().clickable { open = true }.padding(end = 8.dp).testTag(WARNINGS),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Outlined.WarningAmber, WARNINGS_TITLE, Modifier.size(WARNING_ICON), tint = WarningColour)
+            Icon(Icons.Outlined.WarningAmber, WARNINGS_TITLE, size = WARNING_ICON, tint = WarningColour)
             Text(
                 "${warnings.size}",
-                style = MaterialTheme.typography.bodySmall.copy(shadow = halo(colors.background)),
+                style = Ditto.type.small.copy(shadow = halo(colors.surface)),
                 color = WarningColour,
                 modifier = Modifier.padding(start = 3.dp),
             )

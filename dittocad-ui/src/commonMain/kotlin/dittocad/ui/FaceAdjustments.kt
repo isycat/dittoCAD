@@ -1,17 +1,18 @@
 package dittocad.ui
 
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.HorizontalRule
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.NonRestartableComposable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import com.isycat.compose.ditto.DittoIcons
-import com.isycat.compose.ditto.FieldButton
+import com.isycat.compose.ditto.IconButton
+import com.isycat.compose.ditto.IconSize
+import com.isycat.compose.ditto.ItemList
+import com.isycat.compose.ditto.ListItem
 import com.isycat.compose.ditto.PropertyRow
 import com.isycat.compose.ditto.ReferenceField
 import dittocad.code.units.Dimension
@@ -42,10 +43,10 @@ internal fun PanelStack.FaceAdjustments(
     shows: (FaceReference, BodyId?) -> Boolean,
     after: @Composable ColumnScope.() -> Unit = {},
 ) {
-    val pieces = holders.flatMap { adjustmentsOf(session, it, shows) }
-    if (pieces.isEmpty()) return
+    val items = holders.flatMap { adjustmentsOf(session, it, shows) }
+    if (items.isEmpty()) return
     InspectorSection(Panel.FACE_ADJUSTMENTS, FACE_ADJUSTMENTS) {
-        Pieces(pieces)
+        ItemList(items, picked = null, onPick = {})
         after()
     }
 }
@@ -55,71 +56,63 @@ internal fun PanelStack.FaceAdjustments(
  * round face's axis it was picked about, X, Y or Z through a point, or a construction line of the part, and how far;
  * for a location, where the face stands.
  */
-private fun adjustmentsOf(
-    session: Session,
-    holder: Feature,
-    shows: (FaceReference, BodyId?) -> Boolean,
-): List<@Composable ColumnScope.() -> Unit> {
+@Composable
+private fun adjustmentsOf(session: Session, holder: Feature, shows: (FaceReference, BodyId?) -> Boolean): List<ListItem<Any>> {
     val rotations = holder.rotationsHeld.withIndex().filter { (_, rotation) -> shows(rotation.face, rotation.body) }
     val locations = holder.locationsHeld.withIndex().filter { (_, location) -> shows(location.face, location.body) }
     return rotations.map { (index, rotation) ->
         val held: ((List<FaceRotation>) -> List<FaceRotation>) -> Unit = { change ->
             session.update(holder.id) { it.holding(change(it.rotationsHeld)) }
         }
-        val piece: @Composable ColumnScope.() -> Unit = {
-            // Deleted, its face stands unrotated (report 664).
-            AdjustmentHead(session, ROTATION_OF, rotation.face, rotation.body) {
-                held { all -> all.filterIndexed { at, _ -> at != index } }
-            }
-            PieceRows {
-                FaceRotationEditor(session, holder.id, index, rotation) { changed ->
-                    held { all -> all.mapIndexed { at, old -> if (at == index) changed else old } }
-                }
+        // Deleted, its face stands unrotated (report 664).
+        val removes = { held { all -> all.filterIndexed { at, _ -> at != index } } }
+        adjustment(session, listOf(holder.id, ROTATION_OF, index), ROTATION_OF, rotation.face, rotation.body, removes) {
+            FaceRotationEditor(session, holder.id, index, rotation) { changed ->
+                held { all -> all.mapIndexed { at, old -> if (at == index) changed else old } }
             }
         }
-        piece
     } + locations.map { (index, location) ->
         val placed = { next: List<FaceLocation> -> session.change(session.part.locatingIn(holder.id, next)) }
-        val piece: @Composable ColumnScope.() -> Unit = {
-            // Deleted, its face stands where what made it put it.
-            AdjustmentHead(session, LOCATION_OF, location.face, location.body) { placed(holder.locationsHeld - location) }
-            PieceRows {
-                val check = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
-                XyzField(Language.spoken.location(), location.location, check) { axis, written ->
-                    val moved = location.copy(location = location.location.mapIndexed { at, old -> if (at == axis) written else old })
-                    placed(holder.locationsHeld.mapIndexed { at, old -> if (at == index) moved else old })
-                }
+        // Deleted, its face stands where what made it put it.
+        val removes = { placed(holder.locationsHeld - location) }
+        adjustment(session, listOf(holder.id, LOCATION_OF, index), LOCATION_OF, location.face, location.body, removes) {
+            val check = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
+            XyzField(Language.spoken.location(), location.location, check) { axis, written ->
+                val moved = location.copy(location = location.location.mapIndexed { at, old -> if (at == axis) written else old })
+                placed(holder.locationsHeld.mapIndexed { at, old -> if (at == index) moved else old })
             }
         }
-        piece
     }
 }
 
-/** The line an adjustment is headed by: [what] it is, a link to its face, and a cross that takes it away. */
+/** An adjustment in its list: [what] it is, a link to its [face], a cross that takes it away, and what it holds, always open. */
 @Composable
-private fun AdjustmentHead(session: Session, what: String, face: FaceReference, body: BodyId?, onDelete: () -> Unit) =
-    PieceLine(Modifier.testTag(INSPECTOR_ITEM)) {
-        Caption(what)
-        Box(Modifier.weight(1f)) { FaceLink(session, face, body) }
-        FieldButton(DittoIcons.Close, DELETE_TITLE, Modifier.testTag(ITEM_DELETE), onClick = onDelete)
-    }
+private fun adjustment(
+    session: Session,
+    key: Any,
+    what: String,
+    face: FaceReference,
+    body: BodyId?,
+    onDelete: () -> Unit,
+    holds: @Composable ColumnScope.() -> Unit,
+): ListItem<Any> {
+    val target = watched(session, face, body) { session.faceKeyOf(face, body) }?.let { Selection.Faces(listOf(it)) }
+    return ListItem(
+        key,
+        Names.ofFace(session.part, face.value, session.evaluation),
+        before = what,
+        onFollow = target?.let { { session.follow(it) } },
+        onPoint = { over -> target?.let { session.point(it, over) } },
+        settings = holds,
+        open = true,
+        trail = { IconButton(DittoIcons.Close, DELETE_TITLE, onDelete, Modifier.testTag(ITEM_DELETE), IconSize.Small) },
+        modifier = Modifier.testTag(INSPECTOR_ITEM),
+    )
+}
 
 /** Marks the line each face adjustment is headed by, its link to the face and its cross. */
 const val INSPECTOR_ITEM = "inspector-item"
-const val ITEM_LINK = "item-link"
 const val ITEM_DELETE = "item-delete"
-
-/** [face] by its name, a link that picks it on the model, as every name of a thing in the inspector is. */
-@Composable
-private fun FaceLink(session: Session, face: FaceReference, body: BodyId?) {
-    val words = Names.ofFace(session.part, face.value, session.evaluation)
-    val key = watched(session, face, body) { session.faceKeyOf(face, body) }
-    if (key == null) {
-        Text(words, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-    } else {
-        PickLink(session, Selection.Faces(listOf(key)), words, ITEM_LINK)
-    }
-}
 
 /**
  * An edge by the two faces it runs between, as "Edge between F2 bottom and F5 side of \"Shell\"": what they are

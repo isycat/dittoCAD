@@ -101,7 +101,7 @@ class ValueKeysTest {
         waitForIdle()
         assertEquals("25 mm", sample.part.parameters.single { it.name == "thickness" }.expression)
         // The keyboard goes back to the viewport: no field is left holding keys.
-        onNode(textOf(hasTestTag("$NUMBER_FIELD:thickness"))).assertDoesNotExist()
+        onNode(textOf(hasTestTag("$NUMBER_FIELD:thickness")), useUnmergedTree = true).assertDoesNotExist()
     }
 
     /**

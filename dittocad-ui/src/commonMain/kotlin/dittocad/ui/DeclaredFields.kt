@@ -2,6 +2,8 @@ package dittocad.ui
 
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Hexagon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.NonRestartableComposable
 import androidx.compose.runtime.SnapshotMutationPolicy
@@ -14,6 +16,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.Button
+import com.isycat.compose.ditto.DittoIcons
+import com.isycat.compose.ditto.IconButton
+import com.isycat.compose.ditto.IconSize
+import com.isycat.compose.ditto.ItemList
+import com.isycat.compose.ditto.ListItem
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
 import dittocad.model.document.BlendFeature
@@ -165,16 +173,29 @@ internal fun PanelStack.DeclaredSections(
     val constraints = declared.those { it.constrains }
     if (constraints.isEmpty()) return
     InspectorSection(Panel.CONSTRAINTS, Language.spoken.constraints()) {
-        Pieces(
-            constraints.map { (at, input) ->
-                val constraint = input as ToolInput.OnOff
-                piece {
-                    HeldConstraint(constraint) {
-                        session.setDefinition(feature, (declared.fresh(at) as? ToolInput.OnOff ?: constraint).set(it))
-                    }
-                }
+        val (held, gone) = constraints.map { (at, input) -> at to input as ToolInput.OnOff }.partition { (_, input) -> input.on }
+        val hold = { at: Int, constraint: ToolInput.OnOff, on: Boolean ->
+            session.setDefinition(feature, (declared.fresh(at) as? ToolInput.OnOff ?: constraint).set(on))
+        }
+        ItemList(
+            held.map { (at, constraint) ->
+                ListItem(
+                    at,
+                    constraint.about,
+                    trail = {
+                        val removes = Language.spoken.removeThisConstraintSoEachWall()
+                        IconButton(DittoIcons.Delete, removes, { hold(at, constraint, false) }, size = IconSize.Small)
+                    },
+                )
             },
+            picked = null,
+            onPick = {},
         )
+        // Once removed, each can be held again.
+        gone.forEach { (at, constraint) ->
+            val again = Language.spoken.makeAgain(constraint.about.lowercase())
+            Button(again, { hold(at, constraint, true) }, icon = Icons.Outlined.Hexagon, tip = constraint.tip)
+        }
         heldFoot()
     }
 }

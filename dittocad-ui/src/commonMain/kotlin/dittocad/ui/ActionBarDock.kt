@@ -4,12 +4,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,6 +28,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.ActionBar
 import com.isycat.compose.ditto.BarPlace
+import com.isycat.compose.ditto.DarkColors
+import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.Edge
 import com.isycat.compose.ditto.Tool
 import com.isycat.editormodule.host.ActionBarPiece
 import kotlinx.coroutines.flow.conflate
@@ -76,7 +79,9 @@ fun DockedActionBar(workspace: Workspace, session: Session, keepsClear: PaddingV
     if (!aFrameLater { actionBarShows(workspace, session) }) return
     val sketch = session.view.sketch.feature
     val groups = if (sketch != null) sketchTools(workspace, session) else partTools(workspace, session)
-    StandsAlongItsEdge(place, groups)
+    val long = barLength(groups)
+    val foot = footRoom(long)
+    StandsAlongItsEdge(place, long, foot)
     val sideways = place.at == BarPlace.At.Left || place.at == BarPlace.At.Right
     ActionBar(
         groups,
@@ -90,39 +95,82 @@ fun DockedActionBar(workspace: Workspace, session: Session, keepsClear: PaddingV
                 SELECTION_ACTIONS
             },
         ),
-        if (sideways) keepsClear else PaddingValues(PANEL_EDGE),
+        when {
+            sideways -> keepsClear
+            place.at == BarPlace.At.Bottom -> PaddingValues(foot.start, PANEL_EDGE, foot.end, PANEL_EDGE)
+            else -> PaddingValues(PANEL_EDGE)
+        },
     )
 }
 
-/** Keeps the room the bar of [groups] takes at most, docked at [place], as standing over the view: what is written on the model keeps clear of it. */
+/** What a bar along the view's foot leaves free at its [start] and its [end]. */
+private data class FootRoom(val start: Dp, val end: Dp)
+
+/**
+ * The room for a bar [long] at the view's foot: between the panels that reach down there at the left and the eye at the
+ * right, wherever it stands. The bar stays in the view's middle while it fits there whole, else it moves over as far as it must.
+ */
 @Composable
-private fun StandsAlongItsEdge(place: BarPlace, groups: List<List<Tool>>) {
+private fun footRoom(long: Dp): FootRoom {
+    val area = LocalViewRoom.current
+    val places = LocalPanelPlaces.current
+    val density = LocalDensity.current
+    // By value: panels moved or sized elsewhere compose nothing here.
+    return remember(area, places, density, long) {
+        derivedStateOf {
+            with(density) {
+                val high = area.origin.y + area.size.height - (ACTION_BAR_HEIGHT + PANEL_EDGE).toPx()
+                val low = area.panels.filter { places?.docked(Edge.Left, listOf(it)) == true }.mapNotNull { places?.bounds(it) }.filter {
+                    it.bottom >
+                        high
+                }
+                val left = low.maxOfOrNull { (it.right - area.origin.x).toDp() + PANEL_GAP } ?: EYE_ROOM
+                val right = EYE_ROOM + ((places?.eyeEdge() ?: EYE_EDGE) - EYE_EDGE)
+                val spare = area.size.width.toDp() - long
+                val end = maxOf(right, minOf(left, spare - left))
+                // Where both sides leave too little for a tool and More, the bar goes over the panel at the left.
+                val most = maxOf(EYE_ROOM, area.size.width.toDp() - end - barLength(1, 2))
+                FootRoom(maxOf(left, minOf(right, spare - right)).coerceAtMost(most), end)
+            }
+        }
+    }.value
+}
+
+/** Keeps the room the bar [long] takes at most, docked at [place] with [foot] left free there, as standing over the view: what is written on the model keeps clear of it. */
+@Composable
+private fun StandsAlongItsEdge(place: BarPlace, long: Dp, foot: FootRoom) {
     val area = LocalViewRoom.current
     val density = LocalDensity.current
     val at = place.at
-    val long = barLength(groups)
-    val room = remember(area.origin, area.size, at, long, density) {
+    val shift = if (at == BarPlace.At.Bottom) (foot.start - foot.end) / 2 else 0.dp
+    val room = remember(area.origin, area.size, at, long, shift, density) {
         val view = Rect(area.origin, Size(area.size.width.toFloat(), area.size.height.toFloat()))
         val (along, across) = with(density) { long.toPx() to (ACTION_BAR_HEIGHT + PANEL_EDGE).toPx() }
         when (at) {
-            BarPlace.At.Bottom -> Rect(view.center.x - along / 2, view.bottom - across, view.center.x + along / 2, view.bottom)
+            BarPlace.At.Bottom -> {
+                val middle = view.center.x + with(density) { shift.toPx() }
+                Rect(middle - along / 2, view.bottom - across, middle + along / 2, view.bottom)
+            }
             BarPlace.At.Top -> Rect(view.center.x - along / 2, view.top, view.center.x + along / 2, view.top + across)
             else -> null
         }
     }
-    DisposableEffect(area, room, long) {
+    DisposableEffect(area, room, long, shift) {
         if (room != null) area.over[ACTION_BAR] = room
         area.bar = long
+        area.barShift = shift
         onDispose {
             area.over -= ACTION_BAR
             area.bar = 0.dp
+            area.barShift = 0.dp
         }
     }
 }
 
 /** How long a bar of [groups] is at most. */
-private fun barLength(groups: List<List<Tool>>): Dp =
-    BAR_ENDS + BAR_TOOL * groups.sumOf { it.size } + BAR_RULE * (groups.size - 1).coerceAtLeast(0)
+private fun barLength(groups: List<List<Tool>>): Dp = barLength(groups.size, groups.sumOf { it.size })
+
+private fun barLength(groups: Int, tools: Int): Dp = BAR_ENDS + BAR_TOOL * tools + BAR_RULE * (groups - 1).coerceAtLeast(0)
 
 /**
  * Outside a sketch: with nothing selected, what can be made in the part being edited; with something, what acts on it
@@ -144,7 +192,7 @@ private fun partTools(workspace: Workspace, session: Session): List<List<Tool>> 
     }
     val (every, own) = actions.partition { it.id in Commands.FOR_ANY_SELECTION }
     val (deletes, looks) = every.sortedBy { Commands.FOR_ANY_SELECTION.indexOf(it.id) }.partition { it.id == Commands.DELETE }
-    val red = MaterialTheme.colorScheme.error
+    val red = Ditto.colors.error
     fun tools(offers: List<Offered>, color: Color = Color.Unspecified) = offers.map { offer ->
         Tool(offer.title, offer.icon, keysFor(workspace, offer.id), color = color) { workspace.runCommand(offer.id) }
     }
@@ -161,7 +209,7 @@ internal fun actionBarPiece(): ActionBarPiece {
     val own = tools(listOf(SketchCommands.NEW_SKETCH, Commands.FILLET, Commands.SHELL, Commands.MIRROR))
     return ActionBarPiece(
         slick = listOf(own),
-        clicky = listOf(own, tools(listOf(Commands.HIDE, Commands.ISOLATE)), tools(listOf(Commands.DELETE), DittoColorScheme.error)),
+        clicky = listOf(own, tools(listOf(Commands.HIDE, Commands.ISOLATE)), tools(listOf(Commands.DELETE), DarkColors.error)),
     )
 }
 

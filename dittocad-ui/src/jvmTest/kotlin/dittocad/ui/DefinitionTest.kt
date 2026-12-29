@@ -19,9 +19,26 @@ class DefinitionTest {
 
     @Test
     fun anythingButABareNumberIsKeptAsTyped() {
-        listOf("10 mm", "1 in", "thickness", "thickness / 2", "hole + 1 mm", "10 + 5", "-thickness").forEach { typed ->
+        listOf("10 mm", "1 in", "thickness", "thickness / 2", "hole + 1 mm", "-thickness").forEach { typed ->
             assertEquals(typed, definitionOf(typed, Dimension.LENGTH))
         }
+    }
+
+    @Test
+    fun aSumOfBareNumbersIsTakenInTheFieldsUnit() {
+        val sums = listOf(
+            "20+4" to ("20 mm + 4 mm" to 24.0),
+            "10 * 2" to ("10 mm * 2" to 20.0),
+            "-(1 + 2) / 2" to ("-(1 mm + 2 mm) / 2" to -1.5),
+        )
+        sums.forEach { (typed, kept) ->
+            val (written, comes) = kept
+            assertEquals(written, definitionOf(typed, Dimension.LENGTH))
+            assertEquals(Quantity.length(comes), (expressionCheck(emptyMap(), Dimension.LENGTH)(typed) as? FieldCheck.Valid)?.value, typed)
+        }
+        assertEquals("20+4", definitionOf("20+4", dimension = null))
+        val parameters = mapOf("count" to Quantity.number(3.0))
+        assertEquals("count + 1", definitionOf("count + 1", Dimension.LENGTH, parameters), "a count is no length")
     }
 
     @Test

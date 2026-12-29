@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
@@ -14,9 +13,6 @@ import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -24,6 +20,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.Button
 import com.isycat.compose.ditto.ButtonKind
+import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.Icon
 import com.isycat.compose.ditto.IconButton
 import com.isycat.compose.ditto.Option
 import com.isycat.compose.ditto.PropertyRow
@@ -39,23 +37,40 @@ import com.isycat.compose.ditto.Field as SharedField
 /**
  * How volumes are meshed for export and for slicers: Low, Medium or High detail, or
  * Custom, with its surface deviation, normal angle and longest side (blank for no limit) typed as any value is; the unit
- * the file counts in; and one file or a file per volume. Kept by [exporting] for the next time.
+ * the file counts in; and, where the number of [files] is asked, one file or a file per volume. Kept by [exporting] for
+ * the next time.
  */
 @Composable
-fun MeshSettingsFields(exporting: MeshExporting) {
+fun MeshSettingsFields(exporting: MeshExporting, files: Boolean = true) {
     PropertyRow(Language.spoken.detail()) { MeshDetailChoice(exporting) }
     if (exporting.settings.detail == MeshDetail.CUSTOM) MeshLimit.entries.forEach { MeshLimitField(exporting, it) }
     PropertyRow(Language.spoken.unit()) { MeshUnitChoice(exporting) }
-    PropertyRow(Language.spoken.files()) {
-        SelectField(
-            MeshFiles.entries.map { Option(it, it.title) },
-            exporting.settings.files,
-            { exporting.change(exporting.settings.copy(files = it)) },
-            Language.spoken.files(),
-            Modifier.weight(1f).testTag(MESH_FILES),
-        )
+    if (files) {
+        PropertyRow(Language.spoken.files()) {
+            SelectField(
+                MeshFiles.entries.map { Option(it, it.title) },
+                exporting.settings.files,
+                { exporting.change(exporting.settings.copy(files = it)) },
+                Language.spoken.files(),
+                Modifier.weight(1f).testTag(MESH_FILES),
+            )
+        }
     }
     MeshProblem(exporting)
+}
+
+/** Which of [slicers] opens the mesh, [chosen] now, each with the form it takes, or that its program is not on this computer. */
+@Composable
+internal fun SlicerChoice(slicers: Slicers, chosen: Slicer, choose: (Slicer) -> Unit) {
+    PropertyRow(Language.spoken.slicer()) {
+        SelectField(
+            slicers.entries.map { Option(it, it.name, detail = if (slicers.missing(it)) NOT_FOUND else it.form.extension.uppercase()) },
+            chosen,
+            choose,
+            Language.spoken.slicer(),
+            Modifier.weight(1f).testTag(SLICER_CHOICE),
+        )
+    }
 }
 
 /** Settings, Mesh export: what [MeshSettingsFields] asks, but how many files, which each export asks for itself. */
@@ -97,7 +112,7 @@ private fun RowScope.MeshUnitChoice(exporting: MeshExporting) = SelectField(
 
 @Composable
 private fun MeshProblem(exporting: MeshExporting) = exporting.settings.problem?.let { problem ->
-    Text(problem, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+    Text(problem, style = Ditto.type.small, color = Ditto.colors.error)
 }
 
 /** What a mesh of custom detail is held to, each typed as a value: how it is kept in the settings, and how it is checked. */
@@ -143,20 +158,18 @@ private fun MeshLimitField(exporting: MeshExporting, limit: MeshLimit) = NumberF
 )
 
 /**
- * The slicers Send to slicer opens meshes in, as Settings lists them: each its name, the form it takes, and how it
- * starts, a program and its arguments or an address with `$file` or `$uri` where the file goes; the one used picked,
+ * The slicers meshes are opened in, as Settings lists them: each its name, the form it takes, and how it starts, a
+ * program and its arguments or an address with `$file` or `$uri` where the file goes; which is used is chosen in Export;
  * a warning where its program is not on this computer. Slicers are added, taken away, and those installed found again.
  */
 @Composable
 fun SlicerSettings(slicers: Slicers) {
-    val chosen = slicers.chosen
     slicers.entries.forEachIndexed { index, slicer ->
         Column(
             Modifier.widthIn(max = SLICER_WIDTH).fillMaxWidth().padding(vertical = 6.dp).testTag("$SLICER_ROW$index"),
             Arrangement.spacedBy(6.dp),
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(slicer == chosen, onClick = { slicers.choose(slicer) }, modifier = Modifier.pointerTarget().size(20.dp))
                 SharedField(slicer.name, {
                     slicers.edit(index, slicer.copy(name = it))
                 }, Language.spoken.name(), Modifier.weight(1f).typingField { it.hasFocus })
@@ -169,12 +182,12 @@ fun SlicerSettings(slicers: Slicers) {
                 )
                 IconButton(Icons.Outlined.Delete, Language.spoken.removeNamed(slicer.name), { slicers.remove(index) })
             }
-            val missing = slicer.launch.isNotBlank() && slicers.found(slicer) == false
+            val missing = slicers.missing(slicer)
             SharedField(
                 slicer.launch,
                 { slicers.edit(index, slicer.copy(launch = it)) },
                 Language.spoken.howSlicerStarts(slicer.name),
-                Modifier.padding(start = RADIO_WIDTH, end = END_WIDTH).typingField { it.hasFocus }.testTag("$SLICER_LAUNCH$index"),
+                Modifier.padding(end = END_WIDTH).typingField { it.hasFocus }.testTag("$SLICER_LAUNCH$index"),
                 placeholder = Language.spoken.cProgramFilesSlicerSlicerExe(),
                 error = NOT_FOUND.takeIf { missing },
                 room = missing,
@@ -184,8 +197,8 @@ fun SlicerSettings(slicers: Slicers) {
                         Icon(
                             Icons.Outlined.WarningAmber,
                             NOT_FOUND,
-                            Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.tertiary,
+                            size = 16.dp,
+                            tint = Ditto.colors.tertiary,
                         )
                     }
                 },
@@ -208,6 +221,9 @@ const val MESH_DETAIL = "mesh-detail"
 const val MESH_UNIT = "mesh-unit"
 const val MESH_FILES = "mesh-files"
 
+/** Marks the choice of slicer in the export dialog. */
+const val SLICER_CHOICE = "slicer-choice"
+
 /** Marks each slicer's row and its launch field in Settings, by its place in the list, and the button that adds one. */
 const val SLICER_ROW = "slicer-row-"
 const val SLICER_LAUNCH = "slicer-launch-"
@@ -215,7 +231,6 @@ const val ADD_SLICER = "add-slicer"
 
 private val FORM_WIDTH = 88.dp
 
-// A slicer's radio button and its button at the end, each with the gap beside it, which its command stands between.
-private val RADIO_WIDTH = 28.dp
+// A slicer's button at the end with the gap beside it, which its command ends before.
 private val END_WIDTH = 36.dp
 private val SLICER_WIDTH = 640.dp

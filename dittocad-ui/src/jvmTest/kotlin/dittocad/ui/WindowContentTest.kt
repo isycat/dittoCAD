@@ -25,9 +25,9 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onChildren
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -67,9 +67,9 @@ class WindowContentTest {
         Workspace(bracket).let { made -> setContent { DittoScreen(made) } }
         assertEquals(listOf("boss element"), texts(ELEMENT_ROW))
         assertEquals(listOf("plate extrude", "slots extrude"), texts(VOLUME_ROW), "the boss stands folded")
-        onNodeWithContentDescription("Unfold").performClick()
+        onNode(rowButton("Unfold")).performClick()
         assertEquals(listOf("disc extrude", "bore extrude", "plate extrude", "slots extrude"), texts(VOLUME_ROW))
-        onNodeWithContentDescription("Edit").performClick()
+        onNode(rowButton("Edit")).performClick()
         assertEquals(ElementId("E1"), bracket.view.editing)
         onNodeWithTag(EDITING_PATH).assertExists()
         // The tree stands as it did; the context only dims what is outside it (regression case 697).
@@ -89,10 +89,10 @@ class WindowContentTest {
         waitForIdle()
         val held = { onAllNodes(hasText("Held") and hasAnyAncestor(hasTestTag(ELEMENTS_LIST))).fetchSemanticsNodes().size }
         assertEquals(1, held(), "an assembly stands open")
-        onNode(hasContentDescription("Fold") and hasAnyAncestor(hasTestTag(ASSEMBLY_ROW))).performClick()
+        onNode(rowButton("Fold") and hasAnyAncestor(hasTestTag(ASSEMBLY_ROW))).performClick()
         waitForIdle()
         assertEquals(0, held(), "folded, its part is not listed")
-        onNode(hasContentDescription("Unfold") and hasAnyAncestor(hasTestTag(ASSEMBLY_ROW))).performClick()
+        onNode(rowButton("Unfold") and hasAnyAncestor(hasTestTag(ASSEMBLY_ROW))).performClick()
         waitForIdle()
         assertEquals(1, held(), "opened again")
     }
@@ -170,8 +170,17 @@ class WindowContentTest {
         session.view.select(session.scene.faces.first { it.body == "F1" })
         waitForIdle()
         val status = onNodeWithTag(STATUS_LINE).getBoundsInRoot()
-        val bar = onAllNodes(hasClickAction() and hasAnyAncestor(hasTestTag(SELECTION_ACTIONS)))[0].getBoundsInRoot()
-        assertTrue(status.right <= bar.left, "the status ends at ${status.right}, the bar starts at ${bar.left}")
+        val buttons = onAllNodes(hasClickAction() and hasAnyAncestor(hasTestTag(SELECTION_ACTIONS)))
+        val bar = List(buttons.fetchSemanticsNodes().size) { buttons[it].getBoundsInRoot() }
+        val starts = bar.minOf { it.left }
+        assertTrue(status.right <= starts, "the status ends at ${status.right}, the bar starts at $starts")
+        // What finds no room goes under More: nothing of the bar is cut off at either side.
+        assertTrue(starts >= 0.dp, "the bar starts at $starts")
+        assertTrue(bar.maxOf { it.right } <= NARROW_WIDTH, "the bar ends at ${bar.maxOf { it.right }}")
+        // The bar itself, its frame past its last button, ends before the eye.
+        val eye = onNodeWithTag(VIEW_MENU).getBoundsInRoot()
+        val ends = onNodeWithTag(SELECTION_ACTIONS).onChildren().fetchSemanticsNodes().maxOf { it.boundsInRoot.right }
+        assertTrue(ends.dp <= eye.left, "the bar ends at $ends, the eye starts at ${eye.left}")
     }
 
     @Test
@@ -180,8 +189,8 @@ class WindowContentTest {
         setContent { DittoScreen(workspace) }
         onAllNodesWithTag(VOLUME_ROW)[2].performClick()
         assertEquals(Selection.Feature(FeatureId("F3")), workspace.front?.view?.selection)
-        onNodeWithTag("$ACTS_ON:F1").assertIsOn()
-        onNodeWithTag("$ACTS_ON:F2/block").assertIsOn()
+        onNode(switchOf("F1"), useUnmergedTree = true).assertIsOn()
+        onNode(switchOf("F2/block"), useUnmergedTree = true).assertIsOn()
         onNodeWithTag("$NUMBER_FIELD:Radius").assert(hasText("hole") or hasAnyDescendant(hasText("hole")))
         onNode(reads("= 8 mm"), useUnmergedTree = true).assertExists()
     }
@@ -447,7 +456,7 @@ class WindowContentTest {
     fun theHostsStartShowsTheStartPageAndANewPartOpensBesideIt() = uiTest {
         val workspace = workspace()
         setContent { DittoScreen(workspace) }
-        onNodeWithContentDescription("$START_TITLE:", substring = true).performClick()
+        onNodeWithContentDescription(START_TITLE).performClick()
         waitForIdle()
         assertEquals(Tab.Start, workspace.shown)
         onNodeWithText(Language.spoken.oneEmptyPart()).performClick()
@@ -463,7 +472,7 @@ class WindowContentTest {
         workspace.openStart()
         waitForIdle()
         assertTrue(onAllNodesWithText(Language.spoken.oneEmptyPart()).fetchSemanticsNodes().isNotEmpty(), "the start page shows")
-        val start = onNodeWithContentDescription("$START_TITLE:", substring = true)
+        val start = onNodeWithContentDescription(START_TITLE)
         start.assertExists()
         onNodeWithContentDescription("Close $START_TITLE").assertDoesNotExist()
         assertTrue(start.fetchSemanticsNode().boundsInRoot.width <= with(density) { 64.dp.toPx() }, "icon-sized")
