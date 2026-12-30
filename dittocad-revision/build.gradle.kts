@@ -43,16 +43,24 @@ abstract class Revision : ValueSource<String, Revision.Parameters> {
 
 val revision = providers.of(Revision::class) { parameters.root.set(rootProject.layout.projectDirectory) }
 
+// The release's version, `-PreleaseVersion=<x.y.z>` as the release workflow gives it; empty for every other build, which
+// is then never updated by a release (docs/updates.md).
+val releaseVersion = providers.gradleProperty("releaseVersion").orElse("")
+
 val generateRevision by tasks.registering {
-    description = "Writes BuildRevision.kt: the commit this build is made from"
+    description = "Writes BuildRevision.kt: the commit this build is made from, and the release it is"
     val out = layout.buildDirectory.file("generated/revision/dittocad/revision/BuildRevision.kt")
     val label = revision
+    val version = releaseVersion
+    inputs.property("version", version)
     outputs.file(out)
     outputs.upToDateWhen { false }
     doLast {
         val text = "package dittocad.revision\n\n" +
             "/** The commit this build is made from and its time, written by the build; empty where it could not be read. */\n" +
-            "val BUILD_REVISION: String = \"${label.get()}\"\n"
+            "val BUILD_REVISION: String = \"${label.get()}\"\n\n" +
+            "/** The release this build is, as 1.4.0; empty where it is none, as every build but a release's. */\n" +
+            "val BUILD_VERSION: String = \"${version.get()}\"\n"
         // Written only where it changed, so the same commit built again compiles nothing.
         val file = out.get().asFile
         if (!file.isFile || file.readText() != text) {
