@@ -1,10 +1,25 @@
-# dittoCAD
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/title-dark.svg"><img alt="dittoCAD, alpha" src="docs/readme/title-light.svg" width="838"></picture></p>
 
-Multi-platform CAD with its own geometry kernel, code and visual authoring over one model, and feature order derived
-from dependencies rather than history. How the kernel works, and what it shares with other kernels and what it
-does not, is [`docs/kernel.md`](docs/kernel.md); how code is written here is [`AGENTS.md`](AGENTS.md); what the app is
-made with, and under which licences, is in its About dialog. dittoCAD itself is under the
-[AGPL-3.0](LICENSE).
+<h3 align="center">State, not history. Iteration, not time travel.<br>Avoid destructive actions. Use accessible controls or define geometry in code.</h3>
+
+<p align="center">
+  <a href="https://github.com/isycat/dittoCAD/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/button-download-dark.svg"><img alt="Download" src="docs/readme/button-download-light.svg"></picture></a>&nbsp;&nbsp;<a href="https://ditto.tools/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/button-ditto-tools-dark.svg"><img alt="ditto.tools" src="docs/readme/button-ditto-tools-light.svg"></picture></a>
+</p>
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/app-dark.webp"><img alt="A peg rack in dittoCAD, partly written in Kotlin, with its controls above the code" src="docs/readme/app-light.webp" width="838"></picture></p>
+
+**The model is what it is now, not how it got there.** Most parametric CAD replays a history, so a change near its
+start can break what comes after it. In dittoCAD, moving a part a hundred times leaves one part with one position. The order comes from
+what depends on what, and only what your change reaches is rebuilt.
+
+**Drawn and written parts are the same kind of thing.** They sit in one model, so you can sketch a plate, write its pegs in
+Kotlin and cut through both. Drag a face of a written part and the number behind it in the script changes. Extrusions
+and revolves can turn into code, and simple scripts back into drawn parts.
+
+**The kernel is ours.** Most CAD is built on a kernel licensed from someone else. This one is written from scratch in
+Kotlin, and the same code runs on the desktop and in the browser.
+
+[How the kernel works](docs/kernel.md) · [How code is written here](AGENTS.md) · [AGPL-3.0](LICENSE)
 
 ## dittoCAD principles (*RFC 2119*)
 
