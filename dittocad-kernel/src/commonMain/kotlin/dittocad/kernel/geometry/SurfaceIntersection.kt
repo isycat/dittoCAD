@@ -272,12 +272,18 @@ internal data class FacePair(val first: Any, val second: Any) {
 internal class Wanted(
     val key: Any,
     val holdsNone: (Cell) -> Boolean,
-    val follow: Follow? = null,
+    following: Lazy<Follow?> = noFollow,
     val through: List<Vec3>? = null,
     val shortWay: Boolean = false,
     val from: Seed? = null,
     val missed: (lost: Boolean) -> SurfaceIntersection.Curves? = { null },
-)
+) {
+    val follow: Follow? by following
+
+    private companion object {
+        val noFollow = lazyOf<Follow?>(null)
+    }
+}
 
 /** A point of the one curve wanted, [at] on the sheets it stands on, the points the curve is known to end at, [ends], and how far [past] a border it is followed. */
 internal class Seed(val at: OnSheets, val ends: List<Vec3>, val past: Double)
@@ -762,8 +768,8 @@ private fun traced(
         proven(past, tolerance) { a.liesOnQuadric(b, tolerance, it) || b.liesOnQuadric(a, tolerance, it) } ->
         SurfaceIntersection.Coincident
     proven(past, tolerance) { apartIn(a, b, tolerance, it, region) } -> {
-        val saddle = grazingSaddle(a, b, tolerance, region, wanted)
         val planePair = planeAndSmoothSpline(a, b)
+        val saddle = planePair?.let { grazingSaddle(a, b, it, tolerance, region, wanted) }
         val hullClear = planePair != null &&
             proven(past, tolerance) { hullClearOfPlane(planePair.second.hull, planePair.first, it, tolerance) }
         if (saddle != null || (planePair != null && !hullClear)) onRestricted()
@@ -1776,9 +1782,16 @@ private fun saddleSeeds(spline: BSplineSurface, stops: List<Vec3>): List<Vec2> =
  * face already holds at least two distinct exact crossing stops on its boundary: follows the saddle's branches and keeps
  * those closing the crossing stops so adjacent cuts do not terminate inside the plane.
  */
-private fun grazingSaddle(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb, wanted: Wanted?): SurfaceIntersection.Curves? {
+private fun grazingSaddle(
+    a: Surface,
+    b: Surface,
+    pair: Pair<Plane, BSplineSurface>,
+    tolerance: Tolerance,
+    region: Aabb,
+    wanted: Wanted?,
+): SurfaceIntersection.Curves? {
     val stops = wanted?.follow?.stops ?: return null
-    val (plane, spline) = planeAndSmoothSpline(a, b) ?: return null
+    val (plane, spline) = pair
     val exact = minOf(tolerance.linear, Tolerance.DEFAULT.linear)
     val crossing = stops.filter { abs(plane.signedDistance(it)) <= exact && abs(spline.signedDistance(it)) <= exact }
     val parted = crossing.size >= 2 && crossing.maxOf { p -> crossing.maxOf { q -> p.distanceTo(q) } } > tolerance.linear
