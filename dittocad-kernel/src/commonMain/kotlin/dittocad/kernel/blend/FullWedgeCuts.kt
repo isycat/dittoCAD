@@ -14,6 +14,7 @@ import dittocad.kernel.math.Vec3
  */
 internal class FullWedgeCuts(private val beside: (Vec3) -> Boolean) {
     private var stuck: Failure? = null
+    val blocked: Boolean get() = stuck != null
 
     /** What [cut] makes; the failure of the first cut that failed beside the edge, once one has. */
     fun <T> cut(cut: () -> T): T {

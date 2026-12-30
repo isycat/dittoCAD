@@ -386,47 +386,44 @@ internal class CarriedChamferContext(val ask: ChamferAsk, val edge: Edge, faces:
         return ((face.normalAt(at) cross runs) dot other.normalAt(at)) * (if (convex) 1.0 else -1.0) > fit.angular
     }
 
-    /**
-     * Outside wedges whose rails turn back are held back while every other way is tried ([turnBack]); only where none of
-     * them makes the chamfer are all ways tried again with those wedges cut.
-     */
+    // Only the attempts that could change when a wedge is released need a second pass.
     var turnBack: TurnBack = TurnBack.CUT
 
-    /** Whether [RuledWedge] held back an outside wedge whose rails turn back since [turnBack] was last set. */
-    var turnedBackHeld: Boolean = false
+    var heldWedges = 0
+        private set
 
-    fun applyTo(on: Body): Body? = turnedBackLast { everyWay(on) }
+    fun holdWedge() {
+        heldWedges++
+    }
 
-    private fun everyWay(on: Body): Body? {
-        val sweep = ChamferCurveSweep(this)
-        val flatBevel = { if (ask.flatly) sweep.applyPlanarBevel(on, edge.curve) else null }
-        val runOutFirst = convex && joints.isNotEmpty() && runsOnAtAnEnd
-        val primary = when (val curve = edge.curve) {
-            is Line -> applyLine(on, sweep, curve, runOutFirst)
-            is Circle -> sweep.runOutOfRun(on, curve)
-                ?: extrudedOrRevolved(on)
-                ?: sweep.applyGeneralCurve(on, curve, runOutTried = runOutFirst)
-                ?: flatBevel()
-            else -> sweep.applyGeneralCurve(on, curve) ?: flatBevel()
+    fun applyTo(on: Body): Body? = ChamferAttempts(ChamferCurveSweep(this)).cut { everyWay(on, it) }
+
+    private fun everyWay(on: Body, attempts: ChamferAttempts): Body? {
+        val curve = edge.curve
+        return primary(on, attempts)
+            ?: attempts.independent { pass -> outcomeOf { RolledChamfer(this, pass).applyTo(on) }.orNull() }
+            ?: attempts.swept { it.goneStraightOn(on, curve) }
+            ?: attempts.first.endedAtRims(on, curve) ?: PassedSides(this).applyTo(on)
+    }
+
+    private fun primary(on: Body, attempts: ChamferAttempts): Body? {
+        val curve = edge.curve
+        val simple = curve is Line || curve is Circle
+        val runOutFirst = simple && runsOutFirst
+        if (runOutFirst) attempts.swept { it.runOutOfRun(on, curve) }?.let { return it }
+        val analytic = if (simple && !stopsAslant) ChamferAnalytic(this) else null
+        val exact = when (curve) {
+            is Line -> analytic?.applyLine(on, curve)
+            is Circle -> analytic?.applyCircle(on, curve)
+            else -> null
         }
-        return primary ?: outcomeOf { RolledChamfer(this, sweep).applyTo(on) }.orNull() ?: sweep.goneStraightOn(on, edge.curve)
-            ?: sweep.endedAtRims(on, edge.curve) ?: PassedSides(this).applyTo(on)
+        val sweep = attempts.first
+        val made = exact ?: sweep.applyGeneralCurve(on, curve, runOutFirst, attempts)
+        if (made != null || (curve !is Line && !ask.flatly)) return made
+        return sweep.applyPlanarBevel(on, curve, skipStoppedFull = analytic?.triedStoppedPlanarLine == true)
     }
 
-    private fun applyLine(on: Body, sweep: ChamferCurveSweep, curve: Line, runOutFirst: Boolean): Body? {
-        sweep.runOutOfRun(on, curve)?.let { return it }
-        val analytic = if (stopsAslant) null else ChamferAnalytic(this)
-        return analytic?.applyLine(on, curve)
-            ?: sweep.applyGeneralCurve(on, curve, runOutTried = runOutFirst)
-            ?: sweep.applyPlanarBevel(on, curve, skipStoppedFull = analytic?.triedStoppedPlanarLine == true)
-    }
-
-    /** The chamfer cut in one piece, whose ends are square to the edge; null where it [stopsAslant] or the edge is no line or circle. */
-    private fun extrudedOrRevolved(on: Body): Body? = when (val curve = edge.curve.takeUnless { stopsAslant }) {
-        is Line -> ChamferAnalytic(this).applyLine(on, curve)
-        is Circle -> ChamferAnalytic(this).applyCircle(on, curve)
-        else -> null
-    }
+    val runsOutFirst: Boolean get() = convex && joints.isNotEmpty() && runsOnAtAnEnd
 
     /** The curved faces the chamfer ends on ([CurvedEnds]). */
     val curvedEnds: CurvedEnds = CurvedEnds(this)
@@ -546,14 +543,14 @@ internal enum class TurnBack { CUT, LAST }
 /** What [way] makes with wedges whose rails turn back held back, else, where one was, what it makes with them cut. */
 internal fun <T : Any> CarriedChamferContext.turnedBackLast(way: () -> T?): T? {
     val was = turnBack
+    val before = heldWedges
     turnBack = TurnBack.LAST
-    turnedBackHeld = false
     val first = try {
         way()
     } finally {
         turnBack = was
     }
-    if (first != null || !turnedBackHeld) return first
+    if (first != null || heldWedges == before) return first
     ChamferSweepWork.turnedBackRetries++
     return way()
 }
