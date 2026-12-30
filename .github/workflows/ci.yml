@@ -28,16 +28,13 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # GitHub's own machines are smaller than ours
-  WORKERS: ${{ github.event.repository.private && '8' || '2' }}
+  WORKERS: '2'
 
 jobs:
   lint-and-core-tests:
     # Agents run tools/check.sh themselves, so their pull requests start no paid runner; a person's do.
     if: ${{ !startsWith(github.head_ref, 'claude/') && !startsWith(github.head_ref, 'rbt/') }}
-    # Our own machines take a private repository's jobs only, and never a fork's: a job on gcp-spot can act as that
-    # machine's Google account. Everything else runs on GitHub's.
-    runs-on: ${{ (!github.event.repository.private || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || fromJSON('["self-hosted", "linux", "x64", "gcp-spot"]') }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
@@ -64,7 +61,7 @@ jobs:
 
       # GitHub's machine has 16 GB: the compilers and the tests don't fit in it together, so the compilers go first and stop.
       - name: Compile, and give the compilers' memory back
-        if: ${{ !cancelled() && steps.gradle.outcome == 'success' && !github.event.repository.private }}
+        if: ${{ !cancelled() && steps.gradle.outcome == 'success' }}
         run: |
           chmod +x gradlew
           ./gradlew testClasses jvmTestClasses --max-workers="$WORKERS" -Dorg.gradle.priority=normal
@@ -96,7 +93,7 @@ jobs:
 
   wasm-tests:
     if: github.ref == 'refs/heads/main' || inputs.full == true
-    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "linux", "x64", "gcp-spot"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
@@ -115,7 +112,6 @@ jobs:
 
       # GitHub's machine has 16 GB: the compilers and the tests don't fit in it together, so the compilers go first and stop.
       - name: Compile, and give the compilers' memory back
-        if: ${{ !github.event.repository.private }}
         run: |
           chmod +x gradlew
           ./gradlew compileTestDevelopmentExecutableKotlinWasmJs --max-workers="$WORKERS" -Dorg.gradle.priority=normal
@@ -132,9 +128,9 @@ jobs:
           ./gradlew wasmTests $EXTRA --max-workers="$WORKERS" -Dorg.gradle.priority=normal
 
   ui-render-desktop-tests:
-    # Gated manual-only: CPU-only gcp-spot runners do not run heavy software-Vulkan GPU render suites on push/PR.
+    # Gated manual-only: the software-Vulkan render suites are too heavy to run on every push and pull request.
     if: github.event_name == 'workflow_dispatch' && inputs.include_gpu == true
-    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "linux", "x64", "gcp-spot"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
