@@ -3,7 +3,7 @@
 <h3 align="center">State, not history. Iteration, not time travel.<br>Avoid destructive actions. Use accessible controls or define geometry in code.</h3>
 
 <p align="center">
-  <a href="https://github.com/isycat/dittoCAD/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/button-download-dark.svg"><img alt="Download" src="docs/readme/button-download-light.svg"></picture></a>&nbsp;&nbsp;<a href="https://ditto.tools/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/button-ditto-tools-dark.svg"><img alt="ditto.tools" src="docs/readme/button-ditto-tools-light.svg"></picture></a>
+  <a href="https://github.com/isycat/dittoCAD/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/button-download-dark.svg"><img alt="Download" src="docs/readme/button-download-light.svg"></picture></a>
 </p>
 
 <p align="center"><a href="https://ditto.tools/">learn more about ditto.</a></p>
