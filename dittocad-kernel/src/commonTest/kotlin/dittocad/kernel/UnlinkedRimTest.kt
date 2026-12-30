@@ -33,12 +33,14 @@ class UnlinkedRimTest {
             val curve = BSplineCurve(1, listOf(0.0, 0.0, 1.0, 1.0), ends)
             Edge(curve, 0.0, 1.0, edge.startVertex, edge.endVertex)
         }
-        return Body(block.faces.map { face ->
-            val loops = face.loops.map { loop ->
-                Loop(loop.coedges.map { use -> rim[use.edge]?.let { Coedge(it, use.forward) } ?: use })
-            }
-            Face(face.surface, face.forward, loops, face.name)
-        })
+        return Body(
+            block.faces.map { face ->
+                val loops = face.loops.map { loop ->
+                    Loop(loop.coedges.map { use -> rim[use.edge]?.let { Coedge(it, use.forward) } ?: use })
+                }
+                Face(face.surface, face.forward, loops, face.name)
+            },
+        )
     }
 
     @Test

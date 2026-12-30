@@ -50,12 +50,14 @@ class ConicRimTest {
                 else -> edge
             }
         }
-        return Body(part.faces.map { face ->
-            val loops = face.loops.map { loop ->
-                Loop(loop.coedges.map { use -> edges[use.edge]?.let { Coedge(it, use.forward) } ?: use })
-            }
-            Face(face.surface, face.forward, loops, face.name)
-        })
+        return Body(
+            part.faces.map { face ->
+                val loops = face.loops.map { loop ->
+                    Loop(loop.coedges.map { use -> edges[use.edge]?.let { Coedge(it, use.forward) } ?: use })
+                }
+                Face(face.surface, face.forward, loops, face.name)
+            },
+        )
     }
 
     @Test
