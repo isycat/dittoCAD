@@ -21,10 +21,9 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
-# A private repository's Linux jobs run on our own machines, a public one's on GitHub's.
 jobs:
   version:
-    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "linux", "x64", "gcp-spot"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
@@ -53,7 +52,7 @@ jobs:
 
   release:
     needs: [version, app]
-    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "linux", "x64", "gcp-spot"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write # publishes the GitHub Release
@@ -99,7 +98,7 @@ jobs:
   # After the apps are out, so the web app never shows a version whose apps failed to build.
   web:
     needs: release
-    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "linux", "x64", "gcp-spot"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 90
     concurrency:
       group: web-deploy

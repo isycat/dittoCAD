@@ -4,9 +4,8 @@ name: App
 # ones as packed, and keeps the files for a day. release.yml runs it for a release tag and attaches the files to the GitHub Release. Started by hand it
 # publishes nothing.
 #
-# Windows' exe is made on Linux by tools/deploy/cloud-exe.sh, as every exe installed so far was. A private repository's
-# Linux jobs run on our own machines, a public one's on GitHub's. A macOS machine is always GitHub's and costs money in a
-# private repository, so a private one never starts it.
+# Windows' exe is made on Linux by tools/deploy/cloud-exe.sh, as every exe installed so far was. Every job runs
+# on GitHub's machines. A macOS one costs money in a private repository, so a private one never starts it.
 on:
   workflow_call:
     inputs:
@@ -24,7 +23,7 @@ env:
 
 jobs:
   windows:
-    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "linux", "x64", "gcp-spot"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -58,7 +57,7 @@ jobs:
       fail-fast: false
       matrix:
         system: ${{ fromJSON(github.event.repository.private && '["linux"]' || '["linux", "macos"]') }}
-    runs-on: ${{ matrix.system == 'macos' && 'macos-15' || github.event.repository.private && fromJSON('["self-hosted", "linux", "x64", "gcp-spot"]') || 'ubuntu-latest' }}
+    runs-on: ${{ matrix.system == 'macos' && 'macos-15' || 'ubuntu-latest' }}
     timeout-minutes: 60
     env:
       FILE: ${{ matrix.system == 'macos' && 'dittoCAD-macos-arm64.zip' || 'dittoCAD-linux-x64.tar.gz' }}
