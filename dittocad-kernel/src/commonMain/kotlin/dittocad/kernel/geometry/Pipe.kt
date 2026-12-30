@@ -380,7 +380,7 @@ data class Pipe(
     }
 
     /**
-     * The centre of the ball nearest [p]: its spine's nearest point, or past the end of an open traced spine, that end
+     * The centre of the ball nearest [p]: its spine's nearest point, or past the end of an open spine, that end
      * carried straight on along its tangent to [p]'s plane square to it. Out there the pipe runs on as the cylinder its
      * end's circle sweeps, as its normals there say ([normal] at the end's circle), the way a B-spline runs on along its
      * slope past its side: the ball about the end alone would give each point a distance its normal does not follow.
@@ -391,31 +391,39 @@ data class Pipe(
         return pastEnd(t)?.let { way -> end + way * maxOf((p - end) dot way, 0.0) } ?: end
     }
 
-    /** The ends of an open traced spine, each with its unit tangent out of it: none elsewhere. */
-    private val runsOn: List<Pair<Vec3, Vec3>> by lazy {
-        val open = (spine as? IntersectionCurve)?.takeIf { it.period == null } ?: return@lazy emptyList()
-        listOf(0.0, open.trace.lengths.last()).mapNotNull { t -> pastEnd(t)?.let { spine.point(t) to it } }
-    }
-
-    /**
-     * Whether the pipe is certain to keep clear of the ball of [within] about [p], told from its traced spine's chords
-     * alone: the spine keeps within its error bound of them, and past its ends to its tangents there. False where they
-     * do not tell, and where the spine is not traced: its foot from [p] is then to be found ([signedDistance]), at many
-     * times the cost.
-     */
-    internal fun clearOf(p: Vec3, within: Double): Boolean {
-        if (varies) return false
-        if (spine is BSplineCurve) return spine.spanBends.clearOf(p, radius + within)
-        val path = spine as? IntersectionCurve ?: return false
-        val off = path.trace.chordsDistance(p)
-        if (off + path.errorBound < radius - within) return true
-        return off - path.errorBound > radius + within && runsOn.all { (end, way) ->
-            val along = (p - end) dot way
-            along <= 0.0 || (p - end - way * along).length > radius + within
+    /** The parameters of an open spine's ends, traced or a B-spline that does not close: none elsewhere. */
+    private val openEnds: List<Double> by lazy {
+        when (val path = spine) {
+            is IntersectionCurve -> if (path.period == null) listOf(0.0, path.trace.lengths.last()) else emptyList()
+            is BSplineCurve -> if (path.point(path.from).distanceTo(path.point(path.to)) > 0.0) listOf(path.from, path.to) else emptyList()
+            else -> emptyList()
         }
     }
 
-    /** How far [p] lies past the end of an open traced spine, along its tangent there: nothing elsewhere. */
+    /** The ends of an open spine, each with its unit tangent out of it: none elsewhere. */
+    private val runsOn: List<Pair<Vec3, Vec3>> by lazy { openEnds.mapNotNull { t -> pastEnd(t)?.let { spine.point(t) to it } } }
+
+    /**
+     * Whether the pipe is certain to keep clear of the ball of [within] about [p], told from its traced spine's chords
+     * alone, or a B-spline spine's span hulls, and past its ends to its tangents there. False where they do not tell,
+     * and where the spine is neither: its foot from [p] is then to be found ([signedDistance]), at many times the cost.
+     */
+    internal fun clearOf(p: Vec3, within: Double): Boolean {
+        if (varies) return false
+        if (spine is BSplineCurve) return spine.spanBends.clearOf(p, radius + within) && clearOfRunsOn(p, within)
+        val path = spine as? IntersectionCurve ?: return false
+        val off = path.trace.chordsDistance(p)
+        if (off + path.errorBound < radius - within) return true
+        return off - path.errorBound > radius + within && clearOfRunsOn(p, within)
+    }
+
+    /** Whether [p] lies further than [radius] and [within] from where the pipe runs on past its spine's ends. */
+    private fun clearOfRunsOn(p: Vec3, within: Double): Boolean = runsOn.all { (end, way) ->
+        val along = (p - end) dot way
+        along <= 0.0 || (p - end - way * along).length > radius + within
+    }
+
+    /** How far [p] lies past the end of an open spine, along its tangent there: nothing elsewhere. */
     internal fun pastSpine(p: Vec3): Double = if (varies) {
         0.0
     } else {
@@ -423,14 +431,12 @@ data class Pipe(
         pastEnd(t)?.let { maxOf((p - spine.point(t)) dot it, 0.0) } ?: 0.0
     }
 
-    /** The unit tangent out of an open traced spine at [t], where [t] is one of its ends: null elsewhere. */
-    private fun pastEnd(t: Double): Vec3? = (spine as? IntersectionCurve)?.takeIf { it.period == null }?.let { curve ->
-        when (t) {
-            0.0 -> -curve.derivative(t).normalized()
-            curve.trace.lengths.last() -> curve.derivative(t).normalized()
-            else -> null
-        }
-    }
+    /** The unit tangent out of an open spine at [t], where [t] is one of its ends: null elsewhere. */
+    private fun pastEnd(t: Double): Vec3? = when (t) {
+        openEnds.firstOrNull() -> -spine.derivative(t)
+        openEnds.lastOrNull() -> spine.derivative(t)
+        else -> null
+    }?.takeIf { it.length > 0.0 }?.normalized()
 
     override fun uRate(uv: Vec2, tangent: Vec3): Double {
         val (du, dv) = derivatives(uv)
