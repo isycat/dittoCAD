@@ -17,18 +17,22 @@ import kotlin.math.abs
  * The sides of a slab laid on the walls of the face that swept it: each side [onto] the surface of the wall beside the
  * edge it rose from, held the way [forward] says, so the slab is what the face sweeps where its walls run on as they
  * lie, leaning or curved. The slab's ends keep their planes, and every side passes through the edge it rose from, so a
- * corner starts where it was.
+ * corner starts where it was. With [flips], sides laid on walls that lean towards each other may take the two corners
+ * of a short edge of an end past each other, and the edge is given up for the one the sides at its ends meet on
+ * ([EdgeFlips]).
  */
 internal class OntoWalls(
     private val onto: Map<FaceName, Pair<Surface, Boolean>>,
     private val tolerance: Tolerance,
     val walks: WallWalks? = null,
+    override val flips: Boolean = false,
 ) : SurfaceMove {
     override fun surfaceOf(face: Face): Surface = onto[face.name]?.first ?: face.surface
 
     override fun forwardOf(face: Face): Boolean = onto[face.name]?.second ?: face.forward
 
     override fun distanceOf(face: Face): Double = 0.0
+
 
     /**
      * Two sides that meet smoothly rise from a corner of the face straight along the sweep. Laid on walls that touch along

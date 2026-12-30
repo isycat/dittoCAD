@@ -103,7 +103,7 @@ internal class SteppedPlane(
             val held = (side.other.normalAtMiddleOf(side.use.edge) dot panel.normalAtMiddleOf(side.use.edge)) > 0.0
             panel.name to (side.other.surface to (side.other.forward == held))
         }.toMap()
-        val laid = outcomeOf { Resurfacing(prism, OntoWalls(onto, tolerance), tolerance).result() }.orNull() ?: return null
+        val laid = outcomeOf { Resurfacing(prism, OntoWalls(onto, tolerance, flips = true), tolerance).result() }.orNull() ?: return null
         return (laid to subset.toSet()).takeIf { BodyCheck.findings(laid, tolerance).isEmpty() }
     }
 
@@ -310,7 +310,7 @@ internal class SteppedPlane(
         val laid = if (onto.isEmpty()) {
             prism
         } else {
-            outcomeOf { Resurfacing(prism, OntoWalls(onto, tolerance), tolerance).result() }.orNull() ?: return null
+            outcomeOf { Resurfacing(prism, OntoWalls(onto, tolerance, flips = true), tolerance).result() }.orNull() ?: return null
         }
         return stripsOn(laid, sides, distance > 0.0)
     }
